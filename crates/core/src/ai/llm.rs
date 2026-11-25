@@ -177,6 +177,8 @@ pub fn build_client() -> reqwest::Client {
         .user_agent(concat!("Lumen/", env!("CARGO_PKG_VERSION")))
         .connect_timeout(Duration::from_secs(15))
         .read_timeout(Duration::from_secs(180))
+        .redirect(crate::net::redirect_policy(5))
+        .dns_resolver(crate::net::resolver())
         .build()
         .expect("the AI HTTP client builds")
 }
@@ -293,7 +295,7 @@ impl Llm {
         }
         if self.kind == ProviderKind::OpenRouter {
             req = req
-                .header("HTTP-Referer", "https://github.com/lumen-reader/lumen")
+                .header("HTTP-Referer", "https://github.com/S1ngularitarians/lumen")
                 .header("X-Title", "Lumen");
         }
         self.with_headers(req)

@@ -13,6 +13,7 @@ pub mod imap;
 pub mod integrations;
 mod jobs;
 pub mod media;
+pub mod net;
 pub mod notify;
 pub mod opml;
 pub mod parse;

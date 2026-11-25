@@ -41,6 +41,10 @@ Everything stays free; there are no plans or limits.
 - Background work (refresh, jobs, rules, AI, IMAP, tasks) runs for all users and acts with the owner of the feed, inbox or task involved.
 - Live events are delivered only to the owner's open clients.
 
+## Server-side requests
+
+With several people on one server, URLs that one user enters (feeds, images, webhooks, integrations, AI providers, MCP servers, mailboxes) must not reach places only the server can see. All outbound clients resolve names through a guarded resolver and check redirect targets and IP literals: link-local and cloud metadata addresses are always refused, and `BLOCK_PRIVATE_NETWORKS=true` refuses loopback and private ranges too. It is off by default because self-hosters commonly use an RSSHub sidecar, a local Ollama or LAN feeds.
+
 ## Consequences
 
 - The README's "no authentication" guidance is replaced: Lumen can be exposed directly behind TLS, though a reverse proxy remains recommended.

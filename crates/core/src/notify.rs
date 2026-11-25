@@ -118,6 +118,7 @@ async fn send_email(c: &Channel, m: &Message, password: Option<&str>) -> Result<
         .header(ContentType::TEXT_PLAIN)
         .body(body)
         .map_err(|e| e.to_string())?;
+    crate::net::resolve_host(host, port).await?;
     let builder = match port {
         465 => AsyncSmtpTransport::<Tokio1Executor>::relay(host),
         25 => Ok(AsyncSmtpTransport::<Tokio1Executor>::builder_dangerous(

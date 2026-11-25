@@ -10,7 +10,7 @@ use reqwest::{Client, StatusCode, header};
 pub const DEFAULT_USER_AGENT: &str = concat!(
     "Lumen/",
     env!("CARGO_PKG_VERSION"),
-    " (+https://github.com/lumen-reader/lumen; RSS reader)"
+    " (+https://github.com/S1ngularitarians/lumen; RSS reader)"
 );
 
 /// Feeds and pages larger than this are rejected.
@@ -80,7 +80,8 @@ pub fn build_client(s: &FetchSettings) -> anyhow::Result<Client> {
         .connect_timeout(Duration::from_secs(10))
         .pool_idle_timeout(Duration::from_secs(30))
         // Redirects are followed manually in `fetch` to detect permanent moves.
-        .redirect(reqwest::redirect::Policy::none());
+        .redirect(reqwest::redirect::Policy::none())
+        .dns_resolver(crate::net::resolver());
     if let Some(p) = s.proxy.as_deref().filter(|p| !p.is_empty()) {
         b = b.proxy(reqwest::Proxy::all(p)?);
     }
@@ -97,6 +98,7 @@ pub async fn fetch(
     let mut all_permanent = true;
     let mut hops = 0;
     let resp = loop {
+        crate::net::check_url(&current).map_err(FetchError::Request)?;
         let mut req = client.get(current.clone()).header(
             header::ACCEPT,
             "application/rss+xml, application/atom+xml, application/feed+json, application/json;q=0.9, \

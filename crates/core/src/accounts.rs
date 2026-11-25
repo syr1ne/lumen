@@ -27,6 +27,8 @@ pub const SESSION_DAYS: i64 = 30;
 /// Failed sign-ins allowed per email or address in `WINDOW`.
 const MAX_FAILURES: u32 = 5;
 const WINDOW: Duration = Duration::from_secs(15 * 60);
+/// Most failure records kept; past this, the oldest are dropped.
+const MAX_TRACKED: usize = 50_000;
 
 fn invalid(m: impl Into<String>) -> EngineError {
     EngineError::Invalid(m.into())
@@ -124,6 +126,17 @@ fn throttled(keys: &[String]) -> bool {
 
 fn record_failure(keys: &[String]) {
     let mut f = failures().lock().unwrap();
+    if f.len() >= MAX_TRACKED {
+        f.retain(|_, (_, at)| at.elapsed() < WINDOW);
+        if f.len() >= MAX_TRACKED {
+            let mut by_age: Vec<(String, Instant)> =
+                f.iter().map(|(k, (_, at))| (k.clone(), *at)).collect();
+            by_age.sort_by_key(|(_, at)| *at);
+            for (k, _) in by_age.into_iter().take(MAX_TRACKED / 10) {
+                f.remove(&k);
+            }
+        }
+    }
     for k in keys {
         let e = f.entry(k.clone()).or_insert((0, Instant::now()));
         e.0 += 1;

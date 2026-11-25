@@ -47,7 +47,7 @@ cargo build --release -p lumen-server
 
 ### Desktop app
 
-Download it from [GitHub Releases](https://github.com/lumen-reader/lumen/releases). On first launch it asks whether to run Lumen **on this computer** (your library stays local; nothing else to install) or to **connect to a Lumen server** (enter its address, then sign in as on the web). Switch later from **Lumen › Switch Server…**.
+Download it from [GitHub Releases](https://github.com/S1ngularitarians/lumen/releases). On first launch it asks whether to run Lumen **on this computer** (your library stays local; nothing else to install) or to **connect to a Lumen server** (enter its address, then sign in as on the web). Switch later from **Lumen › Switch Server…**.
 
 To build it yourself (after building the web UI as above):
 
@@ -74,6 +74,7 @@ cd crates/web && trunk serve    # live-reloading UI on :8080; it proxies /api to
 | `DATA_DIR` | `./data` (`/data` in Docker) | Holds `lumen.db` (SQLite in WAL mode), `secret.key` (encrypts stored tokens) and `cache/` (proxied images and generated speech, safe to delete) and, if you use Piper, `piper/` (downloaded voices). Back up `lumen.db` **and** `secret.key`: without the key, saved channel and integration tokens can't be decrypted and must be entered again. |
 | `WEB_DIR` | `./crates/web/dist` (`/web` in Docker) | Built web UI. If it's missing, a status page is served. |
 | `RSSHUB_URL` | `https://rsshub.app` | RSSHub instance for `rsshub://` routes. It only seeds the setting on first run; after that, change it in settings or with `PUT /api/settings/fetch`. |
+| `BLOCK_PRIVATE_NETWORKS` | `false` | Lumen never connects to link-local or cloud metadata addresses (169.254.0.0/16, fe80::/10). Set `true` to also refuse loopback and private networks for feeds, images, webhooks, integrations, AI providers and mailboxes: sensible when people you don't fully trust have accounts, but it also blocks an RSSHub sidecar, Ollama or LAN feeds. |
 | `RUST_LOG` | `info,sqlx=warn` | Log filter. |
 | `LUMEN_SECRET_KEY` | (unset) | Base64 32-byte key used instead of `DATA_DIR/secret.key`, e.g. from a secrets manager. |
 | `LUMEN_VAPID_SUBJECT` | `mailto:lumen@localhost` | Contact sent to browser push services with Web Push notifications. |
@@ -139,6 +140,7 @@ What's already on:
 - The session cookie is `HttpOnly` and `SameSite=Lax`, and requests that change something are refused unless they come from Lumen's own pages (`Sec-Fetch-Site`, or `Origin`/`Referer` against the host).
 - After 5 failed sign-ins for an email or from an address within 15 minutes, further attempts wait.
 - Each person's data is separate: someone else's feed, entry or rule answers 404.
+- Server-side requests can't be pointed at link-local or cloud metadata addresses, by name, IP or redirect; `BLOCK_PRIVATE_NETWORKS=true` also keeps them off your private network.
 - All feed HTML is sanitised with an allow-list (`ammonia`), and only well-known video hosts may be embedded.
 - Every response carries a strict Content-Security-Policy, `nosniff` and `Referrer-Policy: same-origin` (other sites get no referrer).
 - Rule webhooks run from the server's job queue with retries; only `http(s)` URLs are accepted.

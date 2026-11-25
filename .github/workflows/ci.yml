@@ -30,6 +30,20 @@ jobs:
       - run: cargo clippy --workspace --exclude lumen-desktop --all-targets -- -D warnings
       - run: cargo test --workspace --exclude lumen-desktop
 
+  audit:
+    name: Dependency audit (RustSec, npm)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - run: cargo install cargo-audit --locked
+      # Fails on known vulnerabilities; "unmaintained" notices are reported only.
+      - run: cargo audit
+      - run: npm audit --audit-level=high
+        working-directory: crates/web
+      - run: npm audit --audit-level=high
+        working-directory: e2e
+
   web:
     name: Web UI (WASM) build and size budget
     runs-on: ubuntu-latest

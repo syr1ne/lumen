@@ -5,7 +5,7 @@
 # safely" before changing that.
 services:
   lumen:
-    image: ghcr.io/lumen-reader/lumen:latest
+    image: ghcr.io/s1ngularitarians/lumen:latest
     build: .
     restart: unless-stopped
     ports:

@@ -5,7 +5,7 @@ use tauri::{
     menu::{AboutMetadata, CheckMenuItem, Menu, MenuItem, PredefinedMenuItem, Submenu},
 };
 
-const REPO: &str = "https://github.com/lumen-reader/lumen";
+const REPO: &str = "https://github.com/S1ngularitarians/lumen";
 
 pub fn install(app: &AppHandle) -> tauri::Result<()> {
     let item =

@@ -23,7 +23,8 @@ pub fn build_media_client(s: &FetchSettings) -> anyhow::Result<Client> {
         )
         .timeout(Duration::from_secs(s.request_timeout_secs.max(5)))
         .connect_timeout(Duration::from_secs(10))
-        .redirect(reqwest::redirect::Policy::limited(5));
+        .redirect(crate::net::redirect_policy(5))
+        .dns_resolver(crate::net::resolver());
     if let Some(p) = s.proxy.as_deref().filter(|p| !p.is_empty()) {
         b = b.proxy(reqwest::Proxy::all(p)?);
     }

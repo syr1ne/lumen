@@ -200,7 +200,8 @@ impl Engine {
             .and_then(|b| self.unseal(b))
             .ok_or("no password saved for this mailbox")?;
         let addr = (job.config.host.trim(), job.config.port);
-        let tcp = tokio::time::timeout(TIMEOUT, TcpStream::connect(addr))
+        let targets = crate::net::resolve_host(addr.0, addr.1).await?;
+        let tcp = tokio::time::timeout(TIMEOUT, TcpStream::connect(&targets[..]))
             .await
             .map_err(|_| "the mail server didn't answer in time".to_string())?
             .map_err(|e| format!("couldn't connect to {}:{}: {e}", addr.0, addr.1))?;

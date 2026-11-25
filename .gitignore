@@ -1,13 +1,35 @@
-target/
+# Build output
+/target/
+crates/web/dist/
+crates/web/style/app.css
+crates/desktop/gen/
+
+# Dependencies
+node_modules/
+
+# Local data: databases, keys and dev/test servers' folders
 /data/
+/data-dev/
 *.db
 *.db-shm
 *.db-wal
-.DS_Store
-/web/dist/
-/data-dev/
-e2e/node_modules/
+secret.key
+*.pem
+*.p12
+.env
+.env.*
+!.env.example
+
+# Test output
 e2e/test-results/
 e2e/playwright-report/
 e2e/.data/
 e2e/.auth/
+
+# Editors, OS and local tool settings
+.DS_Store
+.idea/
+.vscode/
+*.swp
+*.log
+.claude/

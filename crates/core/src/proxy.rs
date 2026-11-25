@@ -43,7 +43,7 @@ impl Engine {
 
     pub async fn proxied_image(&self, url: &str) -> EngineResult<ProxiedImage> {
         let parsed = url::Url::parse(url).map_err(|_| proxy_err(ProxyError::BadUrl))?;
-        if !matches!(parsed.scheme(), "http" | "https") {
+        if !matches!(parsed.scheme(), "http" | "https") || crate::net::check_url(&parsed).is_err() {
             return Err(proxy_err(ProxyError::BadUrl));
         }
         let settings: MediaSettings = self.db().settings().await?;
