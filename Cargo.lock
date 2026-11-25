@@ -1459,6 +1459,7 @@ dependencies = [
  "http-body-util",
  "lumen-core",
  "lumen-db",
+ "lumen-types",
  "serde",
  "serde_json",
  "tempfile",
@@ -1488,6 +1489,7 @@ dependencies = [
  "image",
  "imagesize",
  "lumen-db",
+ "lumen-types",
  "quick-xml",
  "reqwest",
  "scraper",
@@ -1510,6 +1512,7 @@ dependencies = [
  "anyhow",
  "chrono",
  "hex",
+ "lumen-types",
  "serde",
  "serde_json",
  "sha2",
@@ -1534,6 +1537,16 @@ dependencies = [
  "tower-http 0.7.1",
  "tracing",
  "tracing-subscriber",
+]
+
+[[package]]
+name = "lumen-types"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+ "sqlx",
+ "utoipa",
 ]
 
 [[package]]

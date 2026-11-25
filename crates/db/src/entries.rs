@@ -1,12 +1,15 @@
 //! Entry repository: dedupe-on-insert, timeline queries with keyset pagination,
 //! read/star/read-later state, scoped mark-as-read, and FTS5 search.
 
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
 use sha2::{Digest, Sha256};
 use sqlx::{AssertSqlSafe, QueryBuilder, Sqlite};
-use utoipa::{IntoParams, ToSchema};
 
-use crate::{Db, DbError, DbResult, Entry, EntrySummary, NewEntry, SortOrder, ViewType, now_ms};
+pub use lumen_types::{
+    EntryPage, EntryQuery, EntryStatePatch, Filter, MarkReadRequest, Scope, SearchHit,
+};
+
+use crate::{Db, DbError, DbResult, Entry, EntrySummary, NewEntry, SortOrder, now_ms};
 
 const SUMMARY_COLS: &str = "e.id, e.feed_id, e.inbox_id, e.url, e.title, e.author, e.author_avatar,
     e.description, e.published_at, e.inserted_at, e.media_json AS media, e.read_at, e.starred_at, e.read_later_at";
@@ -17,95 +20,6 @@ const ENTRY_COLS: &str = "id, feed_id, inbox_id, guid, url, title, author, autho
     attachments_json AS attachments, categories_json AS categories,
     extra_links_json AS extra_links, read_at, starred_at,
     read_later_at, hidden, ai_summary, extracted_at";
-
-/// Which entries a timeline shows.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, ToSchema)]
-#[serde(tag = "kind", content = "id", rename_all = "snake_case")]
-pub enum Scope {
-    #[default]
-    All,
-    Feed(i64),
-    /// A folder and all of its sub-folders.
-    Folder(i64),
-    Inbox(i64),
-    View(ViewType),
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, ToSchema)]
-#[serde(rename_all = "snake_case")]
-pub enum Filter {
-    #[default]
-    All,
-    Unread,
-    Starred,
-    ReadLater,
-    /// Recently read, newest read first.
-    History,
-}
-
-/// Query-string parameters for `GET /api/entries`.
-#[derive(Debug, Clone, Default, Deserialize, IntoParams, ToSchema)]
-#[into_params(parameter_in = Query)]
-pub struct EntryQuery {
-    pub feed_id: Option<i64>,
-    pub folder_id: Option<i64>,
-    pub inbox_id: Option<i64>,
-    pub view: Option<ViewType>,
-    #[serde(default)]
-    pub filter: Filter,
-    #[serde(default)]
-    pub sort: SortOrder,
-    /// Opaque cursor returned as `next_cursor` by the previous page.
-    pub cursor: Option<String>,
-    pub limit: Option<i64>,
-}
-
-impl EntryQuery {
-    pub fn scope(&self) -> Scope {
-        if let Some(id) = self.feed_id {
-            Scope::Feed(id)
-        } else if let Some(id) = self.folder_id {
-            Scope::Folder(id)
-        } else if let Some(id) = self.inbox_id {
-            Scope::Inbox(id)
-        } else if let Some(v) = self.view {
-            Scope::View(v)
-        } else {
-            Scope::All
-        }
-    }
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
-pub struct EntryPage {
-    pub entries: Vec<EntrySummary>,
-    pub next_cursor: Option<String>,
-}
-
-/// State changes applied to a set of entries.
-#[derive(Debug, Clone, Default, Deserialize, ToSchema)]
-pub struct EntryStatePatch {
-    pub ids: Vec<i64>,
-    pub read: Option<bool>,
-    pub starred: Option<bool>,
-    pub read_later: Option<bool>,
-}
-
-#[derive(Debug, Clone, Default, Deserialize, ToSchema)]
-pub struct MarkReadRequest {
-    #[serde(default)]
-    pub scope: Scope,
-    /// Only entries published before this unix-ms timestamp.
-    pub older_than: Option<i64>,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
-pub struct SearchHit {
-    #[serde(flatten)]
-    pub entry: EntrySummary,
-    /// Snippet with matches wrapped in `<mark>`…`</mark>`.
-    pub snippet: String,
-}
 
 #[derive(Debug, Clone, Serialize, sqlx::FromRow)]
 struct SearchRow {

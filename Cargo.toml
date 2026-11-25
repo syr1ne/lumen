@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/core", "crates/db", "crates/api", "crates/server"]
+members = ["crates/types", "crates/core", "crates/db", "crates/api", "crates/server"]
 
 [workspace.package]
 version = "0.1.0"
@@ -10,6 +10,7 @@ rust-version = "1.88"
 repository = "https://github.com/lumen-reader/lumen"
 
 [workspace.dependencies]
+lumen-types = { path = "crates/types" }
 lumen-core = { path = "crates/core" }
 lumen-db = { path = "crates/db" }
 lumen-api = { path = "crates/api" }

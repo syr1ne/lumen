@@ -6,6 +6,7 @@ license.workspace = true
 rust-version.workspace = true
 
 [dependencies]
+lumen-types = { workspace = true, features = ["sqlx", "openapi"] }
 anyhow.workspace = true
 thiserror.workspace = true
 serde.workspace = true

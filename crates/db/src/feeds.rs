@@ -1,11 +1,9 @@
 //! Feed repository.
 
-use serde::Deserialize;
-use utoipa::ToSchema;
-
+pub use lumen_types::FeedPatch;
 use sqlx::AssertSqlSafe;
 
-use crate::{Db, DbError, DbResult, Feed, FeedSettings, ViewType, folders::double_option, now_ms};
+use crate::{Db, DbError, DbResult, Feed, ViewType, now_ms};
 
 const FEED_COLS: &str = "id, url, site_url, title, custom_title, description, image, language,
     folder_id, sort_order, view_type, etag, last_modified, ttl, refresh_interval_override,
@@ -26,25 +24,6 @@ pub struct NewFeed {
     pub view_type: ViewType,
     pub is_rsshub: bool,
     pub rsshub_route: Option<String>,
-}
-
-/// Partial update from the UI.
-#[derive(Debug, Clone, Default, Deserialize, ToSchema)]
-pub struct FeedPatch {
-    #[serde(default, with = "double_option")]
-    #[schema(value_type = Option<String>)]
-    pub custom_title: Option<Option<String>>,
-    #[serde(default, with = "double_option")]
-    #[schema(value_type = Option<i64>)]
-    pub folder_id: Option<Option<i64>>,
-    pub sort_order: Option<f64>,
-    pub view_type: Option<ViewType>,
-    /// Seconds. `null` clears the override.
-    #[serde(default, with = "double_option")]
-    #[schema(value_type = Option<i64>)]
-    pub refresh_interval_override: Option<Option<i64>>,
-    pub paused: Option<bool>,
-    pub settings: Option<FeedSettings>,
 }
 
 /// Metadata learned from a successful fetch.

@@ -26,9 +26,10 @@ use lumen_db::{
     now_ms,
     settings::FetchSettings,
 };
-use serde::{Deserialize, Serialize};
+pub use lumen_types::{
+    Event, FeedPreview, ImportReport, PreviewEntry, RefreshReport, SubscribeRequest,
+};
 use tokio::sync::{Notify, Semaphore, broadcast};
-use utoipa::ToSchema;
 
 use crate::{
     fetch::{FetchOutcome, build_client, fetch},
@@ -36,36 +37,6 @@ use crate::{
     parse::{ParsedFeed, parse_feed},
     schedule::{IntervalInputs, jitter, next_interval_secs},
 };
-
-/// Real-time events pushed to the UI over SSE.
-#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
-#[serde(tag = "type", rename_all = "snake_case")]
-pub enum Event {
-    /// New entries arrived for a feed.
-    EntriesAdded {
-        feed_id: i64,
-        entry_ids: Vec<i64>,
-    },
-    /// Feed metadata or health changed.
-    FeedUpdated {
-        feed_id: i64,
-    },
-    FeedError {
-        feed_id: i64,
-        error: String,
-    },
-    /// Read state changed somewhere; clients should refetch counts.
-    UnreadChanged,
-    /// Subscriptions or folders changed structurally.
-    TreeChanged,
-    RefreshStarted {
-        feeds: usize,
-    },
-    RefreshFinished {
-        feeds: usize,
-        new_entries: usize,
-    },
-}
 
 #[derive(Debug, thiserror::Error)]
 pub enum EngineError {
@@ -86,53 +57,6 @@ pub enum EngineError {
 }
 
 pub type EngineResult<T> = Result<T, EngineError>;
-
-/// What the user picked in the subscribe dialog.
-#[derive(Debug, Clone, Default, Deserialize, ToSchema)]
-pub struct SubscribeRequest {
-    /// Feed URL, site URL, bare domain or `rsshub://route`.
-    pub url: String,
-    pub folder_id: Option<i64>,
-    pub title: Option<String>,
-    #[serde(default)]
-    pub view_type: Option<ViewType>,
-}
-
-/// Preview shown before following.
-#[derive(Debug, Clone, Serialize, ToSchema)]
-pub struct FeedPreview {
-    pub url: String,
-    pub title: Option<String>,
-    pub description: Option<String>,
-    pub site_url: Option<String>,
-    pub image: Option<String>,
-    pub entry_count: usize,
-    pub recent: Vec<PreviewEntry>,
-    pub suggested_view: ViewType,
-    pub already_subscribed: Option<i64>,
-}
-
-#[derive(Debug, Clone, Serialize, ToSchema)]
-pub struct PreviewEntry {
-    pub title: Option<String>,
-    pub url: Option<String>,
-    pub published_at: Option<i64>,
-}
-
-#[derive(Debug, Clone, Serialize, ToSchema)]
-pub struct RefreshReport {
-    pub feed_id: i64,
-    pub new_entries: usize,
-    pub not_modified: bool,
-    pub error: Option<String>,
-}
-
-#[derive(Debug, Clone, Default, Serialize, ToSchema)]
-pub struct ImportReport {
-    pub folders_created: usize,
-    pub feeds_added: usize,
-    pub feeds_skipped: usize,
-}
 
 struct Inner {
     db: Db,

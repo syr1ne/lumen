@@ -2,9 +2,9 @@
 
 use std::sync::LazyLock;
 
+pub use lumen_types::Candidate;
 use reqwest::Client;
 use scraper::{Html, Selector};
-use serde::Serialize;
 use url::Url;
 
 use crate::{
@@ -40,12 +40,6 @@ const COMMON_PATHS: &[&str] = &[
     "/blog/feed",
     "/blog/rss.xml",
 ];
-
-#[derive(Debug, Clone, Serialize, utoipa::ToSchema)]
-pub struct Candidate {
-    pub url: String,
-    pub title: Option<String>,
-}
 
 /// Find feeds for `input`. If it is itself a feed, returns just that.
 pub async fn discover(client: &Client, input: &str) -> anyhow::Result<Vec<Candidate>> {

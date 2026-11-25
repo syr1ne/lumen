@@ -4,79 +4,11 @@
 //! (appearance, reading, shortcuts…) are added per milestone, each as a typed
 //! struct so nothing opaque is ever stored.
 
-use serde::{Deserialize, Serialize, de::DeserializeOwned};
-use utoipa::ToSchema;
+use serde::{Serialize, de::DeserializeOwned};
+
+pub use lumen_types::{FetchSettings, MediaSettings};
 
 use crate::{Db, DbResult, now_ms};
-
-/// Feed fetching / refresh behaviour.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, ToSchema)]
-#[serde(default, deny_unknown_fields)]
-pub struct FetchSettings {
-    /// Default refresh interval in seconds when nothing better is known.
-    pub default_interval_secs: i64,
-    /// Lower bound for adaptive intervals, in seconds.
-    pub min_interval_secs: i64,
-    /// Upper bound for adaptive intervals and error backoff, in seconds.
-    pub max_interval_secs: i64,
-    /// Global number of feeds fetched in parallel.
-    pub concurrency: usize,
-    /// Parallel requests allowed to a single host.
-    pub per_host_concurrency: usize,
-    pub request_timeout_secs: u64,
-    /// `None` uses the built-in Lumen user agent.
-    pub user_agent: Option<String>,
-    /// Optional HTTP(S)/SOCKS proxy URL for feed requests.
-    pub proxy: Option<String>,
-    /// Base URL of the RSSHub instance used for `rsshub://` routes.
-    pub rsshub_url: String,
-    /// Keep read entries for this many days (`None` = forever). Starred and
-    /// read-later entries are always kept.
-    pub retention_days: Option<i64>,
-}
-
-impl Default for FetchSettings {
-    fn default() -> Self {
-        Self {
-            default_interval_secs: 30 * 60,
-            min_interval_secs: 5 * 60,
-            max_interval_secs: 24 * 60 * 60,
-            concurrency: 16,
-            per_host_concurrency: 2,
-            request_timeout_secs: 30,
-            user_agent: None,
-            proxy: None,
-            rsshub_url: "https://rsshub.app".into(),
-            retention_days: None,
-        }
-    }
-}
-
-/// Images and media handling.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, ToSchema)]
-#[serde(default, deny_unknown_fields)]
-pub struct MediaSettings {
-    /// Compute image dimensions for new entries (needed for stable gallery layouts).
-    pub probe_dimensions: bool,
-    /// Compute a blurhash placeholder for each entry's first image.
-    pub blurhash: bool,
-    /// Serve feed images through Lumen's proxy (hides your IP and referrer from
-    /// image hosts, works around hotlink protection, caches on disk).
-    pub proxy_images: bool,
-    /// Disk cache size for proxied images, in MB. 0 disables caching.
-    pub image_cache_mb: u64,
-}
-
-impl Default for MediaSettings {
-    fn default() -> Self {
-        Self {
-            probe_dimensions: true,
-            blurhash: true,
-            proxy_images: true,
-            image_cache_mb: 256,
-        }
-    }
-}
 
 impl SettingsGroup for MediaSettings {
     const KEY: &'static str = "media";

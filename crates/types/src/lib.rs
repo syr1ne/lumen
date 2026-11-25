@@ -1,0 +1,859 @@
+//! Types shared by every Lumen crate, including the WASM frontend.
+//!
+//! This crate only depends on `serde`, so it compiles everywhere. Database and
+//! OpenAPI derives are opt-in:
+//!
+//! * `sqlx`: `sqlx::FromRow` / `sqlx::Type` for SQLite (used by `lumen-db`);
+//! * `openapi`: `utoipa::ToSchema` / `IntoParams` (used by `lumen-api`).
+//!
+//! Every JSON column maps to a typed struct here, so the UI never has to render
+//! an opaque blob.
+
+use serde::{Deserialize, Serialize};
+
+// ── Views ───────────────────────────────────────────────────────────────────
+
+/// The six content views. Stored as an integer.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, Default)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum ViewType {
+    #[default]
+    Articles = 0,
+    Social = 1,
+    Pictures = 2,
+    Videos = 3,
+    Audio = 4,
+    Notifications = 5,
+}
+
+impl ViewType {
+    pub const ALL: [ViewType; 6] = [
+        ViewType::Articles,
+        ViewType::Social,
+        ViewType::Pictures,
+        ViewType::Videos,
+        ViewType::Audio,
+        ViewType::Notifications,
+    ];
+
+    pub fn from_i64(v: i64) -> Self {
+        match v {
+            1 => Self::Social,
+            2 => Self::Pictures,
+            3 => Self::Videos,
+            4 => Self::Audio,
+            5 => Self::Notifications,
+            _ => Self::Articles,
+        }
+    }
+    pub fn as_i64(self) -> i64 {
+        self as i64
+    }
+    /// The query-string / JSON spelling.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Articles => "articles",
+            Self::Social => "social",
+            Self::Pictures => "pictures",
+            Self::Videos => "videos",
+            Self::Audio => "audio",
+            Self::Notifications => "notifications",
+        }
+    }
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Articles => "Articles",
+            Self::Social => "Social",
+            Self::Pictures => "Pictures",
+            Self::Videos => "Videos",
+            Self::Audio => "Audio",
+            Self::Notifications => "Notifications",
+        }
+    }
+}
+
+#[cfg(feature = "sqlx")]
+mod sqlx_impls {
+    use super::ViewType;
+
+    impl sqlx::Type<sqlx::Sqlite> for ViewType {
+        fn type_info() -> sqlx::sqlite::SqliteTypeInfo {
+            <i64 as sqlx::Type<sqlx::Sqlite>>::type_info()
+        }
+        fn compatible(ty: &sqlx::sqlite::SqliteTypeInfo) -> bool {
+            <i64 as sqlx::Type<sqlx::Sqlite>>::compatible(ty)
+        }
+    }
+    impl<'r> sqlx::Decode<'r, sqlx::Sqlite> for ViewType {
+        fn decode(
+            value: sqlx::sqlite::SqliteValueRef<'r>,
+        ) -> Result<Self, sqlx::error::BoxDynError> {
+            Ok(Self::from_i64(<i64 as sqlx::Decode<sqlx::Sqlite>>::decode(
+                value,
+            )?))
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum SortOrder {
+    #[default]
+    Newest,
+    Oldest,
+}
+
+// ── Folders & feeds ─────────────────────────────────────────────────────────
+
+/// Settings a folder passes down to its descendants unless they override them.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(default, deny_unknown_fields)]
+pub struct FolderSettings {
+    pub sort: Option<SortOrder>,
+    /// Refresh interval in seconds for every feed in this subtree (feeds can
+    /// still override it individually).
+    pub refresh_interval_secs: Option<i64>,
+    pub auto_translate: Option<bool>,
+    pub full_text: Option<bool>,
+    pub notifications: Option<bool>,
+    pub hide_all_read: Option<bool>,
+}
+
+impl FolderSettings {
+    /// Fill unset fields from `parent` (used to resolve inheritance up the tree).
+    pub fn inherit_from(&mut self, parent: &FolderSettings) {
+        self.sort = self.sort.or(parent.sort);
+        self.refresh_interval_secs = self.refresh_interval_secs.or(parent.refresh_interval_secs);
+        self.auto_translate = self.auto_translate.or(parent.auto_translate);
+        self.full_text = self.full_text.or(parent.full_text);
+        self.notifications = self.notifications.or(parent.notifications);
+        self.hide_all_read = self.hide_all_read.or(parent.hide_all_read);
+    }
+}
+
+/// Per-feed overrides.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(default, deny_unknown_fields)]
+pub struct FeedSettings {
+    pub full_text: Option<bool>,
+    pub auto_translate: Option<bool>,
+    pub hide_from_timeline: bool,
+    pub mute_notifications: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[cfg_attr(feature = "sqlx", derive(sqlx::FromRow))]
+pub struct Folder {
+    pub id: i64,
+    pub parent_id: Option<i64>,
+    pub name: String,
+    pub icon: Option<String>,
+    pub color: Option<String>,
+    pub sort_order: f64,
+    pub collapsed: bool,
+    pub default_view: Option<ViewType>,
+    #[cfg_attr(feature = "sqlx", sqlx(json))]
+    pub settings: FolderSettings,
+    pub created_at: i64,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[cfg_attr(feature = "sqlx", derive(sqlx::FromRow))]
+pub struct Feed {
+    pub id: i64,
+    pub url: String,
+    pub site_url: Option<String>,
+    pub title: Option<String>,
+    pub custom_title: Option<String>,
+    pub description: Option<String>,
+    pub image: Option<String>,
+    pub language: Option<String>,
+    pub folder_id: Option<i64>,
+    pub sort_order: f64,
+    pub view_type: ViewType,
+    #[serde(skip)]
+    pub etag: Option<String>,
+    #[serde(skip)]
+    pub last_modified: Option<String>,
+    pub ttl: Option<i64>,
+    pub refresh_interval_override: Option<i64>,
+    pub next_check_at: i64,
+    pub error_count: i64,
+    pub last_error: Option<String>,
+    pub last_checked_at: Option<i64>,
+    pub last_success_at: Option<i64>,
+    pub is_rsshub: bool,
+    pub rsshub_route: Option<String>,
+    pub websub_hub: Option<String>,
+    pub paused: bool,
+    #[cfg_attr(feature = "sqlx", sqlx(json))]
+    pub settings: FeedSettings,
+    pub created_at: i64,
+    /// Set when the user unsubscribed but saved (starred / read-later) entries remain.
+    pub unsubscribed_at: Option<i64>,
+    /// The URL before a permanent redirect moved this feed.
+    pub previous_url: Option<String>,
+}
+
+impl Feed {
+    pub fn display_title(&self) -> &str {
+        self.custom_title
+            .as_deref()
+            .or(self.title.as_deref())
+            .unwrap_or(&self.url)
+    }
+}
+
+/// One node of the sidebar tree.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct FolderNode {
+    pub folder: Folder,
+    pub unread: i64,
+    #[cfg_attr(feature = "openapi", schema(no_recursion))]
+    pub children: Vec<FolderNode>,
+    pub feeds: Vec<FeedWithCount>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct FeedWithCount {
+    #[serde(flatten)]
+    pub feed: Feed,
+    pub unread: i64,
+}
+
+/// The full subscription tree: top-level folders plus feeds with no folder.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct Tree {
+    pub folders: Vec<FolderNode>,
+    pub feeds: Vec<FeedWithCount>,
+    pub total_unread: i64,
+}
+
+// ── Entries ─────────────────────────────────────────────────────────────────
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum MediaKind {
+    Image,
+    Video,
+    Audio,
+}
+
+/// An image / video / audio item attached to an entry (Media RSS, inline images…).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct Media {
+    pub kind: MediaKind,
+    pub url: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mime: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub width: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub height: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub preview_url: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub duration_secs: Option<u64>,
+    /// Placeholder computed server-side for images (see the media probe job).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub blurhash: Option<String>,
+}
+
+/// An enclosure (podcast episode, torrent, file…).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct Attachment {
+    pub url: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mime: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub size: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub duration_secs: Option<u64>,
+}
+
+/// A related link attached to an entry (Folo-flavoured JSON Feed `_extra.links`):
+/// e.g. the quoted post of a repost, with optional embedded (sanitised) HTML.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct ExtraLink {
+    pub url: String,
+    #[serde(default, rename = "type", skip_serializing_if = "Option::is_none")]
+    pub kind: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub content_html: Option<String>,
+}
+
+/// Lightweight entry row used by timelines (no bodies).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[cfg_attr(feature = "sqlx", derive(sqlx::FromRow))]
+pub struct EntrySummary {
+    pub id: i64,
+    pub feed_id: Option<i64>,
+    pub inbox_id: Option<i64>,
+    pub url: Option<String>,
+    pub title: Option<String>,
+    pub author: Option<String>,
+    pub author_avatar: Option<String>,
+    pub description: Option<String>,
+    pub published_at: Option<i64>,
+    pub inserted_at: i64,
+    #[cfg_attr(feature = "sqlx", sqlx(json))]
+    pub media: Vec<Media>,
+    pub read_at: Option<i64>,
+    pub starred_at: Option<i64>,
+    pub read_later_at: Option<i64>,
+}
+
+/// Full entry including sanitised content.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[cfg_attr(feature = "sqlx", derive(sqlx::FromRow))]
+pub struct Entry {
+    pub id: i64,
+    pub feed_id: Option<i64>,
+    pub inbox_id: Option<i64>,
+    pub guid: String,
+    pub url: Option<String>,
+    pub title: Option<String>,
+    pub author: Option<String>,
+    pub author_url: Option<String>,
+    pub author_avatar: Option<String>,
+    pub language: Option<String>,
+    pub description: Option<String>,
+    pub content_html: Option<String>,
+    pub content_readable: Option<String>,
+    pub published_at: Option<i64>,
+    pub inserted_at: i64,
+    #[cfg_attr(feature = "sqlx", sqlx(json))]
+    pub media: Vec<Media>,
+    #[cfg_attr(feature = "sqlx", sqlx(json))]
+    pub attachments: Vec<Attachment>,
+    #[cfg_attr(feature = "sqlx", sqlx(json))]
+    pub categories: Vec<String>,
+    #[cfg_attr(feature = "sqlx", sqlx(json))]
+    pub extra_links: Vec<ExtraLink>,
+    pub read_at: Option<i64>,
+    pub starred_at: Option<i64>,
+    pub read_later_at: Option<i64>,
+    pub hidden: bool,
+    pub ai_summary: Option<String>,
+    pub extracted_at: Option<i64>,
+}
+
+/// An entry as produced by the parser, ready to insert.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct NewEntry {
+    pub guid: String,
+    pub url: Option<String>,
+    pub title: Option<String>,
+    pub author: Option<String>,
+    pub description: Option<String>,
+    pub content_html: Option<String>,
+    pub published_at: Option<i64>,
+    pub media: Vec<Media>,
+    pub attachments: Vec<Attachment>,
+    pub categories: Vec<String>,
+    pub author_url: Option<String>,
+    pub author_avatar: Option<String>,
+    pub language: Option<String>,
+    pub extra_links: Vec<ExtraLink>,
+}
+
+// ── Timeline queries ────────────────────────────────────────────────────────
+
+/// Which entries a timeline shows.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(tag = "kind", content = "id", rename_all = "snake_case")]
+pub enum Scope {
+    #[default]
+    All,
+    Feed(i64),
+    /// A folder and all of its sub-folders.
+    Folder(i64),
+    Inbox(i64),
+    View(ViewType),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum Filter {
+    #[default]
+    All,
+    Unread,
+    Starred,
+    ReadLater,
+    /// Recently read, newest read first.
+    History,
+}
+
+impl Filter {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::All => "all",
+            Self::Unread => "unread",
+            Self::Starred => "starred",
+            Self::ReadLater => "read_later",
+            Self::History => "history",
+        }
+    }
+}
+
+/// Query-string parameters for `GET /api/entries`.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema, utoipa::IntoParams), into_params(parameter_in = Query))]
+pub struct EntryQuery {
+    pub feed_id: Option<i64>,
+    pub folder_id: Option<i64>,
+    pub inbox_id: Option<i64>,
+    pub view: Option<ViewType>,
+    #[serde(default)]
+    pub filter: Filter,
+    #[serde(default)]
+    pub sort: SortOrder,
+    /// Opaque cursor returned as `next_cursor` by the previous page.
+    pub cursor: Option<String>,
+    pub limit: Option<i64>,
+}
+
+impl EntryQuery {
+    pub fn scope(&self) -> Scope {
+        if let Some(id) = self.feed_id {
+            Scope::Feed(id)
+        } else if let Some(id) = self.folder_id {
+            Scope::Folder(id)
+        } else if let Some(id) = self.inbox_id {
+            Scope::Inbox(id)
+        } else if let Some(v) = self.view {
+            Scope::View(v)
+        } else {
+            Scope::All
+        }
+    }
+
+    /// `key=value&…` for `GET /api/entries`.
+    pub fn to_query_string(&self) -> String {
+        let mut parts: Vec<String> = vec![];
+        let mut push = |k: &str, v: String| parts.push(format!("{k}={}", encode_component(&v)));
+        if let Some(v) = self.feed_id {
+            push("feed_id", v.to_string());
+        }
+        if let Some(v) = self.folder_id {
+            push("folder_id", v.to_string());
+        }
+        if let Some(v) = self.inbox_id {
+            push("inbox_id", v.to_string());
+        }
+        if let Some(v) = self.view {
+            push("view", v.as_str().into());
+        }
+        push("filter", self.filter.as_str().into());
+        push(
+            "sort",
+            if self.sort == SortOrder::Oldest {
+                "oldest"
+            } else {
+                "newest"
+            }
+            .into(),
+        );
+        if let Some(c) = &self.cursor {
+            push("cursor", c.clone());
+        }
+        if let Some(l) = self.limit {
+            push("limit", l.to_string());
+        }
+        parts.join("&")
+    }
+}
+
+/// Minimal percent-encoding for query values.
+pub fn encode_component(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    for b in s.bytes() {
+        match b {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
+                out.push(b as char)
+            }
+            _ => out.push_str(&format!("%{b:02X}")),
+        }
+    }
+    out
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct EntryPage {
+    pub entries: Vec<EntrySummary>,
+    pub next_cursor: Option<String>,
+}
+
+/// State changes applied to a set of entries.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct EntryStatePatch {
+    pub ids: Vec<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub read: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub starred: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub read_later: Option<bool>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct MarkReadRequest {
+    #[serde(default)]
+    pub scope: Scope,
+    /// Only entries published before this unix-ms timestamp.
+    pub older_than: Option<i64>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct MarkReadResponse {
+    /// Pass these back to `/api/entries/state` with `read: false` to undo.
+    pub ids: Vec<i64>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct SearchHit {
+    #[serde(flatten)]
+    pub entry: EntrySummary,
+    /// Snippet with matches wrapped in `<mark>`…`</mark>`.
+    pub snippet: String,
+}
+
+// ── Mutations ───────────────────────────────────────────────────────────────
+
+/// Distinguishes "field absent" from "field set to null" in JSON patches.
+/// Serialising: `None` is skipped, `Some(None)` is written as `null`.
+pub mod double_option {
+    use serde::{Deserialize, Deserializer};
+    pub fn deserialize<'de, T, D>(d: D) -> Result<Option<Option<T>>, D::Error>
+    where
+        T: Deserialize<'de>,
+        D: Deserializer<'de>,
+    {
+        Option::<T>::deserialize(d).map(Some)
+    }
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct NewFolder {
+    pub name: String,
+    pub parent_id: Option<i64>,
+    pub icon: Option<String>,
+    pub color: Option<String>,
+}
+
+/// Partial update. `parent_id: Some(None)` moves the folder to the root.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct FolderPatch {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    #[serde(
+        default,
+        deserialize_with = "double_option::deserialize",
+        skip_serializing_if = "Option::is_none"
+    )]
+    #[cfg_attr(feature = "openapi", schema(value_type = Option<i64>))]
+    pub parent_id: Option<Option<i64>>,
+    #[serde(
+        default,
+        deserialize_with = "double_option::deserialize",
+        skip_serializing_if = "Option::is_none"
+    )]
+    #[cfg_attr(feature = "openapi", schema(value_type = Option<String>))]
+    pub icon: Option<Option<String>>,
+    #[serde(
+        default,
+        deserialize_with = "double_option::deserialize",
+        skip_serializing_if = "Option::is_none"
+    )]
+    #[cfg_attr(feature = "openapi", schema(value_type = Option<String>))]
+    pub color: Option<Option<String>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sort_order: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub collapsed: Option<bool>,
+    #[serde(
+        default,
+        deserialize_with = "double_option::deserialize",
+        skip_serializing_if = "Option::is_none"
+    )]
+    #[cfg_attr(feature = "openapi", schema(value_type = Option<ViewType>))]
+    pub default_view: Option<Option<ViewType>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub settings: Option<FolderSettings>,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum DeleteMode {
+    /// Child folders and feeds move up to the deleted folder's parent.
+    #[default]
+    MoveChildrenUp,
+    /// Delete the whole subtree, including the feeds in it and their entries.
+    DeleteFeeds,
+}
+
+/// Partial update of a feed from the UI.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct FeedPatch {
+    #[serde(
+        default,
+        deserialize_with = "double_option::deserialize",
+        skip_serializing_if = "Option::is_none"
+    )]
+    #[cfg_attr(feature = "openapi", schema(value_type = Option<String>))]
+    pub custom_title: Option<Option<String>>,
+    #[serde(
+        default,
+        deserialize_with = "double_option::deserialize",
+        skip_serializing_if = "Option::is_none"
+    )]
+    #[cfg_attr(feature = "openapi", schema(value_type = Option<i64>))]
+    pub folder_id: Option<Option<i64>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sort_order: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub view_type: Option<ViewType>,
+    /// Seconds. `null` clears the override.
+    #[serde(
+        default,
+        deserialize_with = "double_option::deserialize",
+        skip_serializing_if = "Option::is_none"
+    )]
+    #[cfg_attr(feature = "openapi", schema(value_type = Option<i64>))]
+    pub refresh_interval_override: Option<Option<i64>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub paused: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub settings: Option<FeedSettings>,
+}
+
+// ── Subscribing ─────────────────────────────────────────────────────────────
+
+/// What the user picked in the subscribe dialog.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct SubscribeRequest {
+    /// Feed URL, site URL, bare domain or `rsshub://route`.
+    pub url: String,
+    pub folder_id: Option<i64>,
+    pub title: Option<String>,
+    #[serde(default)]
+    pub view_type: Option<ViewType>,
+}
+
+/// A feed found on a page by auto-discovery.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct Candidate {
+    pub url: String,
+    pub title: Option<String>,
+}
+
+/// Preview shown before following.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct FeedPreview {
+    pub url: String,
+    pub title: Option<String>,
+    pub description: Option<String>,
+    pub site_url: Option<String>,
+    pub image: Option<String>,
+    pub entry_count: usize,
+    pub recent: Vec<PreviewEntry>,
+    pub suggested_view: ViewType,
+    pub already_subscribed: Option<i64>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct PreviewEntry {
+    pub title: Option<String>,
+    pub url: Option<String>,
+    pub published_at: Option<i64>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct RefreshReport {
+    pub feed_id: i64,
+    pub new_entries: usize,
+    pub not_modified: bool,
+    pub error: Option<String>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct ImportReport {
+    pub folders_created: usize,
+    pub feeds_added: usize,
+    pub feeds_skipped: usize,
+}
+
+// ── Real-time events ────────────────────────────────────────────────────────
+
+/// Real-time events pushed to the UI over SSE (`GET /api/events`).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum Event {
+    /// New entries arrived for a feed.
+    EntriesAdded {
+        feed_id: i64,
+        entry_ids: Vec<i64>,
+    },
+    /// Feed metadata or health changed.
+    FeedUpdated {
+        feed_id: i64,
+    },
+    FeedError {
+        feed_id: i64,
+        error: String,
+    },
+    /// Read state changed somewhere; clients should refetch counts.
+    UnreadChanged,
+    /// Subscriptions or folders changed structurally.
+    TreeChanged,
+    RefreshStarted {
+        feeds: usize,
+    },
+    RefreshFinished {
+        feeds: usize,
+        new_entries: usize,
+    },
+}
+
+// ── Settings ────────────────────────────────────────────────────────────────
+
+/// Feed fetching / refresh behaviour.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(default, deny_unknown_fields)]
+pub struct FetchSettings {
+    /// Default refresh interval in seconds when nothing better is known.
+    pub default_interval_secs: i64,
+    /// Lower bound for adaptive intervals, in seconds.
+    pub min_interval_secs: i64,
+    /// Upper bound for adaptive intervals and error backoff, in seconds.
+    pub max_interval_secs: i64,
+    /// Global number of feeds fetched in parallel.
+    pub concurrency: usize,
+    /// Parallel requests allowed to a single host.
+    pub per_host_concurrency: usize,
+    pub request_timeout_secs: u64,
+    /// `None` uses the built-in Lumen user agent.
+    pub user_agent: Option<String>,
+    /// Optional HTTP(S)/SOCKS proxy URL for feed requests.
+    pub proxy: Option<String>,
+    /// Base URL of the RSSHub instance used for `rsshub://` routes.
+    pub rsshub_url: String,
+    /// Keep read entries for this many days (`None` = forever). Starred and
+    /// read-later entries are always kept.
+    pub retention_days: Option<i64>,
+}
+
+impl Default for FetchSettings {
+    fn default() -> Self {
+        Self {
+            default_interval_secs: 30 * 60,
+            min_interval_secs: 5 * 60,
+            max_interval_secs: 24 * 60 * 60,
+            concurrency: 16,
+            per_host_concurrency: 2,
+            request_timeout_secs: 30,
+            user_agent: None,
+            proxy: None,
+            rsshub_url: "https://rsshub.app".into(),
+            retention_days: None,
+        }
+    }
+}
+
+/// Images and media handling.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(default, deny_unknown_fields)]
+pub struct MediaSettings {
+    /// Compute image dimensions for new entries (needed for stable gallery layouts).
+    pub probe_dimensions: bool,
+    /// Compute a blurhash placeholder for each entry's first image.
+    pub blurhash: bool,
+    /// Serve feed images through Lumen's proxy (hides your IP and referrer from
+    /// image hosts, works around hotlink protection, caches on disk).
+    pub proxy_images: bool,
+    /// Disk cache size for proxied images, in MB. 0 disables caching.
+    pub image_cache_mb: u64,
+}
+
+impl Default for MediaSettings {
+    fn default() -> Self {
+        Self {
+            probe_dimensions: true,
+            blurhash: true,
+            proxy_images: true,
+            image_cache_mb: 256,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn patch_serialisation_distinguishes_absent_and_null() {
+        let p = FolderPatch {
+            parent_id: Some(None),
+            name: Some("x".into()),
+            ..Default::default()
+        };
+        let json = serde_json::to_string(&p).unwrap();
+        assert_eq!(json, r#"{"name":"x","parent_id":null}"#);
+        let back: FolderPatch = serde_json::from_str(&json).unwrap();
+        assert_eq!(back.parent_id, Some(None));
+        let absent: FolderPatch = serde_json::from_str(r#"{"name":"x"}"#).unwrap();
+        assert_eq!(absent.parent_id, None);
+    }
+
+    #[test]
+    fn entry_query_string() {
+        let q = EntryQuery {
+            folder_id: Some(3),
+            filter: Filter::Unread,
+            cursor: Some("1_2".into()),
+            ..Default::default()
+        };
+        assert_eq!(
+            q.to_query_string(),
+            "folder_id=3&filter=unread&sort=newest&cursor=1_2"
+        );
+        assert_eq!(encode_component("a b/é"), "a%20b%2F%C3%A9");
+    }
+}

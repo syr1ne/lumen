@@ -3,64 +3,12 @@
 
 use std::collections::HashMap;
 
-use serde::{Deserialize, Serialize};
-use utoipa::ToSchema;
+pub use lumen_types::{DeleteMode, FolderPatch, NewFolder, double_option};
 
 use crate::{
     Db, DbError, DbResult, Feed, FeedWithCount, Folder, FolderNode, FolderSettings, Tree, ViewType,
     now_ms,
 };
-
-#[derive(Debug, Clone, Default, Deserialize, ToSchema)]
-pub struct NewFolder {
-    pub name: String,
-    pub parent_id: Option<i64>,
-    pub icon: Option<String>,
-    pub color: Option<String>,
-}
-
-/// Partial update. `parent_id: Some(None)` moves the folder to the root.
-#[derive(Debug, Clone, Default, Deserialize, ToSchema)]
-pub struct FolderPatch {
-    pub name: Option<String>,
-    #[serde(default, with = "double_option")]
-    #[schema(value_type = Option<i64>)]
-    pub parent_id: Option<Option<i64>>,
-    #[serde(default, with = "double_option")]
-    #[schema(value_type = Option<String>)]
-    pub icon: Option<Option<String>>,
-    #[serde(default, with = "double_option")]
-    #[schema(value_type = Option<String>)]
-    pub color: Option<Option<String>>,
-    pub sort_order: Option<f64>,
-    pub collapsed: Option<bool>,
-    #[serde(default, with = "double_option")]
-    #[schema(value_type = Option<ViewType>)]
-    pub default_view: Option<Option<ViewType>>,
-    pub settings: Option<FolderSettings>,
-}
-
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
-#[serde(rename_all = "snake_case")]
-pub enum DeleteMode {
-    /// Child folders and feeds move up to the deleted folder's parent.
-    #[default]
-    MoveChildrenUp,
-    /// Delete the whole subtree, including the feeds in it and their entries.
-    DeleteFeeds,
-}
-
-/// Distinguishes "field absent" from "field set to null" in JSON patches.
-pub mod double_option {
-    use serde::{Deserialize, Deserializer};
-    pub fn deserialize<'de, T, D>(d: D) -> Result<Option<Option<T>>, D::Error>
-    where
-        T: Deserialize<'de>,
-        D: Deserializer<'de>,
-    {
-        Option::<T>::deserialize(d).map(Some)
-    }
-}
 
 impl Db {
     pub async fn folders(&self) -> DbResult<Vec<Folder>> {
