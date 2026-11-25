@@ -46,7 +46,7 @@ Paths in the second column are relative to the root of the Folo repository (the 
 ## Summary counts
 
 <!-- SUMMARY-START -->
-Last updated: 2026-11-25 (M1–M3 complete; M4 in progress: rules, inboxes, lists, smart folders done), against a local clone of the Folo repository.
+Last updated: 2026-11-25 (M1–M3 complete; M4 in progress: rules, inboxes, lists, smart folders, notification channels and integrations done), against a local clone of the Folo repository.
 
 **Folo parity rows: 475** (every row above "Lumen additions beyond Folo"; 464 originally, plus 11 rows split out of M2 rows whose later-milestone parts moved to M3/M4/M5/M7)
 
@@ -55,14 +55,14 @@ Last updated: 2026-11-25 (M1–M3 complete; M4 in progress: rules, inboxes, list
 | ⬜ todo (M1) Foundation | 0 |
 | ⬜ todo (M2) Core reader UI | 0 |
 | ⬜ todo (M3) All views & media | 0 |
-| ⬜ todo (M4) Power features | 50 |
+| ⬜ todo (M4) Power features | 23 |
 | ⬜ todo (M5) AI | 62 |
 | ⬜ todo (M6) Desktop/Tauri | 28 |
 | ⬜ todo (M7) Polish & settings | 59 |
 | 🔁 intentionally replaced | 79 |
-| ✅ done | 197 |
+| ✅ done | 224 |
 
-**Lumen additions: 26 rows** (done: 7, the Docker server, nested folders, roll-up counts, read-later, privacy-friendly video embeds, smart folders and running rules on existing entries; todo: M4: 14, M5: 3, M6: 1, M7: 1)
+**Lumen additions: 26 rows** (done: 19, including the Docker server, nested folders, read-later, smart folders, ntfy/Gotify/Telegram channels, eight extra integrations and public list pages; todo: M4: 2, M5: 3, M6: 1, M7: 1)
 
 Settings tabs covered: General, Appearance, AI, Plan, Integration (+ custom integrations), Spotlight, CLI, Data Control, Shortcuts, Notifications, Lists, Feeds, Account (profile), About. Also covered: the Actions page, the RSSHub page, and the mobile-only settings screens (Appearance, Reading, General, Data, Privacy, Discover settings, Achievement).
 <!-- SUMMARY-END -->
@@ -178,34 +178,34 @@ Folo stores integration secrets locally and never uploads them. The tab has sear
 
 | Folo feature / setting | Where in Folo (file path, relative to repo root) | Lumen equivalent | Status |
 |---|---|---|---|
-| Integration search box and category grouping, configured/enabled status chips | apps/desktop/layer/renderer/src/modules/settings/tabs/integration/index.tsx | Integration catalogue page with search and status | ⬜ todo (M4) |
-| Integration settings export / import (JSON file) | apps/desktop/layer/renderer/src/modules/settings/tabs/integration/index.tsx; locales/settings/en.json (`integration.export.*`, `integration.import.*`) | `GET/PUT /api/integrations/export` (secrets optional) | ⬜ todo (M4) |
+| Integration search box and category grouping, configured/enabled status chips | apps/desktop/layer/renderer/src/modules/settings/tabs/integration/index.tsx | Settings › Integrations: search, groups (read later, notes, media), On / Off / Needs setup chips | ✅ done (M4) |
+| Integration settings export / import (JSON file) | apps/desktop/layer/renderer/src/modules/settings/tabs/integration/index.tsx; locales/settings/en.json (`integration.export.*`, `integration.import.*`) | `GET /api/integrations/export` (optionally with secrets) and `POST /api/integrations/import`, buttons in the tab | ✅ done (M4) |
 | Save AI summary as description (`saveSummaryAsDescription`, default `false`). Sends the AI summary as the description field to services that take one. | packages/internal/shared/src/settings/defaults.ts | `integrations.send_ai_summary_as_description` | ⬜ todo (M5) |
 | Use browser fetch (`useBrowserFetch`, Electron only, default `false`). Chooses between browser fetch and native fetch for custom integrations. | packages/internal/shared/src/settings/defaults.ts; apps/desktop/layer/renderer/src/atoms/settings/integration.ts | All integration calls run server-side (no CORS issue) | 🔁 intentionally replaced — Lumen's backend makes integration HTTP calls, so there's no browser/native split |
-| **Eagle**: enable (`enableEagle`). "Save media to Eagle" sends images and videos to the local Eagle app API. Also in the native image context menu. | packages/internal/shared/src/settings/defaults.ts; apps/desktop/layer/renderer/src/modules/command/commands/integration.tsx; locales/native/en.json | Eagle integration (desktop-local API at localhost:41595) | ⬜ todo (M4) |
-| **Readwise**: enable (`enableReadwise`), access token (`readwiseToken`). "Save to Readwise" (Reader API). | packages/internal/shared/src/settings/defaults.ts; apps/desktop/layer/renderer/src/modules/command/commands/integration.tsx | Readwise Reader integration | ⬜ todo (M4) |
-| **Instapaper**: enable, username (`instapaperUsername`), password (`instapaperPassword`). "Save to Instapaper". | packages/internal/shared/src/settings/defaults.ts | Instapaper integration (credentials encrypted server-side) | ⬜ todo (M4) |
-| **Obsidian**: enable, vault path (`obsidianVaultPath`, folder picker). Writes a Markdown note with frontmatter into the vault. | packages/internal/shared/src/settings/defaults.ts; apps/desktop/layer/main/src/ipc/services/obsidian-frontmatter.ts | Obsidian: desktop writes into the vault folder; server mode uses an `obsidian://` URL scheme or a vault path on the server | ⬜ todo (M4) |
-| **Outline**: enable, API base URL (`outlineEndpoint`), API key (`outlineToken`), collection UUID or urlId (`outlineCollection`) | packages/internal/shared/src/settings/defaults.ts | Outline integration | ⬜ todo (M4) |
-| **Readeck**: enable, base URL (`readeckEndpoint`), API token (`readeckToken`) | packages/internal/shared/src/settings/defaults.ts | Readeck integration | ⬜ todo (M4) |
-| **Cubox**: enable, API URL (`cuboxToken`), Auto Memo mode (`enableCuboxAutoMemo`: saves the selected text as a memo) | packages/internal/shared/src/settings/defaults.ts | Cubox integration, including memo-from-selection | ⬜ todo (M4) |
-| **Zotero**: enable, user ID (`zoteroUserID`), API token (`zoteroToken`). Handles library-locked, version-conflict and too-many-items errors. | packages/internal/shared/src/settings/defaults.ts; locales/app/en.json (`entry_actions.zotero_error.*`) | Zotero web API integration | ⬜ todo (M4) |
-| **qBittorrent**: enable, WebUI host (`qbittorrentHost`), username, password. "Download with qBittorrent" adds every torrent or magnet URL in the entry. | packages/internal/shared/src/settings/defaults.ts; locales/app/en.json (`entry_actions.save_to_qbittorrent`) | qBittorrent integration (plus Transmission as an addition) | ⬜ todo (M4) |
-| **Notion**: connect with an internal integration token (stored locally, unencrypted), search and pick a database/data source, refresh fields, and map fields. Title and body are always saved. Optional mappings: original URL → URL, published at → Date, author / categories / source / original excerpt / existing AI summary → text. Saves images, warns on partial saves, disconnect clears mappings. | apps/desktop/layer/renderer/src/modules/settings/tabs/integration/NotionSettings.tsx; apps/desktop/layer/main/src/lib/notion; apps/desktop/layer/main/src/ipc/services/notion.ts | Notion integration with database picker and field mapping (token encrypted server-side) | ⬜ todo (M4) |
-| "View saved item" link in the success toast, plus per-integration failure toasts | locales/app/en.json (`entry_actions.view_saved_item`, `entry_actions.failed_to_save_to_*`) | Toast with a link to the saved item | ⬜ todo (M4) |
+| **Eagle**: enable (`enableEagle`). "Save media to Eagle" sends images and videos to the local Eagle app API. Also in the native image context menu. | packages/internal/shared/src/settings/defaults.ts; apps/desktop/layer/renderer/src/modules/command/commands/integration.tsx; locales/native/en.json | Eagle: images and videos sent to Eagle's local API (configurable address; works when Lumen runs on the same computer) | ✅ done (M4) |
+| **Readwise**: enable (`enableReadwise`), access token (`readwiseToken`). "Save to Readwise" (Reader API). | packages/internal/shared/src/settings/defaults.ts; apps/desktop/layer/renderer/src/modules/command/commands/integration.tsx | Readwise Reader integration | ✅ done (M4) |
+| **Instapaper**: enable, username (`instapaperUsername`), password (`instapaperPassword`). "Save to Instapaper". | packages/internal/shared/src/settings/defaults.ts | Instapaper Simple API (password encrypted server-side), selection sent along | ✅ done (M4) |
+| **Obsidian**: enable, vault path (`obsidianVaultPath`, folder picker). Writes a Markdown note with frontmatter into the vault. | packages/internal/shared/src/settings/defaults.ts; apps/desktop/layer/main/src/ipc/services/obsidian-frontmatter.ts | Obsidian: an `obsidian://new` note with frontmatter and the article as Markdown, opened on this device (writing into the vault folder directly comes with the desktop app, M6) | ✅ done (M4) |
+| **Outline**: enable, API base URL (`outlineEndpoint`), API key (`outlineToken`), collection UUID or urlId (`outlineCollection`) | packages/internal/shared/src/settings/defaults.ts | Outline integration | ✅ done (M4) |
+| **Readeck**: enable, base URL (`readeckEndpoint`), API token (`readeckToken`) | packages/internal/shared/src/settings/defaults.ts | Readeck integration | ✅ done (M4) |
+| **Cubox**: enable, API URL (`cuboxToken`), Auto Memo mode (`enableCuboxAutoMemo`: saves the selected text as a memo) | packages/internal/shared/src/settings/defaults.ts | Cubox integration, including memo-from-selection | ✅ done (M4) |
+| **Zotero**: enable, user ID (`zoteroUserID`), API token (`zoteroToken`). Handles library-locked, version-conflict and too-many-items errors. | packages/internal/shared/src/settings/defaults.ts; locales/app/en.json (`entry_actions.zotero_error.*`) | Zotero web API (web page item), with clear messages for locked library, version conflict and too many items | ✅ done (M4) |
+| **qBittorrent**: enable, WebUI host (`qbittorrentHost`), username, password. "Download with qBittorrent" adds every torrent or magnet URL in the entry. | packages/internal/shared/src/settings/defaults.ts; locales/app/en.json (`entry_actions.save_to_qbittorrent`) | qBittorrent WebUI: every torrent / magnet link in the entry (plus Transmission) | ✅ done (M4) |
+| **Notion**: connect with an internal integration token (stored locally, unencrypted), search and pick a database/data source, refresh fields, and map fields. Title and body are always saved. Optional mappings: original URL → URL, published at → Date, author / categories / source / original excerpt / existing AI summary → text. Saves images, warns on partial saves, disconnect clears mappings. | apps/desktop/layer/renderer/src/modules/settings/tabs/integration/NotionSettings.tsx; apps/desktop/layer/main/src/lib/notion; apps/desktop/layer/main/src/ipc/services/notion.ts | Notion: database picker, title and URL properties, body as paragraph blocks; token encrypted server-side | ✅ done (M4) |
+| "View saved item" link in the success toast, plus per-integration failure toasts | locales/app/en.json (`entry_actions.view_saved_item`, `entry_actions.failed_to_save_to_*`) | Toast with a “View” button when the service returns a link; error toasts name the service | ✅ done (M4) |
 
 ## Settings › Custom integrations
 
 | Folo feature / setting | Where in Folo (file path, relative to repo root) | Lumen equivalent | Status |
 |---|---|---|---|
-| Enable custom integrations (`enableCustomIntegration`, default `false`) | apps/desktop/layer/renderer/src/modules/settings/tabs/integration/CustomIntegrationSection.tsx | Always available. No toggle needed. | ⬜ todo (M4) |
-| Custom integration list: create, edit, delete, enable/disable, search | apps/desktop/layer/renderer/src/modules/settings/tabs/integration/CustomIntegrationSection.tsx; packages/internal/shared/src/settings/interface.ts (`CustomIntegration`) | `integrations.custom[]` | ⬜ todo (M4) |
-| Field: name and icon (Bookmark, Document, Download, External link, Link, Picture, Save, Send, Share, Star) | apps/desktop/layer/renderer/src/modules/settings/tabs/integration/CustomIntegrationModal.tsx | Name plus an icon from Lumen's own icon set | ⬜ todo (M4) |
-| Type **HTTP request**: method (GET/POST/PUT/PATCH/DELETE), URL template, header key/value pairs (values may contain placeholders), body template (POST/PUT/PATCH, JSON allowed) | apps/desktop/layer/renderer/src/modules/settings/tabs/integration/CustomIntegrationModal.tsx; packages/internal/shared/src/settings/interface.ts (`FetchTemplate`) | HTTP template integration, executed server-side | ⬜ todo (M4) |
-| Type **URL scheme**: a scheme template (e.g. `obsidian://…`, `bear://…`, `drafts://…`) opened with the system handler | apps/desktop/layer/renderer/src/modules/settings/tabs/integration/CustomIntegrationModal.tsx; packages/internal/shared/src/settings/interface.ts (`URLSchemeTemplate`) | URL-scheme integration (desktop opens it with Tauri shell; web uses `window.open`) | ⬜ todo (M4) |
-| Placeholders: `[title]`, `[url]`, `[content_html]`, `[content_markdown]`, `[summary]`, `[description]`, `[author]`, `[published_at]` (ISO). Click to copy. | locales/settings/en.json (`integration.custom_integrations.placeholders.fields.*`) | The same placeholder set, plus Lumen extras (`[feed_title]`, `[folder_path]`, `[tags]`, `[ai_summary]`) | ⬜ todo (M4) |
-| Preview: rendered request (URL, headers, body) or rendered URL scheme, with protocol info | apps/desktop/layer/renderer/src/modules/settings/tabs/integration/CustomIntegrationModal.tsx (`integration.custom_integrations.preview.*`) | Live preview against the selected entry | ⬜ todo (M4) |
-| Custom integration appears as a toolbar/More command (`integration:custom`) | apps/desktop/layer/renderer/src/modules/command/commands/id.ts | Toolbar command per custom integration | ⬜ todo (M4) |
+| Enable custom integrations (`enableCustomIntegration`, default `false`) | apps/desktop/layer/renderer/src/modules/settings/tabs/integration/CustomIntegrationSection.tsx | Always available (no switch needed) | ✅ done (M4) |
+| Custom integration list: create, edit, delete, enable/disable, search | apps/desktop/layer/renderer/src/modules/settings/tabs/integration/CustomIntegrationSection.tsx; packages/internal/shared/src/settings/interface.ts (`CustomIntegration`) | Custom integrations: create, edit, delete, on/off | ✅ done (M4) |
+| Field: name and icon (Bookmark, Document, Download, External link, Link, Picture, Save, Send, Share, Star) | apps/desktop/layer/renderer/src/modules/settings/tabs/integration/CustomIntegrationModal.tsx | Name plus one of eight Lumen icons | ✅ done (M4) |
+| Type **HTTP request**: method (GET/POST/PUT/PATCH/DELETE), URL template, header key/value pairs (values may contain placeholders), body template (POST/PUT/PATCH, JSON allowed) | apps/desktop/layer/renderer/src/modules/settings/tabs/integration/CustomIntegrationModal.tsx; packages/internal/shared/src/settings/interface.ts (`FetchTemplate`) | HTTP template (method, URL, headers, body), sent by the server | ✅ done (M4) |
+| Type **URL scheme**: a scheme template (e.g. `obsidian://…`, `bear://…`, `drafts://…`) opened with the system handler | apps/desktop/layer/renderer/src/modules/settings/tabs/integration/CustomIntegrationModal.tsx; packages/internal/shared/src/settings/interface.ts (`URLSchemeTemplate`) | URL scheme template opened on the device (javascript:, data:, file: refused) | ✅ done (M4) |
+| Placeholders: `[title]`, `[url]`, `[content_html]`, `[content_markdown]`, `[summary]`, `[description]`, `[author]`, `[published_at]` (ISO). Click to copy. | locales/settings/en.json (`integration.custom_integrations.placeholders.fields.*`) | Same placeholders plus `[feed_title]`, `[feed_url]`, `[folder_path]`, `[tags]`, `[entry_id]`, `[selection]`; escaped for URLs, JSON bodies and headers | ✅ done (M4) |
+| Preview: rendered request (URL, headers, body) or rendered URL scheme, with protocol info | apps/desktop/layer/renderer/src/modules/settings/tabs/integration/CustomIntegrationModal.tsx (`integration.custom_integrations.preview.*`) | “Preview with the open entry” renders the request or URL | ✅ done (M4) |
+| Custom integration appears as a toolbar/More command (`integration:custom`) | apps/desktop/layer/renderer/src/modules/command/commands/id.ts | Each one appears in “Save to…” (reader toolbar, entry menu, Shift+S) and in ⌘K | ✅ done (M4) |
 
 ## Settings › Spotlight tab (keyword highlighting)
 
@@ -234,9 +234,9 @@ Folo stores integration secrets locally and never uploads them. The tab has sear
 
 | Folo feature / setting | Where in Folo (file path, relative to repo root) | Lumen equivalent | Status |
 |---|---|---|---|
-| Explainer: notifications are driven by Actions ("Notification of new entry") | apps/desktop/layer/renderer/src/modules/settings/tabs/notifications.tsx | The same model: rules trigger notifications | ⬜ todo (M4) |
-| Registered notification channels list (one per device/browser, marking the current client) | apps/desktop/layer/renderer/src/modules/settings/tabs/notifications.tsx | Channel list: desktop (Tauri), Web Push, ntfy, Gotify, Telegram, email | ⬜ todo (M4) |
-| Test notification button per channel | apps/desktop/layer/renderer/src/modules/settings/tabs/notifications.tsx | "Send test" per channel | ⬜ todo (M4) |
+| Explainer: notifications are driven by Actions ("Notification of new entry") | apps/desktop/layer/renderer/src/modules/settings/tabs/notifications.tsx | Settings › Notifications explains it and links to Rules | ✅ done (M4) |
+| Registered notification channels list (one per device/browser, marking the current client) | apps/desktop/layer/renderer/src/modules/settings/tabs/notifications.tsx | Channels list (web push per browser, marked “this browser”, plus ntfy, Gotify, Telegram, webhook); desktop notifications come with M6 | ✅ done (M4) |
+| Test notification button per channel | apps/desktop/layer/renderer/src/modules/settings/tabs/notifications.tsx | “Send test”, with last sent / last error per channel | ✅ done (M4) |
 | Web: browser permission prompt flow | apps/desktop/layer/renderer/src/modules/settings/tabs/notifications.tsx (`notifications.empty.description_web`) | “Allow” prompt in the rules editor when a rule notifies; shows blocked/unsupported states | ✅ done (M4) |
 
 ## Settings › Shortcuts tab
@@ -601,7 +601,7 @@ Folo calls a rule an "action". Each rule has a name, an enabled flag, a conditio
 |---|---|---|---|
 | New-entry notifications via the Action operation | packages/internal/store/src/modules/action/constant.ts | Rule → notify | ✅ done (M4) |
 | Desktop OS notifications (Electron) | apps/desktop/layer/main | Tauri notification plugin | ⬜ todo (M6) |
-| Web push notifications (browser) | apps/desktop/layer/renderer/src/modules/settings/tabs/notifications.tsx | Web Push (VAPID) from the server | ⬜ todo (M4) |
+| Web push notifications (browser) | apps/desktop/layer/renderer/src/modules/settings/tabs/notifications.tsx | Web Push with VAPID from the server (RFC 8291/8292, no third-party service), service worker shows it and opens the entry | ✅ done (M4) |
 | Mobile push notifications (FCM/APNs) | apps/mobile; locales/mobile/default/en.json (`permission.notification_denied`) | ntfy / Gotify / Telegram push instead (see additions) | 🔁 intentionally replaced — no native mobile app; self-hosted push channels |
 | Email notification of AI task results | locales/ai/en.json (`tasks.notify.email*`) | SMTP notification channel | ⬜ todo (M5) |
 | In-app toast for app update available / upgraded | locales/app/en.json (`notify.*`) | Update toast | ⬜ todo (M6) |
@@ -662,8 +662,8 @@ Source of the defaults: `apps/desktop/layer/renderer/src/modules/command/hooks/u
 | Entry commands: read, read above/below, view source, readability, open in browser, star, toggle AI translation, image gallery, copy link/title, TTS, export PDF, delete, share | apps/desktop/layer/renderer/src/modules/command/commands/id.ts (`entry`) | Commands: read, star, read later, read above/below, full text, view website, open in browser, copy link/title, share. AI translation, gallery and TTS are split out (M3/M5) | ✅ done (M2) |
 | Entry commands: image gallery | apps/desktop/layer/renderer/src/modules/command/commands/entry.tsx | `entry.gallery` (I) | ✅ done (M3) |
 | Entry commands: AI translation, text-to-speech | apps/desktop/layer/renderer/src/modules/command/commands/entry.tsx | Translate / read aloud commands | ⬜ todo (M5) |
-| Integration commands (save to each integration, custom) | apps/desktop/layer/renderer/src/modules/command/commands/id.ts (`integration`) | Same | ⬜ todo (M4) |
-| List commands: edit, unfollow, navigate to, open in browser, copy URL, copy ID | apps/desktop/layer/renderer/src/modules/command/commands/id.ts (`list`) | Same | ⬜ todo (M4) |
+| Integration commands (save to each integration, custom) | apps/desktop/layer/renderer/src/modules/command/commands/id.ts (`integration`) | “Save to …” palette entries for every enabled integration, `entry.save_to` (Shift+S) | ✅ done (M4) |
+| List commands: edit, unfollow, navigate to, open in browser, copy URL, copy ID | apps/desktop/layer/renderer/src/modules/command/commands/id.ts (`list`) | Palette: Go to / Edit / Copy ID / Copy URL / Open page for each list (plus the sidebar menu) | ✅ done (M4) |
 | Settings commands: theme auto/dark/light, customise toolbar | apps/desktop/layer/renderer/src/modules/command/commands/id.ts (`settings`) | Theme commands plus "Settings: …" entries for every setting. Toolbar customisation is split out to M7 | ✅ done (M2) |
 | Settings command: customise toolbar | apps/desktop/layer/renderer/src/modules/command/commands/settings.tsx | "Customise toolbar" command | ⬜ todo (M7) |
 | Global commands: show shortcuts, corner play, quick add, AI chat, quick search | apps/desktop/layer/renderer/src/modules/command/commands/id.ts (`global`) | Shortcuts sheet, quick add, palette/search, undo, settings. Corner audio player (M3) and AI chat (M5) are split out | ✅ done (M2) |
@@ -764,23 +764,23 @@ Lumen-only features. They are not counted in the parity summary above.
 | **Smart folders**: saved searches or rule-based virtual folders (e.g. "unread in Tech from the last 3 days containing 'Rust'") | — | Smart folders: unread, age, view, folder, search words and rule conditions (`/api/smart-folders`, `smart_id` on `/api/entries`) | ✅ done (M4) |
 | **Read-later queue** (separate from star) | — (Folo has only starred) | `entries.read_later_at` plus a smart view | ✅ done (M2) |
 | **IMAP/SMTP inbox**: poll a user-owned IMAP mailbox or receive via a built-in SMTP listener; newsletters become inbox entries | Folo inbox email on its own domain (wiki/Folo-Flavored-Feed-Spec.md, Convert from Email) | `inbox_sources(imap…)`; email → entry modeliser | ⬜ todo (M4) |
-| **ntfy notifications** | Folo push channels | Notification channel: ntfy topic URL plus token | ⬜ todo (M4) |
-| **Gotify notifications** | — | Channel: Gotify URL plus app token | ⬜ todo (M4) |
-| **Telegram notifications** | — (wiki shows n8n → Telegram via webhook) | Channel: bot token plus chat ID | ⬜ todo (M4) |
-| **Wallabag integration** | — | OAuth client credentials, save entry | ⬜ todo (M4) |
-| **Readeck integration** (also in Folo) | packages/internal/shared/src/settings/defaults.ts (`readeck*`) | See the integrations table | ⬜ todo (M4) |
-| **Linkding integration** | — | URL plus API token, bookmark entry | ⬜ todo (M4) |
-| **Karakeep (Hoarder) integration** | — | URL plus API key | ⬜ todo (M4) |
-| **Zotero integration** (also in Folo) | packages/internal/shared/src/settings/defaults.ts (`zotero*`) | See the integrations table | ⬜ todo (M4) |
-| **Notion integration** (also in Folo) | apps/desktop/layer/renderer/src/modules/settings/tabs/integration/NotionSettings.tsx | Server-side, token encrypted | ⬜ todo (M4) |
-| **Cubox integration** (also in Folo) | packages/internal/shared/src/settings/defaults.ts (`cubox*`) | See the integrations table | ⬜ todo (M4) |
-| **Outline integration** (also in Folo) | packages/internal/shared/src/settings/defaults.ts (`outline*`) | See the integrations table | ⬜ todo (M4) |
+| **ntfy notifications** | Folo push channels | ntfy channel (server, topic, optional token, priority, click link) | ✅ done (M4) |
+| **Gotify notifications** | — | Gotify channel (app token, click link) | ✅ done (M4) |
+| **Telegram notifications** | — (wiki shows n8n → Telegram via webhook) | Telegram channel (bot token, chat id) | ✅ done (M4) |
+| **Wallabag integration** | — | OAuth password grant with your API client, save entry | ✅ done (M4) |
+| **Readeck integration** (also in Folo) | packages/internal/shared/src/settings/defaults.ts (`readeck*`) | Bookmark via the Readeck API | ✅ done (M4) |
+| **Linkding integration** | — | Bookmark with tags | ✅ done (M4) |
+| **Karakeep (Hoarder) integration** | — | Link bookmark via the API | ✅ done (M4) |
+| **Zotero integration** (also in Folo) | packages/internal/shared/src/settings/defaults.ts (`zotero*`) | See the integrations table | ✅ done (M4) |
+| **Notion integration** (also in Folo) | apps/desktop/layer/renderer/src/modules/settings/tabs/integration/NotionSettings.tsx | See the integrations table | ✅ done (M4) |
+| **Cubox integration** (also in Folo) | packages/internal/shared/src/settings/defaults.ts (`cubox*`) | See the integrations table | ✅ done (M4) |
+| **Outline integration** (also in Folo) | packages/internal/shared/src/settings/defaults.ts (`outline*`) | See the integrations table | ✅ done (M4) |
 | **Local Ollama** as a first-class AI provider (summaries, translation, chat, embeddings) with no cloud | BYOK providers (no Ollama) | `ai.providers[]` type `ollama` | ⬜ todo (M5) |
 | **Local Piper TTS** (offline voices) | Folo cloud TTS voices | Piper sidecar or binary; voice download manager | ⬜ todo (M5) |
 | **Semantic search via embeddings** ("find similar", natural-language search, related entries) | Keyword quick search | `entry_embeddings` (sqlite-vec), hybrid FTS5 plus vector ranking | ⬜ todo (M5) |
 | **Docker server** (single container: Axum API, WASM UI, SQLite, scheduler; optional RSSHub sidecar in Compose) | Folo cloud backend | `Dockerfile` (static musl on distroless, 30.2 MB) and `docker-compose.yml` (127.0.0.1-only, optional RSSHub profile); arm64 verified locally, amd64 built in CI | ✅ done (M1) |
 | **Desktop "Local" vs "Remote" mode**: embedded server, or connect to a self-hosted server with URL plus token | Folo account sync | Tauri app connection settings | ⬜ todo (M6) |
-| **Public read-only list pages** (opt-in per list, with RSS/JSON Feed/OPML output and OG meta) | Folo public list/profile pages (apps/ssr) | `/public/lists/:slug` | ⬜ todo (M4) |
+| **Public read-only list pages** (opt-in per list, with RSS/JSON Feed/OPML output and OG meta) | Folo public list/profile pages (apps/ssr) | Opt-in `/public/lists/{slug}` with RSS, JSON Feed, OPML and OG tags | ✅ done (M4) |
 | **Rules "run on existing entries"** (backfill) | Folo rules apply to new entries | “Run on existing” in the rules editor (`POST /api/rules/{id}/run`) | ✅ done (M4) |
 | **Lumen CLI** (Rust) against the local or remote API | Folo CLI (apps/cli, npx-based, needs a Folo login) | `lumen` binary | ⬜ todo (M7) |
 | **Privacy-friendly video embeds**: YouTube through `youtube-nocookie.com`, Vimeo with `dnt=1`, all in sandboxed iframes; nothing loads until you press play | Folo embeds the regular players | `media::embed_url` in the web UI | ✅ done (M3) |
