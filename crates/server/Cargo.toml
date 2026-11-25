@@ -15,6 +15,8 @@ lumen-core.workspace = true
 lumen-db.workspace = true
 lumen-api.workspace = true
 tower-http.workspace = true
+sha2.workspace = true
+base64.workspace = true
 
 # musl's allocator is slow under concurrency; the static Docker build uses mimalloc.
 [target.'cfg(target_env = "musl")'.dependencies]

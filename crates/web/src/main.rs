@@ -1,0 +1,168 @@
+//! Lumen web UI: Leptos (client-side rendered) compiled to WASM.
+
+mod api;
+mod components;
+mod icons;
+mod keys;
+mod sse;
+mod state;
+mod util;
+
+use leptos::{prelude::*, task::spawn_local};
+
+use crate::{
+    components::{
+        add_feed::AddFeed,
+        overlays::{ContextMenu, DataDialog, HelpDialog, Toasts},
+        palette::Palette,
+        reader::Reader,
+        sidebar::Sidebar,
+        timeline::Timeline,
+    },
+    state::{App, Modal, Pane, Theme},
+    util::{load_pref, save_pref},
+};
+
+fn main() {
+    console_error_panic_hook::set_once();
+    leptos::mount::mount_to_body(Root);
+}
+
+#[component]
+fn Root() -> impl IntoView {
+    let app = App::new();
+    provide_context(app);
+
+    // Theme: `data-theme` on <html>, remembered per device.
+    Effect::new(move |_| {
+        let t = app.theme.get();
+        if let Some(root) = document().document_element() {
+            let _ = root.set_attribute("data-theme", t.as_str());
+        }
+        save_pref("theme", t.as_str());
+    });
+
+    // Initial load, live updates, shortcuts.
+    app.reload_tree();
+    app.reload_entries();
+    spawn_local(async move {
+        if let Ok(s) = api::media_settings().await {
+            app.proxy_images.set(s.proxy_images);
+        }
+    });
+    sse::connect(app);
+    keys::install(app);
+
+    let sidebar_w = RwSignal::new(
+        load_pref("sidebar_w")
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(272.0_f64),
+    );
+    let list_w = RwSignal::new(
+        load_pref("list_w")
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(400.0_f64),
+    );
+
+    view! {
+        <div class="app"
+            data-pane=move || match app.focus.get() { Pane::Sidebar => "sidebar", Pane::List => "list", Pane::Reader => "reader" }
+            style:--sidebar-w=move || format!("{}px", sidebar_w.get())
+            style:--list-w=move || format!("{}px", list_w.get())>
+            <Sidebar />
+            <Resizer width=sidebar_w min=200.0 max=420.0 default=272.0 pref="sidebar_w" label="Resize sidebar (double-click to reset)" />
+            <Timeline />
+            <Resizer width=list_w min=300.0 max=640.0 default=400.0 pref="list_w" label="Resize entry list (double-click to reset)" />
+            <Reader />
+            <Show when=move || !app.connected.get()>
+                <div class="offline" role="status">"Reconnecting to the server…"</div>
+            </Show>
+        </div>
+        {move || match app.modal.get() {
+            Modal::None => ().into_any(),
+            Modal::Palette => view! { <Palette /> }.into_any(),
+            Modal::AddFeed => view! { <AddFeed /> }.into_any(),
+            Modal::Help => view! { <HelpDialog /> }.into_any(),
+            Modal::Data => view! { <DataDialog /> }.into_any(),
+        }}
+        <ContextMenu />
+        <Toasts />
+        <ThemeToggle />
+    }
+}
+
+/// Drag handle between panes (pointer events, keyboard-accessible).
+#[component]
+fn Resizer(
+    width: RwSignal<f64>,
+    min: f64,
+    max: f64,
+    default: f64,
+    pref: &'static str,
+    label: &'static str,
+) -> impl IntoView {
+    let dragging = StoredValue::new(None::<(f64, f64)>); // (start x, start width)
+    let on_down = move |ev: web_sys::PointerEvent| {
+        use wasm_bindgen::JsCast;
+        ev.prevent_default();
+        if let Some(t) = ev
+            .target()
+            .and_then(|t| t.dyn_into::<web_sys::Element>().ok())
+        {
+            let _ = t.set_pointer_capture(ev.pointer_id());
+        }
+        dragging.set_value(Some((ev.client_x() as f64, width.get_untracked())));
+    };
+    let on_move = move |ev: web_sys::PointerEvent| {
+        if let Some((x0, w0)) = dragging.get_value() {
+            width.set((w0 + ev.client_x() as f64 - x0).clamp(min, max));
+        }
+    };
+    let on_up = move |_| {
+        if dragging.get_value().is_some() {
+            dragging.set_value(None);
+            save_pref(pref, &width.get_untracked().round().to_string());
+        }
+    };
+    view! {
+        <div class="resizer" role="separator" aria-orientation="vertical" aria-label=label tabindex="0"
+            aria-valuemin=min aria-valuemax=max aria-valuenow=move || width.get().round()
+            on:pointerdown=on_down on:pointermove=on_move on:pointerup=on_up on:pointercancel=on_up
+            on:dblclick=move |_| { width.set(default); save_pref(pref, &default.to_string()); }
+            on:keydown=move |ev| {
+                let step = if ev.shift_key() { 40.0 } else { 10.0 };
+                match ev.key().as_str() {
+                    "ArrowLeft" => width.update(|w| *w = (*w - step).max(min)),
+                    "ArrowRight" => width.update(|w| *w = (*w + step).min(max)),
+                    _ => return,
+                }
+                save_pref(pref, &width.get_untracked().round().to_string());
+            }></div>
+    }
+}
+
+#[component]
+fn ThemeToggle() -> impl IntoView {
+    let app = state::app();
+    let next = move || match app.theme.get() {
+        Theme::System => Theme::Dark,
+        Theme::Dark => Theme::Light,
+        Theme::Light => Theme::System,
+    };
+    view! {
+        <div class="corner">
+            <button class="icon-btn small" title="Import / export OPML" aria-label="Import or export OPML"
+                on:click=move |_| app.modal.set(Modal::Data)>
+                <icons::Icon i=icons::I::Upload size=15 />
+            </button>
+            <button class="icon-btn small" title=move || format!("Theme: {} (click to change)", app.theme.get().as_str())
+                aria-label="Change theme" on:click=move |_| app.theme.set(next())>
+                {move || view! { <icons::Icon i=if app.theme.get() == Theme::Light { icons::I::Sun } else { icons::I::Moon } size=15 /> }}
+            </button>
+            <button class="icon-btn small" title="Keyboard shortcuts (?)" aria-label="Keyboard shortcuts"
+                on:click=move |_| app.modal.set(Modal::Help)>
+                <icons::Icon i=icons::I::Keyboard size=15 />
+            </button>
+        </div>
+    }
+}

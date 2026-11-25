@@ -28,9 +28,41 @@ jobs:
       - run: cargo clippy --workspace --all-targets -- -D warnings
       - run: cargo test --workspace
 
+  web:
+    name: Web UI (WASM) build and size budget
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+          components: clippy
+      - uses: Swatinem/rust-cache@v2
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: crates/web/package-lock.json
+      - run: cargo clippy -p lumen-web --target wasm32-unknown-unknown -- -D warnings
+      - run: cargo test -p lumen-web
+      - run: cargo install trunk --locked --version 0.21.14
+      - run: npm ci --no-audit --no-fund
+        working-directory: crates/web
+      - run: trunk build --release
+        working-directory: crates/web
+      - name: Enforce initial bundle budget (< 600 KB gzipped)
+        working-directory: crates/web/dist
+        run: |
+          total=0
+          for f in *.wasm *.js *.css; do
+            size=$(gzip -9 -c "$f" | wc -c); echo "$f: $size bytes gzipped"; total=$((total + size))
+          done
+          echo "total: $total bytes"
+          test "$total" -lt 614400
+
   docker:
     name: Docker image (amd64 + arm64)
-    needs: check
+    needs: [check, web]
     runs-on: ubuntu-latest
     permissions:
       contents: read

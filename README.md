@@ -2,7 +2,16 @@
 
 A fast, self-hostable RSS and information reader written in Rust. Single user, no accounts, every feature included.
 
-> **Status: milestone 1 (foundation) complete.** The backend works: database, feed fetching and parsing, the refresh scheduler, background jobs (image sizes and blurhash placeholders), the image proxy, and the REST + SSE API. The reader UI (Leptos) arrives in milestone 2. Until then, the server shows a status page and you use the API directly. See [docs/PARITY.md](docs/PARITY.md) for feature progress.
+> **Status: milestone 2 (reader UI) in progress.** The backend from milestone 1 is complete. The web UI now has:
+> - a three-pane reader with a nested, drag-and-drop folder tree
+> - a virtualised timeline
+> - starring, read later and history
+> - full-text search
+> - OPML import and export
+> - a ⌘K command palette and vim-style shortcuts
+> - light and dark themes, and phone layouts
+>
+> See [docs/PARITY.md](docs/PARITY.md) for what's left.
 
 ## Quick start
 
@@ -22,11 +31,21 @@ To run your own RSSHub instance next to it:
 RSSHUB_URL=http://rsshub:1200 docker compose --profile rsshub up -d
 ```
 
-### Single binary
+### From source
 
 ```bash
+rustup target add wasm32-unknown-unknown
+cargo install trunk --locked --version 0.21.14
+(cd crates/web && npm ci && trunk build --release)    # the UI → crates/web/dist
 cargo build --release -p lumen-server
-./target/release/lumen-server        # http://127.0.0.1:8420, data in ./data
+./target/release/lumen-server                         # http://127.0.0.1:8420, data in ./data
+```
+
+### UI development
+
+```bash
+scripts/dev-server.sh 8436      # API + built UI on :8436 with a throwaway data-dev/ folder
+cd crates/web && trunk serve    # live-reloading UI on :8080; it proxies /api to a server on :8420
 ```
 
 ## Configuration
@@ -36,7 +55,7 @@ cargo build --release -p lumen-server
 | `APP_BIND` | `127.0.0.1` | Address to listen on. The Docker image sets `0.0.0.0` inside the container, and compose publishes the port on `127.0.0.1` only. |
 | `APP_PORT` | `8420` | Port. |
 | `DATA_DIR` | `./data` (`/data` in Docker) | Holds `lumen.db` (SQLite in WAL mode) and `cache/` (proxied images, safe to delete). Back up `lumen.db`. |
-| `WEB_DIR` | `./web/dist` (`/web` in Docker) | Static web UI build. If it's missing, a status page is served. |
+| `WEB_DIR` | `./crates/web/dist` (`/web` in Docker) | Built web UI. If it's missing, a status page is served. |
 | `RSSHUB_URL` | `https://rsshub.app` | RSSHub instance for `rsshub://` routes. It only seeds the setting on first run; after that, change it in settings or with `PUT /api/settings/fetch`. |
 | `RUST_LOG` | `info,sqlx=warn` | Log filter. |
 
@@ -120,7 +139,8 @@ crates/
   core/    fetch, parse, sanitise, discovery, OPML, scheduler, event bus
   api/     Axum REST + SSE router, OpenAPI
   server/  lumen-server binary (API + static web UI)
-  web/     Leptos UI                (milestone 2)
+  types/   shared serde types (also compiled to WASM)
+  web/     Leptos UI (WASM): trunk + Tailwind
   desktop/ Tauri 2 shell            (milestone 6)
 ```
 

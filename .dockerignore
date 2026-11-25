@@ -4,3 +4,7 @@ data/
 docs/
 *.db*
 .DS_Store
+crates/web/node_modules/
+crates/web/dist/
+crates/web/style/app.css
+data-dev/

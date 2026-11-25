@@ -1,0 +1,144 @@
+//! Small browser helpers: local preferences, time formatting, image proxy URLs.
+
+use lumen_types::encode_component;
+
+fn storage() -> Option<web_sys::Storage> {
+    web_sys::window()?.local_storage().ok().flatten()
+}
+
+/// Per-device UI preference (theme, pane widths). Never required for correctness.
+pub fn load_pref(key: &str) -> Option<String> {
+    storage()?.get_item(&format!("lumen.{key}")).ok().flatten()
+}
+
+pub fn save_pref(key: &str, value: &str) {
+    if let Some(s) = storage() {
+        let _ = s.set_item(&format!("lumen.{key}"), value);
+    }
+}
+
+pub fn now_ms() -> f64 {
+    js_sys::Date::now()
+}
+
+/// "now", "5m", "3h", "2d", or a short date for older items.
+pub fn relative_time(ts_ms: i64) -> String {
+    let diff = ((now_ms() - ts_ms as f64) / 1000.0).max(0.0) as i64;
+    match diff {
+        0..=59 => "now".into(),
+        60..=3599 => format!("{}m", diff / 60),
+        3600..=86_399 => format!("{}h", diff / 3600),
+        86_400..=604_799 => format!("{}d", diff / 86_400),
+        _ => {
+            let d = js_sys::Date::new(&wasm_bindgen::JsValue::from_f64(ts_ms as f64));
+            let months = [
+                "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
+            ];
+            let this_year = js_sys::Date::new_0().get_full_year();
+            let m = months[d.get_month() as usize % 12];
+            if d.get_full_year() == this_year {
+                format!("{} {}", m, d.get_date())
+            } else {
+                format!("{} {}, {}", m, d.get_date(), d.get_full_year())
+            }
+        }
+    }
+}
+
+/// Full local date and time, for tooltips and the reader header.
+pub fn full_date(ts_ms: i64) -> String {
+    let d = js_sys::Date::new(&wasm_bindgen::JsValue::from_f64(ts_ms as f64));
+    d.to_locale_string("default", &js_sys::Object::new())
+        .as_string()
+        .unwrap_or_default()
+}
+
+/// Route an image through Lumen's proxy (hides the reader from image hosts).
+pub fn proxied(url: &str, enabled: bool) -> String {
+    if enabled && (url.starts_with("http://") || url.starts_with("https://")) {
+        format!("/api/proxy/image?url={}", encode_component(url))
+    } else {
+        url.to_string()
+    }
+}
+
+/// Search snippets come from indexed HTML: keep only the `<mark>` highlights
+/// and escape everything else.
+pub fn safe_snippet(s: &str) -> String {
+    let marked = s.replace("<mark>", "\u{1}").replace("</mark>", "\u{2}");
+    let mut text = String::with_capacity(marked.len());
+    let mut in_tag = false;
+    for c in marked.chars() {
+        match c {
+            '<' => in_tag = true,
+            '>' if in_tag => in_tag = false,
+            _ if !in_tag => text.push(c),
+            _ => {}
+        }
+    }
+    let escaped = text
+        .replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+        .replace('"', "&quot;");
+    escaped
+        .replace('\u{1}', "<mark>")
+        .replace('\u{2}', "</mark>")
+}
+
+/// Hostname of a URL, for compact display.
+pub fn host(url: &str) -> String {
+    url.split("://")
+        .nth(1)
+        .unwrap_or(url)
+        .split('/')
+        .next()
+        .unwrap_or("")
+        .trim_start_matches("www.")
+        .to_string()
+}
+
+/// Window inner size in CSS pixels.
+pub fn viewport() -> (f64, f64) {
+    web_sys::window()
+        .map(|w| {
+            let f = |v: Result<wasm_bindgen::JsValue, _>| {
+                v.ok().and_then(|v| v.as_f64()).unwrap_or(1024.0)
+            };
+            (f(w.inner_width()), f(w.inner_height()))
+        })
+        .unwrap_or((1024.0, 768.0))
+}
+
+pub fn copy_to_clipboard(text: &str) {
+    if let Some(w) = web_sys::window() {
+        let _ = w.navigator().clipboard().write_text(text);
+    }
+}
+
+pub fn open_in_new_tab(url: &str) {
+    if let Some(w) = web_sys::window() {
+        let _ = w.open_with_url_and_target_and_features(url, "_blank", "noopener,noreferrer");
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn snippets_keep_only_marks() {
+        assert_eq!(
+            safe_snippet("a <p>b</p> <mark>rust</mark> <img src=x onerror=alert(1)> & c"),
+            "a b <mark>rust</mark>  &amp; c"
+        );
+        // Text inside a broken tag is dropped rather than risk emitting markup.
+        assert_eq!(safe_snippet("<scr<mark>ipt</mark>>"), "");
+    }
+
+    #[test]
+    fn hosts() {
+        assert_eq!(host("https://www.example.com/a/b"), "example.com");
+        assert_eq!(host("http://blog.test"), "blog.test");
+    }
+}

@@ -415,3 +415,44 @@ async fn unsubscribe_keeps_starred_and_read_later_entries() {
     db.delete_feed(g).await.unwrap();
     assert!(matches!(db.feed(g).await, Err(DbError::NotFound)));
 }
+
+#[tokio::test]
+async fn view_narrows_folder_scope() {
+    let db = db().await;
+    let f = folder(&db, "Mixed", None).await;
+    let a = feed(&db, "https://articles.test/feed", Some(f)).await;
+    let p = db
+        .insert_feed(NewFeed {
+            url: "https://pics.test/feed".into(),
+            folder_id: Some(f),
+            view_type: lumen_db::ViewType::Pictures,
+            ..Default::default()
+        })
+        .await
+        .unwrap()
+        .id;
+    db.insert_feed_entries(a, &entries(3, "a")).await.unwrap();
+    db.insert_feed_entries(p, &entries(2, "p")).await.unwrap();
+    let q = |view| EntryQuery {
+        folder_id: Some(f),
+        view,
+        ..Default::default()
+    };
+    assert_eq!(db.list_entries(&q(None)).await.unwrap().entries.len(), 5);
+    assert_eq!(
+        db.list_entries(&q(Some(lumen_db::ViewType::Pictures)))
+            .await
+            .unwrap()
+            .entries
+            .len(),
+        2
+    );
+    assert_eq!(
+        db.list_entries(&q(Some(lumen_db::ViewType::Articles)))
+            .await
+            .unwrap()
+            .entries
+            .len(),
+        3
+    );
+}

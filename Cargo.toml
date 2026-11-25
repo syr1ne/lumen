@@ -1,6 +1,8 @@
 [workspace]
 resolver = "3"
-members = ["crates/types", "crates/core", "crates/db", "crates/api", "crates/server"]
+members = ["crates/types", "crates/core", "crates/db", "crates/api", "crates/server", "crates/web"]
+# The web crate targets wasm32 and is built with trunk; host builds skip it by default.
+default-members = ["crates/types", "crates/core", "crates/db", "crates/api", "crates/server"]
 
 [workspace.package]
 version = "0.1.0"
@@ -27,6 +29,7 @@ tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter", "fmt"] }
 url = { version = "2", features = ["serde"] }
 sha2 = "0.11"
+base64 = "0.23"
 hex = "0.4"
 bytes = "1"
 sqlx = { version = "0.9", default-features = false, features = ["runtime-tokio", "sqlite-bundled", "migrate", "macros", "derive", "chrono", "json"] }
@@ -46,6 +49,15 @@ tempfile = "3"
 imagesize = "0.15"
 image = { version = "0.25", default-features = false, features = ["jpeg", "png", "gif", "webp"] }
 blurhash = "0.2"
+
+# Small, fast WASM: the web crate is built with `--profile web-release` by trunk.
+[profile.web-release]
+inherits = "release"
+opt-level = "z"
+panic = "abort"
+codegen-units = 1
+# wasm-bindgen needs the target_features section; wasm-opt strips afterwards.
+strip = false
 
 [profile.release]
 lto = "thin"

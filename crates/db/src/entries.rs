@@ -217,6 +217,11 @@ impl Db {
              WHERE e.hidden = 0"
         ));
         push_scope(&mut qb, q.scope());
+        // A view combined with a feed/folder scope narrows that scope further.
+        if let (Some(v), false) = (q.view, matches!(q.scope(), Scope::View(_))) {
+            qb.push(" AND COALESCE(f.view_type, i.view_type) = ")
+                .push_bind(v.as_i64());
+        }
         match q.filter {
             Filter::All => {
                 // Feeds flagged "hide from timeline" only appear when browsed directly.

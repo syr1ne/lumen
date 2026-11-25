@@ -1,0 +1,178 @@
+//! Typed client for the Lumen HTTP API. The UI talks to the server only
+//! through these functions (same origin, so no configuration is needed).
+
+use gloo_net::http::{Method, Request, RequestBuilder};
+use lumen_types::*;
+use serde::{Serialize, de::DeserializeOwned};
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct ApiError {
+    pub status: u16,
+    pub message: String,
+}
+
+impl std::fmt::Display for ApiError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.message)
+    }
+}
+
+pub type ApiResult<T> = Result<T, ApiError>;
+
+fn net(e: gloo_net::Error) -> ApiError {
+    ApiError {
+        status: 0,
+        message: format!("network error: {e}"),
+    }
+}
+
+/// `body` is `(content, content_type)`.
+async fn send<T: DeserializeOwned>(
+    req: RequestBuilder,
+    body: Option<(String, &str)>,
+) -> ApiResult<T> {
+    let req = match body {
+        Some((b, ct)) => req.header("content-type", ct).body(b).map_err(net)?,
+        None => req.build().map_err(net)?,
+    };
+    let resp = req.send().await.map_err(net)?;
+    let status = resp.status();
+    let text = resp.text().await.map_err(net)?;
+    if !(200..300).contains(&status) {
+        let message = serde_json::from_str::<serde_json::Value>(&text)
+            .ok()
+            .and_then(|v| v.get("message").and_then(|m| m.as_str()).map(String::from))
+            .unwrap_or_else(|| format!("HTTP {status}"));
+        return Err(ApiError { status, message });
+    }
+    // 204 / empty bodies deserialise from `null`.
+    let text = if text.trim().is_empty() {
+        "null"
+    } else {
+        &text
+    };
+    serde_json::from_str(text).map_err(|e| ApiError {
+        status,
+        message: format!("bad response: {e}"),
+    })
+}
+
+async fn get<T: DeserializeOwned>(path: &str) -> ApiResult<T> {
+    send(Request::get(path), None).await
+}
+
+async fn with_body<B: Serialize, T: DeserializeOwned>(
+    method: Method,
+    path: &str,
+    body: &B,
+) -> ApiResult<T> {
+    let json = serde_json::to_string(body).map_err(|e| ApiError {
+        status: 0,
+        message: e.to_string(),
+    })?;
+    send(
+        RequestBuilder::new(path).method(method),
+        Some((json, "application/json")),
+    )
+    .await
+}
+
+async fn delete(path: &str) -> ApiResult<()> {
+    send::<serde_json::Value>(Request::delete(path), None)
+        .await
+        .map(|_| ())
+}
+
+// ── Subscriptions ───────────────────────────────────────────────────────────
+
+pub async fn tree() -> ApiResult<Tree> {
+    get("/api/tree").await
+}
+
+pub async fn create_folder(f: &NewFolder) -> ApiResult<Folder> {
+    with_body(Method::POST, "/api/folders", f).await
+}
+
+pub async fn update_folder(id: i64, p: &FolderPatch) -> ApiResult<Folder> {
+    with_body(Method::PATCH, &format!("/api/folders/{id}"), p).await
+}
+
+pub async fn delete_folder(id: i64, mode: DeleteMode) -> ApiResult<()> {
+    let m = match mode {
+        DeleteMode::MoveChildrenUp => "move_children_up",
+        DeleteMode::DeleteFeeds => "delete_feeds",
+    };
+    delete(&format!("/api/folders/{id}?mode={m}")).await
+}
+
+pub async fn update_feed(id: i64, p: &FeedPatch) -> ApiResult<Feed> {
+    with_body(Method::PATCH, &format!("/api/feeds/{id}"), p).await
+}
+
+pub async fn unsubscribe(id: i64) -> ApiResult<()> {
+    delete(&format!("/api/feeds/{id}")).await
+}
+
+pub async fn discover(url: &str) -> ApiResult<Vec<Candidate>> {
+    with_body(
+        Method::POST,
+        "/api/discover",
+        &serde_json::json!({ "url": url }),
+    )
+    .await
+}
+
+pub async fn preview(url: &str) -> ApiResult<FeedPreview> {
+    with_body(
+        Method::POST,
+        "/api/feeds/preview",
+        &serde_json::json!({ "url": url }),
+    )
+    .await
+}
+
+pub async fn subscribe(r: &SubscribeRequest) -> ApiResult<Feed> {
+    with_body(Method::POST, "/api/feeds", r).await
+}
+
+/// Queue a refresh of one feed, one folder subtree, or everything.
+pub async fn refresh(feed_id: Option<i64>, folder_id: Option<i64>) -> ApiResult<serde_json::Value> {
+    with_body(
+        Method::POST,
+        "/api/refresh",
+        &serde_json::json!({ "feed_id": feed_id, "folder_id": folder_id }),
+    )
+    .await
+}
+
+// ── Entries ─────────────────────────────────────────────────────────────────
+
+pub async fn entries(q: &EntryQuery) -> ApiResult<EntryPage> {
+    get(&format!("/api/entries?{}", q.to_query_string())).await
+}
+
+pub async fn entry(id: i64) -> ApiResult<Entry> {
+    get(&format!("/api/entries/{id}")).await
+}
+
+pub async fn set_state(p: &EntryStatePatch) -> ApiResult<serde_json::Value> {
+    with_body(Method::POST, "/api/entries/state", p).await
+}
+
+pub async fn mark_read(r: &MarkReadRequest) -> ApiResult<MarkReadResponse> {
+    with_body(Method::POST, "/api/entries/mark-read", r).await
+}
+
+pub async fn search(q: &str) -> ApiResult<Vec<SearchHit>> {
+    get(&format!("/api/search?limit=200&q={}", encode_component(q))).await
+}
+
+// ── Data & settings ─────────────────────────────────────────────────────────
+
+pub async fn import_opml(xml: String) -> ApiResult<ImportReport> {
+    send(Request::post("/api/opml"), Some((xml, "text/x-opml"))).await
+}
+
+pub async fn media_settings() -> ApiResult<MediaSettings> {
+    get("/api/settings/media").await
+}

@@ -2,7 +2,7 @@
 //!
 //! Configuration is via environment variables (see README):
 //! `APP_BIND` (default 127.0.0.1), `APP_PORT` (default 8420), `DATA_DIR`
-//! (default ./data), `WEB_DIR` (default ./web/dist), `RSSHUB_URL`, `RUST_LOG`.
+//! (default ./data), `WEB_DIR` (default ./crates/web/dist), `RSSHUB_URL`, `RUST_LOG`.
 
 use std::{
     net::{IpAddr, SocketAddr},
@@ -26,13 +26,29 @@ use tower_http::{
 };
 use tracing_subscriber::EnvFilter;
 
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn csp_hashes_inline_scripts_only() {
+        let html = r#"<script src="/a.js"></script><script type="module">init()</script>"#;
+        let csp = super::csp_for(html);
+        // sha256("init()") in base64
+        assert!(csp.contains("'sha256-"), "{csp}");
+        assert_eq!(csp.matches("'sha256-").count(), 1);
+        assert!(!csp.contains("{SCRIPTS}"));
+        assert!(super::csp_for("").contains("script-src 'self' 'wasm-unsafe-eval';"));
+    }
+}
+
 #[cfg(target_env = "musl")]
 #[global_allocator]
 static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
 
 /// Strict CSP: no third-party scripts; media and images may come from feeds.
 /// `wasm-unsafe-eval` is required to instantiate the Leptos WASM bundle.
-const CSP: &str = "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; \
+/// `{SCRIPTS}` is replaced with the hashes of index.html's inline scripts (the
+/// WASM loader trunk generates), so no `'unsafe-inline'` is ever needed.
+const CSP: &str = "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'{SCRIPTS}; \
     style-src 'self' 'unsafe-inline'; img-src * data: blob:; media-src * blob:; \
     frame-src https://www.youtube.com https://www.youtube-nocookie.com https://player.vimeo.com \
     https://player.bilibili.com https://w.soundcloud.com https://open.spotify.com; \
@@ -65,7 +81,7 @@ impl Config {
                 .unwrap_or_else(|| PathBuf::from("data")),
             web_dir: var("WEB_DIR")
                 .map(PathBuf::from)
-                .unwrap_or_else(|| PathBuf::from("web/dist")),
+                .unwrap_or_else(|| PathBuf::from("crates/web/dist")),
             rsshub_url: var("RSSHUB_URL"),
         })
     }
@@ -132,6 +148,7 @@ async fn main() -> anyhow::Result<()> {
 
 fn app(engine: Engine, web_dir: &std::path::Path) -> Router {
     let index = web_dir.join("index.html");
+    let csp = CspCache::new(index.clone());
     let router = if index.exists() {
         let static_files = ServeDir::new(web_dir)
             .precompressed_br()
@@ -144,10 +161,20 @@ fn app(engine: Engine, web_dir: &std::path::Path) -> Router {
             .fallback(|| async { axum::response::Html(include_str!("placeholder.html")) })
     };
     router
-        // `if_not_present`: routes like the image proxy set a stricter CSP of their own.
-        .layer(SetResponseHeaderLayer::if_not_present(
-            header::CONTENT_SECURITY_POLICY,
-            HeaderValue::from_static(CSP),
+        // Routes like the image proxy set a stricter CSP of their own; keep it.
+        .layer(axum::middleware::map_response(
+            move |mut resp: axum::response::Response| {
+                let csp = csp.clone();
+                async move {
+                    if !resp.headers().contains_key(header::CONTENT_SECURITY_POLICY)
+                        && let Ok(v) = HeaderValue::from_str(&csp.get())
+                    {
+                        resp.headers_mut()
+                            .insert(header::CONTENT_SECURITY_POLICY, v);
+                    }
+                    resp
+                }
+            },
         ))
         .layer(SetResponseHeaderLayer::overriding(
             header::X_CONTENT_TYPE_OPTIONS,
@@ -164,6 +191,64 @@ fn app(engine: Engine, web_dir: &std::path::Path) -> Router {
             Duration::from_secs(120),
         ))
         .layer(TraceLayer::new_for_http())
+}
+
+/// CSP derived from `index.html`, recomputed when the file changes on disk
+/// (a new UI build changes the inline loader and therefore its hash).
+#[derive(Clone)]
+struct CspCache {
+    index: std::sync::Arc<PathBuf>,
+    cached: std::sync::Arc<std::sync::Mutex<(Option<std::time::SystemTime>, String)>>,
+}
+
+impl CspCache {
+    fn new(index: PathBuf) -> Self {
+        Self {
+            index: index.into(),
+            cached: std::sync::Arc::new(std::sync::Mutex::new((None, csp_for("")))),
+        }
+    }
+
+    fn get(&self) -> String {
+        let mtime = std::fs::metadata(&*self.index)
+            .and_then(|m| m.modified())
+            .ok();
+        let mut c = self.cached.lock().unwrap();
+        if c.0 != mtime || mtime.is_none() && c.0.is_some() {
+            let html = std::fs::read_to_string(&*self.index).unwrap_or_default();
+            *c = (mtime, csp_for(&html));
+        }
+        c.1.clone()
+    }
+}
+
+/// The CSP with `'sha256-…'` sources for every inline `<script>` in `html`.
+fn csp_for(html: &str) -> String {
+    use base64::Engine as _;
+    use sha2::{Digest, Sha256};
+    let mut hashes = String::new();
+    let mut rest = html;
+    while let Some(start) = rest.find("<script") {
+        let after = &rest[start..];
+        let Some(tag_end) = after.find('>') else {
+            break;
+        };
+        let tag = &after[..tag_end];
+        let body_start = tag_end + 1;
+        let Some(close) = after[body_start..].find("</script>") else {
+            break;
+        };
+        let body = &after[body_start..body_start + close];
+        if !tag.contains("src=") && !body.trim().is_empty() {
+            let digest = Sha256::digest(body.as_bytes());
+            hashes.push_str(&format!(
+                " 'sha256-{}'",
+                base64::engine::general_purpose::STANDARD.encode(digest)
+            ));
+        }
+        rest = &after[body_start + close..];
+    }
+    CSP.replace("{SCRIPTS}", &hashes)
 }
 
 /// `lumen-server --healthcheck`: used by the Docker HEALTHCHECK (no curl in distroless).
