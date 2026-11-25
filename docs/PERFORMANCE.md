@@ -1,0 +1,27 @@
+# Performance budgets
+
+Budgets Lumen is held to, how each is checked, and the latest measurement. CI enforces the ones marked **CI**; the rest are checked by hand at the end of each milestone until the benchmark suite (M7) automates them.
+
+| What | Budget | How it's checked | Latest (2026-11-25, M4 in progress) |
+|---|---|---|---|
+| Web UI first load (WASM + JS + CSS, gzipped) | **< 800 KB** | **CI** (`web` job) | ≈ 592 KB (WASM 569 KB, JS 11 KB, CSS 12 KB) |
+| Docker image (linux/amd64, unpacked) | **< 50 MB** | **CI** (`docker` job) | 34.2 MB |
+| Server memory at idle (Docker, empty library) | < 40 MiB | by hand (`docker stats`) | ≈ 20 MiB |
+| Timeline with 100,000 entries | same scroll cost as 100 | design: virtualised list + keyset pages (ADR 0004/0005) | — |
+| Opening a list (first page of 60) | < 50 ms server time on 100k entries | by hand, M7 benchmark | — |
+| Full-text search | < 100 ms on 100k entries | by hand, M7 benchmark | — |
+| End-to-end test suite | < 2 min | **CI** (`e2e` job, informational) | ≈ 18 s locally |
+
+## History
+
+- **M2:** first-load budget set at 600 KB gzipped (bundle 522 KB).
+- **M3:** the new views pushed the bundle to 652 KB; building with `--cfg erase_components` brought it back to 540 KB (ADR 0005).
+- **M4:** the rules editor took it to 592 KB, and the remaining M4 screens (lists, inboxes, integrations, feed manager, Spotlight) don't fit under 600 KB. `wasm-opt -Oz --converge` gained nothing. Options were raising the budget, code-splitting with cargo-leptos (replacing trunk), or a separate management bundle. The budget was raised to **800 KB**: Lumen is self-hosted, the bundle is cached after the first visit, and splitting can be revisited in M7 when the tooling allows it without changing the build tool.
+
+## How to measure
+
+```bash
+(cd crates/web && trunk build --release)
+for f in crates/web/dist/*.{wasm,js,css}; do printf '%s ' "$f"; gzip -9c "$f" | wc -c; done
+docker build -t lumen . && docker image inspect lumen --format '{{.Size}}'
+```

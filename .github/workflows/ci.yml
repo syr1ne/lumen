@@ -54,7 +54,7 @@ jobs:
         working-directory: crates/web
       - run: trunk build --release
         working-directory: crates/web
-      - name: Enforce initial bundle budget (< 600 KB gzipped)
+      - name: Enforce initial bundle budget (< 800 KB gzipped, see docs/PERFORMANCE.md)
         working-directory: crates/web/dist
         run: |
           total=0
@@ -62,7 +62,7 @@ jobs:
             size=$(gzip -9 -c "$f" | wc -c); echo "$f: $size bytes gzipped"; total=$((total + size))
           done
           echo "total: $total bytes"
-          test "$total" -lt 614400
+          test "$total" -lt 819200
       - uses: actions/upload-artifact@v4
         with:
           name: web-dist
