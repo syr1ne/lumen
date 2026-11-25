@@ -31,7 +31,7 @@ use crate::{
         discover, refresh, list_entries, set_entry_state, mark_read, get_entry, search,
         get_fetch_settings, put_fetch_settings, get_media_settings, put_media_settings, proxy_image,
         get_ui_settings, put_ui_settings, reset_settings, full_text, refetch_feed, preview_opml,
-        get_playback, put_playback, transcript,
+        get_playback, put_playback, transcript, rsshub_routes, fetch_opml, scrape_preview,
         crate::rules::list_rules, crate::rules::create_rule, crate::rules::get_rule,
         crate::rules::update_rule, crate::rules::delete_rule, crate::rules::test_rule,
         crate::rules::run_rule, crate::rules::export_rules, crate::rules::import_rules,
@@ -507,8 +507,14 @@ pub async fn put_fetch_settings(
             "intervals must be >= 60s and max >= min",
         ));
     }
-    url::Url::parse(&v.rsshub_url)
-        .map_err(|_| ApiError::bad_request("rsshub_url is not a valid URL"))?;
+    lumen_core::rsshub::validate_instance(&v.rsshub_url).map_err(ApiError::bad_request)?;
+    for i in &v.rsshub_fallbacks {
+        lumen_core::rsshub::validate_instance(&i.url).map_err(ApiError::bad_request)?;
+    }
+    let before: FetchSettings = s.engine.db().settings().await?;
+    if before.rsshub_url != v.rsshub_url || before.rsshub_key != v.rsshub_key {
+        s.engine.forget_rsshub_catalogue();
+    }
     if let Some(p) = v.proxy.as_deref().filter(|p| !p.is_empty()) {
         reqwest_proxy_check(p)?;
     }
@@ -658,6 +664,62 @@ pub async fn export_opml(
             .await?,
         "lumen-subscriptions",
     ))
+}
+
+#[derive(Deserialize, IntoParams)]
+pub struct RouteQuery {
+    /// Words to look for (namespace, route name, path, website).
+    #[serde(default)]
+    q: String,
+    category: Option<String>,
+    /// Language prefix (`en`, `zh`, `fr`…); `all` or empty for every language.
+    lang: Option<String>,
+    limit: Option<usize>,
+}
+
+/// Search the primary RSSHub instance's route catalogue.
+#[utoipa::path(get, path = "/api/rsshub/routes", tag = "subscriptions", params(RouteQuery),
+    responses((status = 200, body = lumen_types::RouteSearch), (status = 422, body = ErrorBody)))]
+pub async fn rsshub_routes(
+    State(s): State<AppState>,
+    Query(q): Query<RouteQuery>,
+) -> ApiResult<Json<lumen_types::RouteSearch>> {
+    let all = s.engine.rsshub_catalogue().await?;
+    Ok(Json(lumen_core::rsshub::search(
+        &all,
+        &q.q,
+        q.category.as_deref(),
+        q.lang.as_deref(),
+        q.limit.unwrap_or(60).clamp(1, 500),
+    )))
+}
+
+#[derive(Deserialize, ToSchema)]
+pub struct FetchOpml {
+    url: String,
+}
+
+/// Download an OPML file (e.g. a public Lumen list) for the import preview.
+#[utoipa::path(post, path = "/api/opml/fetch", tag = "data", request_body = FetchOpml,
+    responses((status = 200, body = String, content_type = "text/x-opml"), (status = 422, body = ErrorBody)))]
+pub async fn fetch_opml(State(s): State<AppState>, Json(f): Json<FetchOpml>) -> ApiResult<String> {
+    Ok(s.engine.fetch_opml(&f.url).await?)
+}
+
+#[derive(Deserialize, ToSchema)]
+pub struct ScrapeRequest {
+    url: String,
+    config: lumen_types::ScrapeConfig,
+}
+
+/// Fetch a page and preview the entries a scrape configuration finds.
+#[utoipa::path(post, path = "/api/scrape/preview", tag = "subscriptions", request_body = ScrapeRequest,
+    responses((status = 200, body = lumen_types::ScrapePreview), (status = 422, body = ErrorBody), (status = 502, body = ErrorBody)))]
+pub async fn scrape_preview(
+    State(s): State<AppState>,
+    Json(r): Json<ScrapeRequest>,
+) -> ApiResult<Json<lumen_types::ScrapePreview>> {
+    Ok(Json(s.engine.scrape_preview(&r.url, &r.config).await?))
 }
 
 /// Parse an OPML file (raw XML body) and show what an import would add.

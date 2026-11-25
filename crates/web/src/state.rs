@@ -76,6 +76,7 @@ pub enum Modal {
     EditInbox(Option<i64>),
     EditSmart(Option<i64>),
     FeedManager,
+    Discover,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -245,6 +246,10 @@ pub struct App {
     pub integrations: RwSignal<crate::components::integrations::Integrations>,
     /// "Save to…" menu: (entry id, x, y).
     pub save_menu: RwSignal<Option<(i64, f64, f64)>>,
+    /// Address to look up when the add-feed dialog opens (from Discover).
+    pub add_feed_prefill: RwSignal<Option<String>>,
+    /// Search words to start Discover with.
+    pub discover_query: RwSignal<String>,
     /// Width of the entry list in px (grid and masonry layouts).
     pub list_width: RwSignal<f64>,
     next_toast: StoredValue<u64>,
@@ -302,6 +307,8 @@ impl App {
             collections: RwSignal::new(Collections::default()),
             integrations: RwSignal::new(Default::default()),
             save_menu: RwSignal::new(None),
+            add_feed_prefill: RwSignal::new(None),
+            discover_query: RwSignal::new(String::new()),
             list_width: RwSignal::new(400.0),
             next_toast: StoredValue::new(0),
             tree_refresh_queued: StoredValue::new(false),

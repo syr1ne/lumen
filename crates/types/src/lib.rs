@@ -159,6 +159,41 @@ pub struct FeedSettings {
     pub auto_translate: Option<bool>,
     pub hide_from_timeline: bool,
     pub mute_notifications: bool,
+    /// The feed is a web page turned into entries with CSS selectors.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub scrape: Option<ScrapeConfig>,
+}
+
+/// How to turn a web page into a feed ("HTML to RSS").
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(default)]
+pub struct ScrapeConfig {
+    /// CSS selector matching each item.
+    pub item: String,
+    /// Selector inside an item for the title (empty: the item's text).
+    pub title: String,
+    pub title_attr: String,
+    /// Selector for the link (empty: the item itself); attribute defaults to `href`.
+    pub link: String,
+    pub link_attr: String,
+    pub description: String,
+    pub description_attr: String,
+    /// Selector for the date; attribute e.g. `datetime`.
+    pub date: String,
+    pub date_attr: String,
+    /// Selector whose HTML becomes the entry body.
+    pub content: String,
+    /// Character encoding label (`utf-8`, `shift_jis`…); empty to detect.
+    pub encoding: String,
+}
+
+/// An item found by a scrape preview.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct ScrapePreview {
+    pub title: Option<String>,
+    pub items: Vec<PreviewEntry>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -856,6 +891,9 @@ pub struct SubscribeRequest {
     pub view_type: Option<ViewType>,
     #[serde(default)]
     pub hide_from_timeline: bool,
+    /// Treat `url` as a web page and turn it into entries with these selectors.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub scrape: Option<ScrapeConfig>,
 }
 
 /// A feed found on a page by auto-discovery.
@@ -1034,6 +1072,11 @@ pub struct FetchSettings {
     pub proxy: Option<String>,
     /// Base URL of the RSSHub instance used for `rsshub://` routes.
     pub rsshub_url: String,
+    /// Access key for the primary instance (`ACCESS_KEY` on self-hosted RSSHub).
+    pub rsshub_key: Option<String>,
+    /// Instances tried in order when the primary one fails ("use as
+    /// fallback"); empty means "use only the primary".
+    pub rsshub_fallbacks: Vec<RsshubInstance>,
     /// Keep read entries for this many days (`None` = forever). Starred and
     /// read-later entries are always kept.
     pub retention_days: Option<i64>,
@@ -1051,9 +1094,70 @@ impl Default for FetchSettings {
             user_agent: None,
             proxy: None,
             rsshub_url: "https://rsshub.app".into(),
+            rsshub_key: None,
+            rsshub_fallbacks: vec![],
             retention_days: None,
         }
     }
+}
+
+/// An extra RSSHub instance.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct RsshubInstance {
+    pub url: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub key: Option<String>,
+}
+
+/// One parameter of an RSSHub route.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct RouteParam {
+    pub name: String,
+    pub required: bool,
+    #[serde(default)]
+    pub description: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub default: Option<String>,
+    /// (value, label) choices.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub options: Vec<(String, String)>,
+}
+
+/// An RSSHub route from the instance's catalogue.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct RsshubRoute {
+    pub namespace: String,
+    pub namespace_name: String,
+    /// Route path, e.g. `/github/issue/:user/:repo/:state?`.
+    pub path: String,
+    pub name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub example: Option<String>,
+    #[serde(default)]
+    pub params: Vec<RouteParam>,
+    #[serde(default)]
+    pub maintainers: Vec<String>,
+    #[serde(default)]
+    pub categories: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lang: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub url: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
+}
+
+/// A page of catalogue search results.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct RouteSearch {
+    pub routes: Vec<RsshubRoute>,
+    pub total: usize,
+    /// (category, number of routes), most common first.
+    pub categories: Vec<(String, usize)>,
 }
 
 /// Images and media handling.
@@ -1159,6 +1263,8 @@ pub struct UiSettings {
     /// Spotlight: words or patterns highlighted in lists and articles, in
     /// priority order.
     pub spotlights: Vec<Spotlight>,
+    /// Discover: language filter for the RSSHub catalogue (`all`, `en`, `zh`…).
+    pub discover_language: String,
 }
 
 /// One Spotlight highlight rule.
@@ -1240,6 +1346,7 @@ impl Default for UiSettings {
             player_volume: 1.0,
             player_rate: 1.0,
             spotlights: vec![],
+            discover_language: "all".into(),
         }
     }
 }

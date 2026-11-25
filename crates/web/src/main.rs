@@ -115,6 +115,7 @@ fn Root() -> impl IntoView {
             Modal::EditInbox(id) => view! { <components::collections::InboxDialog id=id /> }.into_any(),
             Modal::EditSmart(id) => view! { <components::collections::SmartDialog id=id /> }.into_any(),
             Modal::FeedManager => view! { <components::feed_manager::FeedManager /> }.into_any(),
+            Modal::Discover => view! { <components::discover::DiscoverDialog /> }.into_any(),
         }}
         <components::integrations::SaveMenu />
         <CornerPlayer />

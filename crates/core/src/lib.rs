@@ -18,6 +18,7 @@ pub mod rsshub;
 pub mod rules;
 pub mod sanitize;
 pub mod schedule;
+pub mod scrape;
 pub mod secrets;
 pub mod transcript;
 pub mod webpush;
@@ -87,6 +88,8 @@ struct Inner {
     probe_locks: Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>,
     /// Compiled enabled rules per trigger; cleared whenever rules change.
     rule_cache: Mutex<HashMap<lumen_db::rules::RuleTrigger, Arc<rules::RuleSet>>>,
+    /// RSSHub route catalogue and when it was downloaded.
+    rsshub_catalogue: Mutex<Option<(std::time::Instant, Arc<Vec<lumen_types::RsshubRoute>>)>>,
     /// Encrypts stored credentials (key in `DATA_DIR/secret.key`).
     secrets: secrets::SecretBox,
 }
@@ -132,6 +135,7 @@ impl Engine {
             probe_memo: Mutex::new(HashMap::new()),
             probe_locks: Mutex::new(HashMap::new()),
             rule_cache: Mutex::new(HashMap::new()),
+            rsshub_catalogue: Mutex::new(None),
             secrets,
         })))
     }
@@ -195,24 +199,48 @@ impl Engine {
     async fn fetch_parsed(
         &self,
         input: &str,
+        scrape_cfg: Option<&lumen_types::ScrapeConfig>,
     ) -> EngineResult<(String, Option<String>, ParsedFeed, fetch::Fetched)> {
         let (settings, client) = self.client().await?;
         let (url, route) = Self::resolve_input(input, &settings);
-        let url = discover::normalize_input(&url)
-            .map_err(|e| EngineError::Invalid(e.to_string()))?
-            .to_string();
-        let FetchOutcome::Fetched(f) = fetch(&client, &url, None, None).await? else {
-            return Err(EngineError::Invalid(
-                "server returned 304 to an unconditional request".into(),
-            ));
+        // RSSHub routes try the primary instance, then the fallbacks.
+        let candidates = match &route {
+            Some(r) => rsshub::candidate_urls(&settings, r),
+            None => vec![
+                discover::normalize_input(&url)
+                    .map_err(|e| EngineError::Invalid(e.to_string()))?
+                    .to_string(),
+            ],
         };
-        let parsed = parse_feed(&f.body, &f.final_url)?;
-        Ok((url, route, parsed, f))
+        let mut last_err = None;
+        for url in candidates {
+            match fetch(&client, &url, None, None).await {
+                Ok(FetchOutcome::Fetched(f)) => {
+                    let parsed = match scrape_cfg {
+                        Some(cfg) => {
+                            scrape::scrape(&f.body, f.content_type.as_deref(), &f.final_url, cfg)
+                                .map_err(EngineError::Invalid)?
+                        }
+                        None => parse_feed(&f.body, &f.final_url)?,
+                    };
+                    return Ok((url, route, parsed, f));
+                }
+                Ok(FetchOutcome::NotModified { .. }) => {
+                    return Err(EngineError::Invalid(
+                        "server returned 304 to an unconditional request".into(),
+                    ));
+                }
+                Err(e) => last_err = Some(e),
+            }
+        }
+        Err(last_err
+            .map(EngineError::from)
+            .unwrap_or_else(|| EngineError::Invalid("nothing to fetch".into())))
     }
 
     /// Fetch and parse a feed URL for the subscribe dialog, without saving.
     pub async fn preview(&self, input: &str) -> EngineResult<FeedPreview> {
-        let (url, route, parsed, _) = self.fetch_parsed(input).await?;
+        let (url, route, parsed, _) = self.fetch_parsed(input, None).await?;
         let stored_url = if route.is_some() {
             input.trim().to_string()
         } else {
@@ -250,7 +278,8 @@ impl Engine {
 
     /// Subscribe: fetch, store the feed and its current entries, schedule refreshes.
     pub async fn subscribe(&self, req: SubscribeRequest) -> EngineResult<Feed> {
-        let (url, route, parsed, fetched) = self.fetch_parsed(&req.url).await?;
+        let (url, route, parsed, fetched) =
+            self.fetch_parsed(&req.url, req.scrape.as_ref()).await?;
         // RSSHub feeds are stored by route so changing the instance keeps working.
         let stored_url = if route.is_some() {
             req.url.trim().to_string()
@@ -285,9 +314,10 @@ impl Engine {
                 rsshub_route: route,
             })
             .await?;
-        if req.hide_from_timeline {
+        if req.hide_from_timeline || req.scrape.is_some() {
             let mut settings = feed.settings.clone();
-            settings.hide_from_timeline = true;
+            settings.hide_from_timeline = req.hide_from_timeline;
+            settings.scrape = req.scrape.clone();
             self.0
                 .db
                 .update_feed(
@@ -413,22 +443,29 @@ impl Engine {
     /// are recorded on the feed and reported in the result.
     pub async fn refresh_feed(&self, feed: &Feed) -> EngineResult<RefreshReport> {
         let (settings, client) = self.client().await?;
-        let url = match (&feed.rsshub_route, feed.is_rsshub) {
-            (Some(route), true) => rsshub::route_url(&settings.rsshub_url, route),
-            _ => feed.url.clone(),
+        let candidates = match (&feed.rsshub_route, feed.is_rsshub) {
+            (Some(route), true) => rsshub::candidate_urls(&settings, route),
+            _ => vec![feed.url.clone()],
         };
-        let permit = self
-            .host_semaphore(&url, settings.per_host_concurrency)
-            .acquire_owned()
+        // RSSHub feeds move on to the next instance when one fails.
+        let mut result = Err(fetch::FetchError::Request("no address to fetch".into()));
+        for candidate in candidates {
+            let permit = self
+                .host_semaphore(&candidate, settings.per_host_concurrency)
+                .acquire_owned()
+                .await;
+            result = fetch(
+                &client,
+                &candidate,
+                feed.etag.as_deref(),
+                feed.last_modified.as_deref(),
+            )
             .await;
-        let result = fetch(
-            &client,
-            &url,
-            feed.etag.as_deref(),
-            feed.last_modified.as_deref(),
-        )
-        .await;
-        drop(permit);
+            drop(permit);
+            if result.is_ok() {
+                break;
+            }
+        }
 
         let override_secs = self.interval_override(feed).await?;
         // Err carries the message and an optional server-requested delay (Retry-After).
@@ -462,13 +499,18 @@ impl Engine {
                 }
                 let body = f.body.clone();
                 let final_url = f.final_url.clone();
+                let content_type = f.content_type.clone();
+                let scrape_cfg = feed.settings.scrape.clone();
                 // Parsing is CPU-bound; keep it off the async workers.
-                let parsed = tokio::task::spawn_blocking(move || parse_feed(&body, &final_url))
-                    .await
-                    .map_err(|e| EngineError::Other(e.into()))?;
+                let parsed = tokio::task::spawn_blocking(move || match scrape_cfg {
+                    Some(cfg) => scrape::scrape(&body, content_type.as_deref(), &final_url, &cfg),
+                    None => parse_feed(&body, &final_url).map_err(|e| e.to_string()),
+                })
+                .await
+                .map_err(|e| EngineError::Other(e.into()))?;
                 match parsed {
                     Ok(p) => Ok((self.store_fetch(feed, p, f).await?, false)),
-                    Err(e) => Err((e.to_string(), None)),
+                    Err(e) => Err((e, None)),
                 }
             }
             Err(e) => {

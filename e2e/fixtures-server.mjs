@@ -167,6 +167,10 @@ createServer((req, res) => {
   if (p === "/pictures.xml") return send(res, 200, "application/rss+xml", pictures(seed));
   if (p === "/social.xml") return send(res, 200, "application/rss+xml", social(seed));
   if (p === "/opml") return send(res, 200, "text/x-opml", opml(seed));
+  if (p === "/listing") {
+    const items = [1, 2, 3].map((i) => `<li class="item"><a href="/post/${seed}/${i}">${seed} listed ${i}</a></li>`).join("");
+    return send(res, 200, "text/html; charset=utf-8", `<html><head><title>${seed} listing</title></head><body><ul>${items}</ul></body></html>`);
+  }
   if (p === "/media/tone.vtt") return send(res, 200, "text/vtt", VTT);
   if (p === "/media/tone.wav") {
     const range = /bytes=(\d+)-(\d*)/.exec(req.headers.range ?? "");

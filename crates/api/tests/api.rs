@@ -1020,3 +1020,83 @@ async fn integrations_save_entries_and_keep_secrets_private() {
     assert_eq!(st, StatusCode::OK, "{imported}");
     assert_eq!(imported["custom"], 2);
 }
+
+#[tokio::test]
+async fn rsshub_fallback_instances_and_route_catalogue() {
+    use wiremock::matchers::{method, query_param};
+    let primary = MockServer::start().await;
+    let backup = MockServer::start().await;
+    Mock::given(path("/github/issue/x/y"))
+        .respond_with(ResponseTemplate::new(503))
+        .mount(&primary)
+        .await;
+    Mock::given(path("/github/issue/x/y"))
+        .and(query_param("key", "b-key"))
+        .respond_with(ResponseTemplate::new(200).set_body_string(rss(2)))
+        .mount(&backup)
+        .await;
+    Mock::given(method("GET")).and(path("/api/namespace")).respond_with(ResponseTemplate::new(200).set_body_json(json!({
+        "github": {"name": "GitHub", "lang": "en", "routes": {"/issue/:user/:repo": {"path": "/issue/:user/:repo", "name": "Repo Issues", "categories": ["programming"]}}}
+    }))).mount(&primary).await;
+    Mock::given(path("/public/lists/x.opml")).respond_with(ResponseTemplate::new(200).set_body_string(
+        r#"<opml version="2.0"><body><outline type="rss" text="a" xmlUrl="https://a.test/feed"/></body></opml>"#)).mount(&backup).await;
+    let (app, _) = app().await;
+
+    let (_, mut settings) = call(&app, "GET", "/api/settings/fetch", None).await;
+    settings["rsshub_url"] = json!(primary.uri());
+    settings["rsshub_fallbacks"] = json!([{"url": "https://u:p@bad.test"}]);
+    assert_eq!(
+        call(&app, "PUT", "/api/settings/fetch", Some(settings.clone()))
+            .await
+            .0,
+        StatusCode::BAD_REQUEST
+    );
+    settings["rsshub_fallbacks"] = json!([{"url": backup.uri(), "key": "b-key"}]);
+    let (st, saved) = call(&app, "PUT", "/api/settings/fetch", Some(settings)).await;
+    assert_eq!(st, StatusCode::OK, "{saved}");
+
+    // The primary fails; the backup (with its key) serves the route.
+    let (st, feed) = call(
+        &app,
+        "POST",
+        "/api/feeds",
+        Some(json!({"url": "rsshub://github/issue/x/y"})),
+    )
+    .await;
+    assert_eq!(st, StatusCode::CREATED, "{feed}");
+    assert_eq!(feed["is_rsshub"], true);
+    let (_, page) = call(
+        &app,
+        "GET",
+        &format!("/api/entries?feed_id={}", feed["id"]),
+        None,
+    )
+    .await;
+    assert_eq!(page["entries"].as_array().unwrap().len(), 2);
+    let (_, report) = call(
+        &app,
+        "POST",
+        &format!("/api/refresh?feed_id={}", feed["id"]),
+        None,
+    )
+    .await;
+    assert!(
+        !report.to_string().contains("503"),
+        "refresh used the fallback: {report}"
+    );
+
+    let (st, found) = call(&app, "GET", "/api/rsshub/routes?q=github&lang=en", None).await;
+    assert_eq!(st, StatusCode::OK, "{found}");
+    assert_eq!(found["total"], 1);
+    assert_eq!(found["routes"][0]["params"][0]["name"], "user");
+
+    let (st, opml) = call(
+        &app,
+        "POST",
+        "/api/opml/fetch",
+        Some(json!({"url": format!("{}/public/lists/x", backup.uri())})),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+    assert!(opml.as_str().unwrap().contains("xmlUrl"));
+}

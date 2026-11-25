@@ -458,3 +458,31 @@ pub async fn bulk_feeds(ids: &[i64], op: serde_json::Value) -> ApiResult<()> {
     body["feed_ids"] = serde_json::json!(ids);
     with_body(Method::POST, "/api/feeds/bulk", &body).await
 }
+
+pub async fn rsshub_routes(q: &str, category: &str, lang: &str) -> ApiResult<RouteSearch> {
+    get(&format!(
+        "/api/rsshub/routes?q={}&category={}&lang={}&limit=80",
+        encode_component(q),
+        encode_component(category),
+        encode_component(lang)
+    ))
+    .await
+}
+
+pub async fn fetch_opml(url: &str) -> ApiResult<String> {
+    with_body(
+        Method::POST,
+        "/api/opml/fetch",
+        &serde_json::json!({ "url": url }),
+    )
+    .await
+}
+
+pub async fn scrape_preview(url: &str, config: &ScrapeConfig) -> ApiResult<ScrapePreview> {
+    with_body(
+        Method::POST,
+        "/api/scrape/preview",
+        &serde_json::json!({ "url": url, "config": config }),
+    )
+    .await
+}

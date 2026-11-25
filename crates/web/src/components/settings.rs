@@ -516,6 +516,26 @@ fn FeedsTab() -> impl IntoView {
                 <TextField label="RSSHub instance" placeholder="https://rsshub.app"
                     get=Signal::derive(move || s.with(|x| x.as_ref().map(|x| x.rsshub_url.clone()).unwrap_or_default()))
                     set=Callback::new(move |v: String| s.update(|x| if let Some(x) = x { x.rsshub_url = v })) />
+                <TextField label="RSSHub access key" placeholder="only for instances with ACCESS_KEY set"
+                    get=Signal::derive(move || s.with(|x| x.as_ref().and_then(|x| x.rsshub_key.clone()).unwrap_or_default()))
+                    set=Callback::new(move |v: String| s.update(|x| if let Some(x) = x { x.rsshub_key = (!v.trim().is_empty()).then_some(v) })) />
+                <div class="setting stacked">
+                    <span class="setting-text"><span>"Fallback instances"</span>
+                        <small>"Tried in order when the instance above fails. Leave empty to use only that one."</small></span>
+                    {move || s.with(|x| x.as_ref().map(|x| x.rsshub_fallbacks.clone()).unwrap_or_default()).into_iter().enumerate().map(|(i, inst)| view! {
+                        <div class="cond rewrite">
+                            <input type="url" placeholder="https://rsshub.example.com" prop:value=inst.url.clone() aria-label="Instance address"
+                                on:change=move |ev| { let v = event_target_value(&ev); s.update(|x| if let Some(f) = x.as_mut().and_then(|x| x.rsshub_fallbacks.get_mut(i)) { f.url = v; }); } />
+                            <input type="text" placeholder="access key (optional)" prop:value=inst.key.clone().unwrap_or_default() aria-label="Access key"
+                                on:change=move |ev| { let v = event_target_value(&ev); s.update(|x| if let Some(f) = x.as_mut().and_then(|x| x.rsshub_fallbacks.get_mut(i)) { f.key = (!v.trim().is_empty()).then_some(v); }); } />
+                            <button class="icon-btn small" aria-label="Remove instance" on:click=move |_| s.update(|x| if let Some(x) = x.as_mut().filter(|x| i < x.rsshub_fallbacks.len()) { x.rsshub_fallbacks.remove(i); })>
+                                <Icon i=I::X size=14 />
+                            </button>
+                        </div>
+                    }).collect_view()}
+                    <button class="link" on:click=move |_| s.update(|x| if let Some(x) = x { x.rsshub_fallbacks.push(RsshubInstance::default()); })>"+ Add a fallback instance"</button>
+                </div>
+                <button class="button" on:click=move |_| app.modal.set(Modal::Discover)>"Browse RSSHub routes…"</button>
                 <TextField label="User agent" placeholder="Lumen's own"
                     get=Signal::derive(move || s.with(|x| x.as_ref().and_then(|x| x.user_agent.clone()).unwrap_or_default()))
                     set=Callback::new(move |v: String| s.update(|x| if let Some(x) = x { x.user_agent = (!v.trim().is_empty()).then_some(v) })) />

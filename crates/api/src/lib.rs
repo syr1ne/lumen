@@ -49,6 +49,9 @@ pub fn router(engine: Engine) -> Router {
         )
         .route("/api/feeds/health", get(routes::feed_health))
         .route("/api/feeds/stats", get(routes::feed_stats))
+        .route("/api/rsshub/routes", get(routes::rsshub_routes))
+        .route("/api/opml/fetch", post(routes::fetch_opml))
+        .route("/api/scrape/preview", post(routes::scrape_preview))
         .route("/api/feeds/preview", post(routes::preview_feed))
         .route("/api/feeds/bulk", post(routes::bulk_feeds))
         .route(

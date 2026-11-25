@@ -818,3 +818,26 @@
   .fm-status-cell { max-width: 220px; overflow: hidden; text-overflow: ellipsis; color: var(--ink-3); }
   .fm-status-cell.error { color: var(--danger); }
 }
+
+/* ── Milestone 4: Discover ───────────────────────────────────────────── */
+@layer components {
+  .discover { gap: 12px; }
+  .discover-tabs { align-self: start; margin: 0; }
+  .discover-pane { display: grid; gap: 10px; }
+  .chips { display: flex; flex-wrap: wrap; gap: 6px; }
+  .chips .chip { cursor: pointer; }
+  .chips .chip.on { color: var(--accent); background: var(--accent-soft); box-shadow: none; }
+  .chip.rsshub { margin-left: 6px; font-weight: 500; vertical-align: middle; }
+  .route-list { display: grid; max-height: 32vh; overflow-y: auto; border-radius: 10px; box-shadow: inset 0 0 0 1px var(--line); }
+  .route-item { display: grid; gap: 1px; width: 100%; padding: 7px 12px; text-align: left; border-bottom: 1px solid var(--line); }
+  .route-item:hover { background: var(--hover); }
+  .route-item.on { background: var(--selected); }
+  .route-name { font-size: 13.5px; font-weight: 550; }
+  .route-item code, .route-preview code { font-family: var(--mono); font-size: 12px; color: var(--ink-3); overflow-wrap: anywhere; }
+  .route-form { display: grid; gap: 10px; padding: 12px; border-radius: 10px; box-shadow: inset 0 0 0 1px var(--accent); }
+  .route-form h3 { font-size: 14px; font-weight: 650; }
+  .route-form .form-grid label:first-child { grid-column: auto; }
+  .route-preview code { color: var(--accent); font-size: 13px; }
+  .scrape-grid { grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); }
+  .scrape-grid label:first-child { grid-column: auto; }
+}

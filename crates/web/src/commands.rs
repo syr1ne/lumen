@@ -704,6 +704,14 @@ pub static COMMANDS: &[Command] = &[
     cmd!("app.feed_manager", "Feed manager…", App, "", true, |a| a
         .modal
         .set(Modal::FeedManager)),
+    cmd!(
+        "app.discover",
+        "Discover feeds (RSSHub, lists, page to feed)…",
+        App,
+        "",
+        true,
+        |a| a.modal.set(Modal::Discover)
+    ),
     cmd!("app.rules", "Rules…", App, "", true, |a| a
         .modal
         .set(Modal::Rules)),

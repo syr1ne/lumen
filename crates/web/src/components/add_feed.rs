@@ -63,11 +63,10 @@ pub fn AddFeed() -> impl IntoView {
         if u.is_empty() {
             return;
         }
-        // A word without a dot or scheme is a search term, not an address.
+        // A word without a dot or scheme is a search term: look in Discover.
         if !u.contains('.') && !u.contains("://") && !u.starts_with("localhost") {
-            error.set(Some(format!(
-                "“{u}” isn't an address. Paste a website or feed URL; searching feeds by keyword comes with the Discover page."
-            )));
+            app.discover_query.set(u);
+            app.modal.set(Modal::Discover);
             return;
         }
         busy.set(true);
@@ -93,6 +92,13 @@ pub fn AddFeed() -> impl IntoView {
         });
     };
 
+    // Opened from Discover with an address: look it up right away.
+    if let Some(p) = app.add_feed_prefill.get_untracked() {
+        app.add_feed_prefill.set(None);
+        url.set(p);
+        find();
+    }
+
     let follow = move |p: FeedPreview| {
         busy.set(true);
         error.set(None);
@@ -102,6 +108,7 @@ pub fn AddFeed() -> impl IntoView {
             title: Some(title.get_untracked()).filter(|t| !t.trim().is_empty()),
             view_type: Some(view_type.get_untracked()),
             hide_from_timeline: hide.get_untracked(),
+            scrape: None,
         };
         spawn_local(async move {
             match api::subscribe(&req).await {
@@ -136,7 +143,8 @@ pub fn AddFeed() -> impl IntoView {
 
                 {move || match step.get() {
                     Step::Input => view! {
-                        <p class="muted small">"Paste a website (Lumen finds its feed), a feed URL (RSS, Atom, JSON Feed) or an RSSHub route like "<code>"rsshub://github/issue/rust-lang/rust"</code>"."</p>
+                        <p class="muted small">"Paste a website (Lumen finds its feed), a feed URL (RSS, Atom, JSON Feed) or an RSSHub route like "<code>"rsshub://github/issue/rust-lang/rust"</code>". Type a word to search RSSHub."</p>
+                        <p class="muted small">"No feed? "<button class="link" on:click=move |_| app.modal.set(Modal::Discover)>"Discover"</button>" can browse RSSHub routes, follow a shared list or turn a web page into a feed."</p>
                     }.into_any(),
                     Step::Choose(cands) => view! {
                         <p class="muted">"This site has several feeds:"</p>
