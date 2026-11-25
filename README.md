@@ -2,7 +2,7 @@
 
 A fast, self-hostable RSS and information reader written in Rust, for you or a small group. Sign in with email and password; every feature is included and nothing costs money.
 
-> **Status: milestones 1–6 complete** (backend, reader UI, views and media, power features, AI, accounts and the desktop app). Lumen has:
+> **Status: milestones 1–7 complete** (backend, reader UI, views and media, power features, AI, accounts and the desktop app, polish). Lumen has:
 > - a three-pane reader with a nested, drag-and-drop folder tree, six views (Articles, Social, Pictures, Videos, Audio, Notifications), a lightbox, quick look and a podcast player with transcripts
 > - automation rules (hide, star, mark read, rewrite, full text, notify, webhooks) that run on new or starred entries
 > - lists (with optional public pages), smart folders, and inboxes fed by webhook or by a mailbox (IMAP)
@@ -14,6 +14,8 @@ A fast, self-hostable RSS and information reader written in Rust, for you or a s
 > - highlights with notes on any passage
 > - accounts: each person has their own library; admins add users; sessions and personal API tokens can be reviewed and revoked
 > - a desktop app (macOS, Windows, Linux) that runs Lumen on your computer or connects to your server, with a tray, unread badge, native notifications and `lumen://` / `feed:` links
+> - the interface in English, 简体中文 and 日本語; accent colours, fonts and article typography, custom CSS, rebindable shortcuts, code colouring, a table of contents, print / PDF and quote cards
+> - offline reading of recent lists and opened entries, a welcome tour with starter feeds, admin backups, and the `lumen` command-line client
 >
 > See [docs/PARITY.md](docs/PARITY.md) for what's left.
 
