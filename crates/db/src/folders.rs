@@ -127,8 +127,12 @@ impl Db {
         match existing {
             Some(id) => self.folder(id).await,
             None => {
-                self.create_folder(NewFolder { name: name.into(), parent_id, ..Default::default() })
-                    .await
+                self.create_folder(NewFolder {
+                    name: name.into(),
+                    parent_id,
+                    ..Default::default()
+                })
+                .await
             }
         }
     }
@@ -182,19 +186,18 @@ impl Db {
         let color = p.color.unwrap_or(current.color);
         let default_view = p.default_view.unwrap_or(current.default_view);
         let settings = p.settings.unwrap_or(current.settings);
-        let sort_order = match (p.sort_order, p.parent_id) {
-            (Some(s), _) => s,
-            // Re-parented without an explicit position: append at the end.
-            (None, Some(_)) if parent_id != current.parent_id => {
-                sqlx::query_scalar(
+        let sort_order =
+            match (p.sort_order, p.parent_id) {
+                (Some(s), _) => s,
+                // Re-parented without an explicit position: append at the end.
+                (None, Some(_)) if parent_id != current.parent_id => sqlx::query_scalar(
                     "SELECT COALESCE(MAX(sort_order), 0.0) + 1.0 FROM folders WHERE parent_id IS ?",
                 )
                 .bind(parent_id)
                 .fetch_one(&self.pool)
-                .await?
-            }
-            _ => current.sort_order,
-        };
+                .await?,
+                _ => current.sort_order,
+            };
         sqlx::query(
             "UPDATE folders SET name = ?, parent_id = ?, icon = ?, color = ?, sort_order = ?,
                     collapsed = ?, default_view = ?, settings_json = ? WHERE id = ?",
@@ -246,7 +249,10 @@ impl Db {
             }
         }
         // ON DELETE CASCADE removes remaining sub-folders.
-        sqlx::query("DELETE FROM folders WHERE id = ?").bind(id).execute(&mut *tx).await?;
+        sqlx::query("DELETE FROM folders WHERE id = ?")
+            .bind(id)
+            .execute(&mut *tx)
+            .await?;
         tx.commit().await?;
         Ok(())
     }
@@ -280,11 +286,13 @@ pub fn build_tree(folders: Vec<Folder>, feeds: Vec<Feed>, counts: &HashMap<i64, 
     let mut feeds_by_folder: HashMap<Option<i64>, Vec<FeedWithCount>> = HashMap::new();
     for feed in feeds {
         let unread = counts.get(&feed.id).copied().unwrap_or(0);
-        feeds_by_folder.entry(feed.folder_id).or_default().push(FeedWithCount { feed, unread });
+        feeds_by_folder
+            .entry(feed.folder_id)
+            .or_default()
+            .push(FeedWithCount { feed, unread });
     }
     // Feeds pointing at a folder that no longer exists fall back to the root.
-    let known: std::collections::HashSet<i64> =
-        children.values().flatten().map(|f| f.id).collect();
+    let known: std::collections::HashSet<i64> = children.values().flatten().map(|f| f.id).collect();
     let orphan_keys: Vec<Option<i64>> = feeds_by_folder
         .keys()
         .filter(|k| matches!(k, Some(id) if !known.contains(id)))
@@ -305,21 +313,32 @@ pub fn build_tree(folders: Vec<Folder>, feeds: Vec<Feed>, counts: &HashMap<i64, 
         if depth > 512 {
             return vec![];
         }
-        let Some(list) = children.remove(&parent) else { return vec![] };
+        let Some(list) = children.remove(&parent) else {
+            return vec![];
+        };
         list.into_iter()
             .map(|folder| {
                 let kids = build(Some(folder.id), children, feeds, depth + 1);
                 let own = feeds.remove(&Some(folder.id)).unwrap_or_default();
                 let unread = own.iter().map(|f| f.unread).sum::<i64>()
                     + kids.iter().map(|k| k.unread).sum::<i64>();
-                FolderNode { folder, unread, children: kids, feeds: own }
+                FolderNode {
+                    folder,
+                    unread,
+                    children: kids,
+                    feeds: own,
+                }
             })
             .collect()
     }
 
     let top = build(None, &mut children, &mut feeds_by_folder, 0);
     let root_feeds = feeds_by_folder.remove(&None).unwrap_or_default();
-    let total_unread =
-        top.iter().map(|n| n.unread).sum::<i64>() + root_feeds.iter().map(|f| f.unread).sum::<i64>();
-    Tree { folders: top, feeds: root_feeds, total_unread }
+    let total_unread = top.iter().map(|n| n.unread).sum::<i64>()
+        + root_feeds.iter().map(|f| f.unread).sum::<i64>();
+    Tree {
+        folders: top,
+        feeds: root_feeds,
+        total_unread,
+    }
 }

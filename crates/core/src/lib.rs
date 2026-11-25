@@ -1,1 +1,624 @@
+//! Lumen engine: fetching, parsing, discovery, OPML and the refresh scheduler.
+//!
+//! The [`Engine`] is shared by the HTTP API (web/Docker) and, later, the Tauri
+//! desktop shell, so both run exactly the same code path.
 
+pub mod discover;
+pub mod fetch;
+pub mod opml;
+pub mod parse;
+pub mod rsshub;
+pub mod sanitize;
+pub mod schedule;
+
+use std::{
+    collections::{HashMap, HashSet},
+    sync::{Arc, Mutex},
+    time::Duration,
+};
+
+use lumen_db::{
+    Db, DbError, Feed, ViewType,
+    feeds::{FeedFetchMeta, NewFeed},
+    now_ms,
+    settings::FetchSettings,
+};
+use serde::{Deserialize, Serialize};
+use tokio::sync::{Notify, Semaphore, broadcast};
+use utoipa::ToSchema;
+
+use crate::{
+    fetch::{FetchOutcome, build_client, fetch},
+    opml::{OpmlDoc, OpmlNode},
+    parse::{ParsedFeed, parse_feed},
+    schedule::{IntervalInputs, jitter, next_interval_secs},
+};
+
+/// Real-time events pushed to the UI over SSE.
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum Event {
+    /// New entries arrived for a feed.
+    EntriesAdded {
+        feed_id: i64,
+        entry_ids: Vec<i64>,
+    },
+    /// Feed metadata or health changed.
+    FeedUpdated {
+        feed_id: i64,
+    },
+    FeedError {
+        feed_id: i64,
+        error: String,
+    },
+    /// Read state changed somewhere; clients should refetch counts.
+    UnreadChanged,
+    /// Subscriptions or folders changed structurally.
+    TreeChanged,
+    RefreshStarted {
+        feeds: usize,
+    },
+    RefreshFinished {
+        feeds: usize,
+        new_entries: usize,
+    },
+}
+
+#[derive(Debug, thiserror::Error)]
+pub enum EngineError {
+    #[error(transparent)]
+    Db(#[from] DbError),
+    #[error("{0}")]
+    Fetch(#[from] fetch::FetchError),
+    #[error("{0}")]
+    Parse(#[from] parse::ParseError),
+    #[error("{0}")]
+    Opml(#[from] opml::OpmlError),
+    #[error("{0}")]
+    Invalid(String),
+    #[error(transparent)]
+    Other(#[from] anyhow::Error),
+}
+
+pub type EngineResult<T> = Result<T, EngineError>;
+
+/// What the user picked in the subscribe dialog.
+#[derive(Debug, Clone, Default, Deserialize, ToSchema)]
+pub struct SubscribeRequest {
+    /// Feed URL, site URL, bare domain or `rsshub://route`.
+    pub url: String,
+    pub folder_id: Option<i64>,
+    pub title: Option<String>,
+    #[serde(default)]
+    pub view_type: Option<ViewType>,
+}
+
+/// Preview shown before following.
+#[derive(Debug, Clone, Serialize, ToSchema)]
+pub struct FeedPreview {
+    pub url: String,
+    pub title: Option<String>,
+    pub description: Option<String>,
+    pub site_url: Option<String>,
+    pub image: Option<String>,
+    pub entry_count: usize,
+    pub recent: Vec<PreviewEntry>,
+    pub suggested_view: ViewType,
+    pub already_subscribed: Option<i64>,
+}
+
+#[derive(Debug, Clone, Serialize, ToSchema)]
+pub struct PreviewEntry {
+    pub title: Option<String>,
+    pub url: Option<String>,
+    pub published_at: Option<i64>,
+}
+
+#[derive(Debug, Clone, Serialize, ToSchema)]
+pub struct RefreshReport {
+    pub feed_id: i64,
+    pub new_entries: usize,
+    pub not_modified: bool,
+    pub error: Option<String>,
+}
+
+#[derive(Debug, Clone, Default, Serialize, ToSchema)]
+pub struct ImportReport {
+    pub folders_created: usize,
+    pub feeds_added: usize,
+    pub feeds_skipped: usize,
+}
+
+struct Inner {
+    db: Db,
+    client: Mutex<(FetchSettings, reqwest::Client)>,
+    events: broadcast::Sender<Event>,
+    wake: Notify,
+    in_flight: Mutex<HashSet<i64>>,
+    host_limits: Mutex<HashMap<String, Arc<Semaphore>>>,
+}
+
+/// Cheaply cloneable engine handle.
+#[derive(Clone)]
+pub struct Engine(Arc<Inner>);
+
+impl Engine {
+    pub async fn new(db: Db) -> anyhow::Result<Self> {
+        let settings: FetchSettings = db.settings().await?;
+        let client = build_client(&settings)?;
+        let (events, _) = broadcast::channel(1024);
+        Ok(Self(Arc::new(Inner {
+            db,
+            client: Mutex::new((settings, client)),
+            events,
+            wake: Notify::new(),
+            in_flight: Mutex::new(HashSet::new()),
+            host_limits: Mutex::new(HashMap::new()),
+        })))
+    }
+
+    pub fn db(&self) -> &Db {
+        &self.0.db
+    }
+
+    pub fn subscribe_events(&self) -> broadcast::Receiver<Event> {
+        self.0.events.subscribe()
+    }
+
+    pub fn emit(&self, e: Event) {
+        let _ = self.0.events.send(e);
+    }
+
+    /// Current HTTP client, rebuilt if fetch settings changed.
+    async fn client(&self) -> EngineResult<(FetchSettings, reqwest::Client)> {
+        let settings: FetchSettings = self.0.db.settings().await?;
+        let mut guard = self.0.client.lock().unwrap();
+        if guard.0 != settings {
+            let client = build_client(&settings)?;
+            *guard = (settings, client);
+        }
+        Ok(guard.clone())
+    }
+
+    /// Resolve user input to a fetchable URL (+ RSSHub route if any).
+    fn resolve_input(input: &str, settings: &FetchSettings) -> (String, Option<String>) {
+        match rsshub::parse_shorthand(input) {
+            Some(route) => (rsshub::route_url(&settings.rsshub_url, &route), Some(route)),
+            None => (input.trim().to_string(), None),
+        }
+    }
+
+    /// Find feeds for a page/URL.
+    pub async fn discover(&self, input: &str) -> EngineResult<Vec<discover::Candidate>> {
+        let (settings, client) = self.client().await?;
+        if rsshub::parse_shorthand(input).is_some() {
+            let (url, _) = Self::resolve_input(input, &settings);
+            return Ok(vec![discover::Candidate {
+                url: input.trim().into(),
+                title: Some(url),
+            }]);
+        }
+        Ok(discover::discover(&client, input).await?)
+    }
+
+    async fn fetch_parsed(
+        &self,
+        input: &str,
+    ) -> EngineResult<(String, Option<String>, ParsedFeed, fetch::Fetched)> {
+        let (settings, client) = self.client().await?;
+        let (url, route) = Self::resolve_input(input, &settings);
+        let url = discover::normalize_input(&url)
+            .map_err(|e| EngineError::Invalid(e.to_string()))?
+            .to_string();
+        let FetchOutcome::Fetched(f) = fetch(&client, &url, None, None).await? else {
+            return Err(EngineError::Invalid(
+                "server returned 304 to an unconditional request".into(),
+            ));
+        };
+        let parsed = parse_feed(&f.body, &f.final_url)?;
+        Ok((url, route, parsed, f))
+    }
+
+    /// Fetch and parse a feed URL for the subscribe dialog, without saving.
+    pub async fn preview(&self, input: &str) -> EngineResult<FeedPreview> {
+        let (url, route, parsed, _) = self.fetch_parsed(input).await?;
+        let stored_url = if route.is_some() {
+            input.trim().to_string()
+        } else {
+            url.clone()
+        };
+        let already = self.0.db.feed_by_url(&stored_url).await?.map(|f| f.id);
+        Ok(FeedPreview {
+            suggested_view: suggest_view(&parsed),
+            url: stored_url,
+            title: parsed.title,
+            description: parsed.description,
+            site_url: parsed.site_url,
+            image: parsed.image,
+            entry_count: parsed.entries.len(),
+            recent: parsed
+                .entries
+                .iter()
+                .take(5)
+                .map(|e| PreviewEntry {
+                    title: e.title.clone(),
+                    url: e.url.clone(),
+                    published_at: e.published_at,
+                })
+                .collect(),
+            already_subscribed: already,
+        })
+    }
+
+    /// Subscribe: fetch, store the feed and its current entries, schedule refreshes.
+    pub async fn subscribe(&self, req: SubscribeRequest) -> EngineResult<Feed> {
+        let (url, route, parsed, fetched) = self.fetch_parsed(&req.url).await?;
+        // RSSHub feeds are stored by route so changing the instance keeps working.
+        let stored_url = if route.is_some() {
+            req.url.trim().to_string()
+        } else {
+            url
+        };
+        let view_type = match (req.view_type, req.folder_id) {
+            (Some(v), _) => v,
+            (None, Some(fid)) => self
+                .0
+                .db
+                .folder(fid)
+                .await?
+                .default_view
+                .unwrap_or_else(|| suggest_view(&parsed)),
+            (None, None) => suggest_view(&parsed),
+        };
+        let feed = self
+            .0
+            .db
+            .insert_feed(NewFeed {
+                url: stored_url,
+                site_url: parsed.site_url.clone(),
+                title: parsed.title.clone(),
+                custom_title: req.title.filter(|t| !t.trim().is_empty()),
+                description: parsed.description.clone(),
+                image: parsed.image.clone(),
+                language: parsed.language.clone(),
+                folder_id: req.folder_id,
+                view_type,
+                is_rsshub: route.is_some(),
+                rsshub_route: route,
+            })
+            .await?;
+        self.store_fetch(&feed, parsed, fetched).await?;
+        self.emit(Event::TreeChanged);
+        Ok(self.0.db.feed(feed.id).await?)
+    }
+
+    async fn store_fetch(
+        &self,
+        feed: &Feed,
+        parsed: ParsedFeed,
+        f: fetch::Fetched,
+    ) -> EngineResult<usize> {
+        let out = self
+            .0
+            .db
+            .insert_feed_entries(feed.id, &parsed.entries)
+            .await?;
+        let (settings, _) = self.client().await?;
+        let recent = self.0.db.recent_publish_times(feed.id, 10).await?;
+        let secs = next_interval_secs(&IntervalInputs {
+            settings: &settings,
+            override_secs: feed.refresh_interval_override,
+            ttl_minutes: parsed.ttl,
+            max_age_secs: f.max_age,
+            recent_ms: &recent,
+            error_count: 0,
+        });
+        self.0
+            .db
+            .record_fetch_success(
+                feed.id,
+                FeedFetchMeta {
+                    title: parsed.title,
+                    site_url: parsed.site_url,
+                    description: parsed.description,
+                    image: parsed.image,
+                    language: parsed.language,
+                    ttl: parsed.ttl,
+                    websub_hub: parsed.websub_hub,
+                    websub_topic: parsed.websub_self,
+                    etag: f.etag,
+                    last_modified: f.last_modified,
+                },
+                now_ms() + jitter(secs, feed.id) * 1000,
+            )
+            .await?;
+        if !out.inserted.is_empty() {
+            self.emit(Event::EntriesAdded {
+                feed_id: feed.id,
+                entry_ids: out.inserted.clone(),
+            });
+        }
+        self.emit(Event::FeedUpdated { feed_id: feed.id });
+        Ok(out.inserted.len())
+    }
+
+    fn host_semaphore(&self, url: &str, per_host: usize) -> Arc<Semaphore> {
+        let host = url::Url::parse(url)
+            .ok()
+            .and_then(|u| u.host_str().map(String::from))
+            .unwrap_or_default();
+        self.0
+            .host_limits
+            .lock()
+            .unwrap()
+            .entry(host)
+            .or_insert_with(|| Arc::new(Semaphore::new(per_host.max(1))))
+            .clone()
+    }
+
+    /// Refresh one feed now. Never returns an error for fetch problems: those
+    /// are recorded on the feed and reported in the result.
+    pub async fn refresh_feed(&self, feed: &Feed) -> EngineResult<RefreshReport> {
+        let (settings, client) = self.client().await?;
+        let url = match (&feed.rsshub_route, feed.is_rsshub) {
+            (Some(route), true) => rsshub::route_url(&settings.rsshub_url, route),
+            _ => feed.url.clone(),
+        };
+        let permit = self
+            .host_semaphore(&url, settings.per_host_concurrency)
+            .acquire_owned()
+            .await;
+        let result = fetch(
+            &client,
+            &url,
+            feed.etag.as_deref(),
+            feed.last_modified.as_deref(),
+        )
+        .await;
+        drop(permit);
+
+        let outcome: Result<(usize, bool), String> = match result {
+            Ok(FetchOutcome::NotModified { max_age }) => {
+                let recent = self.0.db.recent_publish_times(feed.id, 10).await?;
+                let secs = next_interval_secs(&IntervalInputs {
+                    settings: &settings,
+                    override_secs: feed.refresh_interval_override,
+                    ttl_minutes: feed.ttl,
+                    max_age_secs: max_age,
+                    recent_ms: &recent,
+                    error_count: 0,
+                });
+                self.0
+                    .db
+                    .record_not_modified(feed.id, now_ms() + jitter(secs, feed.id) * 1000)
+                    .await?;
+                Ok((0, true))
+            }
+            Ok(FetchOutcome::Fetched(f)) => {
+                let body = f.body.clone();
+                let final_url = f.final_url.clone();
+                // Parsing is CPU-bound; keep it off the async workers.
+                let parsed = tokio::task::spawn_blocking(move || parse_feed(&body, &final_url))
+                    .await
+                    .map_err(|e| EngineError::Other(e.into()))?;
+                match parsed {
+                    Ok(p) => Ok((self.store_fetch(feed, p, f).await?, false)),
+                    Err(e) => Err(e.to_string()),
+                }
+            }
+            Err(e) => Err(e.to_string()),
+        };
+
+        match outcome {
+            Ok((new_entries, not_modified)) => Ok(RefreshReport {
+                feed_id: feed.id,
+                new_entries,
+                not_modified,
+                error: None,
+            }),
+            Err(error) => {
+                let secs = next_interval_secs(&IntervalInputs {
+                    settings: &settings,
+                    override_secs: feed.refresh_interval_override,
+                    ttl_minutes: None,
+                    max_age_secs: None,
+                    recent_ms: &[],
+                    error_count: feed.error_count + 1,
+                });
+                self.0
+                    .db
+                    .record_fetch_error(feed.id, &error, now_ms() + secs * 1000)
+                    .await?;
+                tracing::debug!(feed_id = feed.id, %error, "feed refresh failed");
+                self.emit(Event::FeedError {
+                    feed_id: feed.id,
+                    error: error.clone(),
+                });
+                Ok(RefreshReport {
+                    feed_id: feed.id,
+                    new_entries: 0,
+                    not_modified: false,
+                    error: Some(error),
+                })
+            }
+        }
+    }
+
+    /// Queue feeds for an immediate refresh by the scheduler.
+    pub async fn request_refresh(&self, feed_ids: &[i64]) -> EngineResult<()> {
+        self.0.db.mark_feeds_due(feed_ids).await?;
+        self.0.wake.notify_one();
+        Ok(())
+    }
+
+    /// Run one scheduler pass: refresh every due feed with bounded concurrency.
+    pub async fn refresh_due(&self) -> EngineResult<(usize, usize)> {
+        let (settings, _) = self.client().await?;
+        let due = self
+            .0
+            .db
+            .due_feeds(now_ms(), (settings.concurrency * 8).max(32) as i64)
+            .await?;
+        let due: Vec<Feed> = {
+            let mut inflight = self.0.in_flight.lock().unwrap();
+            due.into_iter().filter(|f| inflight.insert(f.id)).collect()
+        };
+        if due.is_empty() {
+            return Ok((0, 0));
+        }
+        let count = due.len();
+        self.emit(Event::RefreshStarted { feeds: count });
+        let global = Arc::new(Semaphore::new(settings.concurrency.max(1)));
+        let mut set = tokio::task::JoinSet::new();
+        for feed in due {
+            let engine = self.clone();
+            let global = global.clone();
+            set.spawn(async move {
+                let _permit = global.acquire_owned().await;
+                let r = engine.refresh_feed(&feed).await;
+                engine.0.in_flight.lock().unwrap().remove(&feed.id);
+                r
+            });
+        }
+        let mut new_entries = 0;
+        while let Some(r) = set.join_next().await {
+            match r {
+                Ok(Ok(rep)) => new_entries += rep.new_entries,
+                Ok(Err(e)) => tracing::warn!(error = %e, "refresh task failed"),
+                Err(e) => tracing::error!(error = %e, "refresh task panicked"),
+            }
+        }
+        self.emit(Event::RefreshFinished {
+            feeds: count,
+            new_entries,
+        });
+        Ok((count, new_entries))
+    }
+
+    /// Background loop: refresh due feeds, purge per retention policy. Runs until
+    /// the task is dropped.
+    pub async fn run_scheduler(self) {
+        let mut last_purge = 0i64;
+        loop {
+            if let Err(e) = self.refresh_due().await {
+                tracing::error!(error = %e, "scheduler pass failed");
+            }
+            if now_ms() - last_purge > 3_600_000 {
+                last_purge = now_ms();
+                if let Err(e) = self.apply_retention().await {
+                    tracing::warn!(error = %e, "retention purge failed");
+                }
+            }
+            tokio::select! {
+                _ = self.0.wake.notified() => {}
+                _ = tokio::time::sleep(Duration::from_secs(15)) => {}
+            }
+        }
+    }
+
+    async fn apply_retention(&self) -> EngineResult<()> {
+        let s: FetchSettings = self.0.db.settings().await?;
+        if let Some(days) = s.retention_days.filter(|d| *d > 0) {
+            let n = self
+                .0
+                .db
+                .purge_read_entries(now_ms() - days * 86_400_000)
+                .await?;
+            if n > 0 {
+                tracing::info!(deleted = n, "retention policy purged read entries");
+                self.emit(Event::UnreadChanged);
+            }
+        }
+        Ok(())
+    }
+
+    /// Import an OPML document, recreating its folder hierarchy. Feeds are
+    /// stored immediately (no network) and fetched by the scheduler.
+    pub async fn import_opml(
+        &self,
+        xml: &str,
+        into_folder: Option<i64>,
+    ) -> EngineResult<ImportReport> {
+        let doc: OpmlDoc = opml::parse(xml)?;
+        let mut report = ImportReport::default();
+        let before = self.0.db.folders().await?.len();
+        let mut stack: Vec<(Option<i64>, &[OpmlNode])> = vec![(into_folder, &doc.root)];
+        while let Some((parent, nodes)) = stack.pop() {
+            for node in nodes {
+                match node {
+                    OpmlNode::Folder { name, children } => {
+                        let f = self.0.db.ensure_folder(parent, name).await?;
+                        stack.push((Some(f.id), children));
+                    }
+                    OpmlNode::Feed(feed) => {
+                        if self.0.db.feed_by_url(&feed.xml_url).await?.is_some() {
+                            report.feeds_skipped += 1;
+                            continue;
+                        }
+                        let route = rsshub::parse_shorthand(&feed.xml_url);
+                        self.0
+                            .db
+                            .insert_feed(NewFeed {
+                                url: feed.xml_url.clone(),
+                                title: feed.title.clone(),
+                                site_url: feed.html_url.clone(),
+                                folder_id: parent,
+                                view_type: feed.view.unwrap_or_default(),
+                                is_rsshub: route.is_some(),
+                                rsshub_route: route,
+                                ..Default::default()
+                            })
+                            .await?;
+                        report.feeds_added += 1;
+                    }
+                }
+            }
+        }
+        report.folders_created = self.0.db.folders().await?.len() - before;
+        self.emit(Event::TreeChanged);
+        self.0.wake.notify_one();
+        Ok(report)
+    }
+
+    pub async fn export_opml(&self) -> EngineResult<String> {
+        Ok(opml::export(
+            &self.0.db.tree().await?,
+            "Lumen subscriptions",
+        ))
+    }
+}
+
+/// Guess the best view from feed contents.
+pub fn suggest_view(p: &ParsedFeed) -> ViewType {
+    use lumen_db::MediaKind;
+    let n = p.entries.len().max(1);
+    let with = |pred: &dyn Fn(&lumen_db::NewEntry) -> bool| {
+        p.entries.iter().filter(|e| pred(e)).count() * 2 > n
+    };
+    let host = p.site_url.as_deref().unwrap_or("");
+    if host.contains("youtube.com") || host.contains("bilibili.com") || host.contains("vimeo.com") {
+        return ViewType::Videos;
+    }
+    if with(&|e| {
+        e.attachments
+            .iter()
+            .any(|a| a.mime.as_deref().is_some_and(|m| m.starts_with("audio/")))
+    }) {
+        return ViewType::Audio;
+    }
+    if with(&|e| e.media.iter().any(|m| m.kind == MediaKind::Video)) {
+        return ViewType::Videos;
+    }
+    // Picture feeds: images and almost no text.
+    if with(&|e| {
+        e.media.iter().any(|m| m.kind == MediaKind::Image)
+            && e.description.as_deref().map_or(0, |d| d.chars().count()) < 80
+    }) {
+        return ViewType::Pictures;
+    }
+    // Social: short posts, mostly no titles.
+    if with(&|e| e.title.is_none() || e.title == e.description) {
+        return ViewType::Social;
+    }
+    ViewType::Articles
+}

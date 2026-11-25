@@ -71,18 +71,22 @@ impl Db {
     }
 
     pub async fn feed(&self, id: i64) -> DbResult<Feed> {
-        sqlx::query_as::<_, Feed>(AssertSqlSafe(format!("SELECT {FEED_COLS} FROM feeds WHERE id = ?")))
-            .bind(id)
-            .fetch_optional(&self.pool)
-            .await?
-            .ok_or(DbError::NotFound)
+        sqlx::query_as::<_, Feed>(AssertSqlSafe(format!(
+            "SELECT {FEED_COLS} FROM feeds WHERE id = ?"
+        )))
+        .bind(id)
+        .fetch_optional(&self.pool)
+        .await?
+        .ok_or(DbError::NotFound)
     }
 
     pub async fn feed_by_url(&self, url: &str) -> DbResult<Option<Feed>> {
-        Ok(sqlx::query_as::<_, Feed>(AssertSqlSafe(format!("SELECT {FEED_COLS} FROM feeds WHERE url = ?")))
-            .bind(url)
-            .fetch_optional(&self.pool)
-            .await?)
+        Ok(sqlx::query_as::<_, Feed>(AssertSqlSafe(format!(
+            "SELECT {FEED_COLS} FROM feeds WHERE url = ?"
+        )))
+        .bind(url)
+        .fetch_optional(&self.pool)
+        .await?)
     }
 
     /// Feeds due for a refresh, oldest-due first.
@@ -120,7 +124,10 @@ impl Db {
 
     pub async fn insert_feed(&self, f: NewFeed) -> DbResult<Feed> {
         if self.feed_by_url(&f.url).await?.is_some() {
-            return Err(DbError::Conflict(format!("already subscribed to {}", f.url)));
+            return Err(DbError::Conflict(format!(
+                "already subscribed to {}",
+                f.url
+            )));
         }
         if let Some(folder) = f.folder_id {
             self.folder(folder).await?;
@@ -161,21 +168,24 @@ impl Db {
             self.folder(folder).await?;
         }
         let folder_id = p.folder_id.unwrap_or(cur.folder_id);
-        let sort_order = match p.sort_order {
-            Some(s) => s,
-            None if folder_id != cur.folder_id => {
-                sqlx::query_scalar(
+        let sort_order =
+            match p.sort_order {
+                Some(s) => s,
+                None if folder_id != cur.folder_id => sqlx::query_scalar(
                     "SELECT COALESCE(MAX(sort_order), 0.0) + 1.0 FROM feeds WHERE folder_id IS ?",
                 )
                 .bind(folder_id)
                 .fetch_one(&self.pool)
-                .await?
-            }
-            None => cur.sort_order,
-        };
-        let interval = p.refresh_interval_override.unwrap_or(cur.refresh_interval_override);
+                .await?,
+                None => cur.sort_order,
+            };
+        let interval = p
+            .refresh_interval_override
+            .unwrap_or(cur.refresh_interval_override);
         if matches!(interval, Some(s) if s < 60) {
-            return Err(DbError::Invalid("refresh interval must be at least 60 seconds".into()));
+            return Err(DbError::Invalid(
+                "refresh interval must be at least 60 seconds".into(),
+            ));
         }
         let custom_title = p
             .custom_title
@@ -200,7 +210,10 @@ impl Db {
     }
 
     pub async fn delete_feed(&self, id: i64) -> DbResult<()> {
-        let n = sqlx::query("DELETE FROM feeds WHERE id = ?").bind(id).execute(&self.pool).await?;
+        let n = sqlx::query("DELETE FROM feeds WHERE id = ?")
+            .bind(id)
+            .execute(&self.pool)
+            .await?;
         if n.rows_affected() == 0 {
             return Err(DbError::NotFound);
         }

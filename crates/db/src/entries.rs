@@ -131,10 +131,14 @@ fn encode_cursor(ts: i64, id: i64) -> String {
     format!("{ts}_{id}")
 }
 fn decode_cursor(s: &str) -> DbResult<(i64, i64)> {
-    let (a, b) = s.split_once('_').ok_or_else(|| DbError::Invalid("bad cursor".into()))?;
+    let (a, b) = s
+        .split_once('_')
+        .ok_or_else(|| DbError::Invalid("bad cursor".into()))?;
     Ok((
-        a.parse().map_err(|_| DbError::Invalid("bad cursor".into()))?,
-        b.parse().map_err(|_| DbError::Invalid("bad cursor".into()))?,
+        a.parse()
+            .map_err(|_| DbError::Invalid("bad cursor".into()))?,
+        b.parse()
+            .map_err(|_| DbError::Invalid("bad cursor".into()))?,
     ))
 }
 
@@ -160,7 +164,8 @@ fn push_scope(qb: &mut QueryBuilder<Sqlite>, scope: Scope) {
             );
         }
         Scope::View(v) => {
-            qb.push(" AND COALESCE(f.view_type, i.view_type) = ").push_bind(v.as_i64());
+            qb.push(" AND COALESCE(f.view_type, i.view_type) = ")
+                .push_bind(v.as_i64());
         }
     }
 }
@@ -260,11 +265,13 @@ impl Db {
     }
 
     pub async fn entry(&self, id: i64) -> DbResult<Entry> {
-        sqlx::query_as::<_, Entry>(AssertSqlSafe(format!("SELECT {ENTRY_COLS} FROM entries WHERE id = ?")))
-            .bind(id)
-            .fetch_optional(&self.pool)
-            .await?
-            .ok_or(DbError::NotFound)
+        sqlx::query_as::<_, Entry>(AssertSqlSafe(format!(
+            "SELECT {ENTRY_COLS} FROM entries WHERE id = ?"
+        )))
+        .bind(id)
+        .fetch_optional(&self.pool)
+        .await?
+        .ok_or(DbError::NotFound)
     }
 
     /// Timeline page. Uses keyset pagination on (sort timestamp, id) so deep
@@ -340,7 +347,10 @@ impl Db {
         } else {
             None
         };
-        Ok(EntryPage { entries: rows.into_iter().map(|r| r.entry).collect(), next_cursor })
+        Ok(EntryPage {
+            entries: rows.into_iter().map(|r| r.entry).collect(),
+            next_cursor,
+        })
     }
 
     /// Apply read / star / read-later changes. Returns the number of rows touched.
@@ -351,11 +361,18 @@ impl Db {
         let now = now_ms();
         let mut total = 0;
         let mut tx = self.pool.begin().await?;
-        for (col, val) in [("read_at", p.read), ("starred_at", p.starred), ("read_later_at", p.read_later)] {
+        for (col, val) in [
+            ("read_at", p.read),
+            ("starred_at", p.starred),
+            ("read_later_at", p.read_later),
+        ] {
             let Some(on) = val else { continue };
-            let mut qb: QueryBuilder<Sqlite> = QueryBuilder::new(format!("UPDATE entries SET {col} = "));
+            let mut qb: QueryBuilder<Sqlite> =
+                QueryBuilder::new(format!("UPDATE entries SET {col} = "));
             if on {
-                qb.push(format!("COALESCE({col}, ")).push_bind(now).push(")");
+                qb.push(format!("COALESCE({col}, "))
+                    .push_bind(now)
+                    .push(")");
             } else {
                 qb.push("NULL");
             }
@@ -381,7 +398,8 @@ impl Db {
         );
         push_scope(&mut qb, req.scope);
         if let Some(t) = req.older_than {
-            qb.push(" AND COALESCE(e.published_at, e.inserted_at) < ").push_bind(t);
+            qb.push(" AND COALESCE(e.published_at, e.inserted_at) < ")
+                .push_bind(t);
         }
         let ids: Vec<i64> = qb.build_query_scalar().fetch_all(&self.pool).await?;
         for chunk in ids.chunks(500) {
@@ -408,7 +426,9 @@ impl Db {
     /// Full-text search. `query` is user text; it is turned into a safe FTS5
     /// prefix query (each term quoted, last term prefix-matched).
     pub async fn search_entries(&self, query: &str, limit: i64) -> DbResult<Vec<SearchHit>> {
-        let Some(fts) = to_fts_query(query) else { return Ok(vec![]) };
+        let Some(fts) = to_fts_query(query) else {
+            return Ok(vec![]);
+        };
         let rows: Vec<SearchRow> = sqlx::query_as(AssertSqlSafe(format!(
             "SELECT {SUMMARY_COLS},
                     snippet(entries_fts, -1, '<mark>', '</mark>', '…', 24) AS snippet
@@ -420,7 +440,13 @@ impl Db {
         .bind(limit.clamp(1, 200))
         .fetch_all(&self.pool)
         .await?;
-        Ok(rows.into_iter().map(|r| SearchHit { entry: r.entry, snippet: r.snippet }).collect())
+        Ok(rows
+            .into_iter()
+            .map(|r| SearchHit {
+                entry: r.entry,
+                snippet: r.snippet,
+            })
+            .collect())
     }
 
     /// Delete read, unstarred, non-read-later entries older than `cutoff_ms`.
@@ -442,7 +468,11 @@ impl Db {
 pub fn to_fts_query(input: &str) -> Option<String> {
     let terms: Vec<String> = input
         .split_whitespace()
-        .map(|t| t.chars().filter(|c| c.is_alphanumeric()).collect::<String>())
+        .map(|t| {
+            t.chars()
+                .filter(|c| c.is_alphanumeric())
+                .collect::<String>()
+        })
         .filter(|t| !t.is_empty())
         .map(|t| format!("\"{t}\""))
         .collect();

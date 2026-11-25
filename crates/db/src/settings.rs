@@ -65,10 +65,11 @@ impl Db {
     /// Load a settings group, falling back to defaults (and for unknown/invalid
     /// stored JSON, logging and falling back rather than failing).
     pub async fn settings<T: SettingsGroup>(&self) -> DbResult<T> {
-        let raw: Option<String> = sqlx::query_scalar("SELECT value_json FROM settings WHERE key = ?")
-            .bind(T::KEY)
-            .fetch_optional(&self.pool)
-            .await?;
+        let raw: Option<String> =
+            sqlx::query_scalar("SELECT value_json FROM settings WHERE key = ?")
+                .bind(T::KEY)
+                .fetch_optional(&self.pool)
+                .await?;
         Ok(match raw {
             Some(s) => serde_json::from_str(&s).unwrap_or_else(|e| {
                 tracing::warn!(key = T::KEY, error = %e, "invalid stored settings; using defaults");
@@ -92,7 +93,10 @@ impl Db {
     }
 
     pub async fn reset_settings<T: SettingsGroup>(&self) -> DbResult<()> {
-        sqlx::query("DELETE FROM settings WHERE key = ?").bind(T::KEY).execute(&self.pool).await?;
+        sqlx::query("DELETE FROM settings WHERE key = ?")
+            .bind(T::KEY)
+            .execute(&self.pool)
+            .await?;
         Ok(())
     }
 }

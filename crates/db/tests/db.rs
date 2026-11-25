@@ -11,17 +11,25 @@ async fn db() -> Db {
 }
 
 async fn folder(db: &Db, name: &str, parent: Option<i64>) -> i64 {
-    db.create_folder(NewFolder { name: name.into(), parent_id: parent, ..Default::default() })
-        .await
-        .unwrap()
-        .id
+    db.create_folder(NewFolder {
+        name: name.into(),
+        parent_id: parent,
+        ..Default::default()
+    })
+    .await
+    .unwrap()
+    .id
 }
 
 async fn feed(db: &Db, url: &str, folder: Option<i64>) -> i64 {
-    db.insert_feed(NewFeed { url: url.into(), folder_id: folder, ..Default::default() })
-        .await
-        .unwrap()
-        .id
+    db.insert_feed(NewFeed {
+        url: url.into(),
+        folder_id: folder,
+        ..Default::default()
+    })
+    .await
+    .unwrap()
+    .id
 }
 
 fn entries(n: usize, prefix: &str) -> Vec<NewEntry> {
@@ -60,7 +68,10 @@ async fn nested_folders_roll_up_unread_counts() {
 
     // Marking the Tech folder read is recursive.
     let ids = db
-        .mark_scope_read(&MarkReadRequest { scope: Scope::Folder(tech), older_than: None })
+        .mark_scope_read(&MarkReadRequest {
+            scope: Scope::Folder(tech),
+            older_than: None,
+        })
         .await
         .unwrap();
     assert_eq!(ids.len(), 5);
@@ -69,9 +80,13 @@ async fn nested_folders_roll_up_unread_counts() {
     assert_eq!(tree.total_unread, 4);
 
     // Undo.
-    db.set_entry_state(&EntryStatePatch { ids, read: Some(false), ..Default::default() })
-        .await
-        .unwrap();
+    db.set_entry_state(&EntryStatePatch {
+        ids,
+        read: Some(false),
+        ..Default::default()
+    })
+    .await
+    .unwrap();
     assert_eq!(db.tree().await.unwrap().total_unread, 9);
 }
 
@@ -84,17 +99,38 @@ async fn reparenting_prevents_cycles() {
 
     for target in [a, b, c] {
         let err = db
-            .update_folder(a, FolderPatch { parent_id: Some(Some(target)), ..Default::default() })
+            .update_folder(
+                a,
+                FolderPatch {
+                    parent_id: Some(Some(target)),
+                    ..Default::default()
+                },
+            )
             .await
             .unwrap_err();
-        assert!(matches!(err, DbError::Invalid(_)), "moving A under {target} must fail");
+        assert!(
+            matches!(err, DbError::Invalid(_)),
+            "moving A under {target} must fail"
+        );
     }
     // Moving C to the root, then A under C, is fine.
-    db.update_folder(c, FolderPatch { parent_id: Some(None), ..Default::default() })
-        .await
-        .unwrap();
+    db.update_folder(
+        c,
+        FolderPatch {
+            parent_id: Some(None),
+            ..Default::default()
+        },
+    )
+    .await
+    .unwrap();
     let moved = db
-        .update_folder(a, FolderPatch { parent_id: Some(Some(c)), ..Default::default() })
+        .update_folder(
+            a,
+            FolderPatch {
+                parent_id: Some(Some(c)),
+                ..Default::default()
+            },
+        )
         .await
         .unwrap();
     assert_eq!(moved.parent_id, Some(c));
@@ -110,11 +146,15 @@ async fn delete_folder_modes() {
     let f_mid = feed(&db, "https://mid.test/feed", Some(mid)).await;
     let f_leaf = feed(&db, "https://leaf.test/feed", Some(leaf)).await;
 
-    db.delete_folder(mid, DeleteMode::MoveChildrenUp).await.unwrap();
+    db.delete_folder(mid, DeleteMode::MoveChildrenUp)
+        .await
+        .unwrap();
     assert_eq!(db.folder(leaf).await.unwrap().parent_id, Some(root));
     assert_eq!(db.feed(f_mid).await.unwrap().folder_id, Some(root));
 
-    db.delete_folder(root, DeleteMode::DeleteFeeds).await.unwrap();
+    db.delete_folder(root, DeleteMode::DeleteFeeds)
+        .await
+        .unwrap();
     assert!(matches!(db.feed(f_leaf).await, Err(DbError::NotFound)));
     assert!(matches!(db.feed(f_mid).await, Err(DbError::NotFound)));
     assert!(db.folders().await.unwrap().is_empty());
@@ -125,18 +165,48 @@ async fn entries_dedupe_by_guid_and_hash() {
     let db = db().await;
     let f = feed(&db, "https://d.test/feed", None).await;
     let batch = entries(5, "d");
-    assert_eq!(db.insert_feed_entries(f, &batch).await.unwrap().inserted.len(), 5);
+    assert_eq!(
+        db.insert_feed_entries(f, &batch)
+            .await
+            .unwrap()
+            .inserted
+            .len(),
+        5
+    );
     // Same batch again: nothing new.
-    assert_eq!(db.insert_feed_entries(f, &batch).await.unwrap().inserted.len(), 0);
+    assert_eq!(
+        db.insert_feed_entries(f, &batch)
+            .await
+            .unwrap()
+            .inserted
+            .len(),
+        0
+    );
     // Different GUID, same URL+title: still a duplicate.
     let mut dup = batch[0].clone();
     dup.guid = "changed-guid".into();
-    assert_eq!(db.insert_feed_entries(f, &[dup]).await.unwrap().inserted.len(), 0);
+    assert_eq!(
+        db.insert_feed_entries(f, &[dup])
+            .await
+            .unwrap()
+            .inserted
+            .len(),
+        0
+    );
     // Same GUID with a new title updates in place and keeps state.
-    let id = db.list_entries(&EntryQuery::default()).await.unwrap().entries[4].id;
-    db.set_entry_state(&EntryStatePatch { ids: vec![id], starred: Some(true), ..Default::default() })
+    let id = db
+        .list_entries(&EntryQuery::default())
         .await
-        .unwrap();
+        .unwrap()
+        .entries[4]
+        .id;
+    db.set_entry_state(&EntryStatePatch {
+        ids: vec![id],
+        starred: Some(true),
+        ..Default::default()
+    })
+    .await
+    .unwrap();
     let mut edited = batch[0].clone();
     edited.title = Some("Edited".into());
     let out = db.insert_feed_entries(f, &[edited]).await.unwrap();
@@ -156,7 +226,11 @@ async fn keyset_pagination_and_filters() {
     let mut cursor = None;
     loop {
         let page = db
-            .list_entries(&EntryQuery { cursor: cursor.clone(), limit: Some(50), ..Default::default() })
+            .list_entries(&EntryQuery {
+                cursor: cursor.clone(),
+                limit: Some(50),
+                ..Default::default()
+            })
             .await
             .unwrap();
         seen.extend(page.entries.iter().map(|e| e.published_at.unwrap()));
@@ -166,10 +240,16 @@ async fn keyset_pagination_and_filters() {
         }
     }
     assert_eq!(seen.len(), 120);
-    assert!(seen.windows(2).all(|w| w[0] > w[1]), "newest first, no duplicates");
+    assert!(
+        seen.windows(2).all(|w| w[0] > w[1]),
+        "newest first, no duplicates"
+    );
 
     let first3: Vec<i64> = db
-        .list_entries(&EntryQuery { limit: Some(3), ..Default::default() })
+        .list_entries(&EntryQuery {
+            limit: Some(3),
+            ..Default::default()
+        })
         .await
         .unwrap()
         .entries
@@ -185,12 +265,19 @@ async fn keyset_pagination_and_filters() {
     .await
     .unwrap();
     let unread = db
-        .list_entries(&EntryQuery { filter: Filter::Unread, limit: Some(500), ..Default::default() })
+        .list_entries(&EntryQuery {
+            filter: Filter::Unread,
+            limit: Some(500),
+            ..Default::default()
+        })
         .await
         .unwrap();
     assert_eq!(unread.entries.len(), 117);
     let starred = db
-        .list_entries(&EntryQuery { filter: Filter::Starred, ..Default::default() })
+        .list_entries(&EntryQuery {
+            filter: Filter::Starred,
+            ..Default::default()
+        })
         .await
         .unwrap();
     assert_eq!(starred.entries.len(), 3);
@@ -229,5 +316,8 @@ async fn settings_round_trip() {
     db.save_settings(&s).await.unwrap();
     assert_eq!(db.settings::<FetchSettings>().await.unwrap().concurrency, 4);
     db.reset_settings::<FetchSettings>().await.unwrap();
-    assert_eq!(db.settings::<FetchSettings>().await.unwrap(), FetchSettings::default());
+    assert_eq!(
+        db.settings::<FetchSettings>().await.unwrap(),
+        FetchSettings::default()
+    );
 }

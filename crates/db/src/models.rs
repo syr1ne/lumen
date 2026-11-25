@@ -45,7 +45,9 @@ impl sqlx::Type<sqlx::Sqlite> for ViewType {
 }
 impl<'r> sqlx::Decode<'r, sqlx::Sqlite> for ViewType {
     fn decode(value: sqlx::sqlite::SqliteValueRef<'r>) -> Result<Self, sqlx::error::BoxDynError> {
-        Ok(Self::from_i64(<i64 as sqlx::Decode<sqlx::Sqlite>>::decode(value)?))
+        Ok(Self::from_i64(<i64 as sqlx::Decode<sqlx::Sqlite>>::decode(
+            value,
+        )?))
     }
 }
 
