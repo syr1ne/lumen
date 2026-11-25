@@ -49,6 +49,15 @@ pub fn request_permission(done: impl Fn(String) + 'static) {
 
 pub fn show(app: App, entry_id: Option<i64>, title: &str, body: Option<&str>) {
     let hidden = document().hidden();
+    // The desktop app shows native notifications (web views don't
+    // reliably support the Notifications API).
+    if hidden && crate::desktop::is_desktop() {
+        crate::desktop::fire(
+            "notify",
+            serde_json::json!({ "title": title, "body": body }),
+        );
+        return;
+    }
     if hidden && permission() == "granted" {
         let opts = web_sys::NotificationOptions::new();
         if let Some(b) = body {

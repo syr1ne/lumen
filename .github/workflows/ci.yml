@@ -25,8 +25,10 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - run: cargo fmt --all -- --check
         if: matrix.os == 'ubuntu-latest'
-      - run: cargo clippy --workspace --all-targets -- -D warnings
-      - run: cargo test --workspace
+      # The desktop app has its own job (it needs the web build and, on
+      # Linux, the system web view).
+      - run: cargo clippy --workspace --exclude lumen-desktop --all-targets -- -D warnings
+      - run: cargo test --workspace --exclude lumen-desktop
 
   web:
     name: Web UI (WASM) build and size budget
@@ -104,9 +106,34 @@ jobs:
             e2e/test-results
           retention-days: 7
 
+  desktop:
+    name: Desktop app (Tauri) on ${{ matrix.os }}
+    needs: [web]
+    strategy:
+      matrix:
+        os: [ubuntu-22.04, macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+      - uses: Swatinem/rust-cache@v2
+      - uses: actions/download-artifact@v4
+        with:
+          name: web-dist
+          path: crates/web/dist
+      - name: System web view (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev patchelf
+      - run: cargo clippy -p lumen-desktop --all-targets -- -D warnings
+      - run: cargo test -p lumen-desktop
+
   docker:
     name: Docker image (amd64 + arm64)
-    needs: [check, web, e2e]
+    needs: [check, web, e2e, desktop]
     runs-on: ubuntu-latest
     permissions:
       contents: read

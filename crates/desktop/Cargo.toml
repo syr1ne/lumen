@@ -1,0 +1,33 @@
+[package]
+name = "lumen-desktop"
+description = "Lumen desktop app (Tauri 2): local and remote modes"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[build-dependencies]
+tauri-build = { version = "2.7", features = [] }
+
+[dependencies]
+anyhow.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
+reqwest.workspace = true
+url.workspace = true
+lumen-server.workspace = true
+tauri = { version = "2.12", features = ["tray-icon", "image-png"] }
+tauri-plugin-window-state = "2.5"
+tauri-plugin-autostart = "2.7"
+tauri-plugin-deep-link = "2.6"
+tauri-plugin-single-instance = { version = "2.5", features = ["deep-link"] }
+tauri-plugin-notification = "2.8"
+tauri-plugin-updater = "2.14"
+tauri-plugin-opener = "2.7"
+
+[features]
+# Tauri uses this to tell dev builds (served by `cargo tauri dev`) from bundles.
+custom-protocol = ["tauri/custom-protocol"]

@@ -5,6 +5,7 @@ mod api;
 mod auth;
 mod commands;
 mod components;
+mod desktop;
 mod highlights;
 mod icons;
 mod keys;
@@ -102,6 +103,7 @@ fn MainApp() -> impl IntoView {
         }
     });
     sse::connect(app);
+    desktop::install(app);
     keys::install(app);
     player::Player::install(app);
     components::integrations::reload(app);

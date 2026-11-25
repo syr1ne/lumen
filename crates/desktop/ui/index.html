@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Lumen</title>
+  <link rel="stylesheet" href="connect.css" />
+  <script src="connect.js" defer></script>
+</head>
+<body>
+  <main>
+    <div class="brand"><span class="mark" aria-hidden="true"></span>Lumen</div>
+    <h1>How do you want to use Lumen?</h1>
+    <div class="choices" role="radiogroup" aria-label="Where your library lives">
+      <label class="choice">
+        <input type="radio" name="mode" value="local" checked />
+        <span><strong>On this computer</strong>
+          <small>Lumen runs here and keeps your library on this computer.</small></span>
+      </label>
+      <label class="choice">
+        <input type="radio" name="mode" value="remote" />
+        <span><strong>Connect to a Lumen server</strong>
+          <small>Use the library on your own server, with your account there.</small></span>
+      </label>
+    </div>
+    <form id="form">
+      <label id="url-field" class="field" hidden>
+        <span>Server address</span>
+        <input id="url" type="url" placeholder="https://rss.example.com" autocomplete="url" />
+      </label>
+      <p id="error" class="error" role="alert" hidden></p>
+      <button id="go" class="button" type="submit">Continue</button>
+    </form>
+    <p class="note">You can switch later from the Lumen menu.</p>
+  </main>
+</body>
+</html>

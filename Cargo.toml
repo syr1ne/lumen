@@ -1,7 +1,8 @@
 [workspace]
 resolver = "3"
-members = ["crates/types", "crates/core", "crates/db", "crates/api", "crates/server", "crates/web"]
-# The web crate targets wasm32 and is built with trunk; host builds skip it by default.
+members = ["crates/types", "crates/core", "crates/db", "crates/api", "crates/server", "crates/web", "crates/desktop"]
+# The web crate targets wasm32 and is built with trunk; the desktop crate needs
+# the platform web view. Host builds skip both by default.
 default-members = ["crates/types", "crates/core", "crates/db", "crates/api", "crates/server"]
 
 [workspace.package]
@@ -30,6 +31,7 @@ lumen-types = { path = "crates/types" }
 lumen-core = { path = "crates/core" }
 lumen-db = { path = "crates/db" }
 lumen-api = { path = "crates/api" }
+lumen-server = { path = "crates/server" }
 
 anyhow = "1"
 thiserror = "2"

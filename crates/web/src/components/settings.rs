@@ -295,6 +295,7 @@ fn GeneralTab() -> impl IntoView {
                 }
             })>"Reset reader preferences"</button>
         </div>
+        {crate::desktop::is_desktop().then(|| view! { <crate::desktop::DesktopSection /> })}
     }
 }
 

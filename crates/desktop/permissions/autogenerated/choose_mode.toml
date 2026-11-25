@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-choose-mode"
+description = "Enables the choose_mode command without any pre-configured scope."
+commands.allow = ["choose_mode"]
+
+[[permission]]
+identifier = "deny-choose-mode"
+description = "Denies the choose_mode command without any pre-configured scope."
+commands.deny = ["choose_mode"]
