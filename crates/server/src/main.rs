@@ -103,8 +103,9 @@ async fn main() -> anyhow::Result<()> {
         }
     }
 
-    let engine = Engine::new(db).await?;
+    let engine = Engine::with_cache_dir(db, Some(cfg.data_dir.join("cache"))).await?;
     let scheduler = tokio::spawn(engine.clone().run_scheduler());
+    let jobs = tokio::spawn(engine.clone().run_jobs());
 
     let app = app(engine, &cfg.web_dir);
     let addr = SocketAddr::new(cfg.bind, cfg.port);
@@ -125,6 +126,7 @@ async fn main() -> anyhow::Result<()> {
         .with_graceful_shutdown(shutdown_signal())
         .await?;
     scheduler.abort();
+    jobs.abort();
     Ok(())
 }
 
@@ -142,7 +144,8 @@ fn app(engine: Engine, web_dir: &std::path::Path) -> Router {
             .fallback(|| async { axum::response::Html(include_str!("placeholder.html")) })
     };
     router
-        .layer(SetResponseHeaderLayer::overriding(
+        // `if_not_present`: routes like the image proxy set a stricter CSP of their own.
+        .layer(SetResponseHeaderLayer::if_not_present(
             header::CONTENT_SECURITY_POLICY,
             HeaderValue::from_static(CSP),
         ))

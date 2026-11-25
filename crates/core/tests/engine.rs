@@ -263,3 +263,298 @@ async fn discovery_probes_common_paths() {
         vec![format!("{}/rss.xml", server.uri())]
     );
 }
+
+#[tokio::test]
+async fn permanent_redirect_migrates_feed_url_temporary_does_not() {
+    let server = MockServer::start().await;
+    let e = engine().await;
+    Mock::given(path("/new.xml"))
+        .respond_with(ResponseTemplate::new(200).set_body_string(rss(&[("1", "One")])))
+        .mount(&server)
+        .await;
+    Mock::given(path("/temp.xml"))
+        .respond_with(ResponseTemplate::new(302).insert_header("location", "/new.xml"))
+        .mount(&server)
+        .await;
+    Mock::given(path("/old.xml"))
+        .respond_with(ResponseTemplate::new(301).insert_header("location", "/new.xml"))
+        .mount(&server)
+        .await;
+
+    // Subscribe to the temporary URL: following works, URL is kept.
+    let t = e
+        .subscribe(SubscribeRequest {
+            url: format!("{}/temp.xml", server.uri()),
+            ..Default::default()
+        })
+        .await
+        .unwrap();
+    e.refresh_feed(&e.db().feed(t.id).await.unwrap())
+        .await
+        .unwrap();
+    assert_eq!(
+        e.db().feed(t.id).await.unwrap().url,
+        format!("{}/temp.xml", server.uri())
+    );
+
+    // A feed whose URL now answers 301 is moved to the new URL on refresh.
+    let old_url = format!("{}/old.xml", server.uri());
+    let f = e
+        .db()
+        .insert_feed(lumen_db::feeds::NewFeed {
+            url: old_url.clone(),
+            ..Default::default()
+        })
+        .await
+        .unwrap();
+    let r = e.refresh_feed(&f).await.unwrap();
+    assert_eq!(r.error, None);
+    let moved = e.db().feed(f.id).await.unwrap();
+    assert_eq!(moved.url, format!("{}/new.xml", server.uri()));
+    assert_eq!(moved.previous_url.as_deref(), Some(old_url.as_str()));
+}
+
+#[tokio::test]
+async fn retry_after_delays_next_check() {
+    let server = MockServer::start().await;
+    Mock::given(path("/f"))
+        .respond_with(ResponseTemplate::new(200).set_body_string(rss(&[("1", "One")])))
+        .up_to_n_times(1)
+        .mount(&server)
+        .await;
+    let e = engine().await;
+    let feed = e
+        .subscribe(SubscribeRequest {
+            url: format!("{}/f", server.uri()),
+            ..Default::default()
+        })
+        .await
+        .unwrap();
+    server.reset().await;
+    Mock::given(path("/f"))
+        .respond_with(ResponseTemplate::new(429).insert_header("retry-after", "7200"))
+        .mount(&server)
+        .await;
+    let before = lumen_db::now_ms();
+    let r = e
+        .refresh_feed(&e.db().feed(feed.id).await.unwrap())
+        .await
+        .unwrap();
+    assert_eq!(r.error.as_deref(), Some("HTTP 429 Too Many Requests"));
+    let next = e.db().feed(feed.id).await.unwrap().next_check_at;
+    // Plain backoff after one error would be 5 minutes; Retry-After asks for 2 hours.
+    assert!(
+        next - before >= 7_200_000 - 1_000,
+        "next check in {} ms",
+        next - before
+    );
+}
+
+#[tokio::test]
+async fn folder_refresh_interval_is_inherited() {
+    let server = MockServer::start().await;
+    Mock::given(path("/f"))
+        .respond_with(ResponseTemplate::new(200).set_body_string(rss(&[("1", "One")])))
+        .mount(&server)
+        .await;
+    let e = engine().await;
+    let parent = e
+        .db()
+        .create_folder(NewFolder {
+            name: "Slow".into(),
+            ..Default::default()
+        })
+        .await
+        .unwrap();
+    e.db()
+        .update_folder(
+            parent.id,
+            lumen_db::folders::FolderPatch {
+                settings: Some(lumen_db::FolderSettings {
+                    refresh_interval_secs: Some(6 * 3600),
+                    ..Default::default()
+                }),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+    let child = e
+        .db()
+        .create_folder(NewFolder {
+            name: "Child".into(),
+            parent_id: Some(parent.id),
+            ..Default::default()
+        })
+        .await
+        .unwrap();
+    assert_eq!(
+        e.db()
+            .effective_folder_settings(child.id)
+            .await
+            .unwrap()
+            .refresh_interval_secs,
+        Some(6 * 3600)
+    );
+
+    let before = lumen_db::now_ms();
+    let feed = e
+        .subscribe(SubscribeRequest {
+            url: format!("{}/f", server.uri()),
+            folder_id: Some(child.id),
+            ..Default::default()
+        })
+        .await
+        .unwrap();
+    let delay = feed.next_check_at - before;
+    // 6 h ± 10 % jitter.
+    assert!(
+        (19_440_000..=23_760_000).contains(&delay),
+        "delay {delay} ms"
+    );
+
+    // Too-short folder intervals are rejected.
+    let err = e
+        .db()
+        .update_folder(
+            parent.id,
+            lumen_db::folders::FolderPatch {
+                settings: Some(lumen_db::FolderSettings {
+                    refresh_interval_secs: Some(10),
+                    ..Default::default()
+                }),
+                ..Default::default()
+            },
+        )
+        .await;
+    assert!(err.is_err());
+}
+
+fn png(w: u32, h: u32) -> Vec<u8> {
+    let mut img = image::RgbaImage::new(w, h);
+    for (x, y, p) in img.enumerate_pixels_mut() {
+        *p = image::Rgba([(x % 255) as u8, (y % 255) as u8, 90, 255]);
+    }
+    let mut out = std::io::Cursor::new(Vec::new());
+    img.write_to(&mut out, image::ImageFormat::Png).unwrap();
+    out.into_inner()
+}
+
+#[tokio::test]
+async fn media_probe_job_fills_dimensions_and_blurhash() {
+    let server = MockServer::start().await;
+    let body = format!(
+        r#"<?xml version="1.0"?><rss version="2.0"><channel><title>Pics</title><link>https://site.test/</link><description>d</description>
+        <item><guid>p1</guid><title>Photo</title><link>https://site.test/p1</link>
+        <description><![CDATA[<img src="{0}/a.png"><img src="{0}/b.png"><img src="{0}/missing.png">]]></description></item>
+        </channel></rss>"#,
+        server.uri()
+    );
+    Mock::given(path("/feed"))
+        .respond_with(ResponseTemplate::new(200).set_body_string(body))
+        .mount(&server)
+        .await;
+    Mock::given(path("/a.png"))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .insert_header("content-type", "image/png")
+                .set_body_bytes(png(64, 48)),
+        )
+        .mount(&server)
+        .await;
+    Mock::given(path("/b.png"))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .insert_header("content-type", "image/png")
+                .set_body_bytes(png(30, 90)),
+        )
+        .mount(&server)
+        .await;
+    let e = engine().await;
+    e.subscribe(SubscribeRequest {
+        url: format!("{}/feed", server.uri()),
+        ..Default::default()
+    })
+    .await
+    .unwrap();
+    assert_eq!(
+        e.run_jobs_once().await.unwrap(),
+        1,
+        "one probe job queued for the new entry"
+    );
+    assert_eq!(e.run_jobs_once().await.unwrap(), 0, "and it completed");
+
+    let id = e
+        .db()
+        .list_entries(&EntryQuery::default())
+        .await
+        .unwrap()
+        .entries[0]
+        .id;
+    let entry = e.db().entry(id).await.unwrap();
+    let m = &entry.media;
+    assert_eq!((m[0].width, m[0].height), (Some(64), Some(48)));
+    assert!(m[0].blurhash.is_some(), "first image gets a blurhash");
+    assert_eq!((m[1].width, m[1].height), (Some(30), Some(90)));
+    assert!(m[1].blurhash.is_none());
+    assert_eq!(m[2].width, None, "a broken image is skipped, not fatal");
+}
+
+#[tokio::test]
+async fn job_queue_dedupes_and_retries() {
+    let db = Db::open_in_memory().await.unwrap();
+    assert!(db.enqueue_job("x", Some("k"), &1, 0).await.unwrap());
+    assert!(
+        !db.enqueue_job("x", Some("k"), &1, 0).await.unwrap(),
+        "duplicate while queued"
+    );
+    let jobs = db.claim_jobs(10).await.unwrap();
+    assert_eq!(jobs.len(), 1);
+    assert!(
+        db.claim_jobs(10).await.unwrap().is_empty(),
+        "running jobs are not claimed twice"
+    );
+    db.fail_job(&jobs[0], "boom").await.unwrap();
+    assert!(
+        db.claim_jobs(10).await.unwrap().is_empty(),
+        "retry is delayed"
+    );
+    assert_eq!(db.requeue_stale_jobs().await.unwrap(), 0);
+    let counts = db.job_counts().await.unwrap();
+    assert_eq!(counts, vec![("x".to_string(), "queued".to_string(), 1)]);
+}
+
+#[tokio::test]
+async fn shared_artwork_is_probed_once() {
+    let server = MockServer::start().await;
+    let items: String = (0..5)
+        .map(|i| format!(r#"<item><guid>e{i}</guid><title>Ep {i}</title><description><![CDATA[<img src="{}/cover.png">]]></description></item>"#, server.uri()))
+        .collect();
+    let body = format!(
+        r#"<?xml version="1.0"?><rss version="2.0"><channel><title>Pod</title><link>https://p.test/</link><description>d</description>{items}</channel></rss>"#
+    );
+    Mock::given(path("/feed"))
+        .respond_with(ResponseTemplate::new(200).set_body_string(body))
+        .mount(&server)
+        .await;
+    Mock::given(path("/cover.png"))
+        .respond_with(ResponseTemplate::new(200).set_body_bytes(png(20, 20)))
+        .expect(1) // five entries share it; parallel jobs single-flight on the URL
+        .mount(&server)
+        .await;
+    let e = engine().await;
+    e.subscribe(SubscribeRequest {
+        url: format!("{}/feed", server.uri()),
+        ..Default::default()
+    })
+    .await
+    .unwrap();
+    // All five probe jobs are claimed in one batch and run concurrently.
+    assert_eq!(e.run_jobs_once().await.unwrap(), 5);
+    let page = e.db().list_entries(&EntryQuery::default()).await.unwrap();
+    for s in &page.entries {
+        let m = &e.db().entry(s.id).await.unwrap().media[0];
+        assert_eq!((m.width, m.height), (Some(20), Some(20)));
+        assert!(m.blurhash.is_some());
+    }
+}

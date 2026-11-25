@@ -186,6 +186,11 @@ impl Db {
         let color = p.color.unwrap_or(current.color);
         let default_view = p.default_view.unwrap_or(current.default_view);
         let settings = p.settings.unwrap_or(current.settings);
+        if matches!(settings.refresh_interval_secs, Some(s) if s < 60) {
+            return Err(DbError::Invalid(
+                "refresh interval must be at least 60 seconds".into(),
+            ));
+        }
         let sort_order =
             match (p.sort_order, p.parent_id) {
                 (Some(s), _) => s,
@@ -238,14 +243,15 @@ impl Db {
                     .await?;
             }
             DeleteMode::DeleteFeeds => {
-                sqlx::query(
+                let ids: Vec<i64> = sqlx::query_scalar(
                     "WITH RECURSIVE sub(id) AS (
                          SELECT ?1 UNION ALL SELECT f.id FROM folders f JOIN sub ON f.parent_id = sub.id
-                     ) DELETE FROM feeds WHERE folder_id IN (SELECT id FROM sub)",
+                     ) SELECT id FROM feeds WHERE folder_id IN (SELECT id FROM sub)",
                 )
                 .bind(id)
-                .execute(&mut *tx)
+                .fetch_all(&mut *tx)
                 .await?;
+                crate::feeds::unsubscribe_feeds(&mut tx, &ids).await?;
             }
         }
         // ON DELETE CASCADE removes remaining sub-folders.
@@ -257,11 +263,34 @@ impl Db {
         Ok(())
     }
 
+    /// Settings for `folder_id` with unset fields inherited from its ancestors
+    /// (nearest ancestor wins).
+    pub async fn effective_folder_settings(&self, folder_id: i64) -> DbResult<FolderSettings> {
+        let chain: Vec<String> = sqlx::query_scalar(
+            "WITH RECURSIVE up(id, parent_id, settings_json, depth) AS (
+                 SELECT id, parent_id, settings_json, 0 FROM folders WHERE id = ?1
+                 UNION ALL
+                 SELECT f.id, f.parent_id, f.settings_json, up.depth + 1
+                 FROM folders f JOIN up ON f.id = up.parent_id WHERE up.depth < 512
+             ) SELECT settings_json FROM up ORDER BY depth",
+        )
+        .bind(folder_id)
+        .fetch_all(&self.pool)
+        .await?;
+        let mut out = FolderSettings::default();
+        for raw in chain {
+            let s: FolderSettings = serde_json::from_str(&raw).unwrap_or_default();
+            out.inherit_from(&s);
+        }
+        Ok(out)
+    }
+
     /// Unread (visible) entry count per feed.
     pub async fn unread_counts(&self) -> DbResult<HashMap<i64, i64>> {
         let rows: Vec<(i64, i64)> = sqlx::query_as(
-            "SELECT feed_id, COUNT(*) FROM entries
-             WHERE feed_id IS NOT NULL AND read_at IS NULL AND hidden = 0 GROUP BY feed_id",
+            "SELECT e.feed_id, COUNT(*) FROM entries e JOIN feeds f ON f.id = e.feed_id
+             WHERE e.read_at IS NULL AND e.hidden = 0 AND f.unsubscribed_at IS NULL
+             GROUP BY e.feed_id",
         )
         .fetch_all(&self.pool)
         .await?;

@@ -8,12 +8,14 @@ use utoipa::{IntoParams, ToSchema};
 
 use crate::{Db, DbError, DbResult, Entry, EntrySummary, NewEntry, SortOrder, ViewType, now_ms};
 
-const SUMMARY_COLS: &str = "e.id, e.feed_id, e.inbox_id, e.url, e.title, e.author, e.description,
-    e.published_at, e.inserted_at, e.media_json AS media, e.read_at, e.starred_at, e.read_later_at";
+const SUMMARY_COLS: &str = "e.id, e.feed_id, e.inbox_id, e.url, e.title, e.author, e.author_avatar,
+    e.description, e.published_at, e.inserted_at, e.media_json AS media, e.read_at, e.starred_at, e.read_later_at";
 
-const ENTRY_COLS: &str = "id, feed_id, inbox_id, guid, url, title, author, description,
+const ENTRY_COLS: &str = "id, feed_id, inbox_id, guid, url, title, author, author_url,
+    author_avatar, language, description,
     content_html, content_readable, published_at, inserted_at, media_json AS media,
-    attachments_json AS attachments, categories_json AS categories, read_at, starred_at,
+    attachments_json AS attachments, categories_json AS categories,
+    extra_links_json AS extra_links, read_at, starred_at,
     read_later_at, hidden, ai_summary, extracted_at";
 
 /// Which entries a timeline shows.
@@ -217,7 +219,8 @@ impl Db {
                     if title != e.title || (e.content_html.is_some() && content != e.content_html) {
                         sqlx::query(
                             "UPDATE entries SET title = ?, description = ?, content_html = ?,
-                                 author = COALESCE(?, author), media_json = ?, attachments_json = ?
+                                 author = COALESCE(?, author), media_json = ?, attachments_json = ?,
+                                 extra_links_json = ?, media_probed_at = NULL
                              WHERE id = ?",
                         )
                         .bind(&e.title)
@@ -226,6 +229,7 @@ impl Db {
                         .bind(&e.author)
                         .bind(serde_json::to_string(&e.media)?)
                         .bind(serde_json::to_string(&e.attachments)?)
+                        .bind(serde_json::to_string(&e.extra_links)?)
                         .bind(id)
                         .execute(&mut *tx)
                         .await?;
@@ -236,8 +240,9 @@ impl Db {
                     let id = sqlx::query(
                         "INSERT INTO entries (feed_id, inbox_id, guid, dedupe_hash, url, title,
                              author, description, content_html, published_at, inserted_at,
-                             media_json, attachments_json, categories_json)
-                         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                             media_json, attachments_json, categories_json, author_url,
+                             author_avatar, language, extra_links_json)
+                         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                     )
                     .bind(feed_id)
                     .bind(inbox_id)
@@ -253,6 +258,10 @@ impl Db {
                     .bind(serde_json::to_string(&e.media)?)
                     .bind(serde_json::to_string(&e.attachments)?)
                     .bind(serde_json::to_string(&e.categories)?)
+                    .bind(&e.author_url)
+                    .bind(&e.author_avatar)
+                    .bind(&e.language)
+                    .bind(serde_json::to_string(&e.extra_links)?)
                     .execute(&mut *tx)
                     .await?
                     .last_insert_rowid();
@@ -299,7 +308,7 @@ impl Db {
                 // Feeds flagged "hide from timeline" only appear when browsed directly.
                 if !matches!(q.scope(), Scope::Feed(_)) {
                     qb.push(
-                        " AND (f.id IS NULL OR json_extract(f.settings_json, '$.hide_from_timeline') IS NOT 1)",
+                        " AND (f.id IS NULL OR (f.unsubscribed_at IS NULL AND json_extract(f.settings_json, '$.hide_from_timeline') IS NOT 1))",
                     );
                 }
             }
@@ -307,7 +316,7 @@ impl Db {
                 qb.push(" AND e.read_at IS NULL");
                 if !matches!(q.scope(), Scope::Feed(_)) {
                     qb.push(
-                        " AND (f.id IS NULL OR json_extract(f.settings_json, '$.hide_from_timeline') IS NOT 1)",
+                        " AND (f.id IS NULL OR (f.unsubscribed_at IS NULL AND json_extract(f.settings_json, '$.hide_from_timeline') IS NOT 1))",
                     );
                 }
             }
@@ -482,4 +491,40 @@ pub fn to_fts_query(input: &str) -> Option<String> {
     let mut q = terms.join(" ");
     q.push('*');
     Some(q)
+}
+
+impl Db {
+    /// Clean up after unsubscribes: drop entries of unsubscribed feeds that are
+    /// no longer starred or saved for later, then feeds with nothing left.
+    pub async fn purge_unsubscribed(&self) -> DbResult<u64> {
+        let mut tx = self.pool.begin().await?;
+        let n = sqlx::query(
+            "DELETE FROM entries WHERE starred_at IS NULL AND read_later_at IS NULL
+                 AND feed_id IN (SELECT id FROM feeds WHERE unsubscribed_at IS NOT NULL)",
+        )
+        .execute(&mut *tx)
+        .await?
+        .rows_affected();
+        sqlx::query(
+            "DELETE FROM feeds WHERE unsubscribed_at IS NOT NULL
+                 AND NOT EXISTS (SELECT 1 FROM entries e WHERE e.feed_id = feeds.id)",
+        )
+        .execute(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        Ok(n)
+    }
+}
+
+impl Db {
+    /// Replace an entry's media list after probing (dimensions / blurhash).
+    pub async fn set_probed_media(&self, id: i64, media: &[crate::Media]) -> DbResult<()> {
+        sqlx::query("UPDATE entries SET media_json = ?, media_probed_at = ? WHERE id = ?")
+            .bind(serde_json::to_string(media)?)
+            .bind(now_ms())
+            .bind(id)
+            .execute(&self.pool)
+            .await?;
+        Ok(())
+    }
 }

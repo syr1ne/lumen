@@ -10,7 +10,8 @@ use crate::{Db, DbError, DbResult, Feed, FeedSettings, ViewType, folders::double
 const FEED_COLS: &str = "id, url, site_url, title, custom_title, description, image, language,
     folder_id, sort_order, view_type, etag, last_modified, ttl, refresh_interval_override,
     next_check_at, error_count, last_error, last_checked_at, last_success_at, is_rsshub,
-    rsshub_route, websub_hub, paused, settings_json AS settings, created_at";
+    rsshub_route, websub_hub, paused, settings_json AS settings, created_at, unsubscribed_at,
+    previous_url";
 
 #[derive(Debug, Clone, Default)]
 pub struct NewFeed {
@@ -64,7 +65,7 @@ pub struct FeedFetchMeta {
 impl Db {
     pub async fn feeds(&self) -> DbResult<Vec<Feed>> {
         Ok(sqlx::query_as::<_, Feed>(AssertSqlSafe(format!(
-            "SELECT {FEED_COLS} FROM feeds ORDER BY sort_order, COALESCE(custom_title, title, url) COLLATE NOCASE"
+            "SELECT {FEED_COLS} FROM feeds WHERE unsubscribed_at IS NULL ORDER BY sort_order, COALESCE(custom_title, title, url) COLLATE NOCASE"
         )))
         .fetch_all(&self.pool)
         .await?)
@@ -92,7 +93,7 @@ impl Db {
     /// Feeds due for a refresh, oldest-due first.
     pub async fn due_feeds(&self, now: i64, limit: i64) -> DbResult<Vec<Feed>> {
         Ok(sqlx::query_as::<_, Feed>(AssertSqlSafe(format!(
-            "SELECT {FEED_COLS} FROM feeds WHERE paused = 0 AND next_check_at <= ?
+            "SELECT {FEED_COLS} FROM feeds WHERE paused = 0 AND unsubscribed_at IS NULL AND next_check_at <= ?
              ORDER BY next_check_at LIMIT ?"
         )))
         .bind(now)
@@ -104,7 +105,7 @@ impl Db {
     /// Feeds with errors, for the feed-health view.
     pub async fn broken_feeds(&self) -> DbResult<Vec<Feed>> {
         Ok(sqlx::query_as::<_, Feed>(AssertSqlSafe(format!(
-            "SELECT {FEED_COLS} FROM feeds WHERE error_count > 0 ORDER BY error_count DESC, last_checked_at DESC"
+            "SELECT {FEED_COLS} FROM feeds WHERE error_count > 0 AND unsubscribed_at IS NULL ORDER BY error_count DESC, last_checked_at DESC"
         )))
         .fetch_all(&self.pool)
         .await?)
@@ -115,15 +116,20 @@ impl Db {
         Ok(sqlx::query_scalar(
             "WITH RECURSIVE sub(id) AS (
                  SELECT ?1 UNION ALL SELECT f.id FROM folders f JOIN sub ON f.parent_id = sub.id
-             ) SELECT id FROM feeds WHERE folder_id IN (SELECT id FROM sub)",
+             ) SELECT id FROM feeds WHERE unsubscribed_at IS NULL AND folder_id IN (SELECT id FROM sub)",
         )
         .bind(folder_id)
         .fetch_all(&self.pool)
         .await?)
     }
 
+    /// Insert a feed, or revive it if it was unsubscribed earlier (its saved
+    /// entries are kept and it becomes a normal subscription again).
     pub async fn insert_feed(&self, f: NewFeed) -> DbResult<Feed> {
-        if self.feed_by_url(&f.url).await?.is_some() {
+        let existing = self.feed_by_url(&f.url).await?;
+        if let Some(e) = &existing
+            && e.unsubscribed_at.is_none()
+        {
             return Err(DbError::Conflict(format!(
                 "already subscribed to {}",
                 f.url
@@ -138,6 +144,30 @@ impl Db {
         .bind(f.folder_id)
         .fetch_one(&self.pool)
         .await?;
+        if let Some(old) = existing {
+            sqlx::query(
+                "UPDATE feeds SET unsubscribed_at = NULL, paused = 0, next_check_at = 0,
+                     error_count = 0, last_error = NULL, folder_id = ?, sort_order = ?,
+                     view_type = ?, custom_title = ?,
+                     title = COALESCE(?, title), site_url = COALESCE(?, site_url),
+                     description = COALESCE(?, description), image = COALESCE(?, image),
+                     language = COALESCE(?, language)
+                 WHERE id = ?",
+            )
+            .bind(f.folder_id)
+            .bind(next)
+            .bind(f.view_type.as_i64())
+            .bind(f.custom_title)
+            .bind(f.title)
+            .bind(f.site_url)
+            .bind(f.description)
+            .bind(f.image)
+            .bind(f.language)
+            .bind(old.id)
+            .execute(&self.pool)
+            .await?;
+            return self.feed(old.id).await;
+        }
         let id = sqlx::query(
             "INSERT INTO feeds (url, site_url, title, custom_title, description, image, language,
                  folder_id, sort_order, view_type, is_rsshub, rsshub_route, created_at)
@@ -209,14 +239,16 @@ impl Db {
         self.feed(id).await
     }
 
+    /// Unsubscribe. Starred and read-later entries are kept (the feed row stays,
+    /// hidden, so they still show their source); everything else is deleted.
     pub async fn delete_feed(&self, id: i64) -> DbResult<()> {
-        let n = sqlx::query("DELETE FROM feeds WHERE id = ?")
-            .bind(id)
-            .execute(&self.pool)
-            .await?;
-        if n.rows_affected() == 0 {
+        let feed = self.feed(id).await?;
+        if feed.unsubscribed_at.is_some() {
             return Err(DbError::NotFound);
         }
+        let mut tx = self.pool.begin().await?;
+        unsubscribe_feeds(&mut tx, &[id]).await?;
+        tx.commit().await?;
         Ok(())
     }
 
@@ -292,6 +324,23 @@ impl Db {
         .await?)
     }
 
+    /// Point a feed at its new URL after a permanent redirect. Returns false (and
+    /// changes nothing) if another subscription already uses that URL.
+    pub async fn migrate_feed_url(&self, id: i64, new_url: &str) -> DbResult<bool> {
+        if self.feed_by_url(new_url).await?.is_some() {
+            return Ok(false);
+        }
+        sqlx::query(
+            "UPDATE feeds SET previous_url = url, url = ?, etag = NULL, last_modified = NULL
+             WHERE id = ?",
+        )
+        .bind(new_url)
+        .bind(id)
+        .execute(&self.pool)
+        .await?;
+        Ok(true)
+    }
+
     /// Make feeds due immediately (manual refresh).
     pub async fn mark_feeds_due(&self, ids: &[i64]) -> DbResult<()> {
         let mut tx = self.pool.begin().await?;
@@ -316,4 +365,40 @@ impl Db {
         .fetch_all(&self.pool)
         .await?)
     }
+}
+
+/// Shared by unsubscribe and "delete folder with its feeds".
+pub(crate) async fn unsubscribe_feeds(
+    tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
+    ids: &[i64],
+) -> DbResult<()> {
+    let now = now_ms();
+    for id in ids {
+        sqlx::query(
+            "DELETE FROM entries WHERE feed_id = ? AND starred_at IS NULL AND read_later_at IS NULL",
+        )
+        .bind(id)
+        .execute(&mut **tx)
+        .await?;
+        let kept: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM entries WHERE feed_id = ?")
+            .bind(id)
+            .fetch_one(&mut **tx)
+            .await?;
+        if kept == 0 {
+            sqlx::query("DELETE FROM feeds WHERE id = ?")
+                .bind(id)
+                .execute(&mut **tx)
+                .await?;
+        } else {
+            sqlx::query(
+                "UPDATE feeds SET unsubscribed_at = ?, paused = 1, folder_id = NULL, etag = NULL,
+                     last_modified = NULL, error_count = 0, last_error = NULL WHERE id = ?",
+            )
+            .bind(now)
+            .bind(id)
+            .execute(&mut **tx)
+            .await?;
+        }
+    }
+    Ok(())
 }

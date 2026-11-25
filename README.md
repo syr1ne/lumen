@@ -2,7 +2,7 @@
 
 A fast, self-hostable RSS and information reader written in Rust. Single user, no accounts, every feature included.
 
-> **Status: milestone 1 (foundation).** The backend works: database, feed fetching and parsing, the refresh scheduler, and the REST + SSE API. The reader UI (Leptos) arrives in milestone 2. Until then, the server shows a status page and you use the API directly. See [docs/PARITY.md](docs/PARITY.md) for feature progress.
+> **Status: milestone 1 (foundation) complete.** The backend works: database, feed fetching and parsing, the refresh scheduler, background jobs (image sizes and blurhash placeholders), the image proxy, and the REST + SSE API. The reader UI (Leptos) arrives in milestone 2. Until then, the server shows a status page and you use the API directly. See [docs/PARITY.md](docs/PARITY.md) for feature progress.
 
 ## Quick start
 
@@ -14,7 +14,7 @@ docker compose up -d
 
 Then open http://localhost:8420. Data lives in the `lumen-data` volume.
 
-The image is a static binary on an empty distroless base: about 29 MB unpacked, 8 MB to download, around 20 MiB of RAM at idle. It runs as a non-root user and has a built-in healthcheck.
+The image is a static binary on an empty distroless base: about 30 MB unpacked, 8 MB to download, around 20 MiB of RAM at idle. It runs as a non-root user and has a built-in healthcheck.
 
 To run your own RSSHub instance next to it:
 
@@ -35,12 +35,20 @@ cargo build --release -p lumen-server
 |---|---|---|
 | `APP_BIND` | `127.0.0.1` | Address to listen on. The Docker image sets `0.0.0.0` inside the container, and compose publishes the port on `127.0.0.1` only. |
 | `APP_PORT` | `8420` | Port. |
-| `DATA_DIR` | `./data` (`/data` in Docker) | Holds `lumen.db` (SQLite in WAL mode). Back up this folder. |
+| `DATA_DIR` | `./data` (`/data` in Docker) | Holds `lumen.db` (SQLite in WAL mode) and `cache/` (proxied images, safe to delete). Back up `lumen.db`. |
 | `WEB_DIR` | `./web/dist` (`/web` in Docker) | Static web UI build. If it's missing, a status page is served. |
 | `RSSHUB_URL` | `https://rsshub.app` | RSSHub instance for `rsshub://` routes. It only seeds the setting on first run; after that, change it in settings or with `PUT /api/settings/fetch`. |
 | `RUST_LOG` | `info,sqlx=warn` | Log filter. |
 
 These are reserved for later milestones and not read yet: `ENCRYPTION_KEY` (AI and integration secrets, M5), `SMTP_*` and `IMAP_*` (email inbox, M4).
+
+Images and media live under `GET/PUT /api/settings/media`:
+
+- image size and blurhash probing
+- whether the UI loads images through Lumen's proxy (`/api/proxy/image?url=…`), which hides your IP and referrer from image hosts and caches images on disk
+- image cache size (default 256 MB, least-recently-used images are evicted)
+
+Folders can set `settings.refresh_interval_secs`. Sub-folders and feeds inherit it unless they set their own.
 
 Refresh behaviour lives under `GET/PUT /api/settings/fetch`:
 

@@ -12,7 +12,7 @@ use lumen_db::{
     entries::{EntryPage, EntryQuery, EntryStatePatch, MarkReadRequest, Scope, SearchHit},
     feeds::FeedPatch,
     folders::{DeleteMode, FolderPatch, NewFolder},
-    settings::FetchSettings,
+    settings::{FetchSettings, MediaSettings},
 };
 use serde::{Deserialize, Serialize};
 use utoipa::{IntoParams, OpenApi, ToSchema};
@@ -29,7 +29,8 @@ use crate::{
         health, tree, create_folder, get_folder, update_folder, delete_folder, export_folder_opml,
         list_feeds, subscribe, feed_health, preview_feed, bulk_feeds, get_feed, update_feed, delete_feed,
         discover, refresh, list_entries, set_entry_state, mark_read, get_entry, search,
-        get_fetch_settings, put_fetch_settings, export_opml, import_opml, vacuum, reindex,
+        get_fetch_settings, put_fetch_settings, get_media_settings, put_media_settings, proxy_image,
+        export_opml, import_opml, vacuum, reindex,
         crate::events,
     ),
     components(schemas(ErrorBody, Scope, ViewType)),
@@ -458,6 +459,64 @@ fn reqwest_proxy_check(p: &str) -> ApiResult<()> {
         return Err(ApiError::bad_request("proxy must be http, https or socks5"));
     }
     Ok(())
+}
+
+#[utoipa::path(get, path = "/api/settings/media", tag = "settings", responses((status = 200, body = MediaSettings)))]
+pub async fn get_media_settings(State(s): State<AppState>) -> ApiResult<Json<MediaSettings>> {
+    Ok(Json(s.engine.db().settings().await?))
+}
+
+#[utoipa::path(put, path = "/api/settings/media", tag = "settings", request_body = MediaSettings,
+    responses((status = 200, body = MediaSettings), (status = 422, body = ErrorBody)))]
+pub async fn put_media_settings(
+    State(s): State<AppState>,
+    Json(v): Json<MediaSettings>,
+) -> ApiResult<Json<MediaSettings>> {
+    if v.image_cache_mb > 100_000 {
+        return Err(ApiError::bad_request(
+            "image_cache_mb must be at most 100000",
+        ));
+    }
+    s.engine.db().save_settings(&v).await?;
+    Ok(Json(v))
+}
+
+// ── Media ───────────────────────────────────────────────────────────────────
+
+#[derive(Deserialize, IntoParams)]
+pub struct ProxyParams {
+    /// Absolute http(s) image URL.
+    url: String,
+}
+
+/// Fetch an image on the reader's behalf (no IP/referrer leak), cached on disk.
+/// Responses are sandboxed so a proxied SVG can never run script.
+#[utoipa::path(get, path = "/api/proxy/image", tag = "data", params(ProxyParams),
+    responses((status = 200, description = "The image bytes", content_type = "image/*"),
+        (status = 400, body = ErrorBody), (status = 415, body = ErrorBody), (status = 502, body = ErrorBody)))]
+pub async fn proxy_image(
+    State(s): State<AppState>,
+    Query(p): Query<ProxyParams>,
+) -> ApiResult<impl IntoResponse> {
+    let img = s.engine.proxied_image(&p.url).await?;
+    Ok((
+        [
+            (header::CONTENT_TYPE, img.content_type),
+            (
+                header::CACHE_CONTROL,
+                "public, max-age=604800, immutable".to_string(),
+            ),
+            (
+                header::CONTENT_SECURITY_POLICY,
+                "default-src 'none'; style-src 'unsafe-inline'; sandbox".to_string(),
+            ),
+            (
+                header::HeaderName::from_static("x-lumen-cache"),
+                if img.from_cache { "hit" } else { "miss" }.to_string(),
+            ),
+        ],
+        img.bytes,
+    ))
 }
 
 // ── Data ────────────────────────────────────────────────────────────────────

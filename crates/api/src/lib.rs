@@ -64,6 +64,11 @@ pub fn router(engine: Engine) -> Router {
             "/api/settings/fetch",
             get(routes::get_fetch_settings).put(routes::put_fetch_settings),
         )
+        .route("/api/proxy/image", get(routes::proxy_image))
+        .route(
+            "/api/settings/media",
+            get(routes::get_media_settings).put(routes::put_media_settings),
+        )
         .route(
             "/api/opml",
             get(routes::export_opml).post(routes::import_opml),

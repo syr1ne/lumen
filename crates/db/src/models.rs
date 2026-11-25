@@ -56,6 +56,9 @@ impl<'r> sqlx::Decode<'r, sqlx::Sqlite> for ViewType {
 #[serde(default, deny_unknown_fields)]
 pub struct FolderSettings {
     pub sort: Option<SortOrder>,
+    /// Refresh interval in seconds for every feed in this subtree (feeds can
+    /// still override it individually).
+    pub refresh_interval_secs: Option<i64>,
     pub auto_translate: Option<bool>,
     pub full_text: Option<bool>,
     pub notifications: Option<bool>,
@@ -126,6 +129,22 @@ pub struct Feed {
     #[sqlx(json)]
     pub settings: FeedSettings,
     pub created_at: i64,
+    /// Set when the user unsubscribed but saved (starred / read-later) entries remain.
+    pub unsubscribed_at: Option<i64>,
+    /// The URL before a permanent redirect moved this feed.
+    pub previous_url: Option<String>,
+}
+
+impl FolderSettings {
+    /// Fill unset fields from `parent` (used to resolve inheritance up the tree).
+    pub fn inherit_from(&mut self, parent: &FolderSettings) {
+        self.sort = self.sort.or(parent.sort);
+        self.refresh_interval_secs = self.refresh_interval_secs.or(parent.refresh_interval_secs);
+        self.auto_translate = self.auto_translate.or(parent.auto_translate);
+        self.full_text = self.full_text.or(parent.full_text);
+        self.notifications = self.notifications.or(parent.notifications);
+        self.hide_all_read = self.hide_all_read.or(parent.hide_all_read);
+    }
 }
 
 impl Feed {
@@ -160,6 +179,9 @@ pub struct Media {
     pub preview_url: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub duration_secs: Option<u64>,
+    /// Placeholder computed server-side for images (see the media probe job).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub blurhash: Option<String>,
 }
 
 /// An enclosure (podcast episode, torrent, file…).
@@ -185,6 +207,7 @@ pub struct EntrySummary {
     pub url: Option<String>,
     pub title: Option<String>,
     pub author: Option<String>,
+    pub author_avatar: Option<String>,
     pub description: Option<String>,
     pub published_at: Option<i64>,
     pub inserted_at: i64,
@@ -205,6 +228,9 @@ pub struct Entry {
     pub url: Option<String>,
     pub title: Option<String>,
     pub author: Option<String>,
+    pub author_url: Option<String>,
+    pub author_avatar: Option<String>,
+    pub language: Option<String>,
     pub description: Option<String>,
     pub content_html: Option<String>,
     pub content_readable: Option<String>,
@@ -216,6 +242,8 @@ pub struct Entry {
     pub attachments: Vec<Attachment>,
     #[sqlx(json)]
     pub categories: Vec<String>,
+    #[sqlx(json)]
+    pub extra_links: Vec<ExtraLink>,
     pub read_at: Option<i64>,
     pub starred_at: Option<i64>,
     pub read_later_at: Option<i64>,
@@ -237,6 +265,21 @@ pub struct NewEntry {
     pub media: Vec<Media>,
     pub attachments: Vec<Attachment>,
     pub categories: Vec<String>,
+    pub author_url: Option<String>,
+    pub author_avatar: Option<String>,
+    pub language: Option<String>,
+    pub extra_links: Vec<ExtraLink>,
+}
+
+/// A related link attached to an entry (Folo-flavoured JSON Feed `_extra.links`):
+/// e.g. the quoted post of a repost, with optional embedded (sanitised) HTML.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, ToSchema)]
+pub struct ExtraLink {
+    pub url: String,
+    #[serde(default, rename = "type", skip_serializing_if = "Option::is_none")]
+    pub kind: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub content_html: Option<String>,
 }
 
 /// One node of the sidebar tree.

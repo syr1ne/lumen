@@ -408,3 +408,87 @@ async fn bulk_and_settings_validation() {
         "unknown keys are rejected"
     );
 }
+
+const PNG_1X1: &[u8] = &[
+    0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x00, 0x00, 0x00, 0x0D, 0x49, 0x48, 0x44, 0x52,
+    0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01, 0x08, 0x06, 0x00, 0x00, 0x00, 0x1F, 0x15, 0xC4,
+    0x89, 0x00, 0x00, 0x00, 0x0D, 0x49, 0x44, 0x41, 0x54, 0x78, 0x9C, 0x63, 0x00, 0x01, 0x00, 0x00,
+    0x05, 0x00, 0x01, 0x0D, 0x0A, 0x2D, 0xB4, 0x00, 0x00, 0x00, 0x00, 0x49, 0x45, 0x4E, 0x44, 0xAE,
+    0x42, 0x60, 0x82,
+];
+
+#[tokio::test]
+async fn image_proxy_caches_on_disk_and_rejects_non_images() {
+    let upstream = MockServer::start().await;
+    // Served without a content type: the proxy must sniff it. Only one upstream hit allowed.
+    Mock::given(path("/pic"))
+        .respond_with(ResponseTemplate::new(200).set_body_bytes(PNG_1X1.to_vec()))
+        .expect(1)
+        .mount(&upstream)
+        .await;
+    Mock::given(path("/page"))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .insert_header("content-type", "text/html")
+                .set_body_string("<html>"),
+        )
+        .mount(&upstream)
+        .await;
+    let cache = tempfile::tempdir().unwrap();
+    let engine = Engine::with_cache_dir(
+        Db::open_in_memory().await.unwrap(),
+        Some(cache.path().to_path_buf()),
+    )
+    .await
+    .unwrap();
+    let app = lumen_api::router(engine.clone());
+
+    let uri = format!("/api/proxy/image?url={}/pic", upstream.uri());
+    for expected in ["miss", "hit"] {
+        let resp = app
+            .clone()
+            .oneshot(Request::get(&uri).body(Body::empty()).unwrap())
+            .await
+            .unwrap();
+        assert_eq!(resp.status(), StatusCode::OK);
+        assert_eq!(resp.headers()["x-lumen-cache"], expected);
+        assert_eq!(resp.headers()[header::CONTENT_TYPE], "image/png");
+        assert!(
+            resp.headers()[header::CONTENT_SECURITY_POLICY]
+                .to_str()
+                .unwrap()
+                .contains("sandbox")
+        );
+        let body = resp.into_body().collect().await.unwrap().to_bytes();
+        assert_eq!(&body[..], PNG_1X1);
+    }
+    assert!(engine.image_cache_size().await > 0);
+
+    let (s, e) = call(
+        &app,
+        "GET",
+        &format!("/api/proxy/image?url={}/page", upstream.uri()),
+        None,
+    )
+    .await;
+    assert_eq!(
+        (s, e["error"].as_str()),
+        (StatusCode::UNSUPPORTED_MEDIA_TYPE, Some("proxy_failed"))
+    );
+    let (s, _) = call(&app, "GET", "/api/proxy/image?url=file:///etc/passwd", None).await;
+    assert_eq!(s, StatusCode::BAD_REQUEST);
+    let (s, _) = call(
+        &app,
+        "GET",
+        &format!("/api/proxy/image?url={}/missing", upstream.uri()),
+        None,
+    )
+    .await;
+    assert_eq!(s, StatusCode::BAD_GATEWAY);
+
+    let (s, m) = call(&app, "GET", "/api/settings/media", None).await;
+    assert_eq!(
+        (s, m["proxy_images"].as_bool()),
+        (StatusCode::OK, Some(true))
+    );
+}

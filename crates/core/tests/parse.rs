@@ -190,3 +190,60 @@ fn opml_rejects_non_opml() {
     assert!(opml::parse("<html></html>").is_err());
     assert!(opml::parse("<opml><body><outline text='x'></body></opml>").is_err());
 }
+
+#[test]
+fn entry_author_links_language_and_extra_links() {
+    let f = parse_feed(&fixture("jsonfeed.json"), "https://json.example/feed.json").unwrap();
+    let one = &f.entries[0];
+    assert_eq!(one.author_url.as_deref(), Some("https://json.example/lin"));
+    assert_eq!(
+        one.author_avatar.as_deref(),
+        Some("https://json.example/lin.png")
+    );
+    assert_eq!(
+        one.language.as_deref(),
+        Some("en"),
+        "falls back to the feed language"
+    );
+    let two = &f.entries[1];
+    assert_eq!(two.extra_links.len(), 1);
+    assert_eq!(two.extra_links[0].url, "https://json.example/quoted/9");
+    assert_eq!(two.extra_links[0].kind.as_deref(), Some("quote"));
+    let html = two.extra_links[0].content_html.as_deref().unwrap();
+    assert!(html.contains("Quoted") && !html.contains("script"));
+
+    let a = parse_feed(
+        &fixture("atom_xmlbase.xml"),
+        "https://atom.example/blog/atom.xml",
+    )
+    .unwrap();
+    assert_eq!(
+        a.entries[0].author_url.as_deref(),
+        Some("https://atom.example/people/grace")
+    );
+}
+
+#[test]
+fn podcast_itunes_duration_and_artwork() {
+    let f = parse_feed(
+        &fixture("podcast_itunes.xml"),
+        "https://pod.example/feed.xml",
+    )
+    .unwrap();
+    assert_eq!(f.image.as_deref(), Some("https://pod.example/cover.jpg"));
+    let ep2 = &f.entries[0];
+    assert_eq!(ep2.attachments[0].duration_secs, Some(3723));
+    assert_eq!(ep2.media[0].url, "https://pod.example/ep2.jpg");
+    assert_eq!(f.entries[1].attachments[0].duration_secs, Some(754));
+    assert_eq!(suggest_view(&f), ViewType::Audio);
+}
+
+#[test]
+fn duration_formats() {
+    use lumen_core::parse::parse_duration;
+    assert_eq!(parse_duration("1:02:03"), Some(3723));
+    assert_eq!(parse_duration("62:03"), Some(3723));
+    assert_eq!(parse_duration("754.4"), Some(754));
+    assert_eq!(parse_duration(""), None);
+    assert_eq!(parse_duration("abc"), None);
+}

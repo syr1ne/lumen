@@ -25,7 +25,7 @@ The brief sets the stack: Rust, Axum, SQLite via sqlx with FTS5, feed-rs, reqwes
 - **Timestamps** are stored as unix milliseconds (`INTEGER`). JSON columns map to typed serde structs (`#[sqlx(json)]`). Settings structs use `deny_unknown_fields`.
 - **Release profile:** `lto = "thin"`, `strip = true`. Build scripts and proc-macros are exempt from stripping (`[profile.release.build-override]`), because stripping them breaks `dlopen` on macOS.
 - **Docker** builds a fully static musl binary on `rust:alpine` and ships it on `gcr.io/distroless/static-debian12:nonroot`, which has no libc, no shell and a non-root user. The first attempt used `distroless/cc` (glibc): it was 70.4 MB unpacked, mostly libc6, libssl and libstdc++ that Lumen doesn't use, so it broke the 50 MB budget. The static image measured on arm64, 2026-11-25:
-  - 28.6 MB unpacked, 7.8 MB compressed
+  - 28.6 MB unpacked, 7.8 MB compressed (30.2 MB after adding image decoding for blurhash)
   - 19.8 MiB RAM at idle
 - **musl's allocator** is slow under concurrent load, so musl builds use `mimalloc` as the global allocator (`cfg(target_env = "musl")` only; native desktop and dev builds keep the system allocator). CI enforces the size budget on the unpacked image.
 

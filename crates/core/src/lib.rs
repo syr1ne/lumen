@@ -5,8 +5,11 @@
 
 pub mod discover;
 pub mod fetch;
+mod jobs;
+pub mod media;
 pub mod opml;
 pub mod parse;
+pub mod proxy;
 pub mod rsshub;
 pub mod sanitize;
 pub mod schedule;
@@ -75,6 +78,8 @@ pub enum EngineError {
     #[error("{0}")]
     Opml(#[from] opml::OpmlError),
     #[error("{0}")]
+    Proxy(#[from] proxy::ProxyError),
+    #[error("{0}")]
     Invalid(String),
     #[error(transparent)]
     Other(#[from] anyhow::Error),
@@ -131,11 +136,20 @@ pub struct ImportReport {
 
 struct Inner {
     db: Db,
-    client: Mutex<(FetchSettings, reqwest::Client)>,
+    /// (settings they were built from, feed client, media client)
+    client: Mutex<(FetchSettings, reqwest::Client, reqwest::Client)>,
     events: broadcast::Sender<Event>,
     wake: Notify,
+    jobs_wake: Notify,
     in_flight: Mutex<HashSet<i64>>,
     host_limits: Mutex<HashMap<String, Arc<Semaphore>>>,
+    /// Disk cache root (images…). `None` disables on-disk caching.
+    cache_dir: Option<std::path::PathBuf>,
+    cache_writes: std::sync::atomic::AtomicU64,
+    /// Recently probed image URL → (width, height, blurhash). Feeds often reuse
+    /// one image (podcast artwork, logos), so this avoids re-downloading it.
+    probe_memo: Mutex<HashMap<String, jobs::Probed>>,
+    probe_locks: Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>,
 }
 
 /// Cheaply cloneable engine handle.
@@ -143,17 +157,35 @@ struct Inner {
 pub struct Engine(Arc<Inner>);
 
 impl Engine {
+    /// Engine without a disk cache (tests, tools).
     pub async fn new(db: Db) -> anyhow::Result<Self> {
+        Self::with_cache_dir(db, None).await
+    }
+
+    /// Engine with an on-disk cache under `cache_dir` (e.g. `DATA_DIR/cache`).
+    pub async fn with_cache_dir(
+        db: Db,
+        cache_dir: Option<std::path::PathBuf>,
+    ) -> anyhow::Result<Self> {
         let settings: FetchSettings = db.settings().await?;
         let client = build_client(&settings)?;
         let (events, _) = broadcast::channel(1024);
         Ok(Self(Arc::new(Inner {
             db,
-            client: Mutex::new((settings, client)),
+            client: Mutex::new((
+                settings.clone(),
+                client,
+                media::build_media_client(&settings)?,
+            )),
             events,
             wake: Notify::new(),
+            jobs_wake: Notify::new(),
             in_flight: Mutex::new(HashSet::new()),
             host_limits: Mutex::new(HashMap::new()),
+            cache_dir,
+            cache_writes: std::sync::atomic::AtomicU64::new(0),
+            probe_memo: Mutex::new(HashMap::new()),
+            probe_locks: Mutex::new(HashMap::new()),
         })))
     }
 
@@ -171,11 +203,23 @@ impl Engine {
 
     /// Current HTTP client, rebuilt if fetch settings changed.
     async fn client(&self) -> EngineResult<(FetchSettings, reqwest::Client)> {
+        let (settings, feed, _) = self.clients().await?;
+        Ok((settings, feed))
+    }
+
+    /// Client for images (follows redirects).
+    pub(crate) async fn media_client(&self) -> EngineResult<(FetchSettings, reqwest::Client)> {
+        let (settings, _, media) = self.clients().await?;
+        Ok((settings, media))
+    }
+
+    async fn clients(&self) -> EngineResult<(FetchSettings, reqwest::Client, reqwest::Client)> {
         let settings: FetchSettings = self.0.db.settings().await?;
         let mut guard = self.0.client.lock().unwrap();
         if guard.0 != settings {
-            let client = build_client(&settings)?;
-            *guard = (settings, client);
+            let feed = build_client(&settings)?;
+            let media = media::build_media_client(&settings)?;
+            *guard = (settings, feed, media);
         }
         Ok(guard.clone())
     }
@@ -227,7 +271,13 @@ impl Engine {
         } else {
             url.clone()
         };
-        let already = self.0.db.feed_by_url(&stored_url).await?.map(|f| f.id);
+        let already = self
+            .0
+            .db
+            .feed_by_url(&stored_url)
+            .await?
+            .filter(|f| f.unsubscribed_at.is_none())
+            .map(|f| f.id);
         Ok(FeedPreview {
             suggested_view: suggest_view(&parsed),
             url: stored_url,
@@ -303,11 +353,13 @@ impl Engine {
             .db
             .insert_feed_entries(feed.id, &parsed.entries)
             .await?;
+        self.enqueue_media_probes(&out.inserted).await?;
         let (settings, _) = self.client().await?;
         let recent = self.0.db.recent_publish_times(feed.id, 10).await?;
+        let override_secs = self.interval_override(feed).await?;
         let secs = next_interval_secs(&IntervalInputs {
             settings: &settings,
-            override_secs: feed.refresh_interval_override,
+            override_secs,
             ttl_minutes: parsed.ttl,
             max_age_secs: f.max_age,
             recent_ms: &recent,
@@ -340,6 +392,23 @@ impl Engine {
         }
         self.emit(Event::FeedUpdated { feed_id: feed.id });
         Ok(out.inserted.len())
+    }
+
+    /// The user's interval for a feed: its own override, else the nearest folder
+    /// (or ancestor folder) that sets one.
+    async fn interval_override(&self, feed: &Feed) -> EngineResult<Option<i64>> {
+        if feed.refresh_interval_override.is_some() {
+            return Ok(feed.refresh_interval_override);
+        }
+        match feed.folder_id {
+            Some(fid) => Ok(self
+                .0
+                .db
+                .effective_folder_settings(fid)
+                .await?
+                .refresh_interval_secs),
+            None => Ok(None),
+        }
     }
 
     fn host_semaphore(&self, url: &str, per_host: usize) -> Arc<Semaphore> {
@@ -377,12 +446,14 @@ impl Engine {
         .await;
         drop(permit);
 
-        let outcome: Result<(usize, bool), String> = match result {
+        let override_secs = self.interval_override(feed).await?;
+        // Err carries the message and an optional server-requested delay (Retry-After).
+        let outcome: Result<(usize, bool), (String, Option<i64>)> = match result {
             Ok(FetchOutcome::NotModified { max_age }) => {
                 let recent = self.0.db.recent_publish_times(feed.id, 10).await?;
                 let secs = next_interval_secs(&IntervalInputs {
                     settings: &settings,
-                    override_secs: feed.refresh_interval_override,
+                    override_secs,
                     ttl_minutes: feed.ttl,
                     max_age_secs: max_age,
                     recent_ms: &recent,
@@ -395,6 +466,16 @@ impl Engine {
                 Ok((0, true))
             }
             Ok(FetchOutcome::Fetched(f)) => {
+                if let Some(new_url) = &f.moved_permanently_to
+                    && !feed.is_rsshub
+                    && new_url != &feed.url
+                {
+                    if self.0.db.migrate_feed_url(feed.id, new_url).await? {
+                        tracing::info!(feed_id = feed.id, from = %feed.url, to = %new_url, "feed moved permanently");
+                    } else {
+                        tracing::warn!(feed_id = feed.id, to = %new_url, "feed moved to a URL that is already subscribed");
+                    }
+                }
                 let body = f.body.clone();
                 let final_url = f.final_url.clone();
                 // Parsing is CPU-bound; keep it off the async workers.
@@ -403,10 +484,16 @@ impl Engine {
                     .map_err(|e| EngineError::Other(e.into()))?;
                 match parsed {
                     Ok(p) => Ok((self.store_fetch(feed, p, f).await?, false)),
-                    Err(e) => Err(e.to_string()),
+                    Err(e) => Err((e.to_string(), None)),
                 }
             }
-            Err(e) => Err(e.to_string()),
+            Err(e) => {
+                let retry_after = match &e {
+                    fetch::FetchError::Status { retry_after, .. } => *retry_after,
+                    _ => None,
+                };
+                Err((e.to_string(), retry_after))
+            }
         };
 
         match outcome {
@@ -416,15 +503,19 @@ impl Engine {
                 not_modified,
                 error: None,
             }),
-            Err(error) => {
-                let secs = next_interval_secs(&IntervalInputs {
+            Err((error, retry_after)) => {
+                let backoff = next_interval_secs(&IntervalInputs {
                     settings: &settings,
-                    override_secs: feed.refresh_interval_override,
+                    override_secs,
                     ttl_minutes: None,
                     max_age_secs: None,
                     recent_ms: &[],
                     error_count: feed.error_count + 1,
                 });
+                // Honour Retry-After (429/503), bounded by the maximum interval.
+                let secs = retry_after
+                    .map(|ra| ra.max(backoff).min(settings.max_interval_secs.max(60)))
+                    .unwrap_or(backoff);
                 self.0
                     .db
                     .record_fetch_error(feed.id, &error, now_ms() + secs * 1000)
@@ -517,6 +608,8 @@ impl Engine {
     }
 
     async fn apply_retention(&self) -> EngineResult<()> {
+        self.0.db.purge_unsubscribed().await?;
+        self.evict_image_cache().await?;
         let s: FetchSettings = self.0.db.settings().await?;
         if let Some(days) = s.retention_days.filter(|d| *d > 0) {
             let n = self
@@ -551,7 +644,13 @@ impl Engine {
                         stack.push((Some(f.id), children));
                     }
                     OpmlNode::Feed(feed) => {
-                        if self.0.db.feed_by_url(&feed.xml_url).await?.is_some() {
+                        if self
+                            .0
+                            .db
+                            .feed_by_url(&feed.xml_url)
+                            .await?
+                            .is_some_and(|f| f.unsubscribed_at.is_none())
+                        {
                             report.feeds_skipped += 1;
                             continue;
                         }

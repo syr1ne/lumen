@@ -52,6 +52,36 @@ impl Default for FetchSettings {
     }
 }
 
+/// Images and media handling.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, ToSchema)]
+#[serde(default, deny_unknown_fields)]
+pub struct MediaSettings {
+    /// Compute image dimensions for new entries (needed for stable gallery layouts).
+    pub probe_dimensions: bool,
+    /// Compute a blurhash placeholder for each entry's first image.
+    pub blurhash: bool,
+    /// Serve feed images through Lumen's proxy (hides your IP and referrer from
+    /// image hosts, works around hotlink protection, caches on disk).
+    pub proxy_images: bool,
+    /// Disk cache size for proxied images, in MB. 0 disables caching.
+    pub image_cache_mb: u64,
+}
+
+impl Default for MediaSettings {
+    fn default() -> Self {
+        Self {
+            probe_dimensions: true,
+            blurhash: true,
+            proxy_images: true,
+            image_cache_mb: 256,
+        }
+    }
+}
+
+impl SettingsGroup for MediaSettings {
+    const KEY: &'static str = "media";
+}
+
 /// A settings group with a fixed storage key.
 pub trait SettingsGroup: Serialize + DeserializeOwned + Default {
     const KEY: &'static str;

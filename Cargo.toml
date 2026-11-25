@@ -42,6 +42,9 @@ utoipa = { version = "6", features = ["chrono", "axum_extras"] }
 http-body-util = "0.1"
 wiremock = "0.6"
 tempfile = "3"
+imagesize = "0.15"
+image = { version = "0.25", default-features = false, features = ["jpeg", "png", "gif", "webp"] }
+blurhash = "0.2"
 
 [profile.release]
 lto = "thin"

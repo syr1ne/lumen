@@ -3,6 +3,7 @@
 pub mod entries;
 pub mod feeds;
 pub mod folders;
+pub mod jobs;
 pub mod models;
 pub mod settings;
 

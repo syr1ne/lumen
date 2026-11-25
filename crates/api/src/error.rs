@@ -87,6 +87,15 @@ impl From<EngineError> for ApiError {
                 "invalid_opml",
                 o.to_string(),
             ),
+            EngineError::Proxy(p) => {
+                use lumen_core::proxy::ProxyError;
+                let status = match p {
+                    ProxyError::BadUrl => StatusCode::BAD_REQUEST,
+                    ProxyError::NotAnImage => StatusCode::UNSUPPORTED_MEDIA_TYPE,
+                    ProxyError::Upstream => StatusCode::BAD_GATEWAY,
+                };
+                Self::new(status, "proxy_failed", p.to_string())
+            }
             EngineError::Invalid(m) => Self::new(StatusCode::UNPROCESSABLE_ENTITY, "invalid", m),
             EngineError::Other(o) => {
                 Self::new(StatusCode::INTERNAL_SERVER_ERROR, "internal", o.to_string())

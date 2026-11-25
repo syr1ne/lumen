@@ -321,3 +321,97 @@ async fn settings_round_trip() {
         FetchSettings::default()
     );
 }
+
+#[tokio::test]
+async fn unsubscribe_keeps_starred_and_read_later_entries() {
+    let db = db().await;
+    let folder_id = folder(&db, "F", None).await;
+    let f = feed(&db, "https://keep.test/feed", Some(folder_id)).await;
+    db.insert_feed_entries(f, &entries(4, "k")).await.unwrap();
+    let ids: Vec<i64> = db
+        .list_entries(&EntryQuery::default())
+        .await
+        .unwrap()
+        .entries
+        .iter()
+        .map(|e| e.id)
+        .collect();
+    db.set_entry_state(&EntryStatePatch {
+        ids: vec![ids[0]],
+        starred: Some(true),
+        ..Default::default()
+    })
+    .await
+    .unwrap();
+    db.set_entry_state(&EntryStatePatch {
+        ids: vec![ids[1]],
+        read_later: Some(true),
+        ..Default::default()
+    })
+    .await
+    .unwrap();
+
+    db.delete_feed(f).await.unwrap();
+    // Gone from the tree, timeline and counts…
+    let tree = db.tree().await.unwrap();
+    assert_eq!((tree.total_unread, tree.folders[0].feeds.len()), (0, 0));
+    assert!(
+        db.list_entries(&EntryQuery::default())
+            .await
+            .unwrap()
+            .entries
+            .is_empty()
+    );
+    assert!(db.due_feeds(i64::MAX, 10).await.unwrap().is_empty());
+    // …but saved entries and the feed's identity survive.
+    let starred = db
+        .list_entries(&EntryQuery {
+            filter: Filter::Starred,
+            ..Default::default()
+        })
+        .await
+        .unwrap();
+    assert_eq!(starred.entries.len(), 1);
+    let rl = db
+        .list_entries(&EntryQuery {
+            filter: Filter::ReadLater,
+            ..Default::default()
+        })
+        .await
+        .unwrap();
+    assert_eq!(rl.entries.len(), 1);
+    assert!(db.feed(f).await.unwrap().unsubscribed_at.is_some());
+    assert!(matches!(db.delete_feed(f).await, Err(DbError::NotFound)));
+
+    // Re-subscribing revives the same feed.
+    let revived = db
+        .insert_feed(NewFeed {
+            url: "https://keep.test/feed".into(),
+            ..Default::default()
+        })
+        .await
+        .unwrap();
+    assert_eq!(
+        (revived.id, revived.unsubscribed_at, revived.paused),
+        (f, None, false)
+    );
+    db.delete_feed(f).await.unwrap();
+
+    // Unstarring everything lets the cleanup remove the feed for good.
+    db.set_entry_state(&EntryStatePatch {
+        ids: ids.clone(),
+        starred: Some(false),
+        read_later: Some(false),
+        ..Default::default()
+    })
+    .await
+    .unwrap();
+    db.purge_unsubscribed().await.unwrap();
+    assert!(matches!(db.feed(f).await, Err(DbError::NotFound)));
+
+    // A feed with nothing saved is removed immediately.
+    let g = feed(&db, "https://nothing.test/feed", None).await;
+    db.insert_feed_entries(g, &entries(2, "n")).await.unwrap();
+    db.delete_feed(g).await.unwrap();
+    assert!(matches!(db.feed(g).await, Err(DbError::NotFound)));
+}
