@@ -17,6 +17,8 @@ mail-parser = "0.11"
 tokio-rustls = { version = "0.26", default-features = false }
 rustls-platform-verifier = "0.7"
 htmd = "0.6"
+pulldown-cmark = { version = "0.13", default-features = false, features = ["html"] }
+whatlang = "0.18"
 aes-gcm = "0.11"
 p256 = { version = "0.14", features = ["ecdh", "ecdsa"] }
 hkdf = "0.13"

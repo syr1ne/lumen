@@ -31,6 +31,13 @@ fn random<const N: usize>() -> [u8; N] {
     b
 }
 
+/// A random URL-safe token of `bytes` random bytes (hex).
+pub fn random_token(bytes: usize) -> String {
+    let mut b = vec![0u8; bytes];
+    getrandom::fill(&mut b).expect("the OS random number generator works");
+    hex::encode(b)
+}
+
 impl SecretBox {
     pub fn from_key(key: [u8; 32]) -> Self {
         SecretBox {

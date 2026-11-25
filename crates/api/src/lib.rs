@@ -3,6 +3,7 @@
 //! The router is UI-agnostic: the Leptos web app, the Tauri desktop shell and
 //! third-party tools all talk to it the same way.
 
+mod ai;
 mod collections;
 pub mod error;
 mod integrations;
@@ -97,6 +98,20 @@ pub fn router(engine: Engine) -> Router {
             get(routes::get_ui_settings).put(routes::put_ui_settings),
         )
         .route("/api/settings/{group}/reset", post(routes::reset_settings))
+        .route(
+            "/api/settings/ai",
+            get(ai::get_settings).put(ai::put_settings),
+        )
+        .route(
+            "/api/ai/providers",
+            get(ai::list_providers).post(ai::create_provider),
+        )
+        .route(
+            "/api/ai/providers/{id}",
+            axum::routing::put(ai::update_provider).delete(ai::delete_provider),
+        )
+        .route("/api/ai/providers/{id}/test", post(ai::test_provider))
+        .route("/api/ai/usage", get(ai::usage))
         .route("/api/maintenance/vacuum", post(routes::vacuum))
         .route("/api/maintenance/reindex", post(routes::reindex))
         .route("/api/integrations", get(integrations::list))

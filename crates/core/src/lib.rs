@@ -3,6 +3,7 @@
 //! The [`Engine`] is shared by the HTTP API (web/Docker) and, later, the Tauri
 //! desktop shell, so both run exactly the same code path.
 
+pub mod ai;
 pub mod collections;
 pub mod discover;
 pub mod fetch;

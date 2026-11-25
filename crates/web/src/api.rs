@@ -498,3 +498,37 @@ pub async fn check_inbox_mail(id: i64) -> ApiResult<serde_json::Value> {
     )
     .await
 }
+
+// ── AI ──────────────────────────────────────────────────────────────────────
+
+pub async fn ai_settings() -> ApiResult<AiSettings> {
+    get("/api/settings/ai").await
+}
+
+pub async fn save_ai_settings(s: &AiSettings) -> ApiResult<AiSettings> {
+    with_body(Method::PUT, "/api/settings/ai", s).await
+}
+
+pub async fn ai_providers() -> ApiResult<Vec<AiProvider>> {
+    get("/api/ai/providers").await
+}
+
+pub async fn create_ai_provider(p: &AiProviderInput) -> ApiResult<AiProvider> {
+    with_body(Method::POST, "/api/ai/providers", p).await
+}
+
+pub async fn update_ai_provider(id: i64, p: &AiProviderInput) -> ApiResult<AiProvider> {
+    with_body(Method::PUT, &format!("/api/ai/providers/{id}"), p).await
+}
+
+pub async fn delete_ai_provider(id: i64) -> ApiResult<()> {
+    delete(&format!("/api/ai/providers/{id}")).await
+}
+
+pub async fn test_ai_provider(id: i64) -> ApiResult<ProviderTest> {
+    send(Request::post(&format!("/api/ai/providers/{id}/test")), None).await
+}
+
+pub async fn ai_usage(days: i64) -> ApiResult<Vec<UsageRow>> {
+    get(&format!("/api/ai/usage?days={days}")).await
+}

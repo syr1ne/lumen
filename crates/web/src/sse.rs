@@ -105,6 +105,8 @@ fn handle(app: App, event: Event) {
         } => {
             crate::notifications::show(app, entry_id, &title, body.as_deref());
         }
+        Event::AiChanged => app.ai.load(),
+        Event::ChatMessage { .. } | Event::ChatSessionsChanged => {}
     }
 }
 

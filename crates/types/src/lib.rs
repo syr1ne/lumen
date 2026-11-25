@@ -9,10 +9,12 @@
 //! Every JSON column maps to a typed struct here, so the UI never has to render
 //! an opaque blob.
 
+mod ai;
 mod channels;
 mod collections;
 mod integrations;
 mod rules;
+pub use ai::*;
 pub use channels::*;
 pub use collections::*;
 pub use integrations::*;
@@ -125,6 +127,7 @@ pub struct FolderSettings {
     /// Refresh interval in seconds for every feed in this subtree (feeds can
     /// still override it individually).
     pub refresh_interval_secs: Option<i64>,
+    pub auto_summary: Option<bool>,
     pub auto_translate: Option<bool>,
     pub full_text: Option<bool>,
     pub notifications: Option<bool>,
@@ -141,6 +144,7 @@ impl FolderSettings {
     pub fn inherit_from(&mut self, parent: &FolderSettings) {
         self.sort = self.sort.or(parent.sort);
         self.refresh_interval_secs = self.refresh_interval_secs.or(parent.refresh_interval_secs);
+        self.auto_summary = self.auto_summary.or(parent.auto_summary);
         self.auto_translate = self.auto_translate.or(parent.auto_translate);
         self.full_text = self.full_text.or(parent.full_text);
         self.notifications = self.notifications.or(parent.notifications);
@@ -156,6 +160,7 @@ impl FolderSettings {
 #[serde(default, deny_unknown_fields)]
 pub struct FeedSettings {
     pub full_text: Option<bool>,
+    pub auto_summary: Option<bool>,
     pub auto_translate: Option<bool>,
     pub hide_from_timeline: bool,
     pub mute_notifications: bool,
@@ -1046,6 +1051,14 @@ pub enum Event {
         title: String,
         body: Option<String>,
     },
+    /// A chat message was added or changed (sent repeatedly while streaming).
+    ChatMessage {
+        message: Box<ChatMessage>,
+    },
+    /// Chat sessions were added, renamed, read or deleted.
+    ChatSessionsChanged,
+    /// AI settings, providers, MCP servers or tasks changed.
+    AiChanged,
 }
 
 // ── Settings ────────────────────────────────────────────────────────────────

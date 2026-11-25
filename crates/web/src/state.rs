@@ -87,18 +87,20 @@ pub enum SettingsTab {
     Media,
     Notifications,
     Integrations,
+    Ai,
     Shortcuts,
     Data,
 }
 
 impl SettingsTab {
-    pub const ALL: [SettingsTab; 8] = [
+    pub const ALL: [SettingsTab; 9] = [
         SettingsTab::General,
         SettingsTab::Appearance,
         SettingsTab::Feeds,
         SettingsTab::Media,
         SettingsTab::Notifications,
         SettingsTab::Integrations,
+        SettingsTab::Ai,
         SettingsTab::Shortcuts,
         SettingsTab::Data,
     ];
@@ -110,6 +112,7 @@ impl SettingsTab {
             SettingsTab::Media => "Images & media",
             SettingsTab::Notifications => "Notifications",
             SettingsTab::Integrations => "Integrations",
+            SettingsTab::Ai => "AI",
             SettingsTab::Shortcuts => "Shortcuts",
             SettingsTab::Data => "Data",
         }
@@ -252,6 +255,8 @@ pub struct App {
     pub discover_query: RwSignal<String>,
     /// Width of the entry list in px (grid and masonry layouts).
     pub list_width: RwSignal<f64>,
+    /// AI settings and providers.
+    pub ai: crate::ai::AiState,
     next_toast: StoredValue<u64>,
     tree_refresh_queued: StoredValue<bool>,
     ui_save_queued: StoredValue<bool>,
@@ -310,6 +315,7 @@ impl App {
             add_feed_prefill: RwSignal::new(None),
             discover_query: RwSignal::new(String::new()),
             list_width: RwSignal::new(400.0),
+            ai: crate::ai::AiState::new(),
             next_toast: StoredValue::new(0),
             tree_refresh_queued: StoredValue::new(false),
             ui_save_queued: StoredValue::new(false),

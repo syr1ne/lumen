@@ -50,6 +50,9 @@ use crate::{
         crate::collections::delete_list, crate::collections::list_smart, crate::collections::create_smart,
         crate::collections::update_smart, crate::collections::delete_smart,
         import_opml_selected, export_opml, import_opml, vacuum, reindex,
+        crate::ai::get_settings, crate::ai::put_settings, crate::ai::list_providers,
+        crate::ai::create_provider, crate::ai::update_provider, crate::ai::delete_provider,
+        crate::ai::test_provider, crate::ai::usage,
         crate::events,
     ),
     components(schemas(ErrorBody, Scope, ViewType)),
@@ -59,6 +62,7 @@ use crate::{
         (name = "rules", description = "Automation rules and notifications"),
         (name = "collections", description = "Inboxes, lists and smart folders"),
         (name = "integrations", description = "Send entries to other services"),
+        (name = "ai", description = "AI providers, summaries, translation, chat and tasks"),
         (name = "settings"), (name = "data"), (name = "events")
     )
 )]

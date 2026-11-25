@@ -1,5 +1,6 @@
 //! Lumen web UI: Leptos (client-side rendered) compiled to WASM.
 
+mod ai;
 mod api;
 mod commands;
 mod components;
@@ -54,6 +55,7 @@ fn Root() -> impl IntoView {
     // Initial load, live updates, shortcuts.
     app.reload_tree();
     app.load_ui();
+    app.ai.load();
     // Reads the URL (list, view, open entry) and loads the first page.
     router::install(app);
     spawn_local(async move {
