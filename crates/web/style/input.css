@@ -1010,3 +1010,35 @@
   .hl-dot.on { opacity: 1; box-shadow: 0 0 0 2px var(--surface), 0 0 0 3px var(--hl); }
   .hl-actions .icon-btn { margin-left: auto; }
 }
+
+/* ── Accounts: sign-in screen, Settings › Account and › Users ─────────────── */
+@layer components {
+  .auth { min-height: 100dvh; display: grid; place-items: center; padding: 24px 16px; background: var(--bg); color: var(--ink); }
+  .auth-loading { min-height: 100dvh; background: var(--bg); }
+  .auth-card { width: min(380px, 100%); display: grid; gap: 14px; padding: 28px; border-radius: 14px; background: var(--surface); box-shadow: var(--shadow), 0 0 0 1px var(--line); }
+  .auth-card h1 { font-size: 21px; font-weight: 650; letter-spacing: -0.01em; }
+  .auth-brand { display: flex; align-items: center; gap: 9px; font-weight: 650; color: var(--ink-2); }
+  .auth-field { display: grid; gap: 5px; font-size: 13px; color: var(--ink-2); }
+  .auth-field input { height: 38px; padding: 0 12px; border-radius: 9px; background: var(--bg); color: var(--ink); font-size: 14px; box-shadow: inset 0 0 0 1px var(--line-strong); }
+  .auth-field input:focus { box-shadow: inset 0 0 0 2px var(--accent); outline: none; }
+  .auth-field small { font-size: 12px; }
+  .auth-submit { height: 38px; justify-content: center; font-size: 14px; }
+  .auth-error { color: var(--danger); font-size: 13px; }
+  .auth-switch, .auth-note { font-size: 13px; text-align: center; }
+  .auth-note { font-size: 12px; }
+  .pill { display: inline-block; margin-left: 8px; padding: 1px 7px; border-radius: 999px; font-size: 11px; font-weight: 500; vertical-align: 1px; color: var(--ink-2); background: var(--hover); box-shadow: inset 0 0 0 1px var(--line); }
+  .setting input[type=email], .setting input[type=password], .token-form input {
+    height: 32px; padding: 0 10px; border-radius: 8px; background: var(--surface); color: var(--ink); font-size: 13px; box-shadow: inset 0 0 0 1px var(--line-strong); min-width: 0;
+  }
+  .setting input[type=email], .setting input[type=password], .setting input[type=text] { width: min(260px, 50vw); flex: none; }
+  .account-actions { margin-top: 8px; }
+  .token-form { display: flex; gap: 8px; margin-top: 8px; flex-wrap: wrap; }
+  .token-form input { flex: 1 1 200px; }
+  .token-reveal { display: grid; gap: 6px; margin-top: 8px; padding: 10px 12px; border-radius: 9px; background: var(--accent-soft); font-size: 13px; }
+  .token-reveal code { font-family: var(--mono); font-size: 12px; word-break: break-all; user-select: all; }
+  .token-reveal .button { justify-self: start; }
+  .users li.disabled strong { color: var(--ink-3); }
+  .users .row-buttons { justify-content: flex-end; }
+  .add-user label:first-child { grid-column: auto; }
+  @media (max-width: 640px) { .users li { flex-wrap: wrap; } .add-user { grid-template-columns: 1fr; } }
+}

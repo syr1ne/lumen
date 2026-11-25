@@ -37,6 +37,11 @@ async fn send<T: DeserializeOwned>(
     };
     let resp = req.send().await.map_err(net)?;
     let status = resp.status();
+    // The session ended (signed out elsewhere, expired, password changed):
+    // start over at the sign-in screen.
+    if status == 401 && !resp.url().contains("/api/auth/") {
+        let _ = web_sys::window().map(|w| w.location().reload());
+    }
     let text = resp.text().await.map_err(net)?;
     if !(200..300).contains(&status) {
         let message = serde_json::from_str::<serde_json::Value>(&text)
@@ -81,6 +86,88 @@ async fn delete(path: &str) -> ApiResult<()> {
     send::<serde_json::Value>(Request::delete(path), None)
         .await
         .map(|_| ())
+}
+
+// ── Accounts ────────────────────────────────────────────────────────────────
+
+pub async fn auth_status() -> ApiResult<AuthStatus> {
+    get("/api/auth/status").await
+}
+
+pub async fn setup(a: &NewAccount) -> ApiResult<User> {
+    with_body(Method::POST, "/api/auth/setup", a).await
+}
+
+pub async fn signup(a: &NewAccount) -> ApiResult<User> {
+    with_body(Method::POST, "/api/auth/signup", a).await
+}
+
+pub async fn login(r: &LoginRequest) -> ApiResult<User> {
+    with_body(Method::POST, "/api/auth/login", r).await
+}
+
+pub async fn logout() -> ApiResult<()> {
+    send::<serde_json::Value>(Request::post("/api/auth/logout"), None)
+        .await
+        .map(|_| ())
+}
+
+pub async fn update_account(p: &ProfilePatch) -> ApiResult<User> {
+    with_body(Method::PATCH, "/api/account", p).await
+}
+
+pub async fn change_password(p: &PasswordChange) -> ApiResult<()> {
+    with_body(Method::POST, "/api/account/password", p).await
+}
+
+pub async fn delete_account(password: &str) -> ApiResult<()> {
+    with_body(
+        Method::DELETE,
+        "/api/account",
+        &serde_json::json!({ "password": password }),
+    )
+    .await
+}
+
+pub async fn sessions() -> ApiResult<Vec<SessionInfo>> {
+    get("/api/account/sessions").await
+}
+
+pub async fn end_session(id: i64) -> ApiResult<()> {
+    delete(&format!("/api/account/sessions/{id}")).await
+}
+
+pub async fn create_token(name: &str) -> ApiResult<IssuedToken> {
+    with_body(
+        Method::POST,
+        "/api/account/tokens",
+        &NewToken { name: name.into() },
+    )
+    .await
+}
+
+pub async fn users() -> ApiResult<Vec<User>> {
+    get("/api/admin/users").await
+}
+
+pub async fn create_user(u: &AdminNewUser) -> ApiResult<User> {
+    with_body(Method::POST, "/api/admin/users", u).await
+}
+
+pub async fn update_user(id: i64, p: &AdminUserPatch) -> ApiResult<User> {
+    with_body(Method::PATCH, &format!("/api/admin/users/{id}"), p).await
+}
+
+pub async fn delete_user(id: i64) -> ApiResult<()> {
+    delete(&format!("/api/admin/users/{id}")).await
+}
+
+pub async fn server_settings() -> ApiResult<ServerSettings> {
+    get("/api/settings/server").await
+}
+
+pub async fn save_server_settings(s: &ServerSettings) -> ApiResult<ServerSettings> {
+    with_body(Method::PUT, "/api/settings/server", s).await
 }
 
 // ── Subscriptions ───────────────────────────────────────────────────────────

@@ -737,6 +737,12 @@ pub static COMMANDS: &[Command] = &[
     cmd!("app.settings", "Settings…", App, "⌘,", true, |a| a
         .modal
         .set(Modal::Settings(SettingsTab::General))),
+    cmd!("app.account", "Account…", App, "", true, |a| a
+        .modal
+        .set(Modal::Settings(SettingsTab::Account))),
+    cmd!("app.sign_out", "Sign out", App, "", true, |_| {
+        crate::auth::sign_out()
+    }),
     cmd!("app.new_list", "New list…", App, "", true, |a| a
         .modal
         .set(Modal::EditList(None))),

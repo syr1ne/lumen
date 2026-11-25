@@ -100,6 +100,13 @@ pub const SETTINGS_INDEX: &[(&str, SettingsTab)] = &[
     ("Export OPML", SettingsTab::Data),
     ("Compact database", SettingsTab::Data),
     ("Rebuild search index", SettingsTab::Data),
+    ("Name and email", SettingsTab::Account),
+    ("Change password", SettingsTab::Account),
+    ("Sessions and API tokens", SettingsTab::Account),
+    ("Sign out", SettingsTab::Account),
+    ("Delete account", SettingsTab::Account),
+    ("Users (add, disable, reset passwords)", SettingsTab::Users),
+    ("Allow sign-up", SettingsTab::Users),
 ];
 
 #[component]
@@ -109,7 +116,7 @@ pub fn SettingsDialog(tab: SettingsTab) -> impl IntoView {
         <ModalShell title="Settings" wide=true>
             <div class="settings">
                 <nav class="settings-tabs" role="tablist" aria-label="Settings sections">
-                    {SettingsTab::ALL.into_iter().map(|t| view! {
+                    {SettingsTab::ALL.into_iter().filter(|t| *t != SettingsTab::Users || crate::auth::is_admin()).map(|t| view! {
                         <button role="tab" class="settings-tab" class:active=move || matches!(app.modal.get(), Modal::Settings(x) if x == t)
                             aria-selected=move || matches!(app.modal.get(), Modal::Settings(x) if x == t).to_string()
                             on:click=move |_| app.modal.set(Modal::Settings(t))>{t.label()}</button>
@@ -126,6 +133,9 @@ pub fn SettingsDialog(tab: SettingsTab) -> impl IntoView {
                         SettingsTab::Ai => view! { <crate::components::ai_settings::AiTab /> }.into_any(),
                         SettingsTab::Shortcuts => view! { <ShortcutsTab /> }.into_any(),
                         SettingsTab::Data => view! { <DataTab /> }.into_any(),
+                        SettingsTab::Account => view! { <crate::auth::AccountTab /> }.into_any(),
+                        SettingsTab::Users if crate::auth::is_admin() => view! { <crate::auth::UsersTab /> }.into_any(),
+                        SettingsTab::Users => view! { <p class="muted">"Only an admin can manage users."</p> }.into_any(),
                     }}
                 </div>
             </div>
@@ -481,7 +491,9 @@ fn FeedsTab() -> impl IntoView {
     let s: RwSignal<Option<FetchSettings>> = RwSignal::new(None);
     let broken: RwSignal<Vec<Feed>> = RwSignal::new(vec![]);
     spawn_local(async move {
-        if let Ok(v) = api::fetch_settings().await {
+        if crate::auth::is_admin()
+            && let Ok(v) = api::fetch_settings().await
+        {
             s.set(Some(v));
         }
         if let Ok(b) = api::feed_health().await {
@@ -509,8 +521,10 @@ fn FeedsTab() -> impl IntoView {
             })
         }
     };
+    let admin = crate::auth::is_admin();
     view! {
-        <Show when=move || s.with(|x| x.is_some()) fallback=|| view! { <p class="muted">"Loading…"</p> }>
+        {(!admin).then(|| view! { <p class="muted small">"Refresh limits, the network and storage are server-wide settings an admin manages."</p> })}
+        <Show when=move || admin && s.with(|x| x.is_some()) fallback=move || view! { {admin.then(|| view! { <p class="muted">"Loading…"</p> })} }>
             <section class="settings-section">
                 <h3>"Refreshing"</h3>
                 <p class="muted small">"Lumen checks each feed on its own schedule: about four times per typical gap between its posts, within these limits. Feeds and folders can set their own interval."</p>
@@ -665,8 +679,10 @@ fn MediaTab() -> impl IntoView {
     let (p_g, p_s) = toggle(|x| x.proxy_images, |x, v| x.proxy_images = v);
     let (d_g, d_s) = toggle(|x| x.probe_dimensions, |x, v| x.probe_dimensions = v);
     let (b_g, b_s) = toggle(|x| x.blurhash, |x, v| x.blurhash = v);
+    let admin = crate::auth::is_admin();
     view! {
-        <Show when=move || s.with(|x| x.is_some()) fallback=|| view! { <p class="muted">"Loading…"</p> }>
+        {(!admin).then(|| view! { <p class="muted small">"Image and media settings are server-wide; an admin manages them."</p> })}
+        <Show when=move || admin && s.with(|x| x.is_some()) fallback=move || view! { {admin.then(|| view! { <p class="muted">"Loading…"</p> })} }>
             <section class="settings-section">
                 <h3>"Images"</h3>
                 <Toggle label="Load images through Lumen" hint="Image hosts see Lumen instead of you: no IP address, cookies or referrer. Also fixes hotlink-protected images." get=p_g set=p_s />
@@ -743,7 +759,7 @@ fn DataTab() -> impl IntoView {
     };
     view! {
         <DataPanel />
-        <section class="settings-section">
+        <section class="settings-section" class:hidden=!crate::auth::is_admin()>
             <h3><Icon i=I::Layers size=16 />"Maintenance"</h3>
             <div class="row-buttons">
                 <button class="button" disabled=move || busy.get() on:click=move |_| maintenance("vacuum")>"Compact database"</button>

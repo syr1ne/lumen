@@ -1,5 +1,8 @@
 import { expect, type APIRequestContext, type Page } from "@playwright/test";
 
+/** The end-to-end account, created by tests/auth.setup.ts on the throwaway server. */
+export const ADMIN = { email: "e2e@lumen.test", name: "E2E", password: "e2e-password" };
+
 /** Base URL of the local fixture server (feeds, audio, images). */
 export const FIX = `http://127.0.0.1:${process.env.FIXTURES_PORT ?? 8478}`;
 

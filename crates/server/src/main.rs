@@ -121,6 +121,19 @@ async fn main() -> anyhow::Result<()> {
     }
 
     let engine = Engine::with_cache_dir(db, Some(cfg.data_dir.join("cache"))).await?;
+
+    // `lumen-server reset-password <email>`: recovery when nobody can sign in.
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    if args.first().map(String::as_str) == Some("reset-password") {
+        let email = args
+            .get(1)
+            .context("usage: lumen-server reset-password <email>")?;
+        let password = engine.reset_password(email).await?;
+        println!("New password for {}: {password}", email.trim());
+        println!("All of that account's sessions and tokens were ended.");
+        return Ok(());
+    }
+
     let scheduler = tokio::spawn(engine.clone().run_scheduler());
     let jobs = tokio::spawn(engine.clone().run_jobs());
     let mail = tokio::spawn(engine.clone().run_imap());

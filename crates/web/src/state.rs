@@ -90,10 +90,12 @@ pub enum SettingsTab {
     Ai,
     Shortcuts,
     Data,
+    Account,
+    Users,
 }
 
 impl SettingsTab {
-    pub const ALL: [SettingsTab; 9] = [
+    pub const ALL: [SettingsTab; 11] = [
         SettingsTab::General,
         SettingsTab::Appearance,
         SettingsTab::Feeds,
@@ -103,6 +105,8 @@ impl SettingsTab {
         SettingsTab::Ai,
         SettingsTab::Shortcuts,
         SettingsTab::Data,
+        SettingsTab::Account,
+        SettingsTab::Users,
     ];
     pub fn label(self) -> &'static str {
         match self {
@@ -115,6 +119,8 @@ impl SettingsTab {
             SettingsTab::Ai => "AI",
             SettingsTab::Shortcuts => "Shortcuts",
             SettingsTab::Data => "Data",
+            SettingsTab::Account => "Account",
+            SettingsTab::Users => "Users",
         }
     }
 }

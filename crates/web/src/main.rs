@@ -2,6 +2,7 @@
 
 mod ai;
 mod api;
+mod auth;
 mod commands;
 mod components;
 mod highlights;
@@ -39,8 +40,44 @@ fn main() {
     leptos::mount::mount_to_body(Root);
 }
 
+/// Sign-in gate: the app appears once someone is signed in.
 #[component]
 fn Root() -> impl IntoView {
+    let status = RwSignal::new(None::<Result<lumen_types::AuthStatus, String>>);
+    spawn_local(async move {
+        status.set(Some(api::auth_status().await.map_err(|e| e.message)));
+    });
+    let signed_in = Callback::new(move |user: lumen_types::User| {
+        status.update(|s| {
+            if let Some(Ok(s)) = s {
+                s.setup_needed = false;
+                s.user = Some(user);
+            }
+        })
+    });
+    move || {
+        match status.get() {
+        None => view! { <div class="auth-loading" aria-busy="true"></div> }.into_any(),
+        Some(Err(e)) => view! {
+            <main class="auth"><div class="auth-card">
+                <h1>"Can't reach Lumen"</h1>
+                <p class="muted">{e}</p>
+                <button class="button primary" on:click=move |_| { let _ = window().location().reload(); }>"Try again"</button>
+            </div></main>
+        }.into_any(),
+        Some(Ok(s)) => match s.user.clone() {
+            Some(user) => {
+                provide_context(auth::Session { user: RwSignal::new(user) });
+                view! { <MainApp /> }.into_any()
+            }
+            None => view! { <auth::AuthScreen status=s on_signed_in=signed_in /> }.into_any(),
+        },
+    }
+    }
+}
+
+#[component]
+fn MainApp() -> impl IntoView {
     let app = App::new();
     provide_context(app);
 

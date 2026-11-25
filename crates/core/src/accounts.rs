@@ -330,6 +330,23 @@ impl Engine {
         Ok(())
     }
 
+    /// Give an account a new random password (the `reset-password` command
+    /// for when nobody can sign in). Ends its sessions; returns the password.
+    pub async fn reset_password(&self, email: &str) -> EngineResult<String> {
+        let (user, _) = self
+            .db()
+            .user_by_email(email)
+            .await?
+            .ok_or_else(|| invalid(format!("no account uses {}", email.trim())))?;
+        let mut b = [0u8; 15];
+        getrandom::fill(&mut b).expect("the OS random number generator works");
+        let password = URL_SAFE_NO_PAD.encode(b);
+        let h = hash_password(password.clone()).await?;
+        self.db().set_password_hash(user.id, &h).await?;
+        self.db().delete_sessions(user.id, None).await?;
+        Ok(password)
+    }
+
     /// Delete your own account and everything in it.
     pub async fn delete_own_account(&self, uid: i64, password: &str) -> EngineResult<()> {
         let hash = self.db().password_hash(uid).await?;

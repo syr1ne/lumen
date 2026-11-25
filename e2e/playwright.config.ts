@@ -24,10 +24,14 @@ export default defineConfig({
     screenshot: "only-on-failure",
   },
   projects: [
+    // Creates the account and saves its session (tests/auth.setup.ts).
+    { name: "setup", testMatch: /auth\.setup\.ts/ },
     {
       name: "chromium",
+      dependencies: ["setup"],
       use: {
         ...devices["Desktop Chrome"],
+        storageState: ".auth/state.json",
         viewport: { width: 1440, height: 900 },
         launchOptions: { args: ["--autoplay-policy=no-user-gesture-required", "--mute-audio"] },
       },
