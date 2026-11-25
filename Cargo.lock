@@ -2066,6 +2066,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "chrono",
+ "getrandom 0.4.3",
  "hex",
  "lumen-types",
  "serde",
@@ -2111,6 +2112,7 @@ name = "lumen-web"
 version = "0.1.0"
 dependencies = [
  "console_error_panic_hook",
+ "futures",
  "gloo-net",
  "gloo-timers",
  "js-sys",

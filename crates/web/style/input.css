@@ -727,3 +727,21 @@
     .cond, .cond.rewrite { grid-template-columns: 1fr 1fr; }
   }
 }
+
+/* ── Milestone 4: lists, inboxes, smart folders ──────────────────────── */
+@layer components {
+  .collection-head { padding-top: 14px; }
+  .section-toggle { display: inline-flex; align-items: center; gap: 4px; font: inherit; letter-spacing: inherit; text-transform: inherit; color: inherit; margin-left: -6px; }
+  .section-toggle .chevron.open { transform: rotate(90deg); }
+  .collection-items { padding-bottom: 2px; }
+  .collection-row { width: 100%; }
+  .collection-row .row-label { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: left; }
+  .copy-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; width: 100%; }
+  .copy-row code { flex: 1; min-width: 200px; padding: 6px 10px; border-radius: 8px; background: var(--bg); box-shadow: inset 0 0 0 1px var(--line); font-family: var(--mono); font-size: 12.5px; overflow-wrap: anywhere; }
+  pre.example { width: 100%; padding: 10px 12px; border-radius: 8px; background: var(--bg); box-shadow: inset 0 0 0 1px var(--line); font-family: var(--mono); font-size: 12px; white-space: pre-wrap; overflow-wrap: anywhere; }
+  .form-grid small { font-size: 11.5px; }
+}
+@layer components {
+  /* Long menus scroll instead of running off the screen. */
+  .menu { max-height: calc(100vh - 16px); overflow-y: auto; overscroll-behavior: contain; }
+}

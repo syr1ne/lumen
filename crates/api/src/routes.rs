@@ -36,6 +36,12 @@ use crate::{
         crate::rules::update_rule, crate::rules::delete_rule, crate::rules::test_rule,
         crate::rules::run_rule, crate::rules::export_rules, crate::rules::import_rules,
         crate::rules::notifications, crate::rules::read_notifications,
+        crate::collections::list_inboxes, crate::collections::create_inbox, crate::collections::update_inbox,
+        crate::collections::rotate_inbox_secret, crate::collections::delete_inbox, crate::collections::inbox_webhook,
+        crate::collections::delete_entry, crate::collections::list_lists, crate::collections::create_list,
+        crate::collections::get_list, crate::collections::update_list, crate::collections::patch_list_feeds,
+        crate::collections::delete_list, crate::collections::list_smart, crate::collections::create_smart,
+        crate::collections::update_smart, crate::collections::delete_smart,
         import_opml_selected, export_opml, import_opml, vacuum, reindex,
         crate::events,
     ),
@@ -44,6 +50,7 @@ use crate::{
         (name = "subscriptions", description = "Folders and feeds"),
         (name = "entries", description = "Timeline, reading state and search"),
         (name = "rules", description = "Automation rules and notifications"),
+        (name = "collections", description = "Inboxes, lists and smart folders"),
         (name = "settings"), (name = "data"), (name = "events")
     )
 )]
@@ -361,6 +368,9 @@ pub async fn list_entries(
     State(s): State<AppState>,
     Query(q): Query<EntryQuery>,
 ) -> ApiResult<Json<EntryPage>> {
+    if let Some(id) = q.smart_id {
+        return Ok(Json(s.engine.smart_entries(id, &q).await?));
+    }
     Ok(Json(s.engine.db().list_entries(&q).await?))
 }
 

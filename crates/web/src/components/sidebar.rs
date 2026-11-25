@@ -139,6 +139,7 @@ pub fn Sidebar() -> impl IntoView {
                 }>
                 "Drop here to move to the top level"
             </div>
+            <crate::components::collections::CollectionsSidebar />
         </nav>
     }
 }

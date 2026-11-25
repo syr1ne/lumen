@@ -29,6 +29,18 @@ pub enum Source {
     /// Every entry from every view.
     Everything,
     Search(String),
+    List(i64),
+    Inbox(i64),
+    /// A smart folder (saved search).
+    Smart(i64),
+}
+
+/// Lists, inboxes and smart folders (shown under the subscriptions).
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Collections {
+    pub lists: Vec<FeedList>,
+    pub inboxes: Vec<Inbox>,
+    pub smart: Vec<SmartFolder>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -59,6 +71,10 @@ pub enum Modal {
     /// Quick look: the selected entry in a window over the list.
     Peek,
     Rules,
+    /// Create (None) or edit a list.
+    EditList(Option<i64>),
+    EditInbox(Option<i64>),
+    EditSmart(Option<i64>),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -218,6 +234,7 @@ pub struct App {
     pub connected: RwSignal<bool>,
     pub player: Player,
     pub lightbox: RwSignal<Option<Lightbox>>,
+    pub collections: RwSignal<Collections>,
     /// Width of the entry list in px (grid and masonry layouts).
     pub list_width: RwSignal<f64>,
     next_toast: StoredValue<u64>,
@@ -272,6 +289,7 @@ impl App {
             connected: RwSignal::new(true),
             player: Player::new(),
             lightbox: RwSignal::new(None),
+            collections: RwSignal::new(Collections::default()),
             list_width: RwSignal::new(400.0),
             next_toast: StoredValue::new(0),
             tree_refresh_queued: StoredValue::new(false),
@@ -509,7 +527,42 @@ impl App {
 
     // ── Tree ────────────────────────────────────────────────────────────────
 
+    /// Reload lists, inboxes and smart folders (with their unread counts).
+    pub fn reload_collections(&self) {
+        let this = *self;
+        spawn_local(async move {
+            let (lists, inboxes, smart) =
+                futures::join!(api::lists(), api::inboxes(), api::smart_folders());
+            match (lists, inboxes, smart) {
+                (Ok(lists), Ok(inboxes), Ok(smart)) => this.collections.set(Collections {
+                    lists,
+                    inboxes,
+                    smart,
+                }),
+                (Err(e), _, _) | (_, Err(e), _) | (_, _, Err(e)) => {
+                    if e.status != 0 {
+                        this.error(format!("Couldn't load lists and inboxes: {e}"));
+                    }
+                }
+            }
+        });
+    }
+
+    pub fn list_by_id(&self, id: i64) -> Option<FeedList> {
+        self.collections
+            .with_untracked(|c| c.lists.iter().find(|l| l.id == id).cloned())
+    }
+    pub fn inbox_by_id(&self, id: i64) -> Option<Inbox> {
+        self.collections
+            .with_untracked(|c| c.inboxes.iter().find(|l| l.id == id).cloned())
+    }
+    pub fn smart_by_id(&self, id: i64) -> Option<SmartFolder> {
+        self.collections
+            .with_untracked(|c| c.smart.iter().find(|l| l.id == id).cloned())
+    }
+
     pub fn reload_tree(&self) {
+        self.reload_collections();
         let this = *self;
         spawn_local(async move {
             match api::tree().await {
@@ -629,6 +682,23 @@ impl App {
     pub fn list_view(&self) -> ViewType {
         match self.source.get() {
             Source::All | Source::Feed(_) | Source::Folder(_) => self.view.get(),
+            Source::List(id) => self
+                .collections
+                .with(|c| c.lists.iter().find(|l| l.id == id).map(|l| l.view_type))
+                .unwrap_or(ViewType::Articles),
+            Source::Inbox(id) => self
+                .collections
+                .with(|c| c.inboxes.iter().find(|l| l.id == id).map(|l| l.view_type))
+                .unwrap_or(ViewType::Articles),
+            Source::Smart(id) => self
+                .collections
+                .with(|c| {
+                    c.smart
+                        .iter()
+                        .find(|l| l.id == id)
+                        .and_then(|l| l.query.view)
+                })
+                .unwrap_or(ViewType::Articles),
             _ => ViewType::Articles,
         }
     }
@@ -738,6 +808,9 @@ impl App {
             Source::History => q.filter = Filter::History,
             Source::Everything => {}
             Source::Search(_) => {}
+            Source::List(id) => q.list_id = Some(id),
+            Source::Inbox(id) => q.inbox_id = Some(id),
+            Source::Smart(id) => q.smart_id = Some(id),
         }
         q
     }
@@ -851,6 +924,8 @@ impl App {
             Source::All => Some(Scope::View(self.view.get_untracked())),
             Source::Feed(id) => Some(Scope::Feed(id)),
             Source::Folder(id) => Some(Scope::Folder(id)),
+            Source::List(id) => Some(Scope::List(id)),
+            Source::Inbox(id) => Some(Scope::Inbox(id)),
             _ => None,
         }
     }
@@ -1070,6 +1145,21 @@ impl App {
     }
 
     pub fn mark_all_read(&self) {
+        // Smart folders are computed lists: mark what's loaded.
+        if matches!(self.source.get_untracked(), Source::Smart(_)) {
+            let ids: Vec<i64> = self.entries.with_untracked(|l| {
+                l.iter()
+                    .filter(|e| e.read_at.is_none())
+                    .map(|e| e.id)
+                    .collect()
+            });
+            if ids.is_empty() {
+                self.toast("Already all read");
+            } else {
+                self.mark_read_batch(ids);
+            }
+            return;
+        }
         let Some(scope) = self.current_scope() else {
             self.toast("Nothing to mark here");
             return;

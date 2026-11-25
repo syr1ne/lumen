@@ -3,6 +3,7 @@
 //! The [`Engine`] is shared by the HTTP API (web/Docker) and, later, the Tauri
 //! desktop shell, so both run exactly the same code path.
 
+pub mod collections;
 pub mod discover;
 pub mod fetch;
 pub mod fulltext;
@@ -56,6 +57,9 @@ pub enum EngineError {
     Proxy(#[from] proxy::ProxyError),
     #[error("{0}")]
     Invalid(String),
+    /// A webhook secret didn't match.
+    #[error("wrong or missing secret")]
+    Unauthorized,
     #[error(transparent)]
     Other(#[from] anyhow::Error),
 }

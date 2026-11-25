@@ -449,22 +449,9 @@ fn RuleForm(
             </div>
 
             <h3 class="subhead">"If"</h3>
-            <div class="cond-groups">
-                {if groups.is_empty() {
-                    view! { <p class="muted">"Every entry matches. Add conditions to narrow it down."</p> }.into_any()
-                } else {
-                    groups.iter().enumerate().map(|(gi, g)| view! {
-                        {(gi > 0).then(|| view! { <div class="or-sep">"or"</div> })}
-                        <div class="cond-group">
-                            {g.iter().enumerate().map(|(ci, c)| view! { <ConditionRow gi=gi ci=ci cond=c.clone() edit=edit edit_s=edit_s /> }).collect_view()}
-                            <button class="link" on:click=move |_| edit_s(Box::new(move |d| d.conditions.any[gi].push(Condition { field: Field::EntryTitle, op: Op::Contains, value: String::new() })))>"+ and…"</button>
-                        </div>
-                    }).collect_view().into_any()
-                }}
-                <button class="link" on:click=move |_| edit_s(Box::new(|d| d.conditions.any.push(vec![Condition { field: Field::EntryTitle, op: Op::Contains, value: String::new() }])))>
-                    {if groups.is_empty() { "+ Add a condition" } else { "+ or…" }}
-                </button>
-            </div>
+            <ConditionsEditor groups=groups
+                edit=move |f: CondEdit| edit(Box::new(move |d| f(&mut d.conditions)))
+                edit_s=move |f: CondEdit| edit_s(Box::new(move |d| f(&mut d.conditions))) />
 
             <h3 class="subhead">"Then"</h3>
             <div class="ops">
@@ -540,25 +527,62 @@ fn RuleForm(
     }
 }
 
+/// An edit to a set of conditions.
+pub type CondEdit = Box<dyn FnOnce(&mut Conditions)>;
+
+/// OR-of-AND condition groups (rules and smart folders). `edit` changes a
+/// value; `edit_s` changes the shape and redraws.
+#[component]
+pub fn ConditionsEditor(
+    groups: Vec<Vec<Condition>>,
+    edit: impl Fn(CondEdit) + Copy + Send + Sync + 'static,
+    edit_s: impl Fn(CondEdit) + Copy + Send + Sync + 'static,
+) -> impl IntoView {
+    let empty = groups.is_empty();
+    let blank = || Condition {
+        field: Field::EntryTitle,
+        op: Op::Contains,
+        value: String::new(),
+    };
+    view! {
+        <div class="cond-groups">
+            {if empty {
+                view! { <p class="muted">"Every entry matches. Add conditions to narrow it down."</p> }.into_any()
+            } else {
+                groups.iter().enumerate().map(|(gi, g)| view! {
+                    {(gi > 0).then(|| view! { <div class="or-sep">"or"</div> })}
+                    <div class="cond-group">
+                        {g.iter().enumerate().map(|(ci, c)| view! { <ConditionRow gi=gi ci=ci cond=c.clone() edit=edit edit_s=edit_s /> }).collect_view()}
+                        <button class="link" on:click=move |_| edit_s(Box::new(move |d| d.any[gi].push(blank())))>"+ and…"</button>
+                    </div>
+                }).collect_view().into_any()
+            }}
+            <button class="link" on:click=move |_| edit_s(Box::new(move |d| d.any.push(vec![blank()])))>
+                {if empty { "+ Add a condition" } else { "+ or…" }}
+            </button>
+        </div>
+    }
+}
+
 #[component]
 fn ConditionRow(
     gi: usize,
     ci: usize,
     cond: Condition,
-    edit: impl Fn(Edit) + Copy + Send + Sync + 'static,
-    edit_s: impl Fn(Edit) + Copy + Send + Sync + 'static,
+    edit: impl Fn(CondEdit) + Copy + Send + Sync + 'static,
+    edit_s: impl Fn(CondEdit) + Copy + Send + Sync + 'static,
 ) -> impl IntoView {
     let field = cond.field;
     let set = move |f: Box<dyn FnOnce(&mut Condition)>| {
         edit(Box::new(move |d| {
-            if let Some(c) = d.conditions.any.get_mut(gi).and_then(|g| g.get_mut(ci)) {
+            if let Some(c) = d.any.get_mut(gi).and_then(|g| g.get_mut(ci)) {
                 f(c);
             }
         }))
     };
     let set_s = move |f: Box<dyn FnOnce(&mut Condition)>| {
         edit_s(Box::new(move |d| {
-            if let Some(c) = d.conditions.any.get_mut(gi).and_then(|g| g.get_mut(ci)) {
+            if let Some(c) = d.any.get_mut(gi).and_then(|g| g.get_mut(ci)) {
                 f(c);
             }
         }))
@@ -601,9 +625,9 @@ fn ConditionRow(
             </select>
             {value_input}
             <button class="icon-btn small" aria-label="Remove condition" title="Remove" on:click=move |_| edit_s(Box::new(move |d| {
-                if let Some(g) = d.conditions.any.get_mut(gi) {
+                if let Some(g) = d.any.get_mut(gi) {
                     if ci < g.len() { g.remove(ci); }
-                    if g.is_empty() { d.conditions.any.remove(gi); }
+                    if g.is_empty() { d.any.remove(gi); }
                 }
             }))><Icon i=I::X size=14 /></button>
         </div>

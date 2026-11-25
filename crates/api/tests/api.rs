@@ -118,7 +118,10 @@ async fn subscribe_read_star_search_flow() {
     )
     .await;
     assert_eq!(page["entries"].as_array().unwrap().len(), 2);
-    let cursor = page["next_cursor"].as_str().unwrap().to_string();
+    let cursor = page["next_cursor"]
+        .as_str()
+        .unwrap_or_else(|| panic!("{page}"))
+        .to_string();
     let (_, page2) = call(
         &app,
         "GET",
@@ -627,4 +630,247 @@ async fn ui_settings_reset_full_text_and_opml_options() {
     )
     .unwrap();
     assert!(!xml.contains(r#"text="A""#));
+}
+
+async fn webhook(app: &Router, handle: &str, secret: &str, body: Value) -> (StatusCode, Value) {
+    let req = Request::builder()
+        .method("POST")
+        .uri(format!("/api/inboxes/{handle}/webhook"))
+        .header(header::CONTENT_TYPE, "application/json")
+        .header("x-lumen-secret", secret)
+        .body(Body::from(body.to_string()))
+        .unwrap();
+    let resp = app.clone().oneshot(req).await.unwrap();
+    let status = resp.status();
+    let bytes = resp.into_body().collect().await.unwrap().to_bytes();
+    (
+        status,
+        serde_json::from_slice(&bytes).unwrap_or(Value::Null),
+    )
+}
+
+#[tokio::test]
+async fn inboxes_receive_webhooks_with_their_secret() {
+    let (app, _) = app().await;
+    let (st, inbox) = call(
+        &app,
+        "POST",
+        "/api/inboxes",
+        Some(json!({"handle": "news", "title": "Newsletters"})),
+    )
+    .await;
+    assert_eq!(st, StatusCode::CREATED);
+    let secret = inbox["webhook_secret"].as_str().unwrap().to_string();
+    assert_eq!(secret.len(), 48);
+    // Bad handles and duplicates are refused.
+    assert_eq!(
+        call(
+            &app,
+            "POST",
+            "/api/inboxes",
+            Some(json!({"handle": "No Way", "title": "x"}))
+        )
+        .await
+        .0,
+        StatusCode::UNPROCESSABLE_ENTITY
+    );
+    assert_eq!(
+        call(
+            &app,
+            "POST",
+            "/api/inboxes",
+            Some(json!({"handle": "news", "title": "x"}))
+        )
+        .await
+        .0,
+        StatusCode::CONFLICT
+    );
+
+    // A rule that stars newsletters mentioning Rust also runs on inbox entries.
+    call(&app, "POST", "/api/rules", Some(json!({"name": "rust", "conditions": {"any": [[{"field": "entry_title", "op": "contains", "value": "rust"}]]}, "operations": [{"type": "star"}]}))).await;
+
+    let item = json!({"guid": "m1", "title": "Rust weekly", "content": "<p>Hi<script>alert(1)</script></p>", "publishedAt": "2026-01-02T03:04:05Z", "media": ["https://img.test/a.png"]});
+    assert_eq!(
+        webhook(&app, "news", "wrong", item.clone()).await.0,
+        StatusCode::UNAUTHORIZED
+    );
+    assert_eq!(
+        webhook(&app, "nobody", &secret, item.clone()).await.0,
+        StatusCode::UNAUTHORIZED
+    );
+    let (st, r) = webhook(&app, "news", &secret, item.clone()).await;
+    assert_eq!(st, StatusCode::OK, "{r}");
+    assert_eq!(r["inserted"].as_array().unwrap().len(), 1);
+    // The same guid again updates instead of duplicating; arrays work.
+    let (_, r) = webhook(
+        &app,
+        "news",
+        &secret,
+        json!([item, {"title": "Plain", "content": "line one\n\nline two"}]),
+    )
+    .await;
+    assert_eq!(r["inserted"].as_array().unwrap().len(), 1);
+
+    let id = inbox["id"].as_i64().unwrap();
+    let (_, page) = call(&app, "GET", &format!("/api/entries?inbox_id={id}"), None).await;
+    let entries = page["entries"].as_array().unwrap();
+    assert_eq!(entries.len(), 2);
+    let rust = entries
+        .iter()
+        .find(|e| e["title"] == "Rust weekly")
+        .unwrap();
+    assert!(rust["starred_at"].is_number(), "rule applied");
+    assert_eq!(rust["published_at"], json!(1767323045000i64));
+    let (_, full) = call(&app, "GET", &format!("/api/entries/{}", rust["id"]), None).await;
+    assert!(
+        !full["content_html"].as_str().unwrap().contains("script"),
+        "sanitised"
+    );
+    let (_, inboxes) = call(&app, "GET", "/api/inboxes", None).await;
+    assert_eq!(inboxes[0]["unread"], 2);
+
+    // Rotating the secret locks out the old one; inbox entries can be deleted.
+    let (_, rotated) = call(&app, "POST", &format!("/api/inboxes/{id}/secret"), None).await;
+    assert_ne!(rotated["webhook_secret"], json!(secret));
+    assert_eq!(
+        webhook(&app, "news", &secret, json!({"title": "x"}))
+            .await
+            .0,
+        StatusCode::UNAUTHORIZED
+    );
+    assert_eq!(
+        call(
+            &app,
+            "DELETE",
+            &format!("/api/entries/{}", rust["id"]),
+            None
+        )
+        .await
+        .0,
+        StatusCode::NO_CONTENT
+    );
+    assert_eq!(
+        call(&app, "DELETE", &format!("/api/inboxes/{id}"), None)
+            .await
+            .0,
+        StatusCode::NO_CONTENT
+    );
+}
+
+#[tokio::test]
+async fn lists_smart_folders_and_public_pages() {
+    let server = MockServer::start().await;
+    Mock::given(path("/a.xml"))
+        .respond_with(ResponseTemplate::new(200).set_body_string(rss(3)))
+        .mount(&server)
+        .await;
+    Mock::given(path("/b.xml"))
+        .respond_with(ResponseTemplate::new(200).set_body_string(rss(2).replace("ferris", "crabs")))
+        .mount(&server)
+        .await;
+    let (app, _) = app().await;
+    let (_, a) = call(
+        &app,
+        "POST",
+        "/api/feeds",
+        Some(json!({"url": format!("{}/a.xml", server.uri())})),
+    )
+    .await;
+    let (_, b) = call(
+        &app,
+        "POST",
+        "/api/feeds",
+        Some(json!({"url": format!("{}/b.xml", server.uri())})),
+    )
+    .await;
+    let (st, list) = call(
+        &app,
+        "POST",
+        "/api/lists",
+        Some(json!({"title": "My Crab List", "feed_ids": [a["id"]]})),
+    )
+    .await;
+    assert_eq!(st, StatusCode::CREATED);
+    assert_eq!(list["slug"], "my-crab-list");
+    let lid = list["id"].as_i64().unwrap();
+    let (_, page) = call(&app, "GET", &format!("/api/entries?list_id={lid}"), None).await;
+    assert_eq!(page["entries"].as_array().unwrap().len(), 3);
+    let (_, list) = call(
+        &app,
+        "POST",
+        &format!("/api/lists/{lid}/feeds"),
+        Some(json!({"add": [b["id"]]})),
+    )
+    .await;
+    assert_eq!(list["feed_ids"].as_array().unwrap().len(), 2);
+    assert_eq!(list["unread"], 5);
+
+    // Private lists aren't served publicly; public ones are, in four formats.
+    assert_eq!(
+        call(&app, "GET", "/public/lists/my-crab-list", None)
+            .await
+            .0,
+        StatusCode::NOT_FOUND
+    );
+    call(
+        &app,
+        "PUT",
+        &format!("/api/lists/{lid}"),
+        Some(json!({"title": "My Crab List", "is_public": true, "feed_ids": list["feed_ids"]})),
+    )
+    .await;
+    let (st, html) = call(&app, "GET", "/public/lists/my-crab-list", None).await;
+    assert_eq!(st, StatusCode::OK);
+    assert!(html.as_str().unwrap().contains("og:title"));
+    let (_, rss_out) = call(&app, "GET", "/public/lists/my-crab-list.rss", None).await;
+    assert!(rss_out.as_str().unwrap().contains("<item>"));
+    let (_, json_out) = call(&app, "GET", "/public/lists/my-crab-list.json", None).await;
+    assert_eq!(json_out["items"].as_array().unwrap().len(), 5);
+    let (_, opml) = call(&app, "GET", "/public/lists/my-crab-list.opml", None).await;
+    assert_eq!(opml.as_str().unwrap().matches("<outline").count(), 2);
+
+    // Smart folder: unread entries whose title mentions crabs.
+    let (st, smart) = call(&app, "POST", "/api/smart-folders", Some(json!({"name": "Crabs", "query": {"unread_only": true, "conditions": {"any": [[{"field": "entry_title", "op": "contains", "value": "crabs"}]]}}}))).await;
+    assert_eq!(st, StatusCode::CREATED, "{smart}");
+    let sid = smart["id"].as_i64().unwrap();
+    let (_, page) = call(
+        &app,
+        "GET",
+        &format!("/api/entries?smart_id={sid}&limit=1"),
+        None,
+    )
+    .await;
+    assert_eq!(
+        page["entries"]
+            .as_array()
+            .unwrap_or_else(|| panic!("{page}"))
+            .len(),
+        1
+    );
+    let cursor = page["next_cursor"]
+        .as_str()
+        .unwrap_or_else(|| panic!("{page}"))
+        .to_string();
+    let (_, page2) = call(
+        &app,
+        "GET",
+        &format!("/api/entries?smart_id={sid}&limit=1&cursor={cursor}"),
+        None,
+    )
+    .await;
+    assert_eq!(page2["entries"].as_array().unwrap().len(), 1);
+    assert_ne!(page["entries"][0]["id"], page2["entries"][0]["id"]);
+    // A full page may say "maybe more"; the next one is then empty and final.
+    if let Some(c) = page2["next_cursor"].as_str() {
+        let (_, page3) = call(
+            &app,
+            "GET",
+            &format!("/api/entries?smart_id={sid}&limit=1&cursor={c}"),
+            None,
+        )
+        .await;
+        assert!(page3["entries"].as_array().unwrap().is_empty());
+        assert!(page3["next_cursor"].is_null());
+    }
+    assert_eq!(call(&app, "POST", "/api/smart-folders", Some(json!({"name": "Bad", "query": {"conditions": {"any": [[{"field": "entry_title", "op": "regex", "value": "("}]]}}}))).await.0, StatusCode::UNPROCESSABLE_ENTITY);
 }

@@ -34,6 +34,9 @@ pub fn path_for(view: ViewType, source: &Source, entry: Option<i64>) -> String {
         Source::History => "/history".into(),
         Source::Everything => "/everything".into(),
         Source::Search(q) => format!("/search/{}", encode_component(q)),
+        Source::List(id) => format!("/list/{id}"),
+        Source::Inbox(id) => format!("/inbox/{id}"),
+        Source::Smart(id) => format!("/smart/{id}"),
     };
     match entry {
         Some(id) if base == "/" => format!("/entry/{id}"),
@@ -60,6 +63,9 @@ pub fn parse(path: &str) -> (Option<ViewType>, Source, Option<i64>) {
         ["history"] => (None, Source::History),
         ["everything"] => (None, Source::Everything),
         ["search", q] => (None, Source::Search(decode(q))),
+        ["list", id] => (None, id.parse().map(Source::List).unwrap_or(Source::All)),
+        ["inbox", id] => (None, id.parse().map(Source::Inbox).unwrap_or(Source::All)),
+        ["smart", id] => (None, id.parse().map(Source::Smart).unwrap_or(Source::All)),
         [v] => (view_from(v), Source::All),
         [v, "feed", id] => (
             view_from(v),
@@ -161,6 +167,9 @@ mod tests {
             (ViewType::Social, Source::Folder(9), None),
             (ViewType::Articles, Source::Starred, Some(1)),
             (ViewType::Articles, Source::Everything, None),
+            (ViewType::Articles, Source::List(4), Some(9)),
+            (ViewType::Articles, Source::Inbox(2), None),
+            (ViewType::Articles, Source::Smart(5), None),
         ] {
             let p = path_for(view, &source, entry);
             let (v, s, e) = parse(&p);

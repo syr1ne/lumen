@@ -507,7 +507,7 @@ impl Engine {
     }
 
     /// Context for an entry's source, cached per feed in `cache`.
-    async fn source_for(
+    pub(crate) async fn source_for(
         &self,
         e: &Entry,
         cache: &mut HashMap<Option<i64>, SourceCtx>,

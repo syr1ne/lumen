@@ -97,6 +97,11 @@ impl From<EngineError> for ApiError {
                 Self::new(status, "proxy_failed", p.to_string())
             }
             EngineError::Invalid(m) => Self::new(StatusCode::UNPROCESSABLE_ENTITY, "invalid", m),
+            EngineError::Unauthorized => Self::new(
+                StatusCode::UNAUTHORIZED,
+                "unauthorized",
+                "wrong or missing secret",
+            ),
             EngineError::Other(o) => {
                 Self::new(StatusCode::INTERNAL_SERVER_ERROR, "internal", o.to_string())
             }

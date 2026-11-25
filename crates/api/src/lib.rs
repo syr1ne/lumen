@@ -3,6 +3,7 @@
 //! The router is UI-agnostic: the Leptos web app, the Tauri desktop shell and
 //! third-party tools all talk to it the same way.
 
+mod collections;
 pub mod error;
 mod routes;
 mod rules;
@@ -59,7 +60,10 @@ pub fn router(engine: Engine) -> Router {
         .route("/api/entries", get(routes::list_entries))
         .route("/api/entries/state", post(routes::set_entry_state))
         .route("/api/entries/mark-read", post(routes::mark_read))
-        .route("/api/entries/{id}", get(routes::get_entry))
+        .route(
+            "/api/entries/{id}",
+            get(routes::get_entry).delete(collections::delete_entry),
+        )
         .route("/api/search", get(routes::search))
         .route(
             "/api/settings/fetch",
@@ -90,6 +94,42 @@ pub fn router(engine: Engine) -> Router {
         .route("/api/settings/{group}/reset", post(routes::reset_settings))
         .route("/api/maintenance/vacuum", post(routes::vacuum))
         .route("/api/maintenance/reindex", post(routes::reindex))
+        .route(
+            "/api/inboxes",
+            get(collections::list_inboxes).post(collections::create_inbox),
+        )
+        .route(
+            "/api/inboxes/{id}",
+            axum::routing::patch(collections::update_inbox).delete(collections::delete_inbox),
+        )
+        .route(
+            "/api/inboxes/{id}/secret",
+            post(collections::rotate_inbox_secret),
+        )
+        .route(
+            "/api/inboxes/{id}/webhook",
+            post(collections::inbox_webhook),
+        )
+        .route(
+            "/api/lists",
+            get(collections::list_lists).post(collections::create_list),
+        )
+        .route(
+            "/api/lists/{id}",
+            get(collections::get_list)
+                .put(collections::update_list)
+                .delete(collections::delete_list),
+        )
+        .route("/api/lists/{id}/feeds", post(collections::patch_list_feeds))
+        .route(
+            "/api/smart-folders",
+            get(collections::list_smart).post(collections::create_smart),
+        )
+        .route(
+            "/api/smart-folders/{id}",
+            axum::routing::put(collections::update_smart).delete(collections::delete_smart),
+        )
+        .route("/public/lists/{file}", get(collections::public_list))
         .route(
             "/api/rules",
             get(rules::list_rules).post(rules::create_rule),

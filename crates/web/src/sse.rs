@@ -34,6 +34,8 @@ pub fn connect(app: App) {
         "refresh_started",
         "refresh_finished",
         "notification",
+        "inbox_updated",
+        "collections_changed",
         "resync",
     ] {
         let _ = es.add_event_listener_with_callback(kind, on_message.as_ref().unchecked_ref());
@@ -88,6 +90,13 @@ fn handle(app: App, event: Event) {
         }
         Event::RefreshStarted { .. } => {}
         Event::RefreshFinished { .. } => app.reload_tree_soon(),
+        Event::InboxUpdated { inbox_id } => {
+            app.reload_collections();
+            if app.source.get_untracked() == Source::Inbox(inbox_id) {
+                app.pending_new.update(|n| *n += 1);
+            }
+        }
+        Event::CollectionsChanged => app.reload_collections(),
         Event::Notification {
             entry_id,
             title,

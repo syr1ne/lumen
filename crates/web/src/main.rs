@@ -109,6 +109,9 @@ fn Root() -> impl IntoView {
             Modal::MoveTo => view! { <MoveTo /> }.into_any(),
             Modal::Peek => view! { <PeekWindow /> }.into_any(),
             Modal::Rules => view! { <components::rules::RulesDialog /> }.into_any(),
+            Modal::EditList(id) => view! { <components::collections::ListDialog id=id /> }.into_any(),
+            Modal::EditInbox(id) => view! { <components::collections::InboxDialog id=id /> }.into_any(),
+            Modal::EditSmart(id) => view! { <components::collections::SmartDialog id=id /> }.into_any(),
         }}
         <CornerPlayer />
         <ExpandedPlayer />

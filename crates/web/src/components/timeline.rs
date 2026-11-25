@@ -55,6 +55,23 @@ fn source_title(app: App) -> String {
         Source::History => "History".into(),
         Source::Everything => "Everything".into(),
         Source::Search(q) => format!("“{q}”"),
+        Source::List(id) => app
+            .collections
+            .with(|c| c.lists.iter().find(|l| l.id == id).map(|l| l.title.clone()))
+            .unwrap_or_else(|| "List".into()),
+        Source::Inbox(id) => app
+            .collections
+            .with(|c| {
+                c.inboxes
+                    .iter()
+                    .find(|l| l.id == id)
+                    .map(|l| l.title.clone())
+            })
+            .unwrap_or_else(|| "Inbox".into()),
+        Source::Smart(id) => app
+            .collections
+            .with(|c| c.smart.iter().find(|l| l.id == id).map(|l| l.name.clone()))
+            .unwrap_or_else(|| "Smart folder".into()),
     }
 }
 

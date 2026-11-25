@@ -9,7 +9,9 @@
 //! Every JSON column maps to a typed struct here, so the UI never has to render
 //! an opaque blob.
 
+mod collections;
 mod rules;
+pub use collections::*;
 pub use rules::*;
 
 use serde::{Deserialize, Serialize};
@@ -533,6 +535,8 @@ pub enum Scope {
     Folder(i64),
     Inbox(i64),
     View(ViewType),
+    /// Every feed in a list.
+    List(i64),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
@@ -567,6 +571,9 @@ pub struct EntryQuery {
     pub feed_id: Option<i64>,
     pub folder_id: Option<i64>,
     pub inbox_id: Option<i64>,
+    pub list_id: Option<i64>,
+    /// A smart folder (saved search).
+    pub smart_id: Option<i64>,
     pub view: Option<ViewType>,
     #[serde(default)]
     pub filter: Filter,
@@ -589,6 +596,8 @@ impl EntryQuery {
             Scope::Folder(id)
         } else if let Some(id) = self.inbox_id {
             Scope::Inbox(id)
+        } else if let Some(id) = self.list_id {
+            Scope::List(id)
         } else if let Some(v) = self.view {
             Scope::View(v)
         } else {
@@ -608,6 +617,12 @@ impl EntryQuery {
         }
         if let Some(v) = self.inbox_id {
             push("inbox_id", v.to_string());
+        }
+        if let Some(v) = self.list_id {
+            push("list_id", v.to_string());
+        }
+        if let Some(v) = self.smart_id {
+            push("smart_id", v.to_string());
         }
         if let Some(v) = self.view {
             push("view", v.as_str().into());
@@ -964,6 +979,12 @@ pub enum Event {
         feeds: usize,
         new_entries: usize,
     },
+    /// New entries arrived in an inbox.
+    InboxUpdated {
+        inbox_id: i64,
+    },
+    /// Lists, inboxes or smart folders changed.
+    CollectionsChanged,
     /// A rule asked to notify about an entry.
     Notification {
         id: i64,

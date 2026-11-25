@@ -4,7 +4,7 @@ Budgets Lumen is held to, how each is checked, and the latest measurement. CI en
 
 | What | Budget | How it's checked | Latest (2026-11-25, M4 in progress) |
 |---|---|---|---|
-| Web UI first load (WASM + JS + CSS, gzipped) | **< 800 KB** | **CI** (`web` job) | ≈ 592 KB (WASM 569 KB, JS 11 KB, CSS 12 KB) |
+| Web UI first load (WASM + JS + CSS, gzipped) | **< 800 KB** | **CI** (`web` job) | ≈ 637 KB (WASM 613 KB, JS 11 KB, CSS 13 KB) |
 | Docker image (linux/amd64, unpacked) | **< 50 MB** | **CI** (`docker` job) | 34.2 MB |
 | Server memory at idle (Docker, empty library) | < 40 MiB | by hand (`docker stats`) | ≈ 20 MiB |
 | Timeline with 100,000 entries | same scroll cost as 100 | design: virtualised list + keyset pages (ADR 0004/0005) | — |

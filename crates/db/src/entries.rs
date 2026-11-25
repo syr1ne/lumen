@@ -50,10 +50,10 @@ pub fn dedupe_hash(url: Option<&str>, title: Option<&str>) -> String {
     hex::encode(h.finalize())
 }
 
-fn encode_cursor(ts: i64, id: i64) -> String {
+pub fn encode_cursor(ts: i64, id: i64) -> String {
     format!("{ts}_{id}")
 }
-fn decode_cursor(s: &str) -> DbResult<(i64, i64)> {
+pub fn decode_cursor(s: &str) -> DbResult<(i64, i64)> {
     let (a, b) = s
         .split_once('_')
         .ok_or_else(|| DbError::Invalid("bad cursor".into()))?;
@@ -89,6 +89,11 @@ fn push_scope(qb: &mut QueryBuilder<Sqlite>, scope: Scope) {
         Scope::View(v) => {
             qb.push(" AND COALESCE(f.view_type, i.view_type) = ")
                 .push_bind(v.as_i64());
+        }
+        Scope::List(id) => {
+            qb.push(" AND e.feed_id IN (SELECT lf.feed_id FROM list_feeds lf WHERE lf.list_id = ")
+                .push_bind(id)
+                .push(")");
         }
     }
 }
@@ -212,6 +217,72 @@ impl Db {
         .bind(limit.clamp(1, 100_000))
         .fetch_all(&self.pool)
         .await?)
+    }
+
+    /// Candidate entries for a smart folder, in timeline order after `cursor`.
+    /// Rule conditions are applied by the caller; this narrows by unread,
+    /// age, view, folder and full-text search. Returns (entry, sort ts).
+    pub async fn smart_candidates(
+        &self,
+        sq: &lumen_types::SmartQuery,
+        unread_only: bool,
+        sort: SortOrder,
+        cursor: Option<(i64, i64)>,
+        limit: i64,
+    ) -> DbResult<Vec<(Entry, i64)>> {
+        let ts = "COALESCE(entries.published_at, entries.inserted_at)";
+        let desc = sort == SortOrder::Newest;
+        let mut qb: QueryBuilder<Sqlite> = QueryBuilder::new(format!(
+            "SELECT {ENTRY_COLS}, {ts} AS sort_ts FROM entries
+             WHERE entries.hidden = 0 AND (entries.feed_id IS NULL OR NOT EXISTS
+                (SELECT 1 FROM feeds f WHERE f.id = entries.feed_id AND f.unsubscribed_at IS NOT NULL))"
+        ));
+        if unread_only || sq.unread_only {
+            qb.push(" AND entries.read_at IS NULL");
+        }
+        if let Some(days) = sq.max_age_days {
+            qb.push(format!(" AND {ts} >= "))
+                .push_bind(now_ms() - days as i64 * 86_400_000);
+        }
+        if let Some(v) = sq.view {
+            qb.push(
+                " AND COALESCE((SELECT f.view_type FROM feeds f WHERE f.id = entries.feed_id),
+                    (SELECT i.view_type FROM inboxes i WHERE i.id = entries.inbox_id)) = ",
+            )
+            .push_bind(v.as_i64());
+        }
+        if let Some(fid) = sq.folder_id {
+            qb.push(
+                " AND entries.feed_id IN (SELECT fd.id FROM feeds fd WHERE fd.folder_id IN (
+                    WITH RECURSIVE sub(id) AS (SELECT ",
+            )
+            .push_bind(fid)
+            .push(" UNION ALL SELECT fo.id FROM folders fo JOIN sub ON fo.parent_id = sub.id) SELECT id FROM sub))");
+        }
+        if let Some(fts) = sq.search.as_deref().and_then(to_fts_query) {
+            qb.push(" AND entries.id IN (SELECT rowid FROM entries_fts WHERE entries_fts MATCH ")
+                .push_bind(fts)
+                .push(")");
+        }
+        if let Some((cts, cid)) = cursor {
+            let op = if desc { "<" } else { ">" };
+            qb.push(format!(" AND ({ts}, entries.id) {op} ("))
+                .push_bind(cts)
+                .push(", ")
+                .push_bind(cid)
+                .push(")");
+        }
+        let dir = if desc { "DESC" } else { "ASC" };
+        qb.push(format!(" ORDER BY sort_ts {dir}, entries.id {dir} LIMIT "))
+            .push_bind(limit);
+        #[derive(sqlx::FromRow)]
+        struct Row {
+            #[sqlx(flatten)]
+            entry: Entry,
+            sort_ts: i64,
+        }
+        let rows: Vec<Row> = qb.build_query_as().fetch_all(&self.pool).await?;
+        Ok(rows.into_iter().map(|r| (r.entry, r.sort_ts)).collect())
     }
 
     /// Timeline page. Uses keyset pagination on (sort timestamp, id) so deep

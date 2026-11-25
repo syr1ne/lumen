@@ -1,0 +1,654 @@
+//! Lists, inboxes and smart folders: sidebar sections and their dialogs.
+
+use leptos::{prelude::*, task::spawn_local};
+use lumen_types::*;
+
+use crate::{
+    api,
+    components::{
+        overlays::ModalShell,
+        rules::{CondEdit, ConditionsEditor},
+    },
+    icons::{I, Icon, view_icon},
+    state::{App, Modal, Source, app, folder_options},
+    util::{copy_to_clipboard, open_in_new_tab},
+};
+
+fn origin() -> String {
+    window().location().origin().unwrap_or_default()
+}
+
+pub fn webhook_url(handle: &str) -> String {
+    format!("{}/api/inboxes/{handle}/webhook", origin())
+}
+
+pub fn public_url(slug: &str) -> String {
+    format!("{}/public/lists/{slug}", origin())
+}
+
+/// Every subscribed feed, sorted by name (for pickers).
+fn all_feeds(app: App) -> Vec<Feed> {
+    let mut out = vec![];
+    app.tree.with_untracked(|t| {
+        fn walk(nodes: &[FolderNode], out: &mut Vec<Feed>) {
+            for n in nodes {
+                out.extend(n.feeds.iter().map(|f| f.feed.clone()));
+                walk(&n.children, out);
+            }
+        }
+        out.extend(t.feeds.iter().map(|f| f.feed.clone()));
+        walk(&t.folders, &mut out);
+    });
+    out.sort_by_key(|f| f.display_title().to_lowercase());
+    out
+}
+
+/// Feed ids inside a folder subtree.
+fn feeds_in_folder(app: App, folder: i64) -> Vec<i64> {
+    app.tree.with_untracked(|t| {
+        fn find(nodes: &[FolderNode], id: i64) -> Option<&FolderNode> {
+            nodes.iter().find_map(|n| {
+                if n.folder.id == id {
+                    Some(n)
+                } else {
+                    find(&n.children, id)
+                }
+            })
+        }
+        fn collect(n: &FolderNode, out: &mut Vec<i64>) {
+            out.extend(n.feeds.iter().map(|f| f.feed.id));
+            n.children.iter().for_each(|c| collect(c, out));
+        }
+        let mut out = vec![];
+        if let Some(n) = find(&t.folders, folder) {
+            collect(n, &mut out);
+        }
+        out
+    })
+}
+
+// ── Sidebar ─────────────────────────────────────────────────────────────────
+
+#[component]
+fn Section(
+    title: &'static str,
+    key: &'static str,
+    add_label: &'static str,
+    on_add: Callback<()>,
+    children: Children,
+) -> impl IntoView {
+    let collapsed =
+        RwSignal::new(crate::util::load_pref(&format!("collapsed_{key}")).as_deref() == Some("1"));
+    view! {
+        <div class="section-head collection-head">
+            <button class="section-toggle" aria-expanded=move || (!collapsed.get()).to_string()
+                on:click=move |_| {
+                    collapsed.update(|c| *c = !*c);
+                    crate::util::save_pref(&format!("collapsed_{key}"), if collapsed.get_untracked() { "1" } else { "0" });
+                }>
+                <span class="chevron" class:open=move || !collapsed.get()><Icon i=I::Chevron size=12 /></span>
+                <span>{title}</span>
+            </button>
+            <div class="head-actions">
+                <button class="icon-btn small" title=add_label aria-label=add_label on:click=move |_| on_add.run(())><Icon i=I::Plus size=15 /></button>
+            </div>
+        </div>
+        <ul class="collections collection-items" role="list" class:hidden=move || collapsed.get()>{children()}</ul>
+    }
+}
+
+#[component]
+fn Item(
+    source: Source,
+    icon: I,
+    label: String,
+    count: i64,
+    on_menu: Callback<(f64, f64)>,
+) -> impl IntoView {
+    let app = app();
+    let src = source.clone();
+    let unread = count > 0;
+    view! {
+        <li>
+            <button class="row collection-row" class:selected=move || app.source.get() == source class:has-unread=unread
+                on:click=move |_| app.select_source(src.clone())
+                on:contextmenu=move |ev| { ev.prevent_default(); on_menu.run((ev.client_x() as f64, ev.client_y() as f64)); }>
+                <span class="feed-icon"><Icon i=icon size=15 /></span>
+                <span class="row-label">{label}</span>
+                {(unread && app.ui.with_untracked(|u| u.show_unread_counts)).then(|| view! { <span class="count">{count}</span> })}
+            </button>
+        </li>
+    }
+}
+
+/// A small menu anchored at the pointer.
+#[derive(Debug, Clone, PartialEq)]
+enum CollectionMenu {
+    List(FeedList, f64, f64),
+    Inbox(Inbox, f64, f64),
+    Smart(SmartFolder, f64, f64),
+}
+
+#[component]
+pub fn CollectionsSidebar() -> impl IntoView {
+    let app = app();
+    let menu = RwSignal::new(None::<CollectionMenu>);
+    view! {
+        <Section title="Lists" key="lists" add_label="New list" on_add=Callback::new(move |_| app.modal.set(Modal::EditList(None)))>
+            {move || app.collections.with(|c| c.lists.clone()).into_iter().map(|l| {
+                let l2 = l.clone();
+                view! { <Item source=Source::List(l.id) icon=view_icon(l.view_type) label=l.title.clone() count=l.unread
+                    on_menu=Callback::new(move |(x, y)| menu.set(Some(CollectionMenu::List(l2.clone(), x, y)))) /> }
+            }).collect_view()}
+        </Section>
+        <Section title="Inboxes" key="inboxes" add_label="New inbox" on_add=Callback::new(move |_| app.modal.set(Modal::EditInbox(None)))>
+            {move || app.collections.with(|c| c.inboxes.clone()).into_iter().map(|i| {
+                let i2 = i.clone();
+                view! { <Item source=Source::Inbox(i.id) icon=I::Inbox label=i.title.clone() count=i.unread
+                    on_menu=Callback::new(move |(x, y)| menu.set(Some(CollectionMenu::Inbox(i2.clone(), x, y)))) /> }
+            }).collect_view()}
+        </Section>
+        <Section title="Smart folders" key="smart" add_label="New smart folder" on_add=Callback::new(move |_| app.modal.set(Modal::EditSmart(None)))>
+            {move || app.collections.with(|c| c.smart.clone()).into_iter().map(|f| {
+                let f2 = f.clone();
+                view! { <Item source=Source::Smart(f.id) icon=I::Search label=f.name.clone() count=0
+                    on_menu=Callback::new(move |(x, y)| menu.set(Some(CollectionMenu::Smart(f2.clone(), x, y)))) /> }
+            }).collect_view()}
+        </Section>
+        {move || menu.get().map(|m| {
+            let close = move || menu.set(None);
+            let (x, y) = match &m { CollectionMenu::List(_, x, y) | CollectionMenu::Inbox(_, x, y) | CollectionMenu::Smart(_, x, y) => (*x, *y) };
+            let items = match m {
+                CollectionMenu::List(l, ..) => {
+                    let (id, slug, public) = (l.id, l.slug.clone().unwrap_or_default(), l.is_public);
+                    let slug2 = slug.clone();
+                    view! {
+                        <button class="menu-item" on:click=move |_| { close(); app.modal.set(Modal::EditList(Some(id))); }><Icon i=I::Edit size=16 /><span class="menu-label">"Edit list…"</span></button>
+                        <button class="menu-item" on:click=move |_| { close(); copy_to_clipboard(&id.to_string()); app.toast("List ID copied"); }><Icon i=I::Link size=16 /><span class="menu-label">"Copy list ID"</span></button>
+                        {public.then(|| view! {
+                            <button class="menu-item" on:click=move |_| { close(); copy_to_clipboard(&public_url(&slug)); app.toast("Public link copied"); }><Icon i=I::Link size=16 /><span class="menu-label">"Copy public link"</span></button>
+                            <button class="menu-item" on:click=move |_| { close(); open_in_new_tab(&public_url(&slug2)); }><Icon i=I::External size=16 /><span class="menu-label">"Open public page"</span></button>
+                        })}
+                        <div class="menu-sep"></div>
+                        <button class="menu-item danger" on:click=move |_| { close(); delete_list(app, id); }><Icon i=I::Trash size=16 /><span class="menu-label">"Delete list"</span></button>
+                    }.into_any()
+                }
+                CollectionMenu::Inbox(i, ..) => {
+                    let (id, url) = (i.id, webhook_url(&i.handle));
+                    view! {
+                        <button class="menu-item" on:click=move |_| { close(); app.modal.set(Modal::EditInbox(Some(id))); }><Icon i=I::Edit size=16 /><span class="menu-label">"Edit inbox…"</span></button>
+                        <button class="menu-item" on:click=move |_| { close(); copy_to_clipboard(&url); app.toast("Webhook address copied"); }><Icon i=I::Link size=16 /><span class="menu-label">"Copy webhook address"</span></button>
+                        <div class="menu-sep"></div>
+                        <button class="menu-item danger" on:click=move |_| { close(); delete_inbox(app, id); }><Icon i=I::Trash size=16 /><span class="menu-label">"Delete inbox…"</span></button>
+                    }.into_any()
+                }
+                CollectionMenu::Smart(f, ..) => {
+                    let id = f.id;
+                    view! {
+                        <button class="menu-item" on:click=move |_| { close(); app.modal.set(Modal::EditSmart(Some(id))); }><Icon i=I::Edit size=16 /><span class="menu-label">"Edit smart folder…"</span></button>
+                        <div class="menu-sep"></div>
+                        <button class="menu-item danger" on:click=move |_| { close(); delete_smart(app, id); }><Icon i=I::Trash size=16 /><span class="menu-label">"Delete smart folder"</span></button>
+                    }.into_any()
+                }
+            };
+            let (vw, vh) = crate::util::viewport();
+            view! {
+                <div class="menu-backdrop" on:click=move |_| close() on:contextmenu=move |ev| { ev.prevent_default(); close(); }></div>
+                <div class="menu" role="menu" style:left=format!("{}px", x.min(vw - 250.0)) style:top=format!("{}px", y.min(vh - 200.0))>{items}</div>
+            }
+        })}
+    }
+}
+
+fn delete_list(app: App, id: i64) {
+    if !window()
+        .confirm_with_message("Delete this list? Its feeds stay subscribed.")
+        .unwrap_or(false)
+    {
+        return;
+    }
+    spawn_local(async move {
+        match api::delete_list(id).await {
+            Ok(()) => {
+                if app.source.get_untracked() == Source::List(id) {
+                    app.select_source(Source::All);
+                }
+                app.reload_collections();
+                app.toast("List deleted");
+            }
+            Err(e) => app.error(e.message),
+        }
+    });
+}
+
+fn delete_inbox(app: App, id: i64) {
+    if !window()
+        .confirm_with_message(
+            "Delete this inbox and every entry in it, starred ones included? This can't be undone.",
+        )
+        .unwrap_or(false)
+    {
+        return;
+    }
+    spawn_local(async move {
+        match api::delete_inbox(id).await {
+            Ok(()) => {
+                if app.source.get_untracked() == Source::Inbox(id) {
+                    app.select_source(Source::All);
+                }
+                app.reload_collections();
+                app.toast("Inbox deleted");
+            }
+            Err(e) => app.error(e.message),
+        }
+    });
+}
+
+fn delete_smart(app: App, id: i64) {
+    spawn_local(async move {
+        match api::delete_smart(id).await {
+            Ok(()) => {
+                if app.source.get_untracked() == Source::Smart(id) {
+                    app.select_source(Source::All);
+                }
+                app.reload_collections();
+                app.toast("Smart folder deleted");
+            }
+            Err(e) => app.error(e.message),
+        }
+    });
+}
+
+/// Add a feed to a list (or remove it), from the feed's context menu.
+pub fn toggle_feed_in_list(app: App, list_id: i64, feed_id: i64, add: bool) {
+    spawn_local(async move {
+        let patch = if add {
+            ListFeedsPatch {
+                add: vec![feed_id],
+                remove: vec![],
+            }
+        } else {
+            ListFeedsPatch {
+                add: vec![],
+                remove: vec![feed_id],
+            }
+        };
+        match api::patch_list_feeds(list_id, &patch).await {
+            Ok(l) => {
+                app.reload_collections();
+                app.toast(if add {
+                    format!("Added to “{}”", l.title)
+                } else {
+                    format!("Removed from “{}”", l.title)
+                });
+                if app.source.get_untracked() == Source::List(list_id) {
+                    app.reload_entries();
+                }
+            }
+            Err(e) => app.error(e.message),
+        }
+    });
+}
+
+// ── Dialogs ─────────────────────────────────────────────────────────────────
+
+fn view_select(value: RwSignal<ViewType>) -> impl IntoView {
+    view! {
+        <select on:change=move |ev| value.set(view_from_str(&event_target_value(&ev)).unwrap_or_default())>
+            {ViewType::ALL.into_iter().map(|v| view! { <option value=v.as_str() selected=move || value.get() == v>{v.label()}</option> }).collect_view()}
+        </select>
+    }
+}
+
+/// Create or edit a list: details, public page, and its feeds.
+#[component]
+pub fn ListDialog(id: Option<i64>) -> impl IntoView {
+    let app = app();
+    let existing = id.and_then(|i| app.list_by_id(i));
+    let title = RwSignal::new(
+        existing
+            .as_ref()
+            .map(|l| l.title.clone())
+            .unwrap_or_default(),
+    );
+    let description = RwSignal::new(
+        existing
+            .as_ref()
+            .and_then(|l| l.description.clone())
+            .unwrap_or_default(),
+    );
+    let image = RwSignal::new(
+        existing
+            .as_ref()
+            .and_then(|l| l.image.clone())
+            .unwrap_or_default(),
+    );
+    let view = RwSignal::new(existing.as_ref().map(|l| l.view_type).unwrap_or_default());
+    let public = RwSignal::new(existing.as_ref().is_some_and(|l| l.is_public));
+    let slug = RwSignal::new(
+        existing
+            .as_ref()
+            .and_then(|l| l.slug.clone())
+            .unwrap_or_default(),
+    );
+    let feeds = RwSignal::new(
+        existing
+            .as_ref()
+            .map(|l| l.feed_ids.clone())
+            .unwrap_or_default(),
+    );
+    let filter = RwSignal::new(String::new());
+    let busy = RwSignal::new(false);
+    let error = RwSignal::new(None::<String>);
+    let candidates = all_feeds(app);
+
+    let save = move |_| {
+        let input = ListInput {
+            title: title.get_untracked(),
+            description: Some(description.get_untracked()),
+            image: Some(image.get_untracked()),
+            view_type: view.get_untracked(),
+            is_public: public.get_untracked(),
+            slug: Some(slug.get_untracked()),
+            feed_ids: feeds.get_untracked(),
+        };
+        busy.set(true);
+        spawn_local(async move {
+            let r = match id {
+                Some(id) => api::update_list(id, &input).await,
+                None => api::create_list(&input).await,
+            };
+            busy.set(false);
+            match r {
+                Ok(l) => {
+                    app.modal.set(Modal::None);
+                    app.reload_collections();
+                    app.toast(if id.is_some() {
+                        "List saved"
+                    } else {
+                        "List created"
+                    });
+                    app.select_source(Source::List(l.id));
+                }
+                Err(e) => error.set(Some(e.message)),
+            }
+        });
+    };
+
+    view! {
+        <ModalShell title=if id.is_some() { "Edit list" } else { "New list" } wide=true>
+            <div class="modal-body">
+                <div class="form-grid">
+                    <label>"Title"<input type="text" prop:value=move || title.get() on:input=move |ev| title.set(event_target_value(&ev)) /></label>
+                    <label>"Description"<input type="text" prop:value=move || description.get() on:input=move |ev| description.set(event_target_value(&ev)) /></label>
+                    <label>"Layout"{view_select(view)}</label>
+                    <label>"Image URL (optional)"<input type="text" placeholder="https://…" prop:value=move || image.get() on:input=move |ev| image.set(event_target_value(&ev)) /></label>
+                </div>
+                <label class="setting">
+                    <span class="setting-text"><span>"Public page"</span>
+                        <small>"Anyone who can reach this server can read the list at its address, with RSS, JSON Feed and OPML versions. Read-only."</small></span>
+                    <input type="checkbox" class="switch" role="switch" prop:checked=move || public.get() on:change=move |ev| public.set(event_target_checked(&ev)) />
+                </label>
+                <Show when=move || public.get()>
+                    <label class="setting">
+                        <span class="setting-text"><span>"Address"</span>
+                            <small>{move || public_url(&{ let s = slug.get(); if s.trim().is_empty() { slugify(&title.get()) } else { slugify(&s) } })}</small></span>
+                        <input type="text" placeholder="from the title" prop:value=move || slug.get() on:input=move |ev| slug.set(event_target_value(&ev)) />
+                    </label>
+                </Show>
+                <h4 class="subhead">{move || format!("Feeds ({})", feeds.with(|f| f.len()))}</h4>
+                <div class="import-tools">
+                    <input class="filter" type="search" placeholder="Filter feeds" prop:value=move || filter.get() on:input=move |ev| filter.set(event_target_value(&ev)) />
+                    <select class="filter" aria-label="Add a whole folder" on:change=move |ev| {
+                        if let Ok(fid) = event_target_value(&ev).parse::<i64>() {
+                            let add = feeds_in_folder(app, fid);
+                            feeds.update(|f| for id in add { if !f.contains(&id) { f.push(id); } });
+                        }
+                    }>
+                        <option value="">"Add a whole folder…"</option>
+                        {app.tree.with_untracked(folder_options).into_iter().map(|(id, name, depth)| view! {
+                            <option value=id.to_string()>{format!("{}{}", "\u{2003}".repeat(depth), name)}</option>
+                        }).collect_view()}
+                    </select>
+                </div>
+                <div class="import-tree">
+                    {candidates.into_iter().map(|f| {
+                        let fid = f.id;
+                        let name = f.display_title().to_string();
+                        let lower = name.to_lowercase();
+                        view! {
+                            <div class="import-feed" class:hidden=move || { let q = filter.get().to_lowercase(); !q.is_empty() && !lower.contains(&q) }>
+                                <label><input type="checkbox" prop:checked=move || feeds.with(|l| l.contains(&fid))
+                                    on:change=move |ev| { let on = event_target_checked(&ev); feeds.update(|l| { l.retain(|x| *x != fid); if on { l.push(fid); } }); } />
+                                    <span class="import-title">{name}</span></label>
+                            </div>
+                        }
+                    }).collect_view()}
+                </div>
+                {move || error.get().map(|e| view! { <p class="error" role="alert">{e}</p> })}
+                <div class="form-actions">
+                    <button class="button primary" disabled=move || busy.get() || title.with(|t| t.trim().is_empty()) on:click=save>
+                        {if id.is_some() { "Save" } else { "Create list" }}
+                    </button>
+                </div>
+            </div>
+        </ModalShell>
+    }
+}
+
+/// Create an inbox, or show / edit one (webhook address, secret, example).
+#[component]
+pub fn InboxDialog(id: Option<i64>) -> impl IntoView {
+    let app = app();
+    let existing = RwSignal::new(id.and_then(|i| app.inbox_by_id(i)));
+    let handle = RwSignal::new(String::new());
+    let title = RwSignal::new(
+        existing
+            .get_untracked()
+            .map(|i| i.title)
+            .unwrap_or_default(),
+    );
+    let view = RwSignal::new(
+        existing
+            .get_untracked()
+            .map(|i| i.view_type)
+            .unwrap_or_default(),
+    );
+    let reveal = RwSignal::new(id.is_none());
+    let error = RwSignal::new(None::<String>);
+    let busy = RwSignal::new(false);
+
+    let save = move |_| {
+        busy.set(true);
+        error.set(None);
+        spawn_local(async move {
+            let r = match existing.get_untracked() {
+                Some(i) => {
+                    api::update_inbox(
+                        i.id,
+                        &InboxPatch {
+                            title: Some(title.get_untracked()),
+                            view_type: Some(view.get_untracked()),
+                        },
+                    )
+                    .await
+                }
+                None => {
+                    api::create_inbox(&NewInbox {
+                        handle: handle.get_untracked(),
+                        title: title.get_untracked(),
+                        view_type: view.get_untracked(),
+                    })
+                    .await
+                }
+            };
+            busy.set(false);
+            match r {
+                Ok(i) => {
+                    let created = existing.get_untracked().is_none();
+                    existing.set(Some(i));
+                    app.reload_collections();
+                    app.toast(if created {
+                        "Inbox created: copy its webhook address below"
+                    } else {
+                        "Inbox saved"
+                    });
+                }
+                Err(e) => error.set(Some(e.message)),
+            }
+        });
+    };
+    let rotate = move |_| {
+        let Some(i) = existing.get_untracked() else {
+            return;
+        };
+        if !window()
+            .confirm_with_message("Make a new secret? Anything using the old one stops working.")
+            .unwrap_or(false)
+        {
+            return;
+        }
+        spawn_local(async move {
+            match api::rotate_inbox_secret(i.id).await {
+                Ok(i) => {
+                    existing.set(Some(i));
+                    reveal.set(true);
+                    app.toast("New secret created");
+                }
+                Err(e) => app.error(e.message),
+            }
+        });
+    };
+
+    view! {
+        <ModalShell title=if id.is_some() { "Inbox" } else { "New inbox" } wide=true>
+            <div class="modal-body">
+                <p class="muted">"An inbox collects entries that other services push to Lumen: newsletters via an email-to-webhook service, automations (n8n, Zapier, shortcuts), scripts."</p>
+                <div class="form-grid">
+                    {move || existing.get().is_none().then(|| view! {
+                        <label>"Handle"<input type="text" placeholder="newsletters" maxlength="32" prop:value=move || handle.get()
+                            on:input=move |ev| handle.set(event_target_value(&ev).to_lowercase()) />
+                            <small class="muted">"3–32 lowercase letters, digits, - or _. Part of the webhook address; can't be changed later."</small></label>
+                    })}
+                    <label>"Title"<input type="text" prop:value=move || title.get() on:input=move |ev| title.set(event_target_value(&ev)) /></label>
+                    <label>"Layout"{view_select(view)}</label>
+                </div>
+                {move || error.get().map(|e| view! { <p class="error" role="alert">{e}</p> })}
+                <div class="form-actions">
+                    <button class="button primary" disabled=move || busy.get() on:click=save>
+                        {move || if existing.with(|e| e.is_some()) { "Save" } else { "Create inbox" }}
+                    </button>
+                </div>
+                {move || existing.get().map(|i| {
+                    let url = webhook_url(&i.handle);
+                    let secret = i.webhook_secret.clone();
+                    let (u1, s1) = (url.clone(), secret.clone());
+                    let example = format!(
+                        "curl -X POST {url} \\\n  -H 'Content-Type: application/json' \\\n  -H 'X-Lumen-Secret: {}' \\\n  -d '{{\"title\": \"Hello\", \"url\": \"https://example.com\", \"content\": \"<p>Hi!</p>\"}}'",
+                        if reveal.get() { secret.clone() } else { "YOUR_SECRET".into() }
+                    );
+                    view! {
+                        <div class="data-block">
+                            <h3><Icon i=I::Link size=16 />"Webhook"</h3>
+                            <div class="copy-row"><code>{url.clone()}</code><button class="button" on:click=move |_| { copy_to_clipboard(&u1); app.toast("Address copied"); }>"Copy"</button></div>
+                            <div class="copy-row">
+                                <code>{move || if reveal.get() { secret.clone() } else { "•".repeat(24) }}</code>
+                                <button class="button" on:click=move |_| reveal.update(|r| *r = !*r)>{move || if reveal.get() { "Hide" } else { "Show" }}</button>
+                                <button class="button" on:click=move |_| { copy_to_clipboard(&s1); app.toast("Secret copied"); }>"Copy secret"</button>
+                                <button class="button danger" on:click=rotate>"New secret"</button>
+                            </div>
+                            <p class="muted">"POST JSON (one item or an array) with the secret in the "<code>"X-Lumen-Secret"</code>" header. Fields: guid, title, url, content (HTML), author, publishedAt, media. Expose only this path if Lumen sits behind a proxy; see the README."</p>
+                            <pre class="example">{example}</pre>
+                        </div>
+                    }
+                })}
+            </div>
+        </ModalShell>
+    }
+}
+
+/// Create or edit a smart folder.
+#[component]
+pub fn SmartDialog(id: Option<i64>) -> impl IntoView {
+    let app = app();
+    let existing = id.and_then(|i| app.smart_by_id(i));
+    let name = RwSignal::new(
+        existing
+            .as_ref()
+            .map(|s| s.name.clone())
+            .unwrap_or_default(),
+    );
+    let q = RwSignal::new(
+        existing
+            .as_ref()
+            .map(|s| s.query.clone())
+            .unwrap_or(SmartQuery {
+                unread_only: true,
+                ..Default::default()
+            }),
+    );
+    let regen = RwSignal::new(0u64);
+    let error = RwSignal::new(None::<String>);
+    let busy = RwSignal::new(false);
+    let edit = move |f: CondEdit| q.update(|q| f(&mut q.conditions));
+    let edit_s = move |f: CondEdit| {
+        q.update(|q| f(&mut q.conditions));
+        regen.update(|g| *g += 1);
+    };
+    let save = move |_| {
+        let input = SmartFolderInput {
+            name: name.get_untracked(),
+            icon: None,
+            query: q.get_untracked(),
+        };
+        busy.set(true);
+        spawn_local(async move {
+            let r = match id {
+                Some(id) => api::update_smart(id, &input).await,
+                None => api::create_smart(&input).await,
+            };
+            busy.set(false);
+            match r {
+                Ok(f) => {
+                    app.modal.set(Modal::None);
+                    app.reload_collections();
+                    app.select_source(Source::Smart(f.id));
+                }
+                Err(e) => error.set(Some(e.message)),
+            }
+        });
+    };
+    view! {
+        <ModalShell title=if id.is_some() { "Edit smart folder" } else { "New smart folder" } wide=true>
+            <div class="modal-body rule-form">
+                <div class="form-grid">
+                    <label>"Name"<input type="text" placeholder="Unread Rust this week" prop:value=move || name.get() on:input=move |ev| name.set(event_target_value(&ev)) /></label>
+                    <label>"Search words (optional)"<input type="text" prop:value=q.get_untracked().search.unwrap_or_default()
+                        on:input=move |ev| { let v = event_target_value(&ev); q.update(|q| q.search = (!v.trim().is_empty()).then_some(v)); } /></label>
+                    <label>"From the last … days"<input type="number" min="1" placeholder="any time" prop:value=q.get_untracked().max_age_days.map(|d| d.to_string()).unwrap_or_default()
+                        on:input=move |ev| { let v = event_target_value(&ev); q.update(|q| q.max_age_days = v.parse().ok()); } /></label>
+                    <label>"View"<select on:change=move |ev| { let v = view_from_str(&event_target_value(&ev)); q.update(|q| q.view = v); }>
+                        <option value="" selected=q.get_untracked().view.is_none()>"Any view"</option>
+                        {ViewType::ALL.into_iter().map(|v| view! { <option value=v.as_str() selected=q.get_untracked().view == Some(v)>{v.label()}</option> }).collect_view()}
+                    </select></label>
+                    <label>"In folder"<select on:change=move |ev| { let v = event_target_value(&ev).parse().ok(); q.update(|q| q.folder_id = v); }>
+                        <option value="" selected=q.get_untracked().folder_id.is_none()>"Anywhere"</option>
+                        {app.tree.with_untracked(folder_options).into_iter().map(|(fid, n, depth)| view! {
+                            <option value=fid.to_string() selected=q.get_untracked().folder_id == Some(fid)>{format!("{}{}", "\u{2003}".repeat(depth), n)}</option>
+                        }).collect_view()}
+                    </select></label>
+                </div>
+                <label class="op"><input type="checkbox" prop:checked=q.get_untracked().unread_only
+                    on:change=move |ev| { let v = event_target_checked(&ev); q.update(|q| q.unread_only = v); } />"Unread only"</label>
+                <h3 class="subhead">"And matching"</h3>
+                {move || { regen.get(); view! { <ConditionsEditor groups=q.get_untracked().conditions.any edit=edit edit_s=edit_s /> } }}
+                {move || error.get().map(|e| view! { <p class="error" role="alert">{e}</p> })}
+                <div class="form-actions">
+                    <button class="button primary" disabled=move || busy.get() || name.with(|n| n.trim().is_empty()) on:click=save>
+                        {if id.is_some() { "Save" } else { "Create smart folder" }}
+                    </button>
+                </div>
+            </div>
+        </ModalShell>
+    }
+}

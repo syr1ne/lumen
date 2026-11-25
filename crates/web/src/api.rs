@@ -269,3 +269,63 @@ pub async fn run_rule(id: i64) -> ApiResult<RuleRunResult> {
 pub async fn import_rules(rules: &[RuleInput]) -> ApiResult<serde_json::Value> {
     with_body(Method::POST, "/api/rules/import", &rules).await
 }
+
+pub async fn inboxes() -> ApiResult<Vec<Inbox>> {
+    get("/api/inboxes").await
+}
+
+pub async fn create_inbox(n: &NewInbox) -> ApiResult<Inbox> {
+    with_body(Method::POST, "/api/inboxes", n).await
+}
+
+pub async fn update_inbox(id: i64, p: &InboxPatch) -> ApiResult<Inbox> {
+    with_body(Method::PATCH, &format!("/api/inboxes/{id}"), p).await
+}
+
+pub async fn rotate_inbox_secret(id: i64) -> ApiResult<Inbox> {
+    send(Request::post(&format!("/api/inboxes/{id}/secret")), None).await
+}
+
+pub async fn delete_inbox(id: i64) -> ApiResult<()> {
+    delete(&format!("/api/inboxes/{id}")).await
+}
+
+pub async fn delete_entry(id: i64) -> ApiResult<()> {
+    delete(&format!("/api/entries/{id}")).await
+}
+
+pub async fn lists() -> ApiResult<Vec<FeedList>> {
+    get("/api/lists").await
+}
+
+pub async fn create_list(l: &ListInput) -> ApiResult<FeedList> {
+    with_body(Method::POST, "/api/lists", l).await
+}
+
+pub async fn update_list(id: i64, l: &ListInput) -> ApiResult<FeedList> {
+    with_body(Method::PUT, &format!("/api/lists/{id}"), l).await
+}
+
+pub async fn patch_list_feeds(id: i64, p: &ListFeedsPatch) -> ApiResult<FeedList> {
+    with_body(Method::POST, &format!("/api/lists/{id}/feeds"), p).await
+}
+
+pub async fn delete_list(id: i64) -> ApiResult<()> {
+    delete(&format!("/api/lists/{id}")).await
+}
+
+pub async fn smart_folders() -> ApiResult<Vec<SmartFolder>> {
+    get("/api/smart-folders").await
+}
+
+pub async fn create_smart(s: &SmartFolderInput) -> ApiResult<SmartFolder> {
+    with_body(Method::POST, "/api/smart-folders", s).await
+}
+
+pub async fn update_smart(id: i64, s: &SmartFolderInput) -> ApiResult<SmartFolder> {
+    with_body(Method::PUT, &format!("/api/smart-folders/{id}"), s).await
+}
+
+pub async fn delete_smart(id: i64) -> ApiResult<()> {
+    delete(&format!("/api/smart-folders/{id}")).await
+}

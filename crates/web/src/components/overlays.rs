@@ -60,7 +60,9 @@ pub fn ContextMenu() -> impl IntoView {
             <div class="menu-backdrop" on:click=move |_| close() on:contextmenu=move |ev| { ev.prevent_default(); close(); }></div>
             {move || app.menu.get().map(|m| {
                 let target = m.target;
-                let (x, y) = menu_pos(m.x, m.y, 400.0);
+                // Feed menus grow with the number of lists.
+                let lists = app.collections.with_untracked(|c| c.lists.len()) as f64;
+                let (x, y) = menu_pos(m.x, m.y, 520.0 + 32.0 * lists);
                 let selection: Vec<TreeKey> = app.tree_selection.with(|s| {
                     if s.len() > 1 && s.contains(&target) { s.iter().copied().collect() } else { vec![] }
                 });
@@ -138,6 +140,28 @@ pub fn ContextMenu() -> impl IntoView {
                                 <MenuItem icon=I::Link label="Copy feed URL".into() on=Callback::new(move |_| { app.menu.set(None); copy_to_clipboard(&url); app.toast("Feed URL copied"); }) />
                                 <MenuItem icon=I::Link label="Copy feed ID".into() on=Callback::new(move |_| { app.menu.set(None); copy_to_clipboard(&id.to_string()); app.toast("Feed ID copied"); }) />
                                 <div class="menu-sep"></div>
+                                <div class="menu-title">"Lists"</div>
+                                {app.collections.with_untracked(|c| c.lists.clone()).into_iter().map(|l| {
+                                    let (lid, inside) = (l.id, l.feed_ids.contains(&id));
+                                    view! { <MenuItem icon=if inside { I::Check } else { I::Plus } label=l.title.clone()
+                                        on=Callback::new(move |_| { app.menu.set(None); crate::components::collections::toggle_feed_in_list(app, lid, id, !inside); }) /> }
+                                }).collect_view()}
+                                <MenuItem icon=I::Plus label="New list with this feed…".into() on=Callback::new(move |_| {
+                                    app.menu.set(None);
+                                    leptos::task::spawn_local(async move {
+                                        let title = app.feed(id).map(|f| f.display_title().to_string()).unwrap_or_else(|| "New list".into());
+                                        match crate::api::create_list(&ListInput { title, feed_ids: vec![id], ..Default::default() }).await {
+                                            Ok(l) => {
+                                                // Known locally before the dialog opens (it reads from here).
+                                                let lid = l.id;
+                                                app.collections.update(|c| c.lists.push(l));
+                                                app.modal.set(Modal::EditList(Some(lid)));
+                                            }
+                                            Err(e) => app.error(e.message),
+                                        }
+                                    });
+                                }) />
+                                <div class="menu-sep"></div>
                                 <MenuItem icon=I::Trash label="Unsubscribe".into() keys="⌘⌫" danger=true on=Callback::new(move |_| { app.menu.set(None); app.unsubscribe(id); }) />
                             }.into_any()
                         }
@@ -169,6 +193,7 @@ pub fn EntryMenu() -> impl IntoView {
                 let title = e.as_ref().and_then(|e| e.title.clone());
                 let feed_id = e.as_ref().and_then(|e| e.feed_id);
                 let has_audio = e.as_ref().is_some_and(|e| e.audio().is_some());
+                let inbox_entry = e.as_ref().is_some_and(|e| e.inbox_id.is_some());
                 let has_images = e.as_ref().is_some_and(|e| e.media.iter().any(|m| m.kind == MediaKind::Image));
                 let run = move |f: fn(App, i64)| Callback::new(move |_| { app.entry_menu.set(None); f(app, id); });
                 view! {
@@ -203,6 +228,23 @@ pub fn EntryMenu() -> impl IntoView {
                         })}
                         {feed_id.map(|f| view! {
                             <MenuItem icon=I::Rss label="Go to feed".into() on=Callback::new(move |_| { app.entry_menu.set(None); app.select_source(Source::Feed(f)); }) />
+                        })}
+                        {inbox_entry.then(|| view! {
+                            <div class="menu-sep"></div>
+                            <MenuItem icon=I::Trash label="Delete entry".into() danger=true on=Callback::new(move |_| {
+                                app.entry_menu.set(None);
+                                leptos::task::spawn_local(async move {
+                                    match crate::api::delete_entry(id).await {
+                                        Ok(()) => {
+                                            app.entries.update(|l| l.retain(|e| e.id != id));
+                                            if app.selected.get_untracked() == Some(id) { app.selected.set(None); }
+                                            app.reload_collections();
+                                            app.toast("Entry deleted");
+                                        }
+                                        Err(e) => app.error(e.message),
+                                    }
+                                });
+                            }) />
                         })}
                     </div>
                 }

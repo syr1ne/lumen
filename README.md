@@ -108,7 +108,31 @@ Other hardening that's already on:
 - All feed HTML is sanitised with an allow-list (`ammonia`).
 - Only well-known video hosts may be embedded.
 - Every response carries a strict Content-Security-Policy, plus `nosniff` and `no-referrer`.
-- Inbox webhooks (M4) will need a per-inbox secret even though the rest of the app has no auth.
+- Rule webhooks run from the server's job queue with retries; only `http(s)` URLs are accepted.
+
+### Paths meant for the outside world
+
+Two kinds of path are designed to be reachable without your proxy's login. Leave everything else behind it.
+
+- **Inbox webhooks**, `POST /api/inboxes/{handle}/webhook`. Each inbox has its own random secret, required in the `X-Lumen-Secret` header (or `Authorization: Bearer …`) and compared in constant time. Unknown handles and wrong secrets get the same 401, so handles can't be probed. Pushed content is sanitised like feed HTML, and you can rotate the secret at any time.
+- **Public list pages**, `GET /public/lists/{slug}` (plus `.rss`, `.json` and `.opml`). These are off unless you switch on "Public page" for a list. They are read-only and show only that list's recent entries and its feed URLs.
+
+With Caddy, for example, let these through and keep basic auth on everything else:
+
+```
+reader.example.com {
+    @open path_regexp ^/(public/lists/[^/]+|api/inboxes/[a-z0-9_-]+/webhook)$
+    handle @open {
+        reverse_proxy 127.0.0.1:8420
+    }
+    handle {
+        basicauth {
+            me $2a$14$...
+        }
+        reverse_proxy 127.0.0.1:8420
+    }
+}
+```
 
 ## API
 
