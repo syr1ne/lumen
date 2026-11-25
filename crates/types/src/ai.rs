@@ -453,6 +453,10 @@ pub struct SummaryRequest {
     /// Ignore the cache and summarise again.
     #[serde(default)]
     pub refresh: bool,
+    /// Opening an entry: return a cached summary, and only make a new one if
+    /// auto-summary is on for the entry (otherwise answer 204).
+    #[serde(default)]
+    pub auto: bool,
 }
 
 /// Which parts of an entry to translate.
@@ -475,6 +479,10 @@ pub struct TranslateRequest {
     pub fields: TranslateFields,
     #[serde(default)]
     pub language: String,
+    /// Only translate entries where auto-translate is on (cached results are
+    /// returned for every entry).
+    #[serde(default)]
+    pub auto: bool,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -486,6 +494,9 @@ pub struct EntryTranslation {
     pub description: Option<String>,
     /// Sanitised HTML.
     pub content: Option<String>,
+    /// The original with each translated block after it (sanitised HTML).
+    #[serde(default)]
+    pub bilingual: Option<String>,
     /// The entry is already in the target language; nothing was translated.
     #[serde(default)]
     pub same_language: bool,

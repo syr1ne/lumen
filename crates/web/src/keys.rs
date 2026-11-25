@@ -228,6 +228,7 @@ pub fn install(app: App) {
             (_, "c") => Some("entry.copy_link"),
             (_, "f") => Some("entry.full_text"),
             (_, "w") => Some("entry.website"),
+            (_, "T") => Some("entry.translate"),
             (_, "r") => Some("timeline.refresh"),
             (_, "u") => Some("timeline.unread"),
             (_, "e") => Some("sub.edit"),

@@ -343,6 +343,9 @@ pub struct Outcome {
     pub full_text: bool,
     pub notify: bool,
     pub webhooks: Vec<String>,
+    pub summarize: bool,
+    /// Target language (empty = the AI output language).
+    pub translate: Option<String>,
     pub rule_names: Vec<String>,
 }
 
@@ -369,6 +372,10 @@ pub fn outcome<'a>(rules: impl Iterator<Item = &'a CompiledRule>) -> Outcome {
                             o.webhooks.push(u.clone());
                         }
                     }
+                }
+                Operation::Summarize => o.summarize = true,
+                Operation::Translate { language } => {
+                    o.translate = Some(language.trim().to_string())
                 }
             }
         }
@@ -563,6 +570,7 @@ impl Engine {
         let mut cache = HashMap::new();
         let mut effects = vec![];
         let mut full_text = vec![];
+        let (mut summarize, mut translate) = (vec![], vec![]);
         for id in entry_ids {
             let Ok(entry) = self.db().entry(*id).await else {
                 continue;
@@ -588,8 +596,18 @@ impl Engine {
             for url in &o.webhooks {
                 self.enqueue_webhook(url, &entry, &s).await?;
             }
+            if o.summarize && !o.effects.hide {
+                summarize.push((entry.id, String::new()));
+            }
+            if let Some(l) = o.translate.filter(|_| !o.effects.hide) {
+                translate.push((entry.id, l));
+            }
         }
         self.db().apply_rule_effects(&effects).await?;
+        self.enqueue_ai(crate::ai::reading::SUMMARY_JOB, &summarize)
+            .await?;
+        self.enqueue_ai(crate::ai::reading::TRANSLATE_JOB, &translate)
+            .await?;
         if effects.iter().any(|(_, e)| e.mark_read || e.hide) {
             self.emit(Event::UnreadChanged);
         }

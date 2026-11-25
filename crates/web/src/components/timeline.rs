@@ -301,6 +301,34 @@ fn flow_cards(scroller: &web_sys::HtmlElement, pred: impl Fn(f64, f64, f64) -> b
     out
 }
 
+/// Sort the loaded entries by AI relevance (again: back to the normal order).
+pub fn rank_by_ai(app: App) {
+    if app.ai.ranking.get_untracked() {
+        app.reload_entries();
+        return;
+    }
+    let ids: Vec<i64> = app
+        .entries
+        .with_untracked(|e| e.iter().take(150).map(|x| x.id).collect());
+    if ids.len() < 2 {
+        return;
+    }
+    app.toast("Ranking with AI…");
+    leptos::task::spawn_local(async move {
+        match crate::api::rank(&ids).await {
+            Ok(order) => {
+                app.entries.update(|list| {
+                    let pos: std::collections::HashMap<i64, usize> =
+                        order.iter().enumerate().map(|(i, id)| (*id, i)).collect();
+                    list.sort_by_key(|e| pos.get(&e.id).copied().unwrap_or(usize::MAX));
+                });
+                app.ai.ranking.set(true);
+            }
+            Err(e) => app.error(format!("Couldn't rank: {e}")),
+        }
+    });
+}
+
 #[component]
 pub fn Timeline() -> impl IntoView {
     let app = app();
@@ -308,6 +336,20 @@ pub fn Timeline() -> impl IntoView {
     let scroll_top = RwSignal::new(0.0_f64);
     let viewport = RwSignal::new(800.0_f64);
     let search_input = NodeRef::<html::Input>::new();
+
+    // Translate titles of what's listed (cached ones, and feeds with
+    // auto-translate on).
+    Effect::new(move |_| {
+        let ids: Vec<i64> = app.entries.with(|e| e.iter().map(|x| x.id).collect());
+        app.ai.settings.track();
+        untrack(|| app.ai.translate_list(ids));
+    });
+    // A new list isn't ranked.
+    Effect::new(move |_| {
+        app.list_gen.track();
+        app.ai.ranking.set(false);
+    });
+    let rank = move |_| rank_by_ai(app);
 
     let mode = Memo::new(move |_| {
         let view = app.list_view();
@@ -578,6 +620,14 @@ pub fn Timeline() -> impl IntoView {
                             on:click=move |_| crate::commands::run(app, "timeline.sort")>
                             <span class="sort-glyph" class:flip=oldest_first><Icon i=I::Download size=16 /></span>
                         </button>
+                        <Show when=move || app.ai.ready(lumen_types::AiTask::Chat)>
+                            <button class="icon-btn" class:on=move || app.ai.ranking.get()
+                                title=move || if app.ai.ranking.get() { "Sorted by AI relevance (click to undo)" } else { "Sort by AI relevance" }
+                                aria-label="Sort by AI relevance" aria-pressed=move || app.ai.ranking.get().to_string()
+                                on:click=rank>
+                                <Icon i=I::Sparkle />
+                            </button>
+                        </Show>
                         <button class="icon-btn" title="Mark all as read (Shift+A)" aria-label="Mark all as read" on:click=move |_| app.mark_all_read()>
                             <Icon i=I::CheckAll />
                         </button>
@@ -775,10 +825,26 @@ fn EntryRow(top: f64, entry: EntrySummary) -> impl IntoView {
                     {starred.then(|| view! { <span class="flag star" title="Starred"><Icon i=I::StarFilled size=12 /></span> })}
                     {later.then(|| view! { <span class="flag later" title="Read later"><Icon i=I::BookmarkFilled size=12 /></span> })}
                 </div>
-                <h2 class="entry-title"><crate::spotlight::Spot text=title /></h2>
+                {move || {
+                    let tr = app.ai.list.with(|m| m.get(&id).cloned());
+                    let both = app.ai.bilingual();
+                    let tr_title = tr.as_ref().and_then(|t| t.title.clone());
+                    let shown = match (&tr_title, both) {
+                        (Some(t), false) => t.clone(),
+                        _ => title.clone(),
+                    };
+                    view! {
+                        <h2 class="entry-title"><crate::spotlight::Spot text=shown />
+                            {tr_title.filter(|_| both).map(|t| view! { <span class="title-tr">{t}</span> })}</h2>
+                    }
+                }}
                 {move || match snippet() {
                     Some(s) => view! { <p class="entry-excerpt" inner_html=s></p> }.into_any(),
-                    None => view! { <p class="entry-excerpt"><crate::spotlight::Spot text=excerpt.clone() /></p> }.into_any(),
+                    None => {
+                        let tr = app.ai.list.with(|m| m.get(&id).and_then(|t| t.description.clone()));
+                        let text = match tr { Some(t) if !app.ai.bilingual() || excerpt.is_empty() => t, _ => excerpt.clone() };
+                        view! { <p class="entry-excerpt"><crate::spotlight::Spot text=text /></p> }.into_any()
+                    }
                 }}
             </div>
             {thumb.map(|src| view! { <img class="thumb" src=src alt="" loading="lazy" decoding="async"

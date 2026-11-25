@@ -51,6 +51,11 @@ pub enum I {
     Gallery,
     Eye,
     Paperclip,
+    Sparkle,
+    Translate,
+    Send,
+    Stop,
+    Speak,
     Bolt,
 }
 
@@ -124,6 +129,17 @@ fn paths(i: I) -> &'static str {
             "M2.5 12s3.5-6.5 9.5-6.5 9.5 6.5 9.5 6.5-3.5 6.5-9.5 6.5S2.5 12 2.5 12zM12 9.5a2.5 2.5 0 1 0 0 5a2.5 2.5 0 1 0 0-5z"
         }
         I::Bolt => "M13 3L5 13.5h6L10 21l8-10.5h-6z",
+        // Four-pointed star.
+        I::Sparkle => {
+            "M12 3l1.9 5.6L19.5 10.5l-5.6 1.9L12 18l-1.9-5.6L4.5 10.5l5.6-1.9zM18.5 16.5l.7 1.8 1.8.7-1.8.7-.7 1.8-.7-1.8-1.8-.7 1.8-.7z"
+        }
+        // A and a glyph-like stroke: "translate".
+        I::Translate => {
+            "M4 5h8M8 3v2M5.5 5c.8 3 3 5.5 6 7M10.5 5c-.8 3.5-3 6.5-6.5 8M13 21l4-10 4 10M14.6 17h4.8"
+        }
+        I::Send => "M4 12l16-8-6 16-2.5-6.5z M11.5 13.5L20 4",
+        I::Stop => "M7 7h10v10H7z",
+        I::Speak => "M4 10v4h3l4 4V6L7 10zM15 9.5a3.5 3.5 0 0 1 0 5M17.5 7a7 7 0 0 1 0 10",
         I::Paperclip => {
             "M19 11.5l-7.2 7.2a4.5 4.5 0 0 1-6.4-6.4l7.6-7.6a3 3 0 0 1 4.2 4.2l-7.5 7.5a1.5 1.5 0 0 1-2.1-2.1l6.9-6.9"
         }

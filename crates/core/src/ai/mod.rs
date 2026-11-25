@@ -2,6 +2,7 @@
 //! (their own key, or a local Ollama); nothing is proxied through anyone else.
 
 pub mod llm;
+pub mod reading;
 
 use std::sync::OnceLock;
 

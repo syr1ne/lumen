@@ -33,10 +33,12 @@ fn op_key(op: &Operation) -> &'static str {
         Operation::ReadLater => "read_later",
         Operation::Rewrite { .. } => "rewrite",
         Operation::Webhook { .. } => "webhook",
+        Operation::Summarize => "summarize",
+        Operation::Translate { .. } => "translate",
     }
 }
 
-const SIMPLE_OPS: [(Operation, &str); 7] = [
+const SIMPLE_OPS: [(Operation, &str); 8] = [
     (Operation::MarkRead, "Mark as read (silence)"),
     (Operation::Star, "Star"),
     (Operation::ReadLater, "Add to Read later"),
@@ -44,6 +46,7 @@ const SIMPLE_OPS: [(Operation, &str); 7] = [
     (Operation::FullText, "Fetch the full article"),
     (Operation::SourceContent, "Open the website instead"),
     (Operation::Notify, "Notify me"),
+    (Operation::Summarize, "Summarize with AI"),
 ];
 
 fn summary(r: &Rule) -> String {
@@ -410,6 +413,10 @@ fn RuleForm(
         Operation::Webhook { urls } => Some(urls.join("\n")),
         _ => None,
     });
+    let translate_lang = draft.operations.iter().find_map(|o| match o {
+        Operation::Translate { language } => Some(language.clone()),
+        _ => None,
+    });
     let scope_value = match draft.scope {
         RuleScope::All => String::new(),
         RuleScope::Folder { id } => id.to_string(),
@@ -496,6 +503,30 @@ fn RuleForm(
                         <button class="link" on:click=move |_| edit_s(Box::new(|d| {
                             for o in d.operations.iter_mut() { if let Operation::Rewrite { rules } = o { rules.push(Rewrite { from: String::new(), to: String::new(), regex: false, target: RewriteTarget::All }); } }
                         }))>"+ Add a replacement"</button>
+                    </div>
+                })}
+                <label class="op"><input type="checkbox" prop:checked=translate_lang.is_some()
+                    on:change=move |ev| {
+                        let on = event_target_checked(&ev);
+                        edit_s(Box::new(move |d| {
+                            d.operations.retain(|o| op_key(o) != "translate");
+                            if on { d.operations.push(Operation::Translate { language: String::new() }); }
+                        }));
+                    } />"Translate with AI"</label>
+                {translate_lang.map(|lang| view! {
+                    <div class="op-detail">
+                        <select aria-label="Translate into" on:change=move |ev| {
+                            let v = event_target_value(&ev);
+                            edit(Box::new(move |d| for o in d.operations.iter_mut() {
+                                if let Operation::Translate { language } = o { *language = v.clone(); }
+                            }));
+                        }>
+                            {crate::ai::LANGUAGES.iter().map(|(tag, name)| {
+                                let label = if tag.is_empty() { "The AI output language" } else { *name };
+                                view! { <option value=*tag selected=lang == *tag>{label}</option> }
+                            }).collect_view()}
+                        </select>
+                        <small class="muted">"Needs an AI provider (Settings → AI). Runs in the background as entries arrive."</small>
                     </div>
                 })}
                 <label class="op"><input type="checkbox" prop:checked=webhook_urls.is_some()

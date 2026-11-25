@@ -257,6 +257,30 @@ pub static COMMANDS: &[Command] = &[
     ),
     cmd!("entry.share", "Share", Entry, "Alt+⌘S", true, share),
     cmd!(
+        "entry.translate",
+        "Translate with AI",
+        Entry,
+        "Shift+T",
+        true,
+        |a| with_selected(a, |a, id| a.ai.toggle_translation(a, id))
+    ),
+    cmd!(
+        "entry.summarize",
+        "Summarize with AI",
+        Entry,
+        "",
+        true,
+        |a| with_selected(a, |a, id| a.ai.summarize(a, id, false, false))
+    ),
+    cmd!(
+        "timeline.ai_rank",
+        "Sort by AI relevance",
+        Timeline,
+        "",
+        true,
+        |a| crate::components::timeline::rank_by_ai(a)
+    ),
+    cmd!(
         "entry.read_above",
         "Mark above as read",
         Entry,

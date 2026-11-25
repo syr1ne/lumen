@@ -532,3 +532,22 @@ pub async fn test_ai_provider(id: i64) -> ApiResult<ProviderTest> {
 pub async fn ai_usage(days: i64) -> ApiResult<Vec<UsageRow>> {
     get(&format!("/api/ai/usage?days={days}")).await
 }
+
+pub async fn summarize(id: i64, req: &SummaryRequest) -> ApiResult<Option<AiSummary>> {
+    with_body(Method::POST, &format!("/api/entries/{id}/summary"), req).await
+}
+
+pub async fn translate(req: &TranslateRequest) -> ApiResult<Vec<EntryTranslation>> {
+    with_body(Method::POST, "/api/ai/translate", req).await
+}
+
+pub async fn rank(ids: &[i64]) -> ApiResult<Vec<i64>> {
+    with_body(
+        Method::POST,
+        "/api/ai/rank",
+        &RankRequest {
+            entry_ids: ids.to_vec(),
+        },
+    )
+    .await
+}

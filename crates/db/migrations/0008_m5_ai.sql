@@ -41,6 +41,7 @@ CREATE TABLE ai_translations (
     title        TEXT,
     description  TEXT,
     content      TEXT,
+    bilingual    TEXT,
     same_language INTEGER NOT NULL DEFAULT 0,
     created_at   INTEGER NOT NULL,
     PRIMARY KEY (entry_id, language, fields)

@@ -5,7 +5,10 @@ use axum::{
     extract::{Path, Query, State},
     http::StatusCode,
 };
-use lumen_types::{AiProvider, AiProviderInput, AiSettings, ProviderTest, UsageRow};
+use lumen_types::{
+    AiProvider, AiProviderInput, AiSettings, AiSummary, EntryTranslation, ProviderTest,
+    RankRequest, SummaryRequest, TranslateRequest, UsageRow,
+};
 use serde::Deserialize;
 use utoipa::IntoParams;
 
@@ -91,4 +94,41 @@ pub async fn usage(
     let days = q.days.unwrap_or(30).clamp(1, 3650);
     let since = lumen_db::now_ms() - days * 86_400_000;
     Ok(Json(s.engine.db().ai_usage(since).await?))
+}
+
+/// Summarise an entry in the output language (cached). With `auto`, answers
+/// 204 unless a summary is cached or auto-summary is on for the entry.
+#[utoipa::path(post, path = "/api/entries/{id}/summary", tag = "ai", params(("id" = i64, Path)), request_body = SummaryRequest,
+    responses((status = 200, body = AiSummary), (status = 204), (status = 404, body = ErrorBody), (status = 422, body = ErrorBody)))]
+pub async fn summarize(
+    State(s): State<AppState>,
+    Path(id): Path<i64>,
+    Json(req): Json<SummaryRequest>,
+) -> ApiResult<axum::response::Response> {
+    use axum::response::IntoResponse;
+    Ok(match s.engine.summarize_entry(id, &req, req.auto).await? {
+        Some(sum) => Json(sum).into_response(),
+        None => StatusCode::NO_CONTENT.into_response(),
+    })
+}
+
+/// Translate entries: titles and descriptions (lists) or the whole article.
+/// Entries already in the target language come back with `same_language`.
+#[utoipa::path(post, path = "/api/ai/translate", tag = "ai", request_body = TranslateRequest,
+    responses((status = 200, body = Vec<EntryTranslation>), (status = 422, body = ErrorBody)))]
+pub async fn translate(
+    State(s): State<AppState>,
+    Json(req): Json<TranslateRequest>,
+) -> ApiResult<Json<Vec<EntryTranslation>>> {
+    Ok(Json(s.engine.translate_entries(&req, req.auto).await?))
+}
+
+/// Order entries by relevance to the user (most relevant first).
+#[utoipa::path(post, path = "/api/ai/rank", tag = "ai", request_body = RankRequest,
+    responses((status = 200, body = Vec<i64>), (status = 422, body = ErrorBody)))]
+pub async fn rank(
+    State(s): State<AppState>,
+    Json(req): Json<RankRequest>,
+) -> ApiResult<Json<Vec<i64>>> {
+    Ok(Json(s.engine.rank_entries(&req.entry_ids).await?))
 }

@@ -8,6 +8,7 @@ use lumen_types::*;
 use wasm_bindgen::JsCast;
 
 use crate::{
+    ai::Pending,
     commands::{self, toggle_full_text},
     components::{
         media::{Attachments, MediaGrid, PlayCover, TranscriptView, cover_image},
@@ -119,18 +120,30 @@ pub fn Reader(#[prop(optional)] peek: bool) -> impl IntoView {
 
     // After the article renders: route images through the proxy, lazy-load
     // them, open links in a new tab, and drop inline styles if switched off.
-    Effect::new(move |_| {
+    Effect::new(move |prev: Option<Option<i64>>| {
         let id = entry.with(|e| e.as_ref().map(|e| e.id));
         let proxy = app.proxy_images.get();
         let keep_styles = app.ui.with(|u| u.render_inline_styles);
         let spotlights = app.ui.with(|u| u.spotlights.clone());
         app.show_full_text.track();
         tab.track();
-        if let Some(el) = scroller.get_untracked() {
+        // The translated body replaces the original: process it too.
+        if let Some(id) = id {
+            app.ai.translated.with(|t| t.contains(&id));
+            app.ai
+                .articles
+                .with(|a| matches!(a.get(&id), Some(Pending::Ready(_))));
+        }
+        if prev.flatten() != id
+            && let Some(el) = scroller.get_untracked()
+        {
             el.set_scroll_top(0);
         }
-        if id.is_none() {
-            return;
+        let Some(open_id) = id else {
+            return id;
+        };
+        if prev.flatten() != id {
+            untrack(|| app.ai.on_open(app, open_id));
         }
         request_animation_frame(move || {
             let Some(root) = body.get_untracked() else {
@@ -179,6 +192,7 @@ pub fn Reader(#[prop(optional)] peek: bool) -> impl IntoView {
                 }
             }
         });
+        id
     });
 
     // Click an image in the article to open it in the gallery.
@@ -270,6 +284,18 @@ pub fn Reader(#[prop(optional)] peek: bool) -> impl IntoView {
                                         <Icon i=I::Gallery />
                                     </button>
                                 })}
+                                <Show when=move || app.ai.ready(AiTask::Chat)>
+                                    <span class="bar-sep"></span>
+                                    <button class="icon-btn" title="Summarize with AI" aria-label="Summarize with AI"
+                                        on:click=move |_| app.ai.summarize(app, id, app.ai.summaries.with_untracked(|s| matches!(s.get(&id), Some(Pending::Ready(_)))), false)>
+                                        <Icon i=I::Sparkle />
+                                    </button>
+                                    <button class="icon-btn" class:on=move || app.ai.translated.with(|t| t.contains(&id)) title="Translate (Shift+T)" aria-label="Translate"
+                                        aria-pressed=move || app.ai.translated.with(|t| t.contains(&id)).to_string()
+                                        on:click=move |_| app.ai.toggle_translation(app, id)>
+                                        <Icon i=I::Translate />
+                                    </button>
+                                </Show>
                             </div>
                             <div class="bar-group">
                                 <button class="icon-btn" title="Previous entry (←)" aria-label="Previous entry" on:click=move |_| app.step_entry(-1)><Icon i=I::Back /></button>
@@ -338,9 +364,31 @@ pub fn Reader(#[prop(optional)] peek: bool) -> impl IntoView {
                             let hide_body_media = pictures && !gallery.is_empty();
                             let wide_media = pictures || video.is_some();
                             let has_transcript = e.transcript().is_some();
-                            let body_view = match html {
-                                Some(h) => view! { <div class="prose" class:hide-media=hide_body_media node_ref=body inner_html=h on:click=on_prose_click></div> }.into_any(),
-                                None => view! { <div class="prose" node_ref=body><p>{description}</p></div> }.into_any(),
+                            let translation = move || {
+                                if !app.ai.translated.with(|t| t.contains(&id)) {
+                                    return None;
+                                }
+                                app.ai.articles.with(|a| a.get(&id).cloned())
+                            };
+                            let tr_title = move || match translation() {
+                                Some(Pending::Ready(t)) => t.title,
+                                _ => None,
+                            };
+                            let body_view = move || {
+                                let translated = match translation() {
+                                    Some(Pending::Ready(t)) => if app.ai.bilingual() { t.bilingual.or(t.content) } else { t.content },
+                                    _ => None,
+                                };
+                                let status = match translation() {
+                                    Some(Pending::Loading) => Some(view! { <p class="ai-status" aria-live="polite"><Icon i=I::Translate size=14 />"Translating…"</p> }.into_any()),
+                                    Some(Pending::Failed(e)) => Some(view! { <p class="ai-status error" role="alert">"Translation failed: "{e}</p> }.into_any()),
+                                    _ => None,
+                                };
+                                let content = match translated.or(html.clone()) {
+                                    Some(h) => view! { <div class="prose" class:hide-media=hide_body_media node_ref=body inner_html=h on:click=on_prose_click></div> }.into_any(),
+                                    None => view! { <div class="prose" node_ref=body><p>{description.clone()}</p></div> }.into_any(),
+                                };
+                                view! { {status}{content} }
                             };
                             view! {
                                 <div class="reader-scroll" node_ref=scroller>
@@ -382,11 +430,12 @@ pub fn Reader(#[prop(optional)] peek: bool) -> impl IntoView {
                                             }.into_any()
                                         } else {
                                             view! {
-                                                <h1 class="article-title">
+                                                <h1 class="article-title" class:translated-only=move || tr_title().is_some() && !app.ai.bilingual()>
                                                     {match title_url {
                                                         Some(u) => view! { <a href=u target="_blank" rel="noopener noreferrer"><crate::spotlight::Spot text=title_text /></a> }.into_any(),
                                                         None => view! { <span><crate::spotlight::Spot text=title_text /></span> }.into_any(),
                                                     }}
+                                                    {move || tr_title().map(|t| view! { <span class="title-tr">{t}</span> })}
                                                 </h1>
                                                 <div class="article-meta">
                                                     {author.map(|a| match author_url {
@@ -398,6 +447,7 @@ pub fn Reader(#[prop(optional)] peek: bool) -> impl IntoView {
                                                 </div>
                                             }.into_any()
                                         }}
+                                        <AiSummaryCard id=id />
                                         {(audio_view && has_transcript).then(|| view! {
                                             <div class="tabs" role="tablist" aria-label="Episode">
                                                 <button role="tab" class:on=move || tab.get() == 0 aria-selected=move || (tab.get() == 0).to_string() on:click=move |_| tab.set(0)>"Show notes"</button>
@@ -428,6 +478,42 @@ pub fn Reader(#[prop(optional)] peek: bool) -> impl IntoView {
                 }
             }}
         </section>
+    }
+}
+
+/// The AI summary at the top of an entry.
+#[component]
+fn AiSummaryCard(id: i64) -> impl IntoView {
+    let app = app();
+    let state = move || app.ai.summaries.with(|s| s.get(&id).cloned());
+    move || {
+        state().map(|st| {
+            let body = match st {
+                Pending::Loading => view! {
+                    <div class="ai-summary-body loading" aria-busy="true"><span></span><span></span><span></span></div>
+                }
+                .into_any(),
+                Pending::Ready(s) => view! {
+                    <div class="ai-summary-body prose" inner_html=s.html></div>
+                    <footer class="ai-summary-foot"><span>{s.model}</span>
+                        <button class="link" on:click=move |_| app.ai.summarize(app, id, true, false)>"Regenerate"</button></footer>
+                }
+                .into_any(),
+                Pending::Failed(e) => view! {
+                    <p class="error" role="alert">{e}</p>
+                    <footer class="ai-summary-foot"><button class="link" on:click=move |_| app.ai.summarize(app, id, false, false)>"Try again"</button></footer>
+                }
+                .into_any(),
+            };
+            view! {
+                <aside class="ai-summary" aria-label="AI summary">
+                    <header><Icon i=I::Sparkle size=14 /><span>"AI summary"</span>
+                        <button class="icon-btn small" aria-label="Hide summary" title="Hide" on:click=move |_| app.ai.summaries.update(|s| { s.remove(&id); })><Icon i=I::X size=13 /></button>
+                    </header>
+                    {body}
+                </aside>
+            }
+        })
     }
 }
 

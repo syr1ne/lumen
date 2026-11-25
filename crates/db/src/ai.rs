@@ -248,9 +248,15 @@ impl Db {
         fields: TranslateFields,
     ) -> DbResult<Option<CachedTranslation>> {
         #[allow(clippy::type_complexity)]
-        let row: Option<(String, Option<String>, Option<String>, Option<String>, bool)> =
-            sqlx::query_as(
-                "SELECT content_hash, title, description, content, same_language FROM ai_translations
+        let row: Option<(
+            String,
+            Option<String>,
+            Option<String>,
+            Option<String>,
+            Option<String>,
+            bool,
+        )> = sqlx::query_as(
+                "SELECT content_hash, title, description, content, bilingual, same_language FROM ai_translations
                  WHERE entry_id = ? AND language = ? AND fields = ?",
             )
             .bind(entry_id)
@@ -259,16 +265,19 @@ impl Db {
             .fetch_optional(&self.pool)
             .await?;
         Ok(row.map(
-            |(content_hash, title, description, content, same_language)| CachedTranslation {
-                translation: EntryTranslation {
-                    entry_id,
-                    language: language.to_string(),
-                    title,
-                    description,
-                    content,
-                    same_language,
-                },
-                content_hash,
+            |(content_hash, title, description, content, bilingual, same_language)| {
+                CachedTranslation {
+                    translation: EntryTranslation {
+                        entry_id,
+                        language: language.to_string(),
+                        title,
+                        description,
+                        content,
+                        bilingual,
+                        same_language,
+                    },
+                    content_hash,
+                }
             },
         ))
     }
@@ -281,10 +290,10 @@ impl Db {
     ) -> DbResult<()> {
         sqlx::query(
             "INSERT INTO ai_translations (entry_id, language, fields, content_hash, title, description,
-                content, same_language, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                content, bilingual, same_language, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
              ON CONFLICT(entry_id, language, fields) DO UPDATE SET content_hash = excluded.content_hash,
                 title = excluded.title, description = excluded.description, content = excluded.content,
-                same_language = excluded.same_language, created_at = excluded.created_at",
+                bilingual = excluded.bilingual, same_language = excluded.same_language, created_at = excluded.created_at",
         )
         .bind(t.entry_id)
         .bind(&t.language)
@@ -293,6 +302,7 @@ impl Db {
         .bind(&t.title)
         .bind(&t.description)
         .bind(&t.content)
+        .bind(&t.bilingual)
         .bind(t.same_language)
         .bind(now_ms())
         .execute(&self.pool)
@@ -309,6 +319,16 @@ impl Db {
     }
 
     // ── Language and usage ─────────────────────────────────────────────────
+
+    /// Store a summary's text on the entry (it is part of the search index).
+    pub async fn set_entry_ai_summary(&self, entry_id: i64, text: &str) -> DbResult<()> {
+        sqlx::query("UPDATE entries SET ai_summary = ? WHERE id = ?")
+            .bind(text)
+            .bind(entry_id)
+            .execute(&self.pool)
+            .await?;
+        Ok(())
+    }
 
     pub async fn set_entry_language(&self, entry_id: i64, language: Option<&str>) -> DbResult<()> {
         sqlx::query("UPDATE entries SET language = ? WHERE id = ?")

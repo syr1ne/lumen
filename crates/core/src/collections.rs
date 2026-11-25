@@ -190,6 +190,7 @@ impl Engine {
             .collect::<Result<Vec<_>, _>>()?;
         let src = Self::inbox_ctx(inbox);
         self.rewrite_incoming(&src, &mut entries).await?;
+        crate::ai::reading::fill_languages(&mut entries);
         let out = self.db().insert_inbox_entries(inbox.id, &entries).await?;
         self.enqueue_media_probes(&out.inserted).await?;
         let applied = self

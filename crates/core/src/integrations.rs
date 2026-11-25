@@ -345,7 +345,13 @@ impl Engine {
         entry_id: i64,
         selection: Option<String>,
     ) -> EngineResult<EntryInfo> {
-        let entry = self.db().entry(entry_id).await?;
+        let mut entry = self.db().entry(entry_id).await?;
+        // "Send the AI summary to integrations": it becomes the description.
+        if let Some(sum) = entry.ai_summary.clone().filter(|s| !s.trim().is_empty())
+            && self.ai_settings().await?.summary_as_description
+        {
+            entry.description = Some(sum);
+        }
         let feed = match entry.feed_id {
             Some(id) => self.db().feed(id).await.ok(),
             None => None,

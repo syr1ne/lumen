@@ -345,6 +345,7 @@ impl Engine {
         let mut parsed = parsed;
         let src = self.feed_ctx(feed).await?;
         self.rewrite_incoming(&src, &mut parsed.entries).await?;
+        ai::reading::fill_languages(&mut parsed.entries);
         let out = self
             .0
             .db

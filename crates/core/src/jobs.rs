@@ -149,6 +149,12 @@ impl Engine {
                 }
                 Ok(())
             }
+            crate::ai::reading::SUMMARY_JOB | crate::ai::reading::TRANSLATE_JOB => {
+                let p: crate::ai::reading::AiJob = job
+                    .payload()
+                    .map_err(|e| crate::EngineError::Invalid(e.to_string()))?;
+                self.run_ai_job(&job.kind, p).await
+            }
             crate::rules::WEBHOOK => {
                 let p: crate::rules::WebhookJob = job
                     .payload()

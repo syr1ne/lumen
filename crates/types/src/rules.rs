@@ -207,6 +207,14 @@ pub enum Operation {
     Webhook {
         urls: Vec<String>,
     },
+    /// Summarise with AI in the background.
+    Summarize,
+    /// Translate with AI in the background (`language` empty = the AI output
+    /// language).
+    Translate {
+        #[serde(default)]
+        language: String,
+    },
 }
 
 impl Operation {
@@ -221,6 +229,8 @@ impl Operation {
             Operation::ReadLater => "Add to Read later",
             Operation::Rewrite { .. } => "Rewrite text",
             Operation::Webhook { .. } => "Send to webhooks",
+            Operation::Summarize => "Summarize with AI",
+            Operation::Translate { .. } => "Translate with AI",
         }
     }
 }

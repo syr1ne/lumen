@@ -66,6 +66,8 @@ pub fn EditFeed(id: i64) -> impl IntoView {
     );
     let paused = RwSignal::new(feed.paused);
     let full_text = RwSignal::new(feed.settings.full_text);
+    let auto_summary = RwSignal::new(feed.settings.auto_summary);
+    let auto_translate = RwSignal::new(feed.settings.auto_translate);
     let hide = RwSignal::new(feed.settings.hide_from_timeline);
     let mute = RwSignal::new(feed.settings.mute_notifications);
     let busy = RwSignal::new(false);
@@ -80,6 +82,8 @@ pub fn EditFeed(id: i64) -> impl IntoView {
             .filter(|m| *m > 0);
         let mut settings = original.settings.clone();
         settings.full_text = full_text.get_untracked();
+        settings.auto_summary = auto_summary.get_untracked();
+        settings.auto_translate = auto_translate.get_untracked();
         settings.hide_from_timeline = hide.get_untracked();
         settings.mute_notifications = mute.get_untracked();
         let t = title.get_untracked().trim().to_string();
@@ -137,6 +141,8 @@ pub fn EditFeed(id: i64) -> impl IntoView {
                     <input type="number" min="1" placeholder="auto" prop:value=move || interval.get() on:input=move |ev| interval.set(event_target_value(&ev)) />
                 </label>
                 <TriState label="Fetch full text" hint="Extract the whole article from the website for new entries." value=full_text />
+                <TriState label="AI summary" hint="Summarize entries when you open them." value=auto_summary />
+                <TriState label="AI translation" hint="Translate entries into your AI output language." value=auto_translate />
                 <label class="setting"><span class="setting-text"><span>"Hide from the All timeline"</span><small>"Still shown when you open this feed."</small></span>
                     <input type="checkbox" class="switch" prop:checked=move || hide.get() on:change=move |ev| hide.set(event_target_checked(&ev)) /></label>
                 <label class="setting"><span class="setting-text"><span>"Mute notifications"</span></span>
@@ -179,6 +185,8 @@ pub fn EditFolder(id: i64) -> impl IntoView {
             .unwrap_or_default(),
     );
     let full_text = RwSignal::new(folder.settings.full_text);
+    let auto_summary = RwSignal::new(folder.settings.auto_summary);
+    let auto_translate = RwSignal::new(folder.settings.auto_translate);
     let hide = RwSignal::new(folder.settings.hide_from_timeline);
     let masonry = RwSignal::new(folder.settings.pictures_masonry);
     let busy = RwSignal::new(false);
@@ -195,6 +203,8 @@ pub fn EditFolder(id: i64) -> impl IntoView {
             .filter(|m| *m > 0)
             .map(|m| m * 60);
         settings.full_text = full_text.get_untracked();
+        settings.auto_summary = auto_summary.get_untracked();
+        settings.auto_translate = auto_translate.get_untracked();
         settings.hide_from_timeline = hide.get_untracked();
         settings.pictures_masonry = masonry.get_untracked();
         let icon_v = icon.get_untracked().trim().to_string();
@@ -270,6 +280,8 @@ pub fn EditFolder(id: i64) -> impl IntoView {
                     <input type="number" min="1" placeholder="inherit" prop:value=move || interval.get() on:input=move |ev| interval.set(event_target_value(&ev)) />
                 </label>
                 <TriState label="Fetch full text" hint="For new entries in these feeds." value=full_text />
+                <TriState label="AI summary" hint="Summarize entries in these feeds when you open them." value=auto_summary />
+                <TriState label="AI translation" hint="Translate entries in these feeds." value=auto_translate />
                 <TriState label="Hide from the All timeline" hint="Still shown when you open the folder." value=hide />
                 <label class="setting">
                     <span class="setting-text"><span>"Pictures layout"</span><small>"How this folder looks in the Pictures view."</small></span>
