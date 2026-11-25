@@ -29,6 +29,16 @@ pub const SETTINGS_INDEX: &[(&str, SettingsTab)] = &[
     ),
     ("Group feeds by website", SettingsTab::General),
     ("Sort subscriptions", SettingsTab::General),
+    ("Expand long social posts", SettingsTab::General),
+    ("Autoplay videos and previews", SettingsTab::General),
+    (
+        "Mark social posts and pictures read once seen",
+        SettingsTab::General,
+    ),
+    ("Customize view tabs (order, hide)", SettingsTab::Appearance),
+    ("Wide mode", SettingsTab::Appearance),
+    ("Pictures layout (masonry / grid)", SettingsTab::Appearance),
+    ("Pictures: images only", SettingsTab::Appearance),
     ("Theme", SettingsTab::Appearance),
     ("Dim read entries", SettingsTab::Appearance),
     ("Show thumbnails", SettingsTab::Appearance),
@@ -172,6 +182,17 @@ fn GeneralTab() -> impl IntoView {
         |u, v| u.hide_read_subscriptions = v,
     );
     let (site_g, site_s) = ui_toggle(app, |u| u.group_by_site, |u, v| u.group_by_site = v);
+    let (exp_g, exp_s) = ui_toggle(
+        app,
+        |u| u.auto_expand_long_social,
+        |u, v| u.auto_expand_long_social = v,
+    );
+    let (ap_g, ap_s) = ui_toggle(app, |u| u.autoplay_video, |u, v| u.autoplay_video = v);
+    let (rn_g, rn_s) = ui_toggle(
+        app,
+        |u| u.mark_read_on_render,
+        |u, v| u.mark_read_on_render = v,
+    );
     view! {
         <section class="settings-section">
             <h3>"Timeline"</h3>
@@ -185,11 +206,14 @@ fn GeneralTab() -> impl IntoView {
                     app.update_ui(|u| u.sort = if v == "oldest" { SortOrder::Oldest } else { SortOrder::Newest });
                     app.reload_entries();
                 }) />
+            <Toggle label="Expand long social posts" hint="Otherwise long posts are clamped with “Show more”." get=exp_g set=exp_s />
+            <Toggle label="Autoplay videos" hint="Hover previews in Videos, and players start on open." get=ap_g set=ap_s />
         </section>
         <section class="settings-section">
             <h3>"Mark as read"</h3>
             <Toggle label="When opening an entry" get=open_g set=open_s />
             <Toggle label="When scrolling past it in the list" get=scroll_g set=scroll_s />
+            <Toggle label="Social posts and pictures once they've been on screen" hint="Each item counts as read after it was fully visible for a moment." get=rn_g set=rn_s />
             <Toggle label="When hovering over it" hint="After a short pause." get=hover_g set=hover_s />
             <Show when=move || app.ui.with(|u| u.mark_read_on_hover)>
                 <label class="setting">
@@ -232,6 +256,12 @@ fn AppearanceTab() -> impl IntoView {
         |u, v| u.render_inline_styles = v,
     );
     let (sb_g, sb_s) = ui_toggle(app, |u| u.sidebar_collapsed, |u, v| u.sidebar_collapsed = v);
+    let (wide_g, wide_s) = ui_toggle(app, |u| u.wide_mode, |u, v| u.wide_mode = v);
+    let (io_g, io_s) = ui_toggle(
+        app,
+        |u| u.pictures_image_only,
+        |u, v| u.pictures_image_only = v,
+    );
     view! {
         <section class="settings-section">
             <h3>"Look"</h3>
@@ -248,6 +278,81 @@ fn AppearanceTab() -> impl IntoView {
             <Toggle label="Keep inline styles from feeds" hint="Colours and alignment from the source, filtered for safety." get=st_g set=st_s />
             <Toggle label="Hide the subscriptions column" hint="⌘B" get=sb_g set=sb_s />
         </section>
+        <section class="settings-section">
+            <h3>"Views"</h3>
+            <Toggle label="Wide mode" hint="The list uses the reader's space in every view and entries open in quick look. Pictures and Videos always work this way."
+                get=wide_g set=wide_s />
+            <Choice label="Pictures layout" hint="Folders can override this."
+                options=vec![("masonry", "Masonry"), ("grid", "Square grid")]
+                get=Signal::derive(move || if app.ui.with(|u| u.pictures_masonry) { "masonry".into() } else { "grid".into() })
+                set=Callback::new(move |v: String| app.update_ui(|u| u.pictures_masonry = v == "masonry")) />
+            <Toggle label="Pictures: images only" hint="Hide titles under pictures." get=io_g set=io_s />
+            <div class="setting stacked">
+                <span class="setting-text"><span>"View tabs"</span><small>"Order and visibility of the tabs above the subscriptions. Number keys follow this order."</small></span>
+                <ViewTabsEditor />
+            </div>
+        </section>
+    }
+}
+
+/// Reorder and hide view tabs. Articles stays first and visible.
+#[component]
+fn ViewTabsEditor() -> impl IntoView {
+    let app = app();
+    let swap = move |i: usize, j: usize| {
+        app.update_ui(|u| {
+            let mut order = u.ordered_views();
+            if i < order.len() && j < order.len() {
+                order.swap(i, j);
+            }
+            u.view_order = order;
+        });
+    };
+    view! {
+        <ol class="view-tabs-editor" role="list">
+            {move || {
+                let (order, hidden) = app.ui.with(|u| (u.ordered_views(), u.hidden_views.clone()));
+                let n = order.len();
+                order.into_iter().enumerate().map(|(i, v)| {
+                    let is_hidden = hidden.contains(&v);
+                    let fixed = i == 0;
+                    let up_off = i <= 1;
+                    let down_off = i + 1 >= n;
+                    view! {
+                        <li class:hidden-view=is_hidden>
+                            <span class="vt-icon"><Icon i=crate::icons::view_icon(v) size=16 /></span>
+                            <span class="vt-name">{v.label()}</span>
+                            {if fixed {
+                                view! { <small class="muted">"Always first"</small> }.into_any()
+                            } else {
+                                view! {
+                                    <button class="icon-btn small" title="Move up" aria-label=format!("Move {} up", v.label())
+                                        disabled=up_off on:click=move |_| swap(i, i - 1)>
+                                        <span class="rot-90"><Icon i=I::Back size=14 /></span>
+                                    </button>
+                                    <button class="icon-btn small" title="Move down" aria-label=format!("Move {} down", v.label())
+                                        disabled=down_off on:click=move |_| swap(i, i + 1)>
+                                        <span class="rot-270"><Icon i=I::Back size=14 /></span>
+                                    </button>
+                                    <input type="checkbox" class="switch" role="switch" aria-label=format!("Show {}", v.label())
+                                        prop:checked=!is_hidden
+                                        on:change=move |ev| {
+                                            let show = event_target_checked(&ev);
+                                            app.update_ui(|u| {
+                                                u.hidden_views.retain(|x| *x != v);
+                                                if !show { u.hidden_views.push(v); }
+                                            });
+                                            if !show && app.view.get_untracked() == v {
+                                                app.set_view(ViewType::Articles);
+                                            }
+                                        } />
+                                }.into_any()
+                            }}
+                        </li>
+                    }
+                }).collect_view()
+            }}
+        </ol>
     }
 }
 

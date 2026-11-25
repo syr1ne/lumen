@@ -233,3 +233,11 @@ pub async fn reindex() -> ApiResult<()> {
         .await
         .map(|_| ())
 }
+
+pub async fn save_playback(id: i64, p: &Playback) -> ApiResult<()> {
+    with_body(Method::PUT, &format!("/api/entries/{id}/playback"), p).await
+}
+
+pub async fn transcript(id: i64) -> ApiResult<Transcript> {
+    get(&format!("/api/entries/{id}/transcript")).await
+}

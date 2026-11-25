@@ -178,6 +178,7 @@ pub fn EditFolder(id: i64) -> impl IntoView {
     );
     let full_text = RwSignal::new(folder.settings.full_text);
     let hide = RwSignal::new(folder.settings.hide_from_timeline);
+    let masonry = RwSignal::new(folder.settings.pictures_masonry);
     let busy = RwSignal::new(false);
     let base = folder.settings.clone();
 
@@ -193,6 +194,7 @@ pub fn EditFolder(id: i64) -> impl IntoView {
             .map(|m| m * 60);
         settings.full_text = full_text.get_untracked();
         settings.hide_from_timeline = hide.get_untracked();
+        settings.pictures_masonry = masonry.get_untracked();
         let icon_v = icon.get_untracked().trim().to_string();
         let patch = FolderPatch {
             name: Some(name.get_untracked()),
@@ -267,6 +269,14 @@ pub fn EditFolder(id: i64) -> impl IntoView {
                 </label>
                 <TriState label="Fetch full text" hint="For new entries in these feeds." value=full_text />
                 <TriState label="Hide from the All timeline" hint="Still shown when you open the folder." value=hide />
+                <label class="setting">
+                    <span class="setting-text"><span>"Pictures layout"</span><small>"How this folder looks in the Pictures view."</small></span>
+                    <select on:change=move |ev| masonry.set(match event_target_value(&ev).as_str() { "masonry" => Some(true), "grid" => Some(false), _ => None })>
+                        <option value="" selected=move || masonry.get().is_none()>"Inherit"</option>
+                        <option value="masonry" selected=move || masonry.get() == Some(true)>"Masonry"</option>
+                        <option value="grid" selected=move || masonry.get() == Some(false)>"Square grid"</option>
+                    </select>
+                </label>
                 <div class="form-actions">
                     <button class="button primary" disabled=move || busy.get() on:click=save>"Save"</button>
                 </div>

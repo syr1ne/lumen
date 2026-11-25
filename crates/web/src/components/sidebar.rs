@@ -64,8 +64,9 @@ pub fn Sidebar() -> impl IntoView {
                 </div>
             </header>
 
-            <div class="views" role="tablist" aria-label="Views">
-                {ViewType::ALL.into_iter().enumerate().map(|(i, v)| {
+            <div class="views" role="tablist" aria-label="Views"
+                style=move || format!("grid-template-columns:repeat({}, 1fr)", app.ui.with(|u| u.visible_views().len()))>
+                {move || app.ui.with(|u| u.visible_views()).into_iter().enumerate().map(|(i, v)| {
                     let count = move || by_view.with(|m| m.get(&v).copied().unwrap_or(0));
                     view! {
                         <button role="tab" class="view-tab"

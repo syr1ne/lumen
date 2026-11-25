@@ -10,7 +10,7 @@ use crate::{
     api,
     components::settings::ShortcutList,
     icons::{I, Icon},
-    state::{App, Modal, Pane, Source, TreeKey, app},
+    state::{App, Modal, Source, TreeKey, app},
     util::{copy_to_clipboard, open_in_new_tab},
 };
 
@@ -168,10 +168,22 @@ pub fn EntryMenu() -> impl IntoView {
                 let url = e.as_ref().and_then(|e| e.url.clone());
                 let title = e.as_ref().and_then(|e| e.title.clone());
                 let feed_id = e.as_ref().and_then(|e| e.feed_id);
+                let has_audio = e.as_ref().is_some_and(|e| e.audio().is_some());
+                let has_images = e.as_ref().is_some_and(|e| e.media.iter().any(|m| m.kind == MediaKind::Image));
                 let run = move |f: fn(App, i64)| Callback::new(move |_| { app.entry_menu.set(None); f(app, id); });
                 view! {
                     <div class="menu" role="menu" style:left=format!("{x}px") style:top=format!("{y}px")>
-                        <MenuItem icon=I::Article label="Open".into() keys="Enter" on=run(|a, id| { a.open_entry(id); a.focus.set(Pane::Reader); }) />
+                        <MenuItem icon=I::Article label="Open".into() keys="Enter" on=run(|a, id| a.activate_entry(id)) />
+                        <MenuItem icon=I::Eye label="Quick look".into() keys="P" on=run(|a, id| { a.open_entry(id); a.modal.set(Modal::Peek); }) />
+                        {has_audio.then(|| view! {
+                            <MenuItem icon=I::Play label=if app.player.is_current(id) && app.player.playing.get_untracked() { "Pause".into() } else { "Play episode".into() } keys="Space" on=run(|a, id| a.player.play(a, id, None)) />
+                        })}
+                        {has_images.then(|| view! {
+                            <MenuItem icon=I::Gallery label="View images".into() keys="I" on=run(|a, id| {
+                                let slides = a.entries.with_untracked(|l| l.iter().find(|e| e.id == id).map(|e| crate::media::image_slides(&e.media, e.title.clone(), Some(id), a.proxy_images.get_untracked()))).unwrap_or_default();
+                                a.open_lightbox(slides, 0);
+                            }) />
+                        })}
                         <MenuItem icon=if starred { I::StarFilled } else { I::Star } label=if starred { "Unstar".into() } else { "Star".into() } keys="S" on=run(|a, id| a.toggle_star(id)) />
                         <MenuItem icon=I::Bookmark label=if later { "Remove from Read later".into() } else { "Read later".into() } keys="B" on=run(|a, id| a.toggle_read_later(id)) />
                         <MenuItem icon=if read { I::Circle } else { I::Check } label=if read { "Mark unread".into() } else { "Mark read".into() } keys="M" on=run(|a, id| a.toggle_read(id)) />

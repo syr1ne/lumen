@@ -9,7 +9,7 @@ use leptos::prelude::*;
 use lumen_types::{ViewType, encode_component};
 use wasm_bindgen::{JsCast, prelude::Closure};
 
-use crate::state::{App, Source};
+use crate::state::{App, Modal, Source};
 
 fn view_from(s: &str) -> Option<ViewType> {
     ViewType::ALL.into_iter().find(|v| v.as_str() == s)
@@ -90,8 +90,16 @@ fn apply(app: App, path: &str) {
         Some(id) => {
             app.selected.set(Some(id));
             app.ensure_cached(id);
+            if app.is_wide_untracked() {
+                app.modal.set(Modal::Peek);
+            }
         }
-        None => app.selected.set(None),
+        None => {
+            app.selected.set(None);
+            if app.modal.get_untracked() == Modal::Peek {
+                app.modal.set(Modal::None);
+            }
+        }
     }
 }
 
@@ -105,7 +113,11 @@ pub fn install(app: App) {
     Effect::new(move |prev: Option<(ViewType, Source)>| {
         let view = app.view.get();
         let source = app.source.get();
-        let entry = app.selected.get();
+        // In wide lists an entry is only "open" while quick look shows it.
+        let entry = app
+            .selected
+            .get()
+            .filter(|_| !app.is_wide() || app.modal.get() == Modal::Peek);
         let path = path_for(view, &source, entry);
         let current = window().location().pathname().unwrap_or_default();
         if !applying.get_value()

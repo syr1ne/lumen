@@ -5,6 +5,8 @@ mod commands;
 mod components;
 mod icons;
 mod keys;
+mod media;
+mod player;
 mod router;
 mod sse;
 mod state;
@@ -16,6 +18,7 @@ use crate::{
     components::{
         add_feed::AddFeed,
         dialogs::{EditFeed, EditFolder, MoveTo},
+        media::{CornerPlayer, ExpandedPlayer, Lightbox},
         overlays::{ContextMenu, DataDialog, EntryMenu, HelpDialog, Toasts},
         palette::Palette,
         reader::Reader,
@@ -58,6 +61,9 @@ fn Root() -> impl IntoView {
     });
     sse::connect(app);
     keys::install(app);
+    player::Player::install(app);
+    // Don't lose a settings change made just before closing or reloading.
+    let _ = window_event_listener(leptos::ev::pagehide, move |_| app.flush_ui_save());
 
     let sidebar_w = RwSignal::new(
         load_pref("sidebar_w")
@@ -73,14 +79,19 @@ fn Root() -> impl IntoView {
     view! {
         <div class="app"
             class:sidebar-hidden=move || app.ui.with(|u| u.sidebar_collapsed)
+            class:wide=move || app.is_wide()
+            class:has-player=move || app.player.track.with(|t| t.is_some())
             data-pane=move || match app.focus.get() { Pane::Sidebar => "sidebar", Pane::List => "list", Pane::Reader => "reader" }
             style:--sidebar-w=move || format!("{}px", sidebar_w.get())
             style:--list-w=move || format!("{}px", list_w.get())>
             <Sidebar />
             <Resizer width=sidebar_w min=200.0 max=420.0 default=272.0 pref="sidebar_w" label="Resize sidebar (double-click to reset)" />
             <Timeline />
-            <Resizer width=list_w min=300.0 max=640.0 default=400.0 pref="list_w" label="Resize entry list (double-click to reset)" />
-            <Reader />
+            // Wide lists take the reader's place; entries open in quick look.
+            <Show when=move || !app.is_wide()>
+                <Resizer width=list_w min=300.0 max=640.0 default=400.0 pref="list_w" label="Resize entry list (double-click to reset)" />
+                <Reader />
+            </Show>
             <Show when=move || !app.connected.get()>
                 <div class="offline" role="status">"Reconnecting to the server…"</div>
             </Show>
@@ -95,11 +106,30 @@ fn Root() -> impl IntoView {
             Modal::EditFeed(id) => view! { <EditFeed id=id /> }.into_any(),
             Modal::EditFolder(id) => view! { <EditFolder id=id /> }.into_any(),
             Modal::MoveTo => view! { <MoveTo /> }.into_any(),
+            Modal::Peek => view! { <PeekWindow /> }.into_any(),
         }}
+        <CornerPlayer />
+        <ExpandedPlayer />
+        <Lightbox />
         <ContextMenu />
         <EntryMenu />
         <Toasts />
         <ThemeToggle />
+    }
+}
+
+/// Quick look: the reader in a window over the list.
+#[component]
+fn PeekWindow() -> impl IntoView {
+    let app = state::app();
+    view! {
+        <div class="modal-backdrop peek-backdrop" on:click=move |ev| {
+            if ev.target() == ev.current_target() { app.modal.set(Modal::None); }
+        }>
+            <div class="peek" role="dialog" aria-modal="true" aria-label="Quick look">
+                <Reader peek=true />
+            </div>
+        </div>
     }
 }
 

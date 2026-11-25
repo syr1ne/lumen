@@ -1,24 +1,43 @@
-//! Middle pane: the entry list. Virtualised (only visible rows are in the
-//! DOM), keyset-paginated, optionally grouped by date, with a "new entries"
-//! pill instead of list jumps.
+//! Middle pane: the entry list. Each view has its own layout:
+//!
+//! * rows (Articles, Audio, Notifications), optionally grouped by date
+//! * a grid (Videos, Pictures in grid mode) or masonry (Pictures)
+//! * a flowing column of posts (Social)
+//!
+//! Rows, grids and masonry are virtualised: positions are computed up front
+//! from known sizes and only boxes near the viewport are in the DOM. Social
+//! posts have unpredictable heights, so they flow normally and rely on
+//! `content-visibility: auto` to skip rendering off-screen posts.
+//!
+//! Lists are keyset-paginated, with a "new entries" pill instead of jumps.
 
 use std::collections::HashSet;
 
 use leptos::{html, prelude::*};
 use lumen_types::*;
+use wasm_bindgen::{JsCast, prelude::Closure};
 
 use crate::{
+    components::views::{
+        AudioRow, NotificationRow, PICTURE_CAPTION_H, PictureTile, Rect, RowActions, SocialCard,
+        VIDEO_CAPTION_H, VideoCard, feed_name, open_menu,
+    },
     icons::{I, Icon},
-    state::{App, EntryMenu, Pane, Source, app},
+    state::{App, Source, app},
     util::{full_date, proxied, relative_time, safe_snippet},
 };
 
-/// Entry row height (px).
+/// Article row height (px).
 pub const ROW_H: f64 = 92.0;
+const AUDIO_ROW_H: f64 = 96.0;
+const NOTIFICATION_ROW_H: f64 = 58.0;
 /// Date header height (px).
 const HEADER_H: f64 = 34.0;
 /// Extra pixels rendered above and below the viewport.
-const OVERSCAN_PX: f64 = 600.0;
+const OVERSCAN_PX: f64 = 700.0;
+/// Grid padding and gap (px).
+const PAD: f64 = 14.0;
+const GAP: f64 = 12.0;
 
 fn source_title(app: App) -> String {
     match app.source.get() {
@@ -39,7 +58,24 @@ fn source_title(app: App) -> String {
     }
 }
 
-/// One rendered row: a date header or an entry (index into `App::entries`).
+/// How the current list is laid out.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Mode {
+    Rows(ViewType, f64),
+    Grid {
+        min_w: f64,
+        ratio: f64,
+        caption: f64,
+        video: bool,
+    },
+    Masonry {
+        min_w: f64,
+        caption: f64,
+    },
+    Flow,
+}
+
+/// One rendered box: a date header or an entry (index into `App::entries`).
 #[derive(Debug, Clone, PartialEq)]
 enum Item {
     Header(String),
@@ -49,26 +85,126 @@ enum Item {
 #[derive(Debug, Clone, PartialEq, Default)]
 struct Layout {
     items: Vec<Item>,
-    tops: Vec<f64>,
+    rects: Vec<Rect>,
     height: f64,
 }
 
 impl Layout {
-    fn item_height(i: &Item) -> f64 {
-        match i {
-            Item::Header(_) => HEADER_H,
-            Item::Entry(_) => ROW_H,
-        }
-    }
-    /// Index of the first item whose bottom is below `y`.
-    fn first_after(&self, y: f64) -> usize {
-        self.tops.partition_point(|t| *t + ROW_H <= y)
-    }
-    fn top_of_entry(&self, idx: usize) -> Option<f64> {
+    fn rect_of_entry(&self, idx: usize) -> Option<Rect> {
         self.items
             .iter()
             .position(|it| *it == Item::Entry(idx))
-            .map(|i| self.tops[i])
+            .map(|i| self.rects[i])
+    }
+}
+
+fn columns(width: f64, min_w: f64) -> (usize, f64) {
+    let inner = (width - 2.0 * PAD).max(min_w);
+    let cols = (((inner + GAP) / (min_w + GAP)).floor() as usize).max(1);
+    let w = (inner - GAP * (cols as f64 - 1.0)) / cols as f64;
+    (cols, w)
+}
+
+/// Height / width of an entry's first image, clamped to sane tiles.
+fn aspect(e: &EntrySummary) -> Option<f64> {
+    let m = e.media.iter().find(|m| m.kind == MediaKind::Image)?;
+    Some(match (m.width, m.height) {
+        (Some(w), Some(h)) if w > 0 && h > 0 => (h as f64 / w as f64).clamp(0.4, 2.0),
+        _ => 0.75,
+    })
+}
+
+fn compute_layout(mode: Mode, entries: &[EntrySummary], width: f64, group: bool) -> Layout {
+    let mut items = Vec::with_capacity(entries.len() + 16);
+    let mut rects = Vec::with_capacity(entries.len() + 16);
+    let height = match mode {
+        Mode::Rows(_, h) => {
+            let mut y = 0.0;
+            let mut last_day = None;
+            for (i, e) in entries.iter().enumerate() {
+                if group {
+                    let (day, label) = day_label(e.published_at.unwrap_or(e.inserted_at));
+                    if last_day != Some(day) {
+                        items.push(Item::Header(label));
+                        rects.push(Rect {
+                            x: 0.0,
+                            y,
+                            w: width,
+                            h: HEADER_H,
+                        });
+                        y += HEADER_H;
+                        last_day = Some(day);
+                    }
+                }
+                items.push(Item::Entry(i));
+                rects.push(Rect {
+                    x: 0.0,
+                    y,
+                    w: width,
+                    h,
+                });
+                y += h;
+            }
+            y
+        }
+        Mode::Grid {
+            min_w,
+            ratio,
+            caption,
+            ..
+        } => {
+            let (cols, w) = columns(width, min_w);
+            let h = (w * ratio + caption).round();
+            for i in 0..entries.len() {
+                let (r, c) = (i / cols, i % cols);
+                items.push(Item::Entry(i));
+                rects.push(Rect {
+                    x: PAD + c as f64 * (w + GAP),
+                    y: PAD + r as f64 * (h + GAP),
+                    w,
+                    h,
+                });
+            }
+            let rows = entries.len().div_ceil(cols);
+            if rows == 0 {
+                0.0
+            } else {
+                PAD * 2.0 + rows as f64 * (h + GAP) - GAP
+            }
+        }
+        Mode::Masonry { min_w, caption } => {
+            let (cols, w) = columns(width, min_w);
+            let mut tops = vec![PAD; cols];
+            for (i, e) in entries.iter().enumerate() {
+                let media_h = match aspect(e) {
+                    Some(a) => (w * a).round(),
+                    None => 120.0,
+                };
+                let h = media_h + caption;
+                let c = (0..cols)
+                    .min_by(|a, b| tops[*a].total_cmp(&tops[*b]))
+                    .unwrap_or(0);
+                items.push(Item::Entry(i));
+                rects.push(Rect {
+                    x: PAD + c as f64 * (w + GAP),
+                    y: tops[c],
+                    w,
+                    h,
+                });
+                tops[c] += h + GAP;
+            }
+            if entries.is_empty() {
+                0.0
+            } else {
+                tops.into_iter().fold(0.0, f64::max) - GAP + PAD
+            }
+        }
+        Mode::Flow => 0.0,
+    };
+    Layout {
+        items,
+        rects,
+        height,
     }
 }
 
@@ -122,6 +258,32 @@ fn day_label(ts: i64) -> (i64, String) {
     (day.get_time() as i64, label)
 }
 
+/// Ids of the unread social posts whose cards satisfy `pred(top, bottom)`
+/// (coordinates relative to the scroller's visible top).
+fn flow_cards(scroller: &web_sys::HtmlElement, pred: impl Fn(f64, f64, f64) -> bool) -> Vec<i64> {
+    let base = scroller.get_bounding_client_rect();
+    let vh = base.height();
+    let mut out = vec![];
+    if let Ok(cards) = scroller.query_selector_all(".social-card:not(.read)") {
+        for i in 0..cards.length() {
+            let Some(el) = cards
+                .get(i)
+                .and_then(|n| n.dyn_into::<web_sys::Element>().ok())
+            else {
+                continue;
+            };
+            let r = el.get_bounding_client_rect();
+            let (top, bottom) = (r.top() - base.top(), r.bottom() - base.top());
+            if pred(top, bottom, vh)
+                && let Some(id) = el.get_attribute("data-entry").and_then(|v| v.parse().ok())
+            {
+                out.push(id);
+            }
+        }
+    }
+    out
+}
+
 #[component]
 pub fn Timeline() -> impl IntoView {
     let app = app();
@@ -130,48 +292,66 @@ pub fn Timeline() -> impl IntoView {
     let viewport = RwSignal::new(800.0_f64);
     let search_input = NodeRef::<html::Input>::new();
 
-    let layout = Memo::new(move |_| {
-        let group =
-            app.ui.with(|u| u.group_by_date) && !matches!(app.source.get(), Source::Search(_));
-        app.entries.with(|l| {
-            let mut items = Vec::with_capacity(l.len() + 16);
-            let mut last_day = None;
-            for (i, e) in l.iter().enumerate() {
-                if group {
-                    let (day, label) = day_label(e.published_at.unwrap_or(e.inserted_at));
-                    if last_day != Some(day) {
-                        items.push(Item::Header(label));
-                        last_day = Some(day);
-                    }
-                }
-                items.push(Item::Entry(i));
-            }
-            let mut tops = Vec::with_capacity(items.len());
-            let mut y = 0.0;
-            for it in &items {
-                tops.push(y);
-                y += Layout::item_height(it);
-            }
-            Layout {
-                items,
-                tops,
-                height: y,
-            }
-        })
+    let mode = Memo::new(move |_| {
+        let view = app.list_view();
+        let image_only = app.ui.with(|u| u.pictures_image_only);
+        let caption = if image_only { 0.0 } else { PICTURE_CAPTION_H };
+        match view {
+            ViewType::Articles => Mode::Rows(view, ROW_H),
+            ViewType::Audio => Mode::Rows(view, AUDIO_ROW_H),
+            ViewType::Notifications => Mode::Rows(view, NOTIFICATION_ROW_H),
+            ViewType::Social => Mode::Flow,
+            ViewType::Pictures if app.pictures_masonry() => Mode::Masonry {
+                min_w: 220.0,
+                caption,
+            },
+            ViewType::Pictures => Mode::Grid {
+                min_w: 180.0,
+                ratio: 1.0,
+                caption,
+                video: false,
+            },
+            ViewType::Videos => Mode::Grid {
+                min_w: 270.0,
+                ratio: 9.0 / 16.0,
+                caption: VIDEO_CAPTION_H,
+                video: true,
+            },
+        }
     });
 
-    // Measure the viewport on mount and on resize.
+    let layout = Memo::new(move |_| {
+        let m = mode.get();
+        let group = matches!(m, Mode::Rows(..))
+            && app.ui.with(|u| u.group_by_date)
+            && !matches!(app.source.get(), Source::Search(_));
+        let width = app.list_width.get();
+        app.entries.with(|l| compute_layout(m, l, width, group))
+    });
+
+    // Measure the viewport and the list width (panes resize independently of
+    // the window, so watch the element itself).
     let measure = move || {
         if let Some(el) = scroller.get_untracked() {
             viewport.set(el.client_height() as f64);
+            let w = el.client_width() as f64;
+            if w > 0.0 && (w - app.list_width.get_untracked()).abs() >= 1.0 {
+                app.list_width.set(w);
+            }
         }
     };
     Effect::new(move |_| {
-        if scroller.get().is_some() {
+        if let Some(el) = scroller.get() {
             measure();
+            let cb = Closure::<dyn FnMut(js_sys::Array)>::new(move |_| measure());
+            if let Ok(ro) = web_sys::ResizeObserver::new(cb.as_ref().unchecked_ref()) {
+                ro.observe(&el);
+                // The list pane lives as long as the app.
+                std::mem::forget(ro);
+            }
+            cb.forget();
         }
     });
-    let _resize = window_event_listener(leptos::ev::resize, move |_| measure());
 
     // Reset scroll when the list is replaced.
     let marked: StoredValue<HashSet<i64>> = StoredValue::new(HashSet::new());
@@ -184,105 +364,144 @@ pub fn Timeline() -> impl IntoView {
         marked.update_value(|m| m.clear());
     });
 
-    // Keep the selected row in view (keyboard navigation).
+    // Keep the selected entry in view (keyboard navigation).
     Effect::new(move |_| {
         let Some(id) = app.selected.get() else { return };
+        let Some(el) = scroller.get_untracked() else {
+            return;
+        };
+        if mode.get_untracked() == Mode::Flow {
+            if let Ok(Some(card)) = el.query_selector(&format!("[data-entry=\"{id}\"]")) {
+                let opts = web_sys::ScrollIntoViewOptions::new();
+                opts.set_block(web_sys::ScrollLogicalPosition::Nearest);
+                card.scroll_into_view_with_scroll_into_view_options(&opts);
+            }
+            return;
+        }
         let Some(i) = app
             .entries
             .with_untracked(|l| l.iter().position(|e| e.id == id))
         else {
             return;
         };
-        let Some(top) = layout.with_untracked(|l| l.top_of_entry(i)) else {
-            return;
-        };
-        let Some(el) = scroller.get_untracked() else {
+        let Some(r) = layout.with_untracked(|l| l.rect_of_entry(i)) else {
             return;
         };
         let st = el.scroll_top() as f64;
         let h = el.client_height() as f64;
-        if top < st {
-            el.set_scroll_top(top as i32);
-        } else if top + ROW_H > st + h {
-            el.set_scroll_top((top + ROW_H - h) as i32);
+        if r.y < st {
+            el.set_scroll_top((r.y - if r.x > 0.0 { PAD } else { 0.0 }) as i32);
+        } else if r.y + r.h > st + h {
+            el.set_scroll_top((r.y + r.h - h + if r.x > 0.0 { PAD } else { 0.0 }) as i32);
         }
     });
 
-    let range = Memo::new(move |_| {
+    let visible_range = move |pad: f64| {
         let st = scroll_top.get();
         let vh = viewport.get();
-        layout.with(|l| {
-            let start = l.first_after((st - OVERSCAN_PX).max(0.0));
-            let end = l.first_after(st + vh + OVERSCAN_PX).min(l.items.len());
-            (start, end.max(start))
-        })
-    });
+        (st - pad, st + vh + pad)
+    };
 
     // Infinite scroll.
     Effect::new(move |_| {
-        let (_, end) = range.get();
-        let n = layout.with(|l| l.items.len());
-        if n > 0 && end + 15 >= n && app.cursor.with(|c| c.is_some()) {
+        let st = scroll_top.get();
+        let vh = viewport.get();
+        if !app.cursor.with(|c| c.is_some()) || app.entries.with(|l| l.is_empty()) {
+            return;
+        }
+        let total = if mode.get() == Mode::Flow {
+            scroller
+                .get_untracked()
+                .map(|el| el.scroll_height() as f64)
+                .unwrap_or(0.0)
+        } else {
+            layout.with(|l| l.height)
+        };
+        if total - (st + vh) < 1800.0 {
             app.load_more();
         }
     });
 
-    // Mark entries read once they scroll out of view above (optional).
-    let pending_scroll_mark = StoredValue::new(false);
+    // Mark entries read once they scroll out of view above, and (Social,
+    // Pictures) once they have been fully on screen — both optional.
+    let pending_mark = StoredValue::new(false);
     Effect::new(move |_| {
-        let st = scroll_top.get();
-        if !app.ui.with_untracked(|u| u.mark_read_on_scroll)
-            || st <= 0.0
-            || pending_scroll_mark.get_value()
-        {
+        scroll_top.track();
+        app.entries.track();
+        let (on_scroll, on_render) = app
+            .ui
+            .with_untracked(|u| (u.mark_read_on_scroll, u.mark_read_on_render));
+        let render_view = matches!(
+            app.list_view_untracked(),
+            ViewType::Social | ViewType::Pictures
+        );
+        if !(on_scroll || (on_render && render_view)) || pending_mark.get_value() {
             return;
         }
-        pending_scroll_mark.set_value(true);
+        pending_mark.set_value(true);
         set_timeout(
             move || {
-                pending_scroll_mark.try_set_value(false);
+                pending_mark.try_set_value(false);
                 let Some(st) = scroll_top.try_get_untracked() else {
                     return;
                 };
-                let ids: Vec<i64> = layout.with_untracked(|l| {
-                    app.entries.with_untracked(|entries| {
-                        l.items
-                            .iter()
-                            .zip(&l.tops)
-                            .take_while(|(_, top)| **top + ROW_H <= st)
-                            .filter_map(|(it, _)| match it {
-                                Item::Entry(i) => entries
-                                    .get(*i)
-                                    .filter(|e| e.read_at.is_none())
-                                    .map(|e| e.id),
-                                Item::Header(_) => None,
-                            })
-                            .filter(|id| marked.with_value(|m| !m.contains(id)))
-                            .collect()
+                let vh = viewport.get_untracked();
+                let flow = mode.get_untracked() == Mode::Flow;
+                let mut ids: Vec<i64> = if flow {
+                    let Some(el) = scroller.get_untracked() else {
+                        return;
+                    };
+                    flow_cards(&el, |top, bottom, vh| {
+                        (on_scroll && st > 0.0 && bottom <= 0.0)
+                            || (on_render && render_view && top >= -1.0 && bottom <= vh + 1.0)
                     })
-                });
+                } else {
+                    layout.with_untracked(|l| {
+                        app.entries.with_untracked(|entries| {
+                            l.items
+                                .iter()
+                                .zip(&l.rects)
+                                .filter(|(_, r)| {
+                                    (on_scroll && st > 0.0 && r.y + r.h <= st)
+                                        || (on_render
+                                            && render_view
+                                            && r.y >= st - 1.0
+                                            && r.y + r.h <= st + vh + 1.0)
+                                })
+                                .filter_map(|(it, _)| match it {
+                                    Item::Entry(i) => entries
+                                        .get(*i)
+                                        .filter(|e| e.read_at.is_none())
+                                        .map(|e| e.id),
+                                    Item::Header(_) => None,
+                                })
+                                .collect()
+                        })
+                    })
+                };
+                ids.retain(|id| marked.with_value(|m| !m.contains(id)));
                 if !ids.is_empty() {
                     marked.update_value(|m| m.extend(ids.iter().copied()));
                     app.mark_read_batch(ids);
                 }
             },
-            std::time::Duration::from_millis(400),
+            std::time::Duration::from_millis(if on_render { 900 } else { 400 }),
         );
     });
 
     let visible = move || {
-        let (start, end) = range.get();
+        let (lo, hi) = visible_range(OVERSCAN_PX);
         layout.with(|l| {
             app.entries.with(|entries| {
-                (start..end)
-                    .filter_map(|i| {
-                        let top = l.tops[i];
-                        match &l.items[i] {
-                            Item::Header(label) => Some((top, None, label.clone())),
-                            Item::Entry(idx) => entries
-                                .get(*idx)
-                                .map(|e| (top, Some(e.clone()), String::new())),
-                        }
+                l.items
+                    .iter()
+                    .zip(&l.rects)
+                    .filter(|(_, r)| r.y + r.h >= lo && r.y <= hi)
+                    .filter_map(|(it, r)| match it {
+                        Item::Header(label) => Some((*r, None, label.clone())),
+                        Item::Entry(idx) => entries
+                            .get(*idx)
+                            .map(|e| (*r, Some(e.clone()), String::new())),
                     })
                     .collect::<Vec<_>>()
             })
@@ -301,11 +520,14 @@ pub fn Timeline() -> impl IntoView {
         app.tree.track();
         app.effective_sort() == SortOrder::Oldest
     };
+    let pictures = move || app.list_view() == ViewType::Pictures;
 
     view! {
-        <section class="timeline" aria-label="Entries" on:click=move |_| app.focus.set(Pane::List)>
+        <section class="timeline" aria-label="Entries"
+            class:wide=move || app.is_wide()
+            on:click=move |_| app.focus.set(crate::state::Pane::List)>
             <header class="pane-head">
-                <button class="icon-btn mobile-only" aria-label="Subscriptions" on:click=move |ev| { ev.stop_propagation(); app.focus.set(Pane::Sidebar); }>
+                <button class="icon-btn mobile-only" aria-label="Subscriptions" on:click=move |ev| { ev.stop_propagation(); app.focus.set(crate::state::Pane::Sidebar); }>
                     <Icon i=I::Back />
                 </button>
                 <Show when=move || app.ui.with(|u| u.sidebar_collapsed)>
@@ -316,6 +538,18 @@ pub fn Timeline() -> impl IntoView {
                 </Show>
                 <h1 class="pane-title" title=move || source_title(app)>{move || source_title(app)}</h1>
                 <div class="head-actions">
+                    <Show when=pictures>
+                        <button class="icon-btn" title=move || if app.pictures_masonry() { "Masonry layout (click for grid)" } else { "Grid layout (click for masonry)" }
+                            aria-label="Picture layout" on:click=move |_| crate::commands::run(app, "timeline.masonry")>
+                            {move || view! { <Icon i=if app.pictures_masonry() { I::Masonry } else { I::Grid } /> }}
+                        </button>
+                        <button class="icon-btn" class:on=move || app.ui.with(|u| u.pictures_image_only)
+                            title="Images only (hide captions)" aria-label="Images only"
+                            aria-pressed=move || app.ui.with(|u| u.pictures_image_only).to_string()
+                            on:click=move |_| crate::commands::run(app, "timeline.image_only")>
+                            <Icon i=I::Picture />
+                        </button>
+                    </Show>
                     <Show when=move || !is_collection()>
                         <div class="segmented" role="group" aria-label="Filter">
                             <button class:on=move || !app.unread_only.get() on:click=move |_| app.set_unread_only(false)>"All"</button>
@@ -364,18 +598,33 @@ pub fn Timeline() -> impl IntoView {
                 class:dim-read=move || app.ui.with(|u| u.dim_read)
                 class:no-thumbs=move || !app.ui.with(|u| u.show_thumbnails)
                 class:thumbs-original=move || app.ui.with(|u| u.thumbnail_ratio == ThumbnailRatio::Original)
+                class:flow=move || mode.get() == Mode::Flow
+                class:image-only=move || app.ui.with(|u| u.pictures_image_only)
                 on:scroll=move |_| if let Some(el) = scroller.get_untracked() { scroll_top.set(el.scroll_top() as f64) }>
-                <div class="spacer" style:height=move || format!("{}px", layout.with(|l| l.height))>
-                    <For each=visible
-                        key=|(top, e, label)| match e {
-                            Some(e) => format!("{top}-{}-{}-{}-{}-{}", e.id, e.read_at.is_some(), e.starred_at.is_some(), e.read_later_at.is_some(), e.media.len()),
-                            None => format!("{top}-h-{label}"),
-                        }
-                        children=move |(top, e, label)| match e {
-                            Some(e) => view! { <EntryRow top=top entry=e /> }.into_any(),
-                            None => view! { <h2 class="date-header" style:top=format!("{top}px")>{label}</h2> }.into_any(),
-                        } />
-                </div>
+                {move || if mode.get() == Mode::Flow {
+                    view! { <SocialFlow /> }.into_any()
+                } else {
+                    view! {
+                        <div class="spacer" style:height=move || format!("{}px", layout.with(|l| l.height))>
+                            <For each=visible
+                                key=move |(r, e, label)| match e {
+                                    Some(e) => format!("{:.0}-{:.0}-{:.0}-{}-{}-{}-{}-{}-{:?}-{}", r.x, r.y, r.w, e.id, e.read_at.is_some(), e.starred_at.is_some(), e.read_later_at.is_some(), e.media.len(), e.play_position.map(|p| p as i64), e.play_completed_at.is_some()),
+                                    None => format!("{:.0}-h-{label}", r.y),
+                                }
+                                children=move |(r, e, label)| match (e, mode.get_untracked()) {
+                                    (None, _) => view! { <h2 class="date-header" style:top=format!("{}px", r.y)>{label}</h2> }.into_any(),
+                                    (Some(e), Mode::Rows(ViewType::Audio, _)) => view! { <AudioRow rect=r entry=e /> }.into_any(),
+                                    (Some(e), Mode::Rows(ViewType::Notifications, _)) => view! { <NotificationRow rect=r entry=e /> }.into_any(),
+                                    (Some(e), Mode::Grid { video: true, .. }) => view! { <VideoCard rect=r entry=e /> }.into_any(),
+                                    (Some(e), Mode::Grid { .. } | Mode::Masonry { .. }) => {
+                                        let image_only = app.ui.with_untracked(|u| u.pictures_image_only);
+                                        view! { <PictureTile rect=r entry=e image_only=image_only /> }.into_any()
+                                    }
+                                    (Some(e), _) => view! { <EntryRow top=r.y entry=e /> }.into_any(),
+                                } />
+                        </div>
+                    }.into_any()
+                }}
                 <Show when=move || app.loaded_once.get() && !app.loading.get() && app.entries.with(|l| l.is_empty())>
                     <EmptyList />
                 </Show>
@@ -389,15 +638,51 @@ pub fn Timeline() -> impl IntoView {
     }
 }
 
+/// Social posts in a normal flow (variable heights), with date headers.
+#[component]
+fn SocialFlow() -> impl IntoView {
+    let app = app();
+    // (key, entry or None for a date header, header label)
+    let rows = move || {
+        let group = app.ui.with(|u| u.group_by_date);
+        app.entries.with(|l| {
+            let mut out: Vec<(String, Option<EntrySummary>, String)> =
+                Vec::with_capacity(l.len() + 8);
+            let mut last_day = None;
+            for e in l {
+                if group {
+                    let (day, label) = day_label(e.published_at.unwrap_or(e.inserted_at));
+                    if last_day != Some(day) {
+                        out.push((format!("h-{day}"), None, label));
+                        last_day = Some(day);
+                    }
+                }
+                let key = format!(
+                    "{}-{}-{}-{}",
+                    e.id,
+                    e.read_at.is_some(),
+                    e.starred_at.is_some(),
+                    e.read_later_at.is_some()
+                );
+                out.push((key, Some(e.clone()), String::new()));
+            }
+            out
+        })
+    };
+    view! {
+        <div class="social-flow">
+            <For each=rows key=|(k, _, _)| k.clone() children=move |(_, e, label)| match e {
+                Some(e) => view! { <SocialCard entry=e /> }.into_any(),
+                None => view! { <h2 class="date-header flow-header">{label}</h2> }.into_any(),
+            } />
+        </div>
+    }
+}
+
 #[component]
 fn EntryRow(top: f64, entry: EntrySummary) -> impl IntoView {
     let app = app();
     let id = entry.id;
-    let feed = entry.feed_id.and_then(|f| app.feed(f));
-    let feed_name = feed
-        .as_ref()
-        .map(|f| f.display_title().to_string())
-        .unwrap_or_default();
     let ts = entry.published_at.unwrap_or(entry.inserted_at);
     let thumb = entry
         .media
@@ -458,20 +743,16 @@ fn EntryRow(top: f64, entry: EntrySummary) -> impl IntoView {
             style:height=format!("{ROW_H}px")
             on:mouseenter=on_enter
             on:mouseleave=on_leave
-            on:contextmenu=move |ev| {
-                ev.prevent_default();
-                app.entry_menu.set(Some(EntryMenu { id, x: ev.client_x() as f64, y: ev.client_y() as f64 }));
-            }
+            on:contextmenu=move |ev| open_menu(app, id, &ev)
             on:click=move |ev| {
                 // Don't let the list's own click handler pull focus back.
                 ev.stop_propagation();
-                app.open_entry(id);
-                app.focus.set(Pane::Reader);
+                app.activate_entry(id);
             }>
             <span class="unread-mark" aria-label=if read { "" } else { "Unread" }></span>
             <div class="entry-text">
                 <div class="entry-meta">
-                    <span class="feed-name">{feed_name}</span>
+                    <span class="feed-name">{feed_name(app, entry.feed_id)}</span>
                     <span class="sep">"·"</span>
                     <time title=full_date(ts)>{relative_time(ts)}</time>
                     {starred.then(|| view! { <span class="flag star" title="Starred"><Icon i=I::StarFilled size=12 /></span> })}
@@ -485,22 +766,11 @@ fn EntryRow(top: f64, entry: EntrySummary) -> impl IntoView {
             </div>
             {thumb.map(|src| view! { <img class="thumb" src=src alt="" loading="lazy" decoding="async"
                 on:error=|ev| {
-                    use wasm_bindgen::JsCast;
                     if let Some(t) = ev.target().and_then(|t| t.dyn_into::<web_sys::HtmlElement>().ok()) {
                         let _ = t.style().set_property("display", "none");
                     }
                 } /> })}
-            <div class="row-actions" on:click=|ev| ev.stop_propagation()>
-                <button class="icon-btn small" title="Star (S)" aria-label="Star" on:click=move |_| app.toggle_star(id)>
-                    <Icon i=if starred { I::StarFilled } else { I::Star } size=15 />
-                </button>
-                <button class="icon-btn small" title="Read later (B)" aria-label="Read later" on:click=move |_| app.toggle_read_later(id)>
-                    <Icon i=if later { I::BookmarkFilled } else { I::Bookmark } size=15 />
-                </button>
-                <button class="icon-btn small" title=if read { "Mark unread (M)" } else { "Mark read (M)" } aria-label="Toggle read" on:click=move |_| app.toggle_read(id)>
-                    <Icon i=if read { I::Circle } else { I::Check } size=15 />
-                </button>
-            </div>
+            <RowActions id=id read=read starred=starred later=later />
         </article>
     }
 }
@@ -525,4 +795,78 @@ fn EmptyList() -> impl IntoView {
         _ => "No entries here yet.".to_string(),
     };
     view! { <div class="empty"><p>{message}</p></div> }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn entry(id: i64, w: Option<u32>, h: Option<u32>) -> EntrySummary {
+        EntrySummary {
+            id,
+            feed_id: None,
+            inbox_id: None,
+            url: None,
+            title: None,
+            author: None,
+            author_avatar: None,
+            description: None,
+            published_at: None,
+            inserted_at: 0,
+            media: vec![Media {
+                kind: MediaKind::Image,
+                url: format!("https://img.test/{id}.jpg"),
+                mime: None,
+                width: w,
+                height: h,
+                preview_url: None,
+                duration_secs: None,
+                blurhash: None,
+            }],
+            attachments: vec![],
+            content: None,
+            read_at: None,
+            starred_at: None,
+            read_later_at: None,
+            play_position: None,
+            play_completed_at: None,
+        }
+    }
+
+    #[test]
+    fn grid_wraps_into_columns() {
+        let es: Vec<_> = (0..5).map(|i| entry(i, None, None)).collect();
+        let mode = Mode::Grid {
+            min_w: 180.0,
+            ratio: 1.0,
+            caption: 0.0,
+            video: false,
+        };
+        // 600px wide → 3 columns.
+        let l = compute_layout(mode, &es, 600.0, false);
+        assert_eq!(l.rects.len(), 5);
+        assert_eq!(l.rects[0].y, l.rects[2].y);
+        assert!(l.rects[3].y > l.rects[0].y);
+        assert_eq!(l.rects[3].x, l.rects[0].x);
+        assert!(l.rects[2].x + l.rects[2].w <= 600.0 - PAD + 0.01);
+    }
+
+    #[test]
+    fn masonry_fills_the_shortest_column() {
+        // Two columns: a tall image, then two short ones that stack beside it.
+        let es = vec![
+            entry(1, Some(100), Some(200)),
+            entry(2, Some(200), Some(100)),
+            entry(3, Some(200), Some(100)),
+        ];
+        let mode = Mode::Masonry {
+            min_w: 220.0,
+            caption: 0.0,
+        };
+        let l = compute_layout(mode, &es, 500.0, false);
+        assert_ne!(l.rects[0].x, l.rects[1].x);
+        assert_eq!(l.rects[1].x, l.rects[2].x);
+        assert!(l.rects[2].y > l.rects[1].y);
+        assert!((l.height - (l.rects[0].y + l.rects[0].h + PAD)).abs() < 1.0);
+    }
 }

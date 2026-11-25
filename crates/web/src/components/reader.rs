@@ -1,4 +1,7 @@
-//! Right pane: the article reader.
+//! Right pane (or the quick-look window): the entry reader. The layout
+//! follows the entry's view: articles get the long-form layout, social posts
+//! an author header and media grid, pictures a gallery, videos a player and
+//! podcasts an episode card with show notes and transcript.
 
 use leptos::{html, prelude::*};
 use lumen_types::*;
@@ -6,8 +9,15 @@ use wasm_bindgen::JsCast;
 
 use crate::{
     commands::{self, toggle_full_text},
+    components::{
+        media::{Attachments, MediaGrid, PlayCover, TranscriptView, cover_image},
+        views::avatar_for,
+    },
     icons::{I, Icon},
-    state::{App, Pane, Source, app},
+    media::{
+        Slide, SlideKind, VideoSrc, clock, duration_of, human_duration, image_slides, video_source,
+    },
+    state::{App, Modal, Pane, Source, app},
     util::{copy_to_clipboard, full_date, host, open_in_new_tab, proxied},
 };
 
@@ -29,8 +39,74 @@ fn folder_path(app: App, folder_id: Option<i64>) -> Vec<(i64, String)> {
     path
 }
 
+/// Every image of the open entry: the ones in the article body (in order),
+/// then media items that aren't in the body.
+pub fn gallery_slides(app: App) -> Vec<Slide> {
+    let Some(id) = app.selected.get_untracked() else {
+        return vec![];
+    };
+    let mut slides: Vec<Slide> = vec![];
+    if let Ok(imgs) = document().query_selector_all(".reader-scroll .prose img") {
+        for i in 0..imgs.length() {
+            let Some(img) = imgs
+                .get(i)
+                .and_then(|n| n.dyn_into::<web_sys::HtmlImageElement>().ok())
+            else {
+                continue;
+            };
+            // Skip tracking pixels and icons.
+            if img.natural_width() > 0 && img.natural_width() < 48 {
+                continue;
+            }
+            let src = img.current_src();
+            let original = img
+                .get_attribute("data-original")
+                .unwrap_or_else(|| src.clone());
+            if src.is_empty() || slides.iter().any(|s| s.original == original) {
+                continue;
+            }
+            slides.push(Slide {
+                kind: SlideKind::Image,
+                src,
+                original,
+                preview: None,
+                width: (img.natural_width() > 0).then(|| img.natural_width()),
+                height: (img.natural_height() > 0).then(|| img.natural_height()),
+                blurhash: None,
+                caption: img.get_attribute("alt").filter(|a| !a.trim().is_empty()),
+                entry_id: Some(id),
+            });
+        }
+    }
+    let media = app
+        .cache
+        .with_untracked(|c| c.get(&id).map(|e| (e.media.clone(), e.title.clone())));
+    if let Some((media, title)) = media {
+        for s in image_slides(&media, title, Some(id), app.proxy_images.get_untracked()) {
+            if !slides.iter().any(|x| x.original == s.original) {
+                slides.push(s);
+            }
+        }
+    }
+    slides
+}
+
+pub fn open_gallery(app: App, at_original: Option<String>) {
+    let slides = gallery_slides(app);
+    if slides.is_empty() {
+        app.toast("No images in this entry");
+        return;
+    }
+    let i = at_original
+        .and_then(|o| slides.iter().position(|s| s.original == o || s.src == o))
+        .unwrap_or(0);
+    // Viewing the gallery shouldn't re-mark anything; slides carry the id.
+    app.lightbox
+        .set(Some(crate::state::Lightbox { slides, index: i }));
+}
+
 #[component]
-pub fn Reader() -> impl IntoView {
+pub fn Reader(#[prop(optional)] peek: bool) -> impl IntoView {
     let app = app();
     let entry = Memo::new(move |_| {
         app.selected
@@ -39,6 +115,7 @@ pub fn Reader() -> impl IntoView {
     });
     let body = NodeRef::<html::Div>::new();
     let scroller = NodeRef::<html::Div>::new();
+    let tab = RwSignal::new(0u8); // podcasts: 0 = notes, 1 = transcript
 
     // After the article renders: route images through the proxy, lazy-load
     // them, open links in a new tab, and drop inline styles if switched off.
@@ -47,6 +124,7 @@ pub fn Reader() -> impl IntoView {
         let proxy = app.proxy_images.get();
         let keep_styles = app.ui.with(|u| u.render_inline_styles);
         app.show_full_text.track();
+        tab.track();
         if let Some(el) = scroller.get_untracked() {
             el.set_scroll_top(0);
         }
@@ -68,9 +146,12 @@ pub fn Reader() -> impl IntoView {
                     img.set_attribute("loading", "lazy").ok();
                     img.set_attribute("decoding", "async").ok();
                     let src = img.get_attribute("src").unwrap_or_default();
-                    if proxy && src.starts_with("http") {
-                        img.remove_attribute("srcset").ok();
-                        img.set_src(&proxied(&src, true));
+                    if src.starts_with("http") {
+                        img.set_attribute("data-original", &src).ok();
+                        if proxy {
+                            img.remove_attribute("srcset").ok();
+                            img.set_src(&proxied(&src, true));
+                        }
                     }
                 }
             }
@@ -98,8 +179,27 @@ pub fn Reader() -> impl IntoView {
         });
     });
 
+    // Click an image in the article to open it in the gallery.
+    let on_prose_click = move |ev: web_sys::MouseEvent| {
+        let Some(img) = ev
+            .target()
+            .and_then(|t| t.dyn_into::<web_sys::HtmlImageElement>().ok())
+        else {
+            return;
+        };
+        if img.closest("a[href]").ok().flatten().is_some() {
+            return;
+        }
+        ev.prevent_default();
+        open_gallery(
+            app,
+            img.get_attribute("data-original")
+                .or(Some(img.current_src())),
+        );
+    };
+
     view! {
-        <section class="reader" aria-label="Article" on:click=move |_| app.focus.set(Pane::Reader)>
+        <section class="reader" class:in-peek=peek aria-label="Article" on:click=move |_| if !peek { app.focus.set(Pane::Reader) }>
             {move || match (app.selected.get(), entry.get()) {
                 (None, _) => view! { <ReaderEmpty /> }.into_any(),
                 (Some(_), None) => view! {
@@ -108,6 +208,7 @@ pub fn Reader() -> impl IntoView {
                 (Some(_), Some(e)) => {
                     let id = e.id;
                     let feed = e.feed_id.and_then(|f| app.feed(f));
+                    let view_type = feed.as_ref().map(|f| f.view_type).unwrap_or_else(|| app.view.get_untracked());
                     let feed_name = feed.as_ref().map(|f| f.display_title().to_string());
                     let feed_id = e.feed_id;
                     let path = folder_path(app, feed.as_ref().and_then(|f| f.folder_id));
@@ -123,15 +224,24 @@ pub fn Reader() -> impl IntoView {
                     let later = e.read_later_at.is_some();
                     let read = e.read_at.is_some();
                     let website = move || app.show_website.get() == Some(id);
-                    let audio: Vec<Attachment> = e.attachments.iter()
-                        .filter(|a| a.mime.as_deref().is_some_and(|m| m.starts_with("audio/")))
-                        .cloned().collect();
+                    let has_images = e.media.iter().any(|m| m.kind == MediaKind::Image)
+                        || original.as_deref().is_some_and(|h| h.contains("<img"));
                     let description = e.description.clone().unwrap_or_default();
                     view! {
                         <header class="reader-bar">
-                            <button class="icon-btn mobile-back" aria-label="Back to list" on:click=move |ev| { ev.stop_propagation(); app.focus.set(Pane::List); }>
-                                <Icon i=I::Back />
-                            </button>
+                            {if peek {
+                                view! {
+                                    <button class="icon-btn" aria-label="Close (Esc)" title="Close (Esc)" on:click=move |ev| { ev.stop_propagation(); app.modal.set(Modal::None); }>
+                                        <Icon i=I::X />
+                                    </button>
+                                }.into_any()
+                            } else {
+                                view! {
+                                    <button class="icon-btn mobile-back" aria-label="Back to list" on:click=move |ev| { ev.stop_propagation(); app.focus.set(Pane::List); }>
+                                        <Icon i=I::Back />
+                                    </button>
+                                }.into_any()
+                            }}
                             <div class="bar-group">
                                 <button class="icon-btn" class:on=starred title="Star (S)" aria-pressed=starred.to_string() on:click=move |_| app.toggle_star(id)>
                                     <Icon i=if starred { I::StarFilled } else { I::Star } />
@@ -151,6 +261,11 @@ pub fn Reader() -> impl IntoView {
                                     <button class="icon-btn" class:on=website title="View website here (W)" aria-pressed=move || website().to_string()
                                         on:click=move |_| commands::run(app, "entry.website")>
                                         <Icon i=I::Layers />
+                                    </button>
+                                })}
+                                {has_images.then(|| view! {
+                                    <button class="icon-btn" title="Image gallery (I)" aria-label="Image gallery" on:click=move |_| open_gallery(app, None)>
+                                        <Icon i=I::Gallery />
                                     </button>
                                 })}
                             </div>
@@ -183,6 +298,7 @@ pub fn Reader() -> impl IntoView {
                             }.into_any()
                         } else {
                             let html = if full() { readable.clone().or(original.clone()) } else { original.clone().or(readable.clone()) };
+                            let e = e.clone();
                             let author = e.author.clone();
                             let author_url = e.author_url.clone();
                             let title_text = e.title.clone().unwrap_or_else(|| "Untitled".into());
@@ -191,45 +307,105 @@ pub fn Reader() -> impl IntoView {
                             let lang = e.language.clone();
                             let path = path.clone();
                             let feed_name = feed_name.clone();
-                            let audio = audio.clone();
                             let description = description.clone();
                             let url_host = url.clone();
+                            let proxy = app.proxy_images.get_untracked();
+                            let social = view_type == ViewType::Social;
+                            let pictures = view_type == ViewType::Pictures;
+                            let audio_view = e.audio().is_some();
+                            let video = (view_type == ViewType::Videos || (!audio_view && view_type != ViewType::Pictures))
+                                .then(|| video_source(e.url.as_deref(), &e.media, &e.attachments, app.ui.with_untracked(|u| u.autoplay_video), proxy))
+                                .flatten()
+                                .filter(|_| view_type == ViewType::Videos || html.as_deref().is_none_or(|h| !h.contains("<iframe") && !h.contains("<video")));
+                            let gallery = if pictures {
+                                image_slides(&e.media, e.title.clone(), Some(id), proxy)
+                            } else if social {
+                                // Images that the post body doesn't already show.
+                                image_slides(&e.media, e.title.clone(), Some(id), proxy)
+                                    .into_iter()
+                                    .filter(|s| html.as_deref().is_none_or(|h| !h.contains(s.original.as_str())))
+                                    .collect()
+                            } else {
+                                vec![]
+                            };
+                            let hide_body_media = pictures && !gallery.is_empty();
+                            let wide_media = pictures || video.is_some();
+                            let has_transcript = e.transcript().is_some();
+                            let body_view = match html {
+                                Some(h) => view! { <div class="prose" class:hide-media=hide_body_media node_ref=body inner_html=h on:click=on_prose_click></div> }.into_any(),
+                                None => view! { <div class="prose" node_ref=body><p>{description}</p></div> }.into_any(),
+                            };
                             view! {
                                 <div class="reader-scroll" node_ref=scroller>
-                                    <article class="article" lang=lang>
+                                    <article class="article" class:social-layout=social class:wide-media=wide_media lang=lang>
                                         <nav class="article-source" aria-label="Breadcrumb">
                                             {path.into_iter().map(|(fid, name)| view! {
-                                                <button class="crumb" on:click=move |_| app.select_source(Source::Folder(fid))>{name}</button>
+                                                <button class="crumb" on:click=move |_| { app.modal.set(Modal::None); app.select_source(Source::Folder(fid)); }>{name}</button>
                                                 <span class="crumb-sep" aria-hidden="true">"›"</span>
                                             }).collect_view()}
-                                            {feed_name.map(|n| view! {
-                                                <button class="crumb feed" on:click=move |_| if let Some(f) = feed_id { app.select_source(Source::Feed(f)); }>{n}</button>
+                                            {feed_name.clone().map(|n| view! {
+                                                <button class="crumb feed" on:click=move |_| if let Some(f) = feed_id { app.modal.set(Modal::None); app.select_source(Source::Feed(f)); }>{n}</button>
                                             })}
                                             {url_host.as_deref().map(|u| view! { <span class="host">{host(u)}</span> })}
                                         </nav>
-                                        <h1 class="article-title">
-                                            {match title_url {
-                                                Some(u) => view! { <a href=u target="_blank" rel="noopener noreferrer">{title_text}</a> }.into_any(),
-                                                None => view! { <span>{title_text}</span> }.into_any(),
-                                            }}
-                                        </h1>
-                                        <div class="article-meta">
-                                            {author.map(|a| match author_url {
-                                                Some(u) => view! { <a href=u target="_blank" rel="noopener noreferrer">{a}</a> }.into_any(),
-                                                None => view! { <span>{a}</span> }.into_any(),
-                                            })}
-                                            <time>{full_date(ts)}</time>
-                                            {full().then(|| view! { <span class="badge">"Full text"</span> })}
-                                        </div>
-                                        {(!audio.is_empty()).then(|| view! {
-                                            <div class="attachments">
-                                                {audio.into_iter().map(|a| view! { <audio controls preload="none" src=a.url></audio> }).collect_view()}
+                                        {video.map(|v| view! { <VideoHero src=v /> })}
+                                        {(pictures && !gallery.is_empty()).then(|| view! { <div class="hero-gallery"><MediaGrid slides=gallery.clone() /></div> })}
+                                        {if audio_view {
+                                            view! { <EpisodeCard entry=e.clone() /> }.into_any()
+                                        } else if social {
+                                            let avatar = avatar_for(app, e.author_avatar.as_deref(), e.feed_id);
+                                            let who = author.clone().or(feed_name.clone()).unwrap_or_default();
+                                            view! {
+                                                <header class="social-head">
+                                                    <span class="avatar large" aria-hidden="true">
+                                                        <span class="avatar-initial">{who.chars().next().unwrap_or('•').to_uppercase().to_string()}</span>
+                                                        {avatar.map(|a| view! { <img src=a alt="" /> })}
+                                                    </span>
+                                                    <div>
+                                                        {match author_url.clone() {
+                                                            Some(u) => view! { <a class="sc-author" href=u target="_blank" rel="noopener noreferrer">{who}</a> }.into_any(),
+                                                            None => view! { <strong class="sc-author">{who}</strong> }.into_any(),
+                                                        }}
+                                                        <div class="article-meta meta-inline"><time>{full_date(ts)}</time>
+                                                            {title_url.clone().map(|u| view! { <a href=u target="_blank" rel="noopener noreferrer">"Original post"</a> })}
+                                                        </div>
+                                                    </div>
+                                                </header>
+                                            }.into_any()
+                                        } else {
+                                            view! {
+                                                <h1 class="article-title">
+                                                    {match title_url {
+                                                        Some(u) => view! { <a href=u target="_blank" rel="noopener noreferrer">{title_text}</a> }.into_any(),
+                                                        None => view! { <span>{title_text}</span> }.into_any(),
+                                                    }}
+                                                </h1>
+                                                <div class="article-meta">
+                                                    {author.map(|a| match author_url {
+                                                        Some(u) => view! { <a href=u target="_blank" rel="noopener noreferrer">{a}</a> }.into_any(),
+                                                        None => view! { <span>{a}</span> }.into_any(),
+                                                    })}
+                                                    <time>{full_date(ts)}</time>
+                                                    {full().then(|| view! { <span class="badge">"Full text"</span> })}
+                                                </div>
+                                            }.into_any()
+                                        }}
+                                        {(audio_view && has_transcript).then(|| view! {
+                                            <div class="tabs" role="tablist" aria-label="Episode">
+                                                <button role="tab" class:on=move || tab.get() == 0 aria-selected=move || (tab.get() == 0).to_string() on:click=move |_| tab.set(0)>"Show notes"</button>
+                                                <button role="tab" class:on=move || tab.get() == 1 aria-selected=move || (tab.get() == 1).to_string() on:click=move |_| tab.set(1)>"Transcript"</button>
                                             </div>
                                         })}
-                                        {match html {
-                                            Some(h) => view! { <div class="prose" node_ref=body inner_html=h></div> }.into_any(),
-                                            None => view! { <div class="prose" node_ref=body><p>{description}</p></div> }.into_any(),
+                                        {move || if audio_view && has_transcript && tab.get() == 1 {
+                                            view! { <TranscriptView entry_id=id /> }.into_any()
+                                        } else {
+                                            ().into_any()
                                         }}
+                                        <div class:hidden=move || audio_view && has_transcript && tab.get() == 1>
+                                            {body_view}
+                                            {(social && !gallery.is_empty()).then(|| view! { <MediaGrid slides=gallery /> })}
+                                        </div>
+                                        <Attachments entry=e.clone() />
                                         {(!categories.is_empty()).then(|| view! {
                                             <ul class="tags" role="list">{categories.into_iter().map(|c| view! { <li>{c}</li> }).collect_view()}</ul>
                                         })}
@@ -244,6 +420,77 @@ pub fn Reader() -> impl IntoView {
                 }
             }}
         </section>
+    }
+}
+
+/// Inline player at the top of a video entry.
+#[component]
+fn VideoHero(src: VideoSrc) -> impl IntoView {
+    let autoplay = app().ui.with_untracked(|u| u.autoplay_video);
+    view! {
+        <div class="video-hero">
+            {match src {
+                VideoSrc::Embed { url, .. } => view! {
+                    <iframe src=url title="Video player"
+                        allow="autoplay; fullscreen; picture-in-picture; encrypted-media"
+                        sandbox="allow-scripts allow-same-origin allow-presentation allow-popups"
+                        referrerpolicy="strict-origin-when-cross-origin" allowfullscreen=true></iframe>
+                }.into_any(),
+                VideoSrc::Direct { url, poster } => view! {
+                    <video src=url controls playsinline preload="metadata" autoplay=autoplay poster=poster.unwrap_or_default()></video>
+                }.into_any(),
+            }}
+        </div>
+    }
+}
+
+/// Podcast episode header: artwork, play / resume and progress.
+#[component]
+fn EpisodeCard(entry: Entry) -> impl IntoView {
+    let app = app();
+    let id = entry.id;
+    let p = app.player;
+    let image = cover_image(app, &entry.media, entry.feed_id);
+    let duration = duration_of(&entry.media, &entry.attachments);
+    let resume = entry
+        .play_position
+        .filter(|_| entry.play_completed_at.is_none());
+    let played = entry.play_completed_at.is_some();
+    let ts = entry.published_at.unwrap_or(entry.inserted_at);
+    let feed = entry
+        .feed_id
+        .and_then(|f| app.feed(f))
+        .map(|f| f.display_title().to_string());
+    view! {
+        <header class="episode">
+            <PlayCover entry_id=id image=image large=true />
+            <div class="episode-text">
+                <h1 class="article-title small">{entry.title.clone().unwrap_or_else(|| "Untitled episode".into())}</h1>
+                <div class="article-meta meta-inline">
+                    {feed.map(|f| view! { <span>{f}</span> })}
+                    <time>{full_date(ts)}</time>
+                    {duration.map(|d| view! { <span>{human_duration(d)}</span> })}
+                    {played.then(|| view! { <span class="badge">"Played"</span> })}
+                </div>
+                <button class="button primary" on:click=move |_| p.play(app, id, None)>
+                    {move || {
+                        let current = p.is_current(id);
+                        let playing = current && p.playing.get();
+                        let label = if playing {
+                            "Pause".to_string()
+                        } else if current {
+                            "Resume".to_string()
+                        } else {
+                            match resume {
+                                Some(r) if r > 5.0 => format!("Resume from {}", clock(r)),
+                                _ => "Play episode".to_string(),
+                            }
+                        };
+                        view! { <Icon i=if playing { I::Pause } else { I::Play } size=15 /><span>{label}</span> }
+                    }}
+                </button>
+            </div>
+        </header>
     }
 }
 

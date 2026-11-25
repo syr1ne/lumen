@@ -38,6 +38,19 @@ pub enum I {
     Trash,
     Edit,
     Rss,
+    Play,
+    Pause,
+    Rewind,
+    Forward,
+    Volume,
+    VolumeOff,
+    Expand,
+    Collapse,
+    Grid,
+    Masonry,
+    Gallery,
+    Eye,
+    Paperclip,
 }
 
 fn paths(i: I) -> &'static str {
@@ -92,11 +105,31 @@ fn paths(i: I) -> &'static str {
         I::Trash => "M4.5 6.5h15M9.5 6.5V4.5h5v2M6.5 6.5l1 13h9l1-13",
         I::Edit => "M4.5 19.5l1-4L16 5l3 3L8.5 18.5zM14 7l3 3",
         I::Rss => "M5 5a14 14 0 0 1 14 14M5 11a8 8 0 0 1 8 8M6 18a1 1 0 1 0 0 .1",
+        I::Play => "M8 5.5v13l10.5-6.5z",
+        I::Pause => "M8 5.5v13M16 5.5v13",
+        // Circular arrow with "10" ticks kept abstract: arrow + bar.
+        I::Rewind => "M4 12a8 8 0 1 0 2.3-5.6L4 8.5M4 4v4.5h4.5M10 9.5v5M13 9.5h2v5h-2z",
+        I::Forward => "M20 12a8 8 0 1 1-2.3-5.6L20 8.5M20 4v4.5h-4.5M9 9.5v5M12 9.5h2v5h-2z",
+        I::Volume => {
+            "M4 9.5h3.5L12 5.5v13l-4.5-4H4zM15.5 9a4 4 0 0 1 0 6M18 6.5a7.5 7.5 0 0 1 0 11"
+        }
+        I::VolumeOff => "M4 9.5h3.5L12 5.5v13l-4.5-4H4zM16 9.5l5 5M21 9.5l-5 5",
+        I::Expand => "M14.5 4.5h5v5M9.5 19.5h-5v-5M19.5 4.5l-6 6M4.5 19.5l6-6",
+        I::Collapse => "M19.5 9.5h-5v-5M4.5 14.5h5v5M14.5 9.5l6-6M9.5 14.5l-6 6",
+        I::Grid => "M4.5 4.5h6v6h-6zM13.5 4.5h6v6h-6zM4.5 13.5h6v6h-6zM13.5 13.5h6v6h-6z",
+        I::Masonry => "M4.5 4.5h6v9h-6zM13.5 4.5h6v5h-6zM4.5 16.5h6v3h-6zM13.5 12.5h6v7h-6z",
+        I::Gallery => "M7.5 7.5h13v11h-13zM4 15.5v-11h13M7.5 15.5l3.5-3.5 3 3 2-2 4.5 4.5",
+        I::Eye => {
+            "M2.5 12s3.5-6.5 9.5-6.5 9.5 6.5 9.5 6.5-3.5 6.5-9.5 6.5S2.5 12 2.5 12zM12 9.5a2.5 2.5 0 1 0 0 5a2.5 2.5 0 1 0 0-5z"
+        }
+        I::Paperclip => {
+            "M19 11.5l-7.2 7.2a4.5 4.5 0 0 1-6.4-6.4l7.6-7.6a3 3 0 0 1 4.2 4.2l-7.5 7.5a1.5 1.5 0 0 1-2.1-2.1l6.9-6.9"
+        }
     }
 }
 
 fn filled(i: I) -> bool {
-    matches!(i, I::StarFilled | I::BookmarkFilled)
+    matches!(i, I::StarFilled | I::BookmarkFilled | I::Play)
 }
 
 #[component]

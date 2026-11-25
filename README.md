@@ -2,11 +2,12 @@
 
 A fast, self-hostable RSS and information reader written in Rust. Single user, no accounts, every feature included.
 
-> **Status: milestones 1 (backend) and 2 (reader UI) complete.** The web UI has:
+> **Status: milestones 1 (backend), 2 (reader UI) and 3 (views and media) complete.** The web UI has:
 > - a three-pane reader with a nested, drag-and-drop folder tree (multi-select, Move to…, undo)
-> - a virtualised timeline with optional date headers
-> - full-text extraction, starring, read later and history
-> - full-text search
+> - six views: Articles, Social (post cards), Pictures (masonry or grid), Videos (grid with inline players), Audio (podcasts) and Notifications
+> - a lightbox for images and videos, a quick-look window and a wide layout
+> - a podcast player that keeps playing while you browse, remembers your position on every device and shows episode transcripts
+> - full-text extraction, starring, read later, history and full-text search
 > - OPML import with preview and export with layouts
 > - a settings dialog, a ⌘K command palette and vim-style shortcuts
 > - shareable URLs, light and dark themes, and phone layouts

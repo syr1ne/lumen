@@ -18,15 +18,17 @@ pub enum Category {
     Timeline,
     Subscriptions,
     Layout,
+    Media,
     App,
 }
 
 impl Category {
-    pub const ALL: [Category; 6] = [
+    pub const ALL: [Category; 7] = [
         Category::Navigate,
         Category::Entry,
         Category::Timeline,
         Category::Subscriptions,
+        Category::Media,
         Category::Layout,
         Category::App,
     ];
@@ -37,6 +39,7 @@ impl Category {
             Category::Timeline => "Timeline",
             Category::Subscriptions => "Subscriptions",
             Category::Layout => "Layout",
+            Category::Media => "Media",
             Category::App => "App",
         }
     }
@@ -434,7 +437,203 @@ pub static COMMANDS: &[Command] = &[
         true,
         |a| a.set_all_collapsed(false)
     ),
+    // Views
+    cmd!(
+        "view.goto_articles",
+        "Go to Articles",
+        Navigate,
+        "",
+        true,
+        |a| goto_view(a, ViewType::Articles)
+    ),
+    cmd!(
+        "view.goto_social",
+        "Go to Social",
+        Navigate,
+        "",
+        true,
+        |a| goto_view(a, ViewType::Social)
+    ),
+    cmd!(
+        "view.goto_pictures",
+        "Go to Pictures",
+        Navigate,
+        "",
+        true,
+        |a| goto_view(a, ViewType::Pictures)
+    ),
+    cmd!(
+        "view.goto_videos",
+        "Go to Videos",
+        Navigate,
+        "",
+        true,
+        |a| goto_view(a, ViewType::Videos)
+    ),
+    cmd!("view.goto_audio", "Go to Audio", Navigate, "", true, |a| {
+        goto_view(a, ViewType::Audio)
+    }),
+    cmd!(
+        "view.goto_notifications",
+        "Go to Notifications",
+        Navigate,
+        "",
+        true,
+        |a| goto_view(a, ViewType::Notifications)
+    ),
+    // Media
+    cmd!("entry.peek", "Quick look", Entry, "p", true, |a| {
+        with_selected(a, |a, id| {
+            a.open_entry(id);
+            a.modal.set(if a.modal.get_untracked() == Modal::Peek {
+                Modal::None
+            } else {
+                Modal::Peek
+            });
+        })
+    }),
+    cmd!("entry.gallery", "Image gallery", Entry, "i", true, |a| {
+        match a.selected.get_untracked() {
+            Some(id) if a.cache.with_untracked(|c| c.contains_key(&id)) => {
+                crate::components::reader::open_gallery(a, None)
+            }
+            Some(id) => {
+                let slides = a
+                    .entries
+                    .with_untracked(|l| {
+                        l.iter().find(|e| e.id == id).map(|e| {
+                            crate::media::image_slides(
+                                &e.media,
+                                e.title.clone(),
+                                Some(id),
+                                a.proxy_images.get_untracked(),
+                            )
+                        })
+                    })
+                    .unwrap_or_default();
+                if slides.is_empty() {
+                    a.toast("No images in this entry")
+                } else {
+                    a.open_lightbox(slides, 0)
+                }
+            }
+            None => a.toast("Select an entry first"),
+        }
+    }),
+    cmd!(
+        "player.toggle",
+        "Play / pause audio",
+        Media,
+        "Space",
+        true,
+        player_toggle
+    ),
+    cmd!(
+        "player.back",
+        "Player: back 10 seconds",
+        Media,
+        "Shift+←",
+        true,
+        |a| a.player.skip(-10.0)
+    ),
+    cmd!(
+        "player.forward",
+        "Player: forward 30 seconds",
+        Media,
+        "Shift+→",
+        true,
+        |a| a.player.skip(30.0)
+    ),
+    cmd!(
+        "player.mute",
+        "Player: mute / unmute",
+        Media,
+        "",
+        true,
+        |a| a.player.toggle_mute()
+    ),
+    cmd!(
+        "player.speed",
+        "Player: change speed",
+        Media,
+        "",
+        true,
+        |a| {
+            a.update_ui(|u| {
+                let i = crate::player::RATES
+                    .iter()
+                    .position(|x| (x - u.player_rate).abs() < 0.01)
+                    .unwrap_or(0);
+                u.player_rate = crate::player::RATES[(i + 1) % crate::player::RATES.len()];
+            });
+            a.toast(format!("Speed {}×", a.ui.with_untracked(|u| u.player_rate)));
+        }
+    ),
+    cmd!(
+        "player.expand",
+        "Player: full screen",
+        Media,
+        "",
+        true,
+        |a| {
+            if a.player.track.with_untracked(|t| t.is_some()) {
+                a.player.expanded.update(|e| *e = !*e);
+            } else {
+                a.toast("Nothing is playing");
+            }
+        }
+    ),
+    cmd!(
+        "player.open_entry",
+        "Player: open the episode",
+        Media,
+        "",
+        true,
+        |a| {
+            if let Some(id) = a
+                .player
+                .track
+                .with_untracked(|t| t.as_ref().map(|t| t.entry_id))
+            {
+                a.player.expanded.set(false);
+                a.selected.set(Some(id));
+                a.ensure_cached(id);
+                if a.is_wide_untracked() {
+                    a.modal.set(Modal::Peek)
+                } else {
+                    a.focus.set(Pane::Reader)
+                }
+            }
+        }
+    ),
+    cmd!("player.close", "Player: close", Media, "", true, |a| a
+        .player
+        .close(a)),
+    cmd!(
+        "timeline.masonry",
+        "Pictures: switch masonry / grid",
+        Timeline,
+        "",
+        true,
+        picture_layout_toggle
+    ),
+    cmd!(
+        "timeline.image_only",
+        "Pictures: images only",
+        Timeline,
+        "",
+        true,
+        |a| a.update_ui(|u| u.pictures_image_only = !u.pictures_image_only)
+    ),
     // Layout
+    cmd!(
+        "layout.wide",
+        "Wide mode (list uses the full width)",
+        Layout,
+        "",
+        true,
+        |a| a.update_ui(|u| u.wide_mode = !u.wide_mode)
+    ),
     cmd!(
         "layout.sidebar",
         "Show / hide subscriptions",
@@ -538,10 +737,41 @@ fn selected_title(a: App) -> Option<String> {
 
 fn open_entry(a: App) {
     match a.selected.get_untracked() {
-        Some(id) => a.open_entry(id),
-        None => a.step_entry(1),
+        Some(id) => a.activate_entry(id),
+        None => {
+            a.step_entry(1);
+            if let Some(id) = a.selected.get_untracked() {
+                a.activate_entry(id);
+            }
+        }
     }
-    a.focus.set(Pane::Reader);
+}
+
+fn goto_view(a: App, v: ViewType) {
+    if a.ui.with_untracked(|u| u.hidden_views.contains(&v)) {
+        a.toast(format!("{} is hidden; showing it anyway", v.label()));
+    }
+    a.set_view(v);
+}
+
+/// Play / pause: the player if it has a track, else the selected entry's audio.
+fn player_toggle(a: App) {
+    if a.player.track.with_untracked(|t| t.is_some()) {
+        a.player.toggle();
+    } else if let Some(id) = a.selected.get_untracked() {
+        a.player.play(a, id, None);
+    } else {
+        a.toast("Nothing is playing");
+    }
+}
+
+fn picture_layout_toggle(a: App) {
+    let masonry = a.pictures_masonry();
+    a.update_ui(|u| u.pictures_masonry = !masonry);
+    // A folder override would win over the global setting: say so.
+    if untrack(|| a.pictures_masonry()) == masonry {
+        a.toast("This folder sets its own picture layout (Edit folder to change it)");
+    }
 }
 
 pub fn toggle_full_text(a: App, id: i64) {
@@ -626,12 +856,13 @@ pub fn reader_down_or_next(a: App) {
 }
 
 fn cycle_view(a: App, delta: i64) {
-    let i = ViewType::ALL
+    let views = a.ui.with_untracked(|u| u.visible_views());
+    let i = views
         .iter()
         .position(|v| *v == a.view.get_untracked())
         .unwrap_or(0) as i64;
-    let n = ViewType::ALL.len() as i64;
-    a.set_view(ViewType::ALL[((i + delta).rem_euclid(n)) as usize]);
+    let n = views.len() as i64;
+    a.set_view(views[((i + delta).rem_euclid(n)) as usize]);
 }
 
 /// Move the sidebar cursor; with `open`, also select that feed/folder.

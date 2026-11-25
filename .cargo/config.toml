@@ -1,0 +1,6 @@
+# The web UI (Leptos → WASM) is built with type-erased components: views
+# become `AnyView` instead of deeply nested generic types. That cuts the
+# release bundle by ~20% (and compile times), at a negligible runtime cost.
+# See docs/ADR/0004-web-frontend.md.
+[target.wasm32-unknown-unknown]
+rustflags = ["--cfg", "erase_components"]

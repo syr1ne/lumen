@@ -25,4 +25,7 @@ web-sys = { version = "0.3", features = [
   "File", "FileList", "Blob", "Url", "Location", "History", "ScrollIntoViewOptions",
   "ScrollBehavior", "ScrollLogicalPosition", "MediaQueryList", "CssStyleDeclaration",
   "ShareData", "PopStateEvent", "HtmlIFrameElement", "HtmlSelectElement",
+  "HtmlMediaElement", "HtmlAudioElement", "HtmlVideoElement", "HtmlCanvasElement",
+  "CanvasRenderingContext2d", "ImageData", "ResizeObserver", "ResizeObserverEntry",
+  "Request", "RequestInit", "Response",
 ] }

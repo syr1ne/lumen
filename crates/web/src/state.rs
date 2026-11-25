@@ -8,7 +8,14 @@ use std::collections::{HashMap, HashSet};
 use leptos::{prelude::*, task::spawn_local};
 use lumen_types::*;
 
-use crate::api;
+use crate::{api, media::Slide, player::Player};
+
+/// Image / video viewer state (shown above everything else).
+#[derive(Debug, Clone, PartialEq)]
+pub struct Lightbox {
+    pub slides: Vec<Slide>,
+    pub index: usize,
+}
 
 /// What the timeline is showing.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -49,6 +56,8 @@ pub enum Modal {
     EditFolder(i64),
     /// Move `App::move_targets` to another folder.
     MoveTo,
+    /// Quick look: the selected entry in a window over the list.
+    Peek,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -206,6 +215,10 @@ pub struct App {
     pub show_website: RwSignal<Option<i64>>,
     pub theme: RwSignal<Theme>,
     pub connected: RwSignal<bool>,
+    pub player: Player,
+    pub lightbox: RwSignal<Option<Lightbox>>,
+    /// Width of the entry list in px (grid and masonry layouts).
+    pub list_width: RwSignal<f64>,
     next_toast: StoredValue<u64>,
     tree_refresh_queued: StoredValue<bool>,
     ui_save_queued: StoredValue<bool>,
@@ -255,6 +268,9 @@ impl App {
                 }
             })),
             connected: RwSignal::new(true),
+            player: Player::new(),
+            lightbox: RwSignal::new(None),
+            list_width: RwSignal::new(400.0),
             next_toast: StoredValue::new(0),
             tree_refresh_queued: StoredValue::new(false),
             ui_save_queued: StoredValue::new(false),
@@ -346,6 +362,27 @@ impl App {
     }
 
     /// Change a UI setting and save it (debounced).
+    /// Send a pending (debounced) settings save right away: the page is being
+    /// hidden or reloaded, and a normal request could be cancelled.
+    pub fn flush_ui_save(&self) {
+        if !self.ui_save_queued.get_value() {
+            return;
+        }
+        self.ui_save_queued.set_value(false);
+        let Ok(body) = serde_json::to_string(&self.ui.get_untracked()) else {
+            return;
+        };
+        let init = web_sys::RequestInit::new();
+        init.set_method("PUT");
+        // `keepalive` has no typed setter in web-sys.
+        let _ = js_sys::Reflect::set(&init, &"keepalive".into(), &true.into());
+        init.set_body(&body.into());
+        let headers = js_sys::Object::new();
+        let _ = js_sys::Reflect::set(&headers, &"content-type".into(), &"application/json".into());
+        init.set_headers(&headers);
+        let _ = window().fetch_with_str_and_init("/api/settings/ui", &init);
+    }
+
     pub fn update_ui(&self, f: impl FnOnce(&mut UiSettings)) {
         self.ui.update(f);
         if self.ui_save_queued.get_value() {
@@ -355,6 +392,10 @@ impl App {
         let this = *self;
         set_timeout(
             move || {
+                // Already sent by `flush_ui_save` (page hidden).
+                if !this.ui_save_queued.get_value() {
+                    return;
+                }
                 this.ui_save_queued.set_value(false);
                 let ui = this.ui.get_untracked();
                 spawn_local(async move {
@@ -533,6 +574,96 @@ impl App {
 
     // ── Timeline ────────────────────────────────────────────────────────────
 
+    /// The view whose layout the list uses. Collections, search and
+    /// Everything mix views, so they always use the article list.
+    pub fn list_view(&self) -> ViewType {
+        match self.source.get() {
+            Source::All | Source::Feed(_) | Source::Folder(_) => self.view.get(),
+            _ => ViewType::Articles,
+        }
+    }
+
+    pub fn list_view_untracked(&self) -> ViewType {
+        untrack(|| self.list_view())
+    }
+
+    /// Wide layout: the list takes the reader's space and entries open in a
+    /// quick-look window. Always on for Pictures and Videos.
+    pub fn is_wide(&self) -> bool {
+        matches!(self.list_view(), ViewType::Pictures | ViewType::Videos)
+            || self.ui.with(|u| u.wide_mode)
+    }
+
+    pub fn is_wide_untracked(&self) -> bool {
+        untrack(|| self.is_wide())
+    }
+
+    /// Pictures layout for the current list (folders can override it).
+    pub fn pictures_masonry(&self) -> bool {
+        let global = self.ui.with(|u| u.pictures_masonry);
+        let folder = match self.source.get() {
+            Source::Folder(id) => Some(id),
+            Source::Feed(id) => self.feed(id).and_then(|f| f.folder_id),
+            _ => None,
+        };
+        let mut cur = folder;
+        let mut guard = 0;
+        while let Some(id) = cur {
+            let Some(f) = self.folder(id) else { break };
+            if let Some(v) = f.settings.pictures_masonry {
+                return v;
+            }
+            cur = f.parent_id;
+            guard += 1;
+            if guard > 64 {
+                break;
+            }
+        }
+        global
+    }
+
+    /// Open an entry the way the layout wants: in the reader pane, or in the
+    /// quick-look window when the list is wide.
+    pub fn activate_entry(&self, id: i64) {
+        self.open_entry(id);
+        if self.is_wide_untracked() {
+            self.focus.set(Pane::List);
+            self.modal.set(Modal::Peek);
+        } else {
+            self.focus.set(Pane::Reader);
+        }
+    }
+
+    pub fn open_lightbox(&self, slides: Vec<Slide>, index: usize) {
+        if slides.is_empty() {
+            return;
+        }
+        let index = index.min(slides.len() - 1);
+        if let Some(id) = slides[index].entry_id
+            && self.ui.with_untracked(|u| u.mark_read_on_open)
+        {
+            self.set_read(id, true);
+        }
+        self.lightbox.set(Some(Lightbox { slides, index }));
+    }
+
+    pub fn step_lightbox(&self, delta: i64) {
+        let mut mark = None;
+        self.lightbox.update(|lb| {
+            if let Some(lb) = lb {
+                let n = lb.slides.len() as i64;
+                let i = (lb.index as i64 + delta).clamp(0, n - 1) as usize;
+                lb.index = i;
+                mark = lb.slides[i].entry_id;
+            }
+        });
+        if let Some(id) = mark
+            && self.ui.with_untracked(|u| u.mark_read_on_open)
+        {
+            self.set_read(id, true);
+        }
+    }
+
     fn query(&self, cursor: Option<String>) -> EntryQuery {
         let view = self.view.get_untracked();
         let unread = self.unread_only.get_untracked();
@@ -542,6 +673,7 @@ impl App {
             limit: Some(60),
             filter: base_filter,
             sort: self.effective_sort(),
+            include_content: self.list_view_untracked() == ViewType::Social,
             ..Default::default()
         };
         match self.source.get_untracked() {
@@ -643,6 +775,9 @@ impl App {
             return;
         }
         self.view.set(v);
+        if self.modal.get_untracked() == Modal::Peek {
+            self.modal.set(Modal::None);
+        }
         // Feed/folder selections belong to the previous view's sidebar.
         if matches!(
             self.source.get_untracked(),
@@ -855,7 +990,13 @@ impl App {
             None => 0,
         } as usize;
         if let Some(id) = self.entries.with_untracked(|l| l.get(next).map(|e| e.id)) {
-            self.open_entry(id);
+            // In a wide list without the quick-look window, j/k only move the
+            // selection; Enter opens it.
+            if self.is_wide_untracked() && self.modal.get_untracked() != Modal::Peek {
+                self.selected.set(Some(id));
+            } else {
+                self.open_entry(id);
+            }
             if next as i64 >= list_len - 10 {
                 self.load_more();
             }

@@ -2,7 +2,6 @@
 //! some keys depend on which pane has focus (sidebar, list, reader).
 
 use leptos::prelude::*;
-use lumen_types::ViewType;
 
 use crate::{
     commands::{self, reader_down_or_next, run, step_tree},
@@ -16,8 +15,27 @@ pub fn install(app: App) {
         let key = ev.key();
         let meta = ev.meta_key() || ev.ctrl_key();
         let shift = ev.shift_key();
-        let modal_open = app.modal.get_untracked() != Modal::None;
+        let modal = app.modal.get_untracked();
+        // Quick look keeps list navigation working; other dialogs take the keys.
+        let peek = modal == Modal::Peek;
+        let modal_open = modal != Modal::None && !peek;
         let typing = is_typing(&ev);
+
+        // The lightbox sits above everything and owns the keyboard.
+        if app.lightbox.with_untracked(|l| l.is_some()) {
+            match key.as_str() {
+                "Escape" => app.lightbox.set(None),
+                "ArrowLeft" | "k" | "h" => app.step_lightbox(-1),
+                "ArrowRight" | "j" | "l" | " " => app.step_lightbox(1),
+                _ => return,
+            }
+            ev.prevent_default();
+            return;
+        }
+        if app.player.expanded.get_untracked() && key == "Escape" {
+            app.player.expanded.set(false);
+            return;
+        }
 
         // Work everywhere, even in text fields.
         if meta && key.eq_ignore_ascii_case("k") {
@@ -45,7 +63,7 @@ pub fn install(app: App) {
             if app.menu.get_untracked().is_some() || app.entry_menu.get_untracked().is_some() {
                 app.menu.set(None);
                 app.entry_menu.set(None);
-            } else if modal_open {
+            } else if modal_open || peek {
                 app.modal.set(Modal::None);
             } else if app.show_website.get_untracked().is_some() {
                 app.show_website.set(None);
@@ -116,6 +134,19 @@ pub fn install(app: App) {
         }
 
         let pane = app.focus.get_untracked();
+        let has_track = app.player.track.with_untracked(|t| t.is_some());
+        if shift && has_track && (key == "ArrowLeft" || key == "ArrowRight") {
+            ev.prevent_default();
+            run(
+                app,
+                if key == "ArrowLeft" {
+                    "player.back"
+                } else {
+                    "player.forward"
+                },
+            );
+            return;
+        }
         let id: Option<&str> = match (pane, key.as_str()) {
             (_, "g") => {
                 pending_g.set_value(true);
@@ -133,6 +164,15 @@ pub fn install(app: App) {
                 return;
             }
             (Pane::Reader, "k") => Some("reader.up"),
+            // Space: play / pause; in quick look without a player, scroll.
+            (_, " ") if has_track => Some("player.toggle"),
+            (_, " ") if peek => {
+                ev.prevent_default();
+                reader_down_or_next(app);
+                return;
+            }
+            (_, "ArrowRight") if peek => Some("reader.next"),
+            (_, "ArrowLeft") if peek => Some("reader.prev"),
             (Pane::Reader, "ArrowRight") => Some("reader.next"),
             (Pane::Reader, "ArrowLeft") => Some("reader.prev"),
             // Sidebar-focused navigation.
@@ -193,9 +233,14 @@ pub fn install(app: App) {
             (_, "z") => Some("sub.toggle_folder"),
             (_, "/") => Some("timeline.search"),
             (_, "?") => Some("app.help"),
+            (_, "i") => Some("entry.gallery"),
+            (_, "p") => Some("entry.peek"),
             (_, k @ ("1" | "2" | "3" | "4" | "5" | "6")) => {
+                // Numbers follow the (customisable) tab order.
                 let i: usize = k.parse::<usize>().unwrap_or(1) - 1;
-                app.set_view(ViewType::ALL[i]);
+                if let Some(v) = app.ui.with_untracked(|u| u.visible_views()).get(i) {
+                    app.set_view(*v);
+                }
                 None
             }
             _ => {
