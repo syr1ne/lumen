@@ -286,6 +286,13 @@ fn ChannelForm(existing: Option<Channel>, on_done: Callback<()>) -> impl IntoVie
                         {field("API server (optional)", "https://api.telegram.org", |c| c.url.clone(), |c, v| c.url = v)}
                     }.into_any(),
                     ChannelKind::Webhook | ChannelKind::WebPush => field("URL", "https://example.com/hook", |c| c.url.clone(), |c, v| c.url = v).into_any(),
+                    ChannelKind::Email => view! {
+                        {field("SMTP server", "smtp.example.com", |c| c.smtp_host.clone(), |c, v| c.smtp_host = v)}
+                        {field("Port (465 TLS, 587 STARTTLS)", "587", |c| c.smtp_port.map(|p| p.to_string()), |c, v| c.smtp_port = v.and_then(|p| p.parse().ok()))}
+                        {field("User name", "you@example.com", |c| c.username.clone(), |c, v| c.username = v)}
+                        {field("From", "lumen@example.com", |c| c.from.clone(), |c, v| c.from = v)}
+                        {field("To", "you@example.com", |c| c.to.clone(), |c, v| c.to = v)}
+                    }.into_any(),
                 }}
                 {move || kind.get().secret_label().map(|label| view! {
                     <label>{label}<input type="password" autocomplete="off"

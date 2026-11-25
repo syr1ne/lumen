@@ -15,15 +15,18 @@ pub enum ChannelKind {
     Telegram,
     /// POST a small JSON document to any URL.
     Webhook,
+    /// E-mail through your own SMTP server.
+    Email,
 }
 
 impl ChannelKind {
-    pub const ALL: [ChannelKind; 5] = [
+    pub const ALL: [ChannelKind; 6] = [
         ChannelKind::WebPush,
         ChannelKind::Ntfy,
         ChannelKind::Gotify,
         ChannelKind::Telegram,
         ChannelKind::Webhook,
+        ChannelKind::Email,
     ];
     pub fn label(self) -> &'static str {
         match self {
@@ -32,6 +35,7 @@ impl ChannelKind {
             ChannelKind::Gotify => "Gotify",
             ChannelKind::Telegram => "Telegram",
             ChannelKind::Webhook => "Webhook",
+            ChannelKind::Email => "E-mail (SMTP)",
         }
     }
     pub fn as_str(self) -> &'static str {
@@ -41,6 +45,7 @@ impl ChannelKind {
             ChannelKind::Gotify => "gotify",
             ChannelKind::Telegram => "telegram",
             ChannelKind::Webhook => "webhook",
+            ChannelKind::Email => "email",
         }
     }
     /// What the secret field holds (shown as its label), if anything.
@@ -51,6 +56,7 @@ impl ChannelKind {
             ChannelKind::Gotify => Some("Application token"),
             ChannelKind::Telegram => Some("Bot token"),
             ChannelKind::Webhook => Some("Secret header value (optional)"),
+            ChannelKind::Email => Some("SMTP password"),
         }
     }
 }
@@ -69,6 +75,21 @@ pub struct ChannelConfig {
     pub chat_id: Option<String>,
     /// ntfy (1–5) / Gotify (0–10) priority.
     pub priority: Option<i64>,
+    /// E-mail: SMTP server name.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub smtp_host: Option<String>,
+    /// E-mail: port (465 = TLS, 587 = STARTTLS, 25 = plain to localhost only).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub smtp_port: Option<u16>,
+    /// E-mail: SMTP user name (often the address).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub username: Option<String>,
+    /// E-mail: sender address.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub from: Option<String>,
+    /// E-mail: recipient address.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub to: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

@@ -451,3 +451,346 @@ async fn rules_summarize_new_entries_in_the_background() {
         );
     }
 }
+
+/// A provider that calls `search_entries` once, then answers with what it got.
+async fn tool_provider() -> MockServer {
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/v1/chat/completions"))
+        .respond_with(|req: &MockRequest| {
+            let body: Value = serde_json::from_slice(&req.body).unwrap_or(Value::Null);
+            let msgs = body["messages"].as_array().cloned().unwrap_or_default();
+            let last = msgs.last().cloned().unwrap_or(Value::Null);
+            let system = msgs[0]["content"].as_str().unwrap_or("");
+            let sse = if system.contains("short title") {
+                sse_answer("Crab chat")
+            } else if last["role"] == "tool" {
+                sse_answer(&format!("Found: {}", &last["content"].as_str().unwrap_or("")[..20.min(last["content"].as_str().unwrap_or("").len())]))
+            } else {
+                let call = json!({"model": "fake-1", "choices": [{"delta": {"tool_calls": [{"index": 0, "id": "c1", "function": {"name": "search_entries", "arguments": "{\"query\":\"crab\"}"}}]}, "finish_reason": "tool_calls"}]});
+                format!("data: {call}\n\ndata: [DONE]\n\n")
+            };
+            ResponseTemplate::new(200)
+                .insert_header("content-type", "text/event-stream")
+                .set_body_string(sse)
+        })
+        .mount(&server)
+        .await;
+    server
+}
+
+async fn wait_done(app: &Router, chat: i64) -> Value {
+    for _ in 0..100 {
+        let (_, t) = call(app, "GET", &format!("/api/ai/chats/{chat}"), None).await;
+        let last = t["messages"]
+            .as_array()
+            .and_then(|m| m.last())
+            .cloned()
+            .unwrap_or(Value::Null);
+        if last["role"] == "assistant" && last["status"] != "streaming" {
+            return t;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(30)).await;
+    }
+    panic!("the answer never finished");
+}
+
+#[tokio::test]
+async fn chat_with_tools_title_retry_and_export() {
+    let provider = tool_provider().await;
+    let upstream = MockServer::start().await;
+    Mock::given(path("/rss"))
+        .respond_with(ResponseTemplate::new(200).set_body_string(english_rss()))
+        .mount(&upstream)
+        .await;
+    let (app, _engine) = app().await;
+    add_provider(&app, &provider).await;
+    call(
+        &app,
+        "POST",
+        "/api/feeds",
+        Some(json!({"url": format!("{}/rss", upstream.uri())})),
+    )
+    .await;
+    let (s, chat) = call(&app, "POST", "/api/ai/chats", Some(json!({}))).await;
+    assert_eq!(s, StatusCode::CREATED);
+    let id = chat["id"].as_i64().unwrap();
+
+    let (s, t) = call(
+        &app,
+        "POST",
+        &format!("/api/ai/chats/{id}/messages"),
+        Some(json!({"text": "What do crabs do?", "context": {"unread_only": true}})),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK, "{t}");
+    assert_eq!(t["messages"][0]["role"], "user");
+    let t = wait_done(&app, id).await;
+    let answer = &t["messages"][1];
+    assert_eq!(answer["status"], "done", "{answer}");
+    assert_eq!(answer["parts"][0]["type"], "tool");
+    assert_eq!(answer["parts"][0]["name"], "search_entries");
+    assert!(
+        answer["parts"][0]["output"]
+            .as_str()
+            .unwrap()
+            .contains("Ferris post")
+    );
+    assert!(
+        answer["html"].as_str().unwrap().contains("Found:"),
+        "{answer}"
+    );
+    assert_eq!(answer["model"], "fake-1");
+    assert!(answer["usage"]["input_tokens"].as_u64().unwrap() > 0);
+    // The context reached the model in the user turn.
+    let reqs = provider.received_requests().await.unwrap();
+    let first: Value = serde_json::from_slice(&reqs[0].body).unwrap();
+    assert!(
+        first["messages"][1]["content"]
+            .to_string()
+            .contains("only showing unread")
+    );
+    assert!(
+        first["tools"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|t| t["function"]["name"] == "subscribe")
+    );
+
+    // An automatic title.
+    for _ in 0..50 {
+        let (_, list) = call(&app, "GET", "/api/ai/chats", None).await;
+        if list[0]["title"] == "Crab chat" {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(30)).await;
+    }
+    let (_, list) = call(&app, "GET", "/api/ai/chats", None).await;
+    assert_eq!(list[0]["title"], "Crab chat");
+
+    // Retry replaces the answer; edit replaces the question and the answer.
+    let (s, _) = call(&app, "POST", &format!("/api/ai/chats/{id}/retry"), None).await;
+    assert_eq!(s, StatusCode::OK);
+    let t = wait_done(&app, id).await;
+    assert_eq!(t["messages"].as_array().unwrap().len(), 2);
+    let first_id = t["messages"][0]["id"].as_i64().unwrap();
+    let (s, _) = call(
+        &app,
+        "POST",
+        &format!("/api/ai/chats/{id}/messages"),
+        Some(json!({"text": "And snails?", "edit_of": first_id})),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK);
+    let t = wait_done(&app, id).await;
+    assert_eq!(t["messages"].as_array().unwrap().len(), 2);
+    assert_eq!(t["messages"][0]["parts"][0]["text"], "And snails?");
+
+    // Markdown export.
+    let resp = app
+        .clone()
+        .oneshot(
+            Request::get(format!("/api/ai/chats/{id}/export"))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert!(
+        resp.headers()["content-disposition"]
+            .to_str()
+            .unwrap()
+            .contains("Crab chat.md")
+    );
+    let md = String::from_utf8(
+        resp.into_body()
+            .collect()
+            .await
+            .unwrap()
+            .to_bytes()
+            .to_vec(),
+    )
+    .unwrap();
+    assert!(
+        md.starts_with("# Crab chat") && md.contains("> Used `search_entries`"),
+        "{md}"
+    );
+
+    // Attachments: text files are accepted, other types refused.
+    let up = |mime: &'static str, body: &'static str| {
+        let app = app.clone();
+        async move {
+            let r = app
+                .oneshot(
+                    Request::post("/api/ai/files?name=notes.txt")
+                        .header("content-type", mime)
+                        .body(Body::from(body))
+                        .unwrap(),
+                )
+                .await
+                .unwrap();
+            r.status()
+        }
+    };
+    assert_eq!(up("text/plain", "hello").await, StatusCode::CREATED);
+    assert_eq!(
+        up("application/zip", "PK").await,
+        StatusCode::UNPROCESSABLE_ENTITY
+    );
+
+    let (s, _) = call(&app, "DELETE", &format!("/api/ai/chats/{id}"), None).await;
+    assert_eq!(s, StatusCode::NO_CONTENT);
+}
+
+#[tokio::test]
+async fn mcp_servers_list_tools_and_run_them_in_chat() {
+    // A Streamable HTTP MCP server answering JSON.
+    let mcp = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/mcp"))
+        .respond_with(|req: &MockRequest| {
+            let body: Value = serde_json::from_slice(&req.body).unwrap_or(Value::Null);
+            assert_eq!(req.headers.get("authorization").unwrap(), "Bearer t0k");
+            let id = body["id"].clone();
+            let result = match body["method"].as_str().unwrap_or("") {
+                "initialize" => json!({"protocolVersion": "2025-06-18", "capabilities": {"tools": {}}, "serverInfo": {"name": "fake"}}),
+                "tools/list" => json!({"tools": [{"name": "weather", "description": "Weather for a city", "inputSchema": {"type": "object", "properties": {"city": {"type": "string"}}, "required": ["city"]}}]}),
+                "tools/call" => json!({"content": [{"type": "text", "text": format!("Sunny in {}", body["params"]["arguments"]["city"].as_str().unwrap_or("?"))}]}),
+                "resources/list" => json!({"resources": [{"uri": "x"}]}),
+                _ => return ResponseTemplate::new(202),
+            };
+            ResponseTemplate::new(200)
+                .insert_header("mcp-session-id", "s1")
+                .set_body_json(json!({"jsonrpc": "2.0", "id": id, "result": result}))
+        })
+        .mount(&mcp)
+        .await;
+    let (app, engine) = app().await;
+    let (s, server) = call(
+        &app,
+        "POST",
+        "/api/ai/mcp",
+        Some(json!({"name": "Fake", "url": format!("{}/mcp", mcp.uri()), "headers": [{"name": "Authorization", "value": "Bearer t0k"}]})),
+    )
+    .await;
+    assert_eq!(s, StatusCode::CREATED, "{server}");
+    assert_eq!(server["tools"][0]["name"], "weather");
+    assert_eq!(server["resource_count"], 1);
+    assert_eq!(server["header_names"], json!(["Authorization"]));
+    assert!(
+        !server.to_string().contains("t0k"),
+        "header values stay secret"
+    );
+    assert!(server["connected_at"].is_i64());
+
+    // Only offered to chat when MCP is switched on.
+    assert!(engine.mcp_tools().await.unwrap().is_empty());
+    let (_, mut settings) = call(&app, "GET", "/api/settings/ai", None).await;
+    settings["mcp_enabled"] = json!(true);
+    call(&app, "PUT", "/api/settings/ai", Some(settings)).await;
+    let tools = engine.mcp_tools().await.unwrap();
+    let name = &tools[0].name;
+    assert!(name.starts_with("mcp_") && name.ends_with("_weather"));
+    assert_eq!(
+        engine
+            .run_mcp_tool(name, &json!({"city": "Oslo"}))
+            .await
+            .unwrap(),
+        "Sunny in Oslo"
+    );
+
+    // A broken address is recorded, not fatal.
+    let (s, bad) = call(
+        &app,
+        "POST",
+        "/api/ai/mcp",
+        Some(json!({"name": "Gone", "url": "http://127.0.0.1:9/mcp"})),
+    )
+    .await;
+    assert_eq!(s, StatusCode::CREATED);
+    assert!(bad["last_error"].is_string());
+}
+
+#[tokio::test]
+async fn scheduled_tasks_write_reports() {
+    let provider = fake_provider(|_| "Today: three crab stories.".into()).await;
+    let (app, _engine) = app().await;
+    add_provider(&app, &provider).await;
+    let (s, bad) = call(
+        &app,
+        "POST",
+        "/api/ai/tasks",
+        Some(json!({"name": "Old", "prompt": "x", "schedule": {"every": "once", "at": 1000}})),
+    )
+    .await;
+    assert_eq!(s, StatusCode::UNPROCESSABLE_ENTITY, "{bad}");
+    let (s, task) = call(
+        &app,
+        "POST",
+        "/api/ai/tasks",
+        Some(json!({"name": "Morning digest", "prompt": "Summarise yesterday.", "schedule": {"every": "daily", "minute": 540}, "tz_offset_min": 60})),
+    )
+    .await;
+    assert_eq!(s, StatusCode::CREATED, "{task}");
+    assert_eq!(task["status"], "scheduled");
+    assert!(task["next_run_at"].as_i64().unwrap() > lumen_db::now_ms());
+
+    let (s, run) = call(
+        &app,
+        "POST",
+        &format!("/api/ai/tasks/{}/run", task["id"]),
+        None,
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK, "{run}");
+    let session = run["session_id"].as_i64().unwrap();
+    let (_, list) = call(&app, "GET", "/api/ai/chats", None).await;
+    assert_eq!(list[0]["kind"], "task");
+    assert_eq!(list[0]["unread"], true);
+    let (_, thread) = call(&app, "GET", &format!("/api/ai/chats/{session}"), None).await;
+    assert_eq!(thread["session"]["title"], "Morning digest");
+    assert!(
+        thread["messages"][1]["html"]
+            .as_str()
+            .unwrap()
+            .contains("three crab stories")
+    );
+    let (_, tasks) = call(&app, "GET", "/api/ai/tasks", None).await;
+    assert_eq!(tasks[0]["session_id"], session);
+    assert!(tasks[0]["last_run_at"].is_i64());
+}
+
+#[tokio::test]
+async fn email_channels_are_validated() {
+    let (app, _) = app().await;
+    let (s, v) = call(
+        &app,
+        "POST",
+        "/api/notification-channels",
+        Some(json!({"kind": "email", "name": "Mail", "config": {"smtp_host": "smtp.example.com", "from": "not an address", "to": "me@example.com"}})),
+    )
+    .await;
+    assert_eq!(s, StatusCode::UNPROCESSABLE_ENTITY, "{v}");
+    let (s, v) = call(
+        &app,
+        "POST",
+        "/api/notification-channels",
+        Some(json!({"kind": "email", "name": "Mail", "config": {"smtp_host": "smtp.example.com", "smtp_port": 25, "from": "a@example.com", "to": "me@example.com"}})),
+    )
+    .await;
+    assert_eq!(
+        s,
+        StatusCode::UNPROCESSABLE_ENTITY,
+        "plain SMTP only to localhost: {v}"
+    );
+    let (s, v) = call(
+        &app,
+        "POST",
+        "/api/notification-channels",
+        Some(json!({"kind": "email", "name": "Mail", "config": {"smtp_host": "smtp.example.com", "smtp_port": 587, "username": "a", "from": "a@example.com", "to": "me@example.com"}, "secret": "pw"})),
+    )
+    .await;
+    assert_eq!(s, StatusCode::CREATED, "{v}");
+    assert_eq!(v["has_secret"], true);
+}

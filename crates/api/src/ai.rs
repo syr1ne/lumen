@@ -1,4 +1,5 @@
-//! AI: providers, settings and token use.
+//! AI: providers and settings, summaries, translation, ranking, chat,
+//! MCP servers and scheduled tasks.
 
 use axum::{
     Json,
@@ -6,8 +7,9 @@ use axum::{
     http::StatusCode,
 };
 use lumen_types::{
-    AiProvider, AiProviderInput, AiSettings, AiSummary, EntryTranslation, ProviderTest,
-    RankRequest, SummaryRequest, TranslateRequest, UsageRow,
+    AiProvider, AiProviderInput, AiSettings, AiSummary, AiTaskDef, AiTaskInput, ChatInput,
+    ChatSession, ChatThread, EntryTranslation, McpServer, McpServerInput, NewChat, ProviderTest,
+    RankRequest, SummaryRequest, TranslateRequest, UploadedFile, UsageRow,
 };
 use serde::Deserialize;
 use utoipa::IntoParams;
@@ -131,4 +133,267 @@ pub async fn rank(
     Json(req): Json<RankRequest>,
 ) -> ApiResult<Json<Vec<i64>>> {
     Ok(Json(s.engine.rank_entries(&req.entry_ids).await?))
+}
+
+// ── Chat ────────────────────────────────────────────────────────────────────
+
+/// Chat sessions, most recent first (scheduled task reports included).
+#[utoipa::path(get, path = "/api/ai/chats", tag = "ai", responses((status = 200, body = Vec<ChatSession>)))]
+pub async fn list_chats(State(s): State<AppState>) -> ApiResult<Json<Vec<ChatSession>>> {
+    Ok(Json(s.engine.db().chat_sessions(200).await?))
+}
+
+#[utoipa::path(post, path = "/api/ai/chats", tag = "ai", request_body = NewChat,
+    responses((status = 201, body = ChatSession)))]
+pub async fn create_chat(
+    State(s): State<AppState>,
+    Json(c): Json<NewChat>,
+) -> ApiResult<(StatusCode, Json<ChatSession>)> {
+    Ok((
+        StatusCode::CREATED,
+        Json(s.engine.new_chat(c.title.as_deref()).await?),
+    ))
+}
+
+/// A session and its messages; opening it marks it read.
+#[utoipa::path(get, path = "/api/ai/chats/{id}", tag = "ai", params(("id" = i64, Path)),
+    responses((status = 200, body = ChatThread), (status = 404, body = ErrorBody)))]
+pub async fn get_chat(
+    State(s): State<AppState>,
+    Path(id): Path<i64>,
+) -> ApiResult<Json<ChatThread>> {
+    Ok(Json(s.engine.chat_thread(id, true).await?))
+}
+
+#[derive(Deserialize, utoipa::ToSchema)]
+pub struct ChatPatch {
+    title: Option<String>,
+    unread: Option<bool>,
+}
+
+#[utoipa::path(patch, path = "/api/ai/chats/{id}", tag = "ai", params(("id" = i64, Path)), request_body = ChatPatch,
+    responses((status = 200, body = ChatSession), (status = 404, body = ErrorBody)))]
+pub async fn update_chat(
+    State(s): State<AppState>,
+    Path(id): Path<i64>,
+    Json(p): Json<ChatPatch>,
+) -> ApiResult<Json<ChatSession>> {
+    let out = s
+        .engine
+        .db()
+        .update_chat_session(id, p.title.as_deref(), p.unread)
+        .await?;
+    s.engine.emit(lumen_types::Event::ChatSessionsChanged);
+    Ok(Json(out))
+}
+
+#[utoipa::path(delete, path = "/api/ai/chats/{id}", tag = "ai", params(("id" = i64, Path)),
+    responses((status = 204), (status = 404, body = ErrorBody)))]
+pub async fn delete_chat(State(s): State<AppState>, Path(id): Path<i64>) -> ApiResult<StatusCode> {
+    s.engine.stop_chat(id).await?;
+    s.engine.db().delete_chat_session(id).await?;
+    s.engine.emit(lumen_types::Event::ChatSessionsChanged);
+    Ok(StatusCode::NO_CONTENT)
+}
+
+/// Send a message (with `edit_of`: replace that message and what follows).
+/// The answer is written in the background and streamed as `chat_message`
+/// events on `/api/events`.
+#[utoipa::path(post, path = "/api/ai/chats/{id}/messages", tag = "ai", params(("id" = i64, Path)), request_body = ChatInput,
+    responses((status = 200, body = ChatThread), (status = 404, body = ErrorBody), (status = 422, body = ErrorBody)))]
+pub async fn send_message(
+    State(s): State<AppState>,
+    Path(id): Path<i64>,
+    Json(input): Json<ChatInput>,
+) -> ApiResult<Json<ChatThread>> {
+    Ok(Json(s.engine.send_chat(id, &input).await?))
+}
+
+/// Answer the last message again.
+#[utoipa::path(post, path = "/api/ai/chats/{id}/retry", tag = "ai", params(("id" = i64, Path)),
+    responses((status = 200, body = ChatThread), (status = 422, body = ErrorBody)))]
+pub async fn retry_chat(
+    State(s): State<AppState>,
+    Path(id): Path<i64>,
+) -> ApiResult<Json<ChatThread>> {
+    Ok(Json(s.engine.retry_chat(id).await?))
+}
+
+/// Stop the answer being written.
+#[utoipa::path(post, path = "/api/ai/chats/{id}/stop", tag = "ai", params(("id" = i64, Path)), responses((status = 204)))]
+pub async fn stop_chat(State(s): State<AppState>, Path(id): Path<i64>) -> ApiResult<StatusCode> {
+    s.engine.stop_chat(id).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+/// The chat as Markdown.
+#[utoipa::path(get, path = "/api/ai/chats/{id}/export", tag = "ai", params(("id" = i64, Path)),
+    responses((status = 200, content_type = "text/markdown", body = String)))]
+pub async fn export_chat(
+    State(s): State<AppState>,
+    Path(id): Path<i64>,
+) -> ApiResult<axum::response::Response> {
+    use axum::response::IntoResponse;
+    let t = s.engine.chat_thread(id, false).await?;
+    let name: String = t
+        .session
+        .title
+        .chars()
+        .map(|c| {
+            if c.is_alphanumeric() || c == ' ' || c == '-' {
+                c
+            } else {
+                '_'
+            }
+        })
+        .collect();
+    let name = if name.trim().is_empty() {
+        "chat".to_string()
+    } else {
+        name.trim().to_string()
+    };
+    Ok((
+        [
+            (
+                axum::http::header::CONTENT_TYPE,
+                "text/markdown; charset=utf-8".to_string(),
+            ),
+            (
+                axum::http::header::CONTENT_DISPOSITION,
+                format!("attachment; filename=\"{name}.md\""),
+            ),
+        ],
+        lumen_core::ai::chat::to_markdown(&t),
+    )
+        .into_response())
+}
+
+#[derive(Deserialize, IntoParams)]
+pub struct UploadQuery {
+    name: String,
+}
+
+/// Attach a file to a coming message: the raw bytes as the body, its type
+/// as `Content-Type`. Images, PDFs and text, up to 20 MB.
+#[utoipa::path(post, path = "/api/ai/files", tag = "ai", params(UploadQuery),
+    request_body(content = Vec<u8>, content_type = "application/octet-stream"),
+    responses((status = 201, body = UploadedFile), (status = 422, body = ErrorBody)))]
+pub async fn upload_file(
+    State(s): State<AppState>,
+    Query(q): Query<UploadQuery>,
+    headers: axum::http::HeaderMap,
+    body: axum::body::Bytes,
+) -> ApiResult<(StatusCode, Json<UploadedFile>)> {
+    let mime = headers
+        .get(axum::http::header::CONTENT_TYPE)
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("")
+        .split(';')
+        .next()
+        .unwrap_or("")
+        .to_string();
+    Ok((
+        StatusCode::CREATED,
+        Json(s.engine.upload_chat_file(&q.name, &mime, &body).await?),
+    ))
+}
+
+// ── MCP ─────────────────────────────────────────────────────────────────────
+
+#[utoipa::path(get, path = "/api/ai/mcp", tag = "ai", responses((status = 200, body = Vec<McpServer>)))]
+pub async fn list_mcp(State(s): State<AppState>) -> ApiResult<Json<Vec<McpServer>>> {
+    Ok(Json(s.engine.db().mcp_servers().await?))
+}
+
+/// Add an MCP server; Lumen connects and lists its tools right away.
+#[utoipa::path(post, path = "/api/ai/mcp", tag = "ai", request_body = McpServerInput,
+    responses((status = 201, body = McpServer), (status = 422, body = ErrorBody)))]
+pub async fn create_mcp(
+    State(s): State<AppState>,
+    Json(m): Json<McpServerInput>,
+) -> ApiResult<(StatusCode, Json<McpServer>)> {
+    Ok((
+        StatusCode::CREATED,
+        Json(s.engine.create_mcp_server(&m).await?),
+    ))
+}
+
+/// Update a server. Omit `headers` to keep the stored ones.
+#[utoipa::path(put, path = "/api/ai/mcp/{id}", tag = "ai", params(("id" = i64, Path)), request_body = McpServerInput,
+    responses((status = 200, body = McpServer), (status = 404, body = ErrorBody), (status = 422, body = ErrorBody)))]
+pub async fn update_mcp(
+    State(s): State<AppState>,
+    Path(id): Path<i64>,
+    Json(m): Json<McpServerInput>,
+) -> ApiResult<Json<McpServer>> {
+    Ok(Json(s.engine.update_mcp_server(id, &m).await?))
+}
+
+#[utoipa::path(delete, path = "/api/ai/mcp/{id}", tag = "ai", params(("id" = i64, Path)),
+    responses((status = 204), (status = 404, body = ErrorBody)))]
+pub async fn delete_mcp(State(s): State<AppState>, Path(id): Path<i64>) -> ApiResult<StatusCode> {
+    s.engine.db().delete_mcp_server(id).await?;
+    s.engine.emit(lumen_types::Event::AiChanged);
+    Ok(StatusCode::NO_CONTENT)
+}
+
+/// Reconnect and list the server's tools again.
+#[utoipa::path(post, path = "/api/ai/mcp/{id}/refresh", tag = "ai", params(("id" = i64, Path)),
+    responses((status = 200, body = McpServer), (status = 422, body = ErrorBody)))]
+pub async fn refresh_mcp(
+    State(s): State<AppState>,
+    Path(id): Path<i64>,
+) -> ApiResult<Json<McpServer>> {
+    Ok(Json(s.engine.refresh_mcp_server(id).await?))
+}
+
+// ── Scheduled tasks ─────────────────────────────────────────────────────────
+
+#[utoipa::path(get, path = "/api/ai/tasks", tag = "ai", responses((status = 200, body = Vec<AiTaskDef>)))]
+pub async fn list_tasks(State(s): State<AppState>) -> ApiResult<Json<Vec<AiTaskDef>>> {
+    Ok(Json(s.engine.db().ai_tasks().await?))
+}
+
+#[utoipa::path(post, path = "/api/ai/tasks", tag = "ai", request_body = AiTaskInput,
+    responses((status = 201, body = AiTaskDef), (status = 422, body = ErrorBody)))]
+pub async fn create_task(
+    State(s): State<AppState>,
+    Json(t): Json<AiTaskInput>,
+) -> ApiResult<(StatusCode, Json<AiTaskDef>)> {
+    Ok((
+        StatusCode::CREATED,
+        Json(s.engine.create_ai_task(&t).await?),
+    ))
+}
+
+#[utoipa::path(put, path = "/api/ai/tasks/{id}", tag = "ai", params(("id" = i64, Path)), request_body = AiTaskInput,
+    responses((status = 200, body = AiTaskDef), (status = 404, body = ErrorBody), (status = 422, body = ErrorBody)))]
+pub async fn update_task(
+    State(s): State<AppState>,
+    Path(id): Path<i64>,
+    Json(t): Json<AiTaskInput>,
+) -> ApiResult<Json<AiTaskDef>> {
+    Ok(Json(s.engine.update_ai_task(id, &t).await?))
+}
+
+#[utoipa::path(delete, path = "/api/ai/tasks/{id}", tag = "ai", params(("id" = i64, Path)),
+    responses((status = 204), (status = 404, body = ErrorBody)))]
+pub async fn delete_task(State(s): State<AppState>, Path(id): Path<i64>) -> ApiResult<StatusCode> {
+    s.engine.delete_ai_task(id).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+#[derive(serde::Serialize, utoipa::ToSchema)]
+pub struct TaskRun {
+    /// The chat session holding the report.
+    session_id: i64,
+}
+
+/// Run a task now (a test run; the schedule is unchanged). Waits for the report.
+#[utoipa::path(post, path = "/api/ai/tasks/{id}/run", tag = "ai", params(("id" = i64, Path)),
+    responses((status = 200, body = TaskRun), (status = 422, body = ErrorBody)))]
+pub async fn run_task(State(s): State<AppState>, Path(id): Path<i64>) -> ApiResult<Json<TaskRun>> {
+    Ok(Json(TaskRun {
+        session_id: s.engine.run_ai_task(id, false).await?,
+    }))
 }

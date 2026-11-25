@@ -75,7 +75,11 @@ impl AiState {
 
     /// Change a setting and save it (debounced).
     pub fn update(&self, app: App, f: impl FnOnce(&mut AiSettings)) {
+        let lang = self.settings.with_untracked(|s| s.output_language.clone());
         self.settings.update(f);
+        if self.settings.with_untracked(|s| s.output_language != lang) {
+            self.clear_translations();
+        }
         if self.save_queued.get_value() {
             return;
         }
@@ -103,7 +107,7 @@ impl AiState {
 
     /// The language AI output should be written in.
     pub fn output_language(&self) -> String {
-        let l = self.settings.with(|s| s.output_language.clone());
+        let l = self.settings.with_untracked(|s| s.output_language.clone());
         if !l.trim().is_empty() {
             return l;
         }
@@ -170,10 +174,13 @@ impl AiState {
         self.translated.update(|t| {
             t.insert(id);
         });
-        if !matches!(
-            self.articles.with_untracked(|a| a.get(&id).cloned()),
-            Some(Pending::Ready(_)) | Some(Pending::Loading)
-        ) {
+        let lang = self.output_language();
+        let have = match self.articles.with_untracked(|a| a.get(&id).cloned()) {
+            Some(Pending::Loading) => true,
+            Some(Pending::Ready(t)) => t.language == lang && !t.same_language,
+            _ => false,
+        };
+        if !have {
             self.translate_article(app, id, false);
         }
     }

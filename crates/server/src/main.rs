@@ -124,6 +124,15 @@ async fn main() -> anyhow::Result<()> {
     let scheduler = tokio::spawn(engine.clone().run_scheduler());
     let jobs = tokio::spawn(engine.clone().run_jobs());
     let mail = tokio::spawn(engine.clone().run_imap());
+    match engine.db().interrupt_streaming_messages().await {
+        Ok(n) if n > 0 => tracing::info!(
+            messages = n,
+            "marked chat answers cut off by the last shutdown"
+        ),
+        Err(e) => tracing::warn!(error = %e, "could not check unfinished chat answers"),
+        _ => {}
+    }
+    let ai_tasks = tokio::spawn(engine.clone().run_ai_tasks());
 
     let app = app(engine, &cfg.web_dir);
     let addr = SocketAddr::new(cfg.bind, cfg.port);
@@ -146,6 +155,7 @@ async fn main() -> anyhow::Result<()> {
     scheduler.abort();
     jobs.abort();
     mail.abort();
+    ai_tasks.abort();
     Ok(())
 }
 

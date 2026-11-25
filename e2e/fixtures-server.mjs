@@ -8,6 +8,7 @@
 //   /social.xml?seed=S         short posts with images
 //   /opml?seed=S               OPML with a nested folder of two feeds
 //   /media/tone.wav, /media/tone.vtt, /media/pic-N.png, /media/cover.png
+//   /llm/v1/...                a fake OpenAI-compatible AI provider (see `llm`)
 
 import { createServer } from "node:http";
 import { deflateSync } from "node:zlib";
@@ -143,11 +144,78 @@ function send(res, status, type, body, extra = {}) {
   res.end(body);
 }
 
+// ── Fake AI provider ────────────────────────────────────────────────────
+// Answers are predictable so tests can assert on them: summaries, list and
+// article translations ("[TR] "), rankings (reversed), chat with one tool
+// call ("search for X"), embeddings (bag of letters) and speech (the tone).
+
+function chatAnswer(body) {
+  const msgs = body.messages ?? [];
+  const system = msgs[0]?.role === "system" ? String(msgs[0].content) : "";
+  const last = msgs[msgs.length - 1] ?? {};
+  const text = typeof last.content === "string" ? last.content
+    : (last.content ?? []).filter((p) => p.type === "text").map((p) => p.text).join("\n");
+  if (system.includes("Summarise the article")) return { text: "**Fixture** summary: the entry is about testing." };
+  if (system.includes("`title` and `description`")) {
+    const items = JSON.parse(text);
+    return { text: JSON.stringify(items.map((i) => ({ id: i.id, title: `[TR] ${i.title}`, description: i.description ? `[TR] ${i.description}` : "" }))) };
+  }
+  if (system.includes("<lumen-b")) return { text: text.replace(/<p>/g, "<p>[TR] ").replace(/(<lumen-b i="999999">)/, "$1[TR] ") };
+  if (system.includes("Rank the entries")) {
+    const ids = text.split("\n").map((l) => Number(l.split(" | ")[0])).filter((n) => n > 0);
+    return { text: JSON.stringify(ids.reverse()) };
+  }
+  if (system.includes("short title")) return { text: "Fixture chat" };
+  if (last.role === "tool") return { text: `Here is what I found: ${String(last.content).slice(0, 120)}` };
+  const m = /search for (\w+)/i.exec(text);
+  if (m && (body.tools ?? []).some((t) => t.function?.name === "search_entries")) {
+    return { tool: { name: "search_entries", args: { query: m[1] } } };
+  }
+  return { text: `You said: ${text}\n\n\`\`\`mermaid\ngraph TD; A-->B;\n\`\`\`` };
+}
+
+function llm(req, res, path, body) {
+  if (path === "/llm/v1/models") return send(res, 200, "application/json", JSON.stringify({ data: [{ id: "fixture-chat" }, { id: "fixture-embed" }] }));
+  if (path === "/llm/v1/embeddings") {
+    const inputs = Array.isArray(body.input) ? body.input : [body.input];
+    const data = inputs.map((t, index) => {
+      const v = new Array(26).fill(0);
+      for (const ch of String(t).toLowerCase()) { const c = ch.charCodeAt(0) - 97; if (c >= 0 && c < 26) v[c] += 1; }
+      return { index, embedding: v };
+    });
+    return send(res, 200, "application/json", JSON.stringify({ data, usage: { prompt_tokens: 3 } }));
+  }
+  if (path === "/llm/v1/audio/speech") return send(res, 200, "audio/mpeg", WAV);
+  if (path !== "/llm/v1/chat/completions") return send(res, 404, "application/json", "{}");
+  const answer = chatAnswer(body);
+  res.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-store" });
+  const chunk = (o) => res.write(`data: ${JSON.stringify({ model: "fixture-chat", ...o })}\n\n`);
+  if (answer.tool) {
+    chunk({ choices: [{ delta: { tool_calls: [{ index: 0, id: "call_1", function: { name: answer.tool.name, arguments: JSON.stringify(answer.tool.args) } }] }, finish_reason: "tool_calls" }] });
+  } else {
+    const words = answer.text.match(/\S+\s*/g) ?? [answer.text];
+    for (const w of words) chunk({ choices: [{ delta: { content: w } }] });
+    chunk({ choices: [{ delta: {}, finish_reason: "stop" }] });
+  }
+  chunk({ choices: [], usage: { prompt_tokens: 20, completion_tokens: 8 } });
+  res.end("data: [DONE]\n\n");
+}
+
 // Webhook receiver: POST /hook/<name> stores the last body; GET returns it.
 const hooks = new Map();
 
 createServer((req, res) => {
   const url = new URL(req.url, BASE);
+  if (url.pathname.startsWith("/llm/")) {
+    let raw = "";
+    req.on("data", (c) => (raw += c));
+    req.on("end", () => {
+      let body = {};
+      try { body = raw ? JSON.parse(raw) : {}; } catch { /* not JSON */ }
+      llm(req, res, url.pathname, body);
+    });
+    return;
+  }
   if (url.pathname.startsWith("/hook/")) {
     if (req.method === "POST") {
       let body = "";

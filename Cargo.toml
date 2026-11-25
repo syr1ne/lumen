@@ -19,6 +19,7 @@ rustls-platform-verifier = "0.7"
 htmd = "0.6"
 pulldown-cmark = { version = "0.13", default-features = false, features = ["html"] }
 whatlang = "0.18"
+lettre = { version = "0.11", default-features = false, features = ["smtp-transport", "builder", "tokio1-rustls", "aws-lc-rs", "rustls-platform-verifier"] }
 aes-gcm = "0.11"
 p256 = { version = "0.14", features = ["ecdh", "ecdsa"] }
 hkdf = "0.13"

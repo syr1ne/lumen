@@ -115,6 +115,35 @@ pub fn router(engine: Engine) -> Router {
         .route("/api/entries/{id}/summary", post(ai::summarize))
         .route("/api/ai/translate", post(ai::translate))
         .route("/api/ai/rank", post(ai::rank))
+        .route("/api/ai/chats", get(ai::list_chats).post(ai::create_chat))
+        .route(
+            "/api/ai/chats/{id}",
+            get(ai::get_chat)
+                .patch(ai::update_chat)
+                .delete(ai::delete_chat),
+        )
+        .route("/api/ai/chats/{id}/messages", post(ai::send_message))
+        .route("/api/ai/chats/{id}/retry", post(ai::retry_chat))
+        .route("/api/ai/chats/{id}/stop", post(ai::stop_chat))
+        .route("/api/ai/chats/{id}/export", get(ai::export_chat))
+        .route(
+            "/api/ai/files",
+            post(ai::upload_file).layer(DefaultBodyLimit::max(
+                lumen_core::ai::chat::MAX_UPLOAD + 1024,
+            )),
+        )
+        .route("/api/ai/mcp", get(ai::list_mcp).post(ai::create_mcp))
+        .route(
+            "/api/ai/mcp/{id}",
+            axum::routing::put(ai::update_mcp).delete(ai::delete_mcp),
+        )
+        .route("/api/ai/mcp/{id}/refresh", post(ai::refresh_mcp))
+        .route("/api/ai/tasks", get(ai::list_tasks).post(ai::create_task))
+        .route(
+            "/api/ai/tasks/{id}",
+            axum::routing::put(ai::update_task).delete(ai::delete_task),
+        )
+        .route("/api/ai/tasks/{id}/run", post(ai::run_task))
         .route("/api/maintenance/vacuum", post(routes::vacuum))
         .route("/api/maintenance/reindex", post(routes::reindex))
         .route("/api/integrations", get(integrations::list))

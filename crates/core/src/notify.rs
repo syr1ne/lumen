@@ -64,11 +64,106 @@ fn validate(c: &ChannelInput) -> EngineResult<()> {
             bad("Telegram needs a chat id")
         }
         ChannelKind::Webhook if c.config.url.is_none() => bad("a webhook needs a URL"),
+        ChannelKind::Email => {
+            let set = |v: &Option<String>| v.as_deref().is_some_and(|x| !x.trim().is_empty());
+            if !set(&c.config.smtp_host) || !set(&c.config.from) || !set(&c.config.to) {
+                return bad("e-mail needs the SMTP server, a sender and a recipient");
+            }
+            for a in [&c.config.from, &c.config.to].into_iter().flatten() {
+                if a.trim().parse::<lettre::Address>().is_err() {
+                    return bad("that isn't a valid e-mail address");
+                }
+            }
+            let host = c.config.smtp_host.as_deref().unwrap_or("").trim();
+            let local = matches!(host, "localhost" | "127.0.0.1" | "::1");
+            if c.config.smtp_port == Some(25) && !local {
+                return bad("plain SMTP (port 25) is only allowed to localhost; use 465 or 587");
+            }
+            Ok(())
+        }
         _ => Ok(()),
     }
 }
 
+/// Send a message by e-mail (plain text; `body` may be long, e.g. a report).
+async fn send_email(c: &Channel, m: &Message, password: Option<&str>) -> Result<(), String> {
+    use lettre::{
+        AsyncSmtpTransport, AsyncTransport, Tokio1Executor, message::header::ContentType,
+        transport::smtp::authentication::Credentials,
+    };
+    let cfg = &c.config;
+    let host = cfg.smtp_host.as_deref().unwrap_or("").trim();
+    let port = cfg.smtp_port.unwrap_or(587);
+    let mut body = m.body.clone().unwrap_or_default();
+    if let Some(l) = &m.link {
+        body.push_str(&format!("\n\n{l}"));
+    }
+    let email = lettre::Message::builder()
+        .from(
+            cfg.from
+                .as_deref()
+                .unwrap_or("")
+                .trim()
+                .parse()
+                .map_err(|e| format!("sender: {e}"))?,
+        )
+        .to(cfg
+            .to
+            .as_deref()
+            .unwrap_or("")
+            .trim()
+            .parse()
+            .map_err(|e| format!("recipient: {e}"))?)
+        .subject(m.title.replace(['\r', '\n'], " "))
+        .header(ContentType::TEXT_PLAIN)
+        .body(body)
+        .map_err(|e| e.to_string())?;
+    let builder = match port {
+        465 => AsyncSmtpTransport::<Tokio1Executor>::relay(host),
+        25 => Ok(AsyncSmtpTransport::<Tokio1Executor>::builder_dangerous(
+            host,
+        )),
+        _ => AsyncSmtpTransport::<Tokio1Executor>::starttls_relay(host),
+    }
+    .map_err(|e| format!("SMTP setup failed: {e}"))?
+    .port(port)
+    .timeout(Some(TIMEOUT));
+    let builder = match (
+        cfg.username.as_deref().filter(|u| !u.trim().is_empty()),
+        password,
+    ) {
+        (Some(u), Some(p)) => builder.credentials(Credentials::new(u.trim().into(), p.into())),
+        _ => builder,
+    };
+    builder
+        .build()
+        .send(email)
+        .await
+        .map(|_| ())
+        .map_err(|e| format!("couldn't send the e-mail: {e}"))
+}
+
 impl Engine {
+    /// Send a message to some channels (scheduled AI task reports).
+    pub(crate) async fn send_to_channels(&self, ids: &[i64], m: Message) {
+        for id in ids {
+            let Ok(c) = self.db().channel(*id).await else {
+                continue;
+            };
+            if !c.enabled {
+                continue;
+            }
+            let r = self.send_to(&c, &m).await;
+            if let Err(e) = &r {
+                tracing::info!(channel = %c.name, error = %e, "report not delivered");
+            }
+            let _ = self
+                .db()
+                .record_channel_result(c.id, r.err().as_deref())
+                .await;
+        }
+    }
+
     pub fn seal(&self, plain: &str) -> Vec<u8> {
         self.0.secrets.seal(plain)
     }
@@ -194,9 +289,13 @@ impl Engine {
             ),
             None => None,
         };
+        if c.kind == ChannelKind::Email {
+            return send_email(c, m, secret.as_deref()).await;
+        }
         let (_, client) = self.media_client().await.map_err(|e| e.to_string())?;
         let text = m.body.clone().unwrap_or_default();
         let req = match c.kind {
+            ChannelKind::Email => unreachable!("handled above"),
             ChannelKind::Ntfy => {
                 let server = c
                     .config

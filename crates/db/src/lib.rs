@@ -2,12 +2,14 @@
 
 pub mod ai;
 pub mod channels;
+pub mod chat;
 pub mod collections;
 pub mod entries;
 pub mod feeds;
 pub mod folders;
 pub mod integrations;
 pub mod jobs;
+pub mod mcp;
 pub mod models;
 pub mod playback;
 pub mod rules;

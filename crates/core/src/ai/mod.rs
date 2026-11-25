@@ -1,8 +1,12 @@
 //! AI features. Every model call goes to a provider the user configured
 //! (their own key, or a local Ollama); nothing is proxied through anyone else.
 
+pub mod chat;
 pub mod llm;
+pub mod mcp;
 pub mod reading;
+pub mod tasks;
+pub mod tools;
 
 use std::sync::OnceLock;
 
