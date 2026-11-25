@@ -1,6 +1,6 @@
 # ADR 0002: No authentication; network-level protection
 
-- Status: accepted (set by the product brief)
+- Status: superseded by [ADR 0009](0009-accounts.md) (accounts, sign-in always required). The other protections here (localhost by default, sanitising, CSP, per-inbox webhook secrets) still apply.
 - Date: 2026-11-25
 
 ## Decision

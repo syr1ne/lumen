@@ -4,11 +4,11 @@ This file tracks every user-facing feature and every setting of **Folo** (former
 
 Lumen differs from Folo on purpose:
 
-- **No accounts or auth.** Lumen has a single user. The server binds to 127.0.0.1 by default; exposing it is done with network controls (LAN, VPN/Tailscale) or a reverse proxy with its own auth (see README). Lumen itself has no login or token.
+- **Self-hosted accounts.** Sign-in with email and password on your own server (ADR 0009): the first account is the admin, each account has its own library, and there is no cloud service, social login or billing.
 - **No billing.** Every Folo paid feature is unlimited.
 - **Nested folders of any depth** instead of Folo's flat categories.
 - **Its own UI.** Lumen does not use Folo's look, icon set or brand assets.
-- **Self-hosted sync** (a Docker server plus the desktop app's "Remote" mode) instead of Folo's cloud.
+- **Self-hosted sync** (a Docker server plus the desktop app's remote mode) instead of Folo's cloud.
 
 Paths in the second column are relative to the root of the Folo repository (the `Folo/` monorepo: `apps/desktop`, `apps/mobile`, `packages/internal`, `locales`). `wiki/…` refers to the Folo GitHub wiki. All descriptions are paraphrased. Nothing here is copied from Folo code.
 
@@ -24,7 +24,7 @@ Paths in the second column are relative to the root of the Folo repository (the 
 | `⬜ todo (M4)` | Milestone 4, **Power features**: actions/rules, search, lists, inbox, integrations, notifications |
 | `⬜ todo (M5)` | Milestone 5, **AI**: summaries, translation, chat, AI shortcuts, scheduled tasks, MCP, TTS |
 | `⬜ todo (M6)` | Milestone 6, **Desktop/Tauri**: tray, OS integration, auto-update, deep links, remote mode |
-| `⬜ todo (M7)` | Milestone 7, **Polish & settings completeness**: remaining appearance settings, i18n, onboarding, About |
+| `⬜ todo (M7)` | Milestone 7, **Polish & settings completeness**: remaining appearance settings, i18n, onboarding, About, and the **iPhone app** (Tauri 2 iOS, remote mode; ADR 0011; needs Xcode) |
 | `✅ done` | Shipped and verified. |
 | `🔁 intentionally replaced — <reason>` | Lumen deliberately does not copy this Folo feature. The reason says what Lumen does instead, if anything. |
 
@@ -46,7 +46,7 @@ Paths in the second column are relative to the root of the Folo repository (the 
 ## Summary counts
 
 <!-- SUMMARY-START -->
-Last updated: 2026-11-25 (M1–M5 complete), against a local clone of the Folo repository.
+Last updated: 2026-11-25 (M1–M6 complete), against a local clone of the Folo repository.
 
 **Folo parity rows: 478** (every row above "Lumen additions beyond Folo"; 464 originally, plus 11 rows split out of M2 rows whose later-milestone parts moved to M3/M4/M5/M7, and 3 split out in M5: MCP OAuth sign-in, highlights, speech-to-text transcripts)
 
@@ -57,12 +57,12 @@ Last updated: 2026-11-25 (M1–M5 complete), against a local clone of the Folo r
 | ⬜ todo (M3) All views & media | 0 |
 | ⬜ todo (M4) Power features | 0 |
 | ⬜ todo (M5) AI | 0 |
-| ⬜ todo (M6) Desktop/Tauri | 28 |
-| ⬜ todo (M7) Polish & settings | 59 |
-| 🔁 intentionally replaced | 80 |
-| ✅ done | 311 |
+| ⬜ todo (M6) Desktop/Tauri | 0 |
+| ⬜ todo (M7) Polish & settings | 70 |
+| 🔁 intentionally replaced | 77 |
+| ✅ done | 331 |
 
-**Lumen additions: 26 rows** (done: 24, everything planned up to M5, including smart folders, IMAP inboxes, ntfy/Gotify/Telegram, eight extra integrations, public list pages, local Ollama, Piper speech and semantic search; todo: M6: 1, M7: 1)
+**Lumen additions: 26 rows** (done: 25, everything planned up to M6, including smart folders, IMAP inboxes, ntfy/Gotify/Telegram, eight extra integrations, public list pages, local Ollama, Piper speech, semantic search and the desktop app's local and remote modes; todo: M7: 1)
 
 Settings tabs covered: General, Appearance, AI, Plan, Integration (+ custom integrations), Spotlight, CLI, Data Control, Shortcuts, Notifications, Lists, Feeds, Account (profile), About. Also covered: the Actions page, the RSSHub page, and the mobile-only settings screens (Appearance, Reading, General, Data, Privacy, Discover settings, Achievement).
 <!-- SUMMARY-END -->
@@ -77,8 +77,8 @@ Defaults come from `packages/internal/shared/src/settings/defaults.ts` (abbrevia
 
 | Folo feature / setting | Where in Folo (file path, relative to repo root) | Lumen equivalent | Status |
 |---|---|---|---|
-| **App › Launch at login** (`appLaunchOnStartup`, bool, default `false`). Desktop only. Starts hidden in the tray when the tray is enabled. | apps/desktop/layer/renderer/src/modules/settings/tabs/general.tsx | `general.launch_at_login` via the Tauri autostart plugin | ⬜ todo (M6) |
-| **App › Minimize to tray** (Electron store value, bool). Closing the window hides it to the tray. Removing the tray icon needs a restart. | apps/desktop/layer/renderer/src/modules/settings/tabs/general.tsx; apps/desktop/layer/main/src/lib/tray.ts | `desktop.minimize_to_tray` (Tauri tray) | ⬜ todo (M6) |
+| **App › Launch at login** (`appLaunchOnStartup`, bool, default `false`). Desktop only. Starts hidden in the tray when the tray is enabled. | apps/desktop/layer/renderer/src/modules/settings/tabs/general.tsx | Settings › General › Desktop app › “Open at login” (autostart plugin); starts hidden in the tray | ✅ done (M6) |
+| **App › Minimize to tray** (Electron store value, bool). Closing the window hides it to the tray. Removing the tray icon needs a restart. | apps/desktop/layer/renderer/src/modules/settings/tabs/general.tsx; apps/desktop/layer/main/src/lib/tray.ts | Settings › General › Desktop app › “Keep running in the tray when the window is closed” | ✅ done (M6) |
 | **App › Language** (`language`, select, default = OS language). Shows each locale's translation completeness. Locales: en, ja, zh-CN, zh-TW, fr-FR. | apps/desktop/layer/renderer/src/modules/settings/tabs/general.tsx; locales/* | `general.language`, Fluent/i18n bundles | ⬜ todo (M7) |
 | **AI Actions › AI Summary** (`summary`, bool, default `true`). Shows an AI summary at the top of entries. | apps/desktop/layer/renderer/src/modules/settings/tabs/general.tsx; packages/internal/shared/src/settings/defaults.ts | `ai.auto_summary` (global default, overridable per folder or feed). Off by default: every summary spends your own tokens | ✅ done (M5) |
 | **AI Actions › AI Translation** (`translation`, bool, default `false`). Translates entries into the AI output language. | apps/desktop/layer/renderer/src/modules/settings/tabs/general.tsx; packages/internal/shared/src/settings/defaults.ts | `ai.auto_translate` | ✅ done (M5) |
@@ -97,13 +97,13 @@ Defaults come from `packages/internal/shared/src/settings/defaults.ts` (abbrevia
 | **Mark as read › When hovering over article** (`hoverMarkUnread`, bool, default `false`) | apps/desktop/layer/renderer/src/modules/settings/tabs/general.tsx | `reading.mark_read_on_hover` | ✅ done (M2) |
 | **Mark as read › Single items when they enter view** (`renderMarkUnread`, bool, default `false`). For social posts and pictures. | apps/desktop/layer/renderer/src/modules/settings/tabs/general.tsx | `ui.mark_read_on_render`: Social and Pictures items count as read once fully on screen | ✅ done (M3) |
 | **TTS › Voices** (`voice`, select, default `en-US-AvaMultilingualNeural`). The voice list comes from Folo's TTS service. Stored per device. | apps/desktop/layer/renderer/src/modules/settings/tabs/general.tsx (VoiceSelector); apps/desktop/layer/renderer/src/modules/player/tts-service.ts | `tts.engine` + `tts.voice`: the browser's voices, a provider voice (OpenAI-compatible `/audio/speech`), or downloaded Piper voices | ✅ done (M5) |
-| **Network › Proxy** (Electron, text). Accepts socks/http URLs. A value with no scheme is treated as HTTP. Validated on blur or Enter. | apps/desktop/layer/renderer/src/modules/settings/tabs/general.tsx (NettingSetting); apps/desktop/layer/main/src/lib/proxy.ts | `network.proxy`: used by the server's outbound fetcher (env/config) and by the desktop webview | ⬜ todo (M6) |
+| **Network › Proxy** (Electron, text). Accepts socks/http URLs. A value with no scheme is treated as HTTP. Validated on blur or Enter. | apps/desktop/layer/renderer/src/modules/settings/tabs/general.tsx (NettingSetting); apps/desktop/layer/main/src/lib/proxy.ts | The server's proxy (Settings › Feeds › Proxy) carries feed and image traffic in both modes; the window itself follows the system proxy | 🔁 intentionally replaced — the server's own proxy setting covers Lumen's traffic |
 | **Advanced › Enhanced Settings** (`enhancedSettings`, bool, default `false`). A confirmation dialog unlocks the "enhanced" settings listed below. | apps/desktop/layer/renderer/src/modules/settings/tabs/general.tsx; packages/internal/shared/src/settings/hook.ts | Lumen shows every setting, grouped under "Advanced" sections | 🔁 intentionally replaced — no hidden tier; advanced options are always visible but collapsed |
 | **Secure › Warn before opening external links** (`jumpOutLinkWarn`, bool, default `true`). Asks before leaving the app, with a "Trust this domain" option. | packages/internal/shared/src/settings/defaults.ts; apps/desktop/layer/renderer/src/modules/entry-content/components/WarnGoToExternalLink.tsx | `reading.external_link_warning` plus a trusted-domains list | ⬜ todo (M7) |
 | **Send anonymous data** (`sendAnonymousData`, bool, default `true`). Telemetry. | packages/internal/shared/src/settings/defaults.ts; apps/mobile/src/modules/settings/routes/Data.tsx | No telemetry at all | 🔁 intentionally replaced — Lumen collects no telemetry |
-| **Open links in external app** (`openLinksInExternalApp`, mobile, bool, default `false`) | packages/internal/shared/src/settings/defaults.ts; apps/mobile/src/modules/settings/routes/General.tsx | `reading.open_links_externally` (desktop: system browser or in-app webview) | ⬜ todo (M6) |
+| **Open links in external app** (`openLinksInExternalApp`, mobile, bool, default `false`) | packages/internal/shared/src/settings/defaults.ts; apps/mobile/src/modules/settings/routes/General.tsx | Desktop app: web links always open in the default browser | 🔁 intentionally replaced — the desktop app always uses the default browser for links |
 | **Show quick timeline** (`showQuickTimeline`, mobile, default `true`). Strip of top timelines on mobile. | packages/internal/shared/src/settings/defaults.ts | Responsive layout shows a view-switcher strip | ⬜ todo (M7) |
-| **Local-only vs synced keys.** Language, voice, launch-at-login and telemetry never sync. Every other setting syncs to the account. | apps/desktop/layer/renderer/src/atoms/settings/general.ts | Settings are stored server-side as typed groups (✅ M1: `fetch`, `media`). Device-local keys (window, launch-at-login) live in the Tauri store | ⬜ todo (M6) |
+| **Local-only vs synced keys.** Language, voice, launch-at-login and telemetry never sync. Every other setting syncs to the account. | apps/desktop/layer/renderer/src/atoms/settings/general.ts | Server-side groups per account (`ui`, `ai`) or server-wide (`fetch`, `media`, sign-up); per computer: `desktop.json` (mode, server, close to tray), autostart, window state; per browser: theme and pane widths | ✅ done (M6) |
 
 ## Settings › Appearance tab
 
@@ -116,12 +116,12 @@ Defaults come from `packages/internal/shared/src/settings/defaults.ts` (abbrevia
 | **Common › Content Line Height** (`contentLineHeight`, default 1.75). Tight 1.25 / Snug 1.375 / Normal 1.5 / Relaxed 1.75 / Loose 2. | apps/desktop/layer/renderer/src/modules/settings/tabs/appearance.tsx (ContentLineHeight) | `reader.line_height` | ⬜ todo (M7) |
 | **Subscription List › Show unread count** (`sidebarShowUnreadCount`, default `true`) | apps/desktop/layer/renderer/src/modules/settings/tabs/appearance.tsx | `sidebar.show_unread_counts` (folder counts roll up) | ✅ done (M2) |
 | **Subscription List › Hide special badges** (`hideExtraBadge`, default `false`). Hides the Boost and Claimed badges. Enhanced setting. | apps/desktop/layer/renderer/src/modules/settings/tabs/appearance.tsx | Lumen has no boost or claim badges | 🔁 intentionally replaced — boosts and claims don't exist in Lumen |
-| **Interface & Window › Opaque sidebars** (`opaqueSidebar`, default `false`). Window vibrancy/blur, only where the OS supports it. Stored per device. | apps/desktop/layer/renderer/src/modules/settings/tabs/appearance.tsx | `desktop.window_vibrancy` (Tauri window effects) | ⬜ todo (M6) |
+| **Interface & Window › Opaque sidebars** (`opaqueSidebar`, default `false`). Window vibrancy/blur, only where the OS supports it. Stored per device. | apps/desktop/layer/renderer/src/modules/settings/tabs/appearance.tsx | `desktop.window_vibrancy` (Tauri window effects) | ⬜ todo (M7) |
 | **Interface & Window › Show modal overlay** (`modalOverlay`, default `true`). Enhanced setting. | apps/desktop/layer/renderer/src/modules/settings/tabs/appearance.tsx | `ui.modal_overlay` | ⬜ todo (M7) |
 | **Modal draggable** (`modalDraggable`, default `true`). Hidden setting. | packages/internal/shared/src/settings/defaults.ts | `ui.modal_draggable` | ⬜ todo (M7) |
 | **Interface & Window › Reduce motion** (`reduceMotion`, default `false`). Enhanced setting. | apps/desktop/layer/renderer/src/modules/settings/tabs/appearance.tsx | `ui.reduce_motion`, also honouring `prefers-reduced-motion` | ⬜ todo (M7) |
 | **Interface & Window › Use hand cursor** (`usePointerCursor`, default `false`/null). Enhanced setting. | apps/desktop/layer/renderer/src/modules/settings/tabs/appearance.tsx | `ui.pointer_cursor` | ⬜ todo (M7) |
-| **System Integration › Show as badge** (`showDockBadge`, default `true`). Unread count on the dock icon (macOS/Linux). | apps/desktop/layer/renderer/src/modules/settings/tabs/appearance.tsx; apps/desktop/layer/main/src/lib/dock.ts | `desktop.dock_badge` | ⬜ todo (M6) |
+| **System Integration › Show as badge** (`showDockBadge`, default `true`). Unread count on the dock icon (macOS/Linux). | apps/desktop/layer/renderer/src/modules/settings/tabs/appearance.tsx; apps/desktop/layer/main/src/lib/dock.ts | The desktop app always shows the unread count on the dock (macOS, Linux); a setting to turn it off is still to do | ⬜ todo (M7) |
 | **Typography › Content Font** (`readerFontFamily`, default `inherit`). Default (UI font), System, installed fonts, Custom. Stored per device. | apps/desktop/layer/renderer/src/modules/settings/sections/fonts.tsx | `reader.font_family` (serif / sans / mono / custom) | ⬜ todo (M7) |
 | **Content font size** (`contentFontSize`, default 16). Set together with the global size on desktop and separately on mobile. | packages/internal/shared/src/settings/defaults.ts | `reader.font_size` | ⬜ todo (M7) |
 | **Content Display › Thumbnail Ratio** (`thumbnailRatio`, `square`/`original`, default `square`) | apps/desktop/layer/renderer/src/modules/settings/tabs/appearance.tsx (ThumbnailRatio) | `timeline.thumbnail_ratio` | ✅ done (M2) |
@@ -186,7 +186,7 @@ Folo stores integration secrets locally and never uploads them. The tab has sear
 | **Eagle**: enable (`enableEagle`). "Save media to Eagle" sends images and videos to the local Eagle app API. Also in the native image context menu. | packages/internal/shared/src/settings/defaults.ts; apps/desktop/layer/renderer/src/modules/command/commands/integration.tsx; locales/native/en.json | Eagle: images and videos sent to Eagle's local API (configurable address; works when Lumen runs on the same computer) | ✅ done (M4) |
 | **Readwise**: enable (`enableReadwise`), access token (`readwiseToken`). "Save to Readwise" (Reader API). | packages/internal/shared/src/settings/defaults.ts; apps/desktop/layer/renderer/src/modules/command/commands/integration.tsx | Readwise Reader integration | ✅ done (M4) |
 | **Instapaper**: enable, username (`instapaperUsername`), password (`instapaperPassword`). "Save to Instapaper". | packages/internal/shared/src/settings/defaults.ts | Instapaper Simple API (password encrypted server-side), selection sent along | ✅ done (M4) |
-| **Obsidian**: enable, vault path (`obsidianVaultPath`, folder picker). Writes a Markdown note with frontmatter into the vault. | packages/internal/shared/src/settings/defaults.ts; apps/desktop/layer/main/src/ipc/services/obsidian-frontmatter.ts | Obsidian: an `obsidian://new` note with frontmatter and the article as Markdown, opened on this device (writing into the vault folder directly comes with the desktop app, M6) | ✅ done (M4) |
+| **Obsidian**: enable, vault path (`obsidianVaultPath`, folder picker). Writes a Markdown note with frontmatter into the vault. | packages/internal/shared/src/settings/defaults.ts; apps/desktop/layer/main/src/ipc/services/obsidian-frontmatter.ts | Obsidian: an `obsidian://new` note with frontmatter and the article as Markdown, opened on this device (writing into the vault folder directly from the desktop app is planned for M7) | ✅ done (M4) |
 | **Outline**: enable, API base URL (`outlineEndpoint`), API key (`outlineToken`), collection UUID or urlId (`outlineCollection`) | packages/internal/shared/src/settings/defaults.ts | Outline integration | ✅ done (M4) |
 | **Readeck**: enable, base URL (`readeckEndpoint`), API token (`readeckToken`) | packages/internal/shared/src/settings/defaults.ts | Readeck integration | ✅ done (M4) |
 | **Cubox**: enable, API URL (`cuboxToken`), Auto Memo mode (`enableCuboxAutoMemo`: saves the selected text as a memo) | packages/internal/shared/src/settings/defaults.ts | Cubox integration, including memo-from-selection | ✅ done (M4) |
@@ -226,7 +226,7 @@ Folo stores integration secrets locally and never uploads them. The tab has sear
 | **Export Data › Export Database** (full backup including articles) | apps/desktop/layer/renderer/src/modules/settings/tabs/data-control.tsx | Full SQLite backup download (`GET /api/backup`) and restore | ⬜ todo (M7) |
 | Export local database (mobile) | apps/mobile/src/modules/settings/routes/Data.tsx | Same backup endpoint | ⬜ todo (M7) |
 | **Maintenance › Rebuild Database**. Clears the local data cache when rendering breaks. | apps/desktop/layer/renderer/src/modules/settings/tabs/data-control.tsx | "Reset client cache" (clears the WASM/IndexedDB cache; the server is the source of truth) | ⬜ todo (M7) |
-| **Maintenance › Log File** (reveal the log file in Finder/Explorer) | apps/desktop/layer/renderer/src/modules/settings/tabs/data-control.tsx; apps/desktop/layer/main/src/logger.ts | Desktop: reveal the log folder. Server: logs to stdout and a file. | ⬜ todo (M6) |
+| **Maintenance › Log File** (reveal the log file in Finder/Explorer) | apps/desktop/layer/renderer/src/modules/settings/tabs/data-control.tsx; apps/desktop/layer/main/src/logger.ts | Desktop: reveal the log folder. Server: logs to stdout | ⬜ todo (M7) |
 | **Clean Cache** (Electron app cache / web service-worker cache) | apps/desktop/layer/renderer/src/modules/settings/tabs/data-control.tsx | Desktop: clear webview cache. Server: purge the image/readability cache. | ⬜ todo (M7) |
 | **App Cache Limit** (slider 0–500 MB, step 100) | apps/desktop/layer/renderer/src/modules/settings/tabs/data-control.tsx | `storage.cache_limit_mb` for the image proxy cache and media cache | ⬜ todo (M7) |
 | Clear All Data (app menu) | locales/native/en.json (`menu.clearAllData`); apps/desktop/layer/main/src/lib/cleaner.ts | Danger zone: wipe the database (with confirmation) | ⬜ todo (M7) |
@@ -236,7 +236,7 @@ Folo stores integration secrets locally and never uploads them. The tab has sear
 | Folo feature / setting | Where in Folo (file path, relative to repo root) | Lumen equivalent | Status |
 |---|---|---|---|
 | Explainer: notifications are driven by Actions ("Notification of new entry") | apps/desktop/layer/renderer/src/modules/settings/tabs/notifications.tsx | Settings › Notifications explains it and links to Rules | ✅ done (M4) |
-| Registered notification channels list (one per device/browser, marking the current client) | apps/desktop/layer/renderer/src/modules/settings/tabs/notifications.tsx | Channels list (web push per browser, marked “this browser”, plus ntfy, Gotify, Telegram, webhook); desktop notifications come with M6 | ✅ done (M4) |
+| Registered notification channels list (one per device/browser, marking the current client) | apps/desktop/layer/renderer/src/modules/settings/tabs/notifications.tsx | Channels list (web push per browser, marked “this browser”, plus ntfy, Gotify, Telegram, webhook); the desktop app shows them as native notifications (M6) | ✅ done (M4) |
 | Test notification button per channel | apps/desktop/layer/renderer/src/modules/settings/tabs/notifications.tsx | “Send test”, with last sent / last error per channel | ✅ done (M4) |
 | Web: browser permission prompt flow | apps/desktop/layer/renderer/src/modules/settings/tabs/notifications.tsx (`notifications.empty.description_web`) | “Allow” prompt in the rules editor when a rule notifies; shows blocked/unsupported states | ✅ done (M4) |
 
@@ -255,7 +255,7 @@ Folo stores integration secrets locally and never uploads them. The tab has sear
 
 | Folo feature / setting | Where in Folo (file path, relative to repo root) | Lumen equivalent | Status |
 |---|---|---|---|
-| List of owned lists (title, view, subscriber count, edit, delete) | apps/desktop/layer/renderer/src/modules/settings/tabs/lists/index.tsx | Lists section in the sidebar with edit and delete; no subscriber counts (single user) | ✅ done (M4) |
+| List of owned lists (title, view, subscriber count, edit, delete) | apps/desktop/layer/renderer/src/modules/settings/tabs/lists/index.tsx | Lists section in the sidebar with edit and delete; no subscriber counts (lists aren't shared between accounts) | ✅ done (M4) |
 | Create / edit list: title (required), description, image, view | apps/desktop/layer/renderer/src/modules/settings/tabs/lists/modals.tsx | List dialog: title, description, image URL, layout, public page and address | ✅ done (M4) |
 | List fee (Power tokens to subscribe) | locales/app/en.json (`feed_form.fee`); apps/desktop/layer/renderer/src/modules/settings/tabs/lists/modals.tsx | No paid lists | 🔁 intentionally replaced — no crypto or payments |
 | Manage feeds in a list: add from subscriptions, remove, owner column | apps/desktop/layer/renderer/src/modules/settings/tabs/lists/modals.tsx | Feed picker with filter and “Add a whole folder” | ✅ done (M4) |
@@ -268,7 +268,7 @@ Folo stores integration secrets locally and never uploads them. The tab has sear
 | Subscribed feeds table: name, view, subscribed date, updates/week, followers, subs count, tips, latest entry published, error state. Filter: All / RSSHub. | apps/desktop/layer/renderer/src/modules/settings/tabs/feeds.tsx | Feed manager (Settings › Feeds, ⌘K): name, URL, folder path, view, added, posts per week, latest entry, status; filter (failing, paused, quiet, RSSHub) and sort; no follower counts (single user) | ✅ done (M4) |
 | Bulk select → Move to View / Unsubscribe | apps/desktop/layer/renderer/src/modules/settings/tabs/feeds.tsx | Bulk move to folder, change view, refresh interval, refresh, pause/resume, unsubscribe | ✅ done (M4) |
 | Claimed feeds section (claim to receive tips) | apps/desktop/layer/renderer/src/modules/settings/tabs/feeds.tsx; apps/desktop/layer/renderer/src/modules/claim | No feed claiming | 🔁 intentionally replaced — no social ownership or tips |
-| Followers / tip amount columns | apps/desktop/layer/renderer/src/modules/settings/tabs/feeds.tsx | — | 🔁 intentionally replaced — single-user, no tipping |
+| Followers / tip amount columns | apps/desktop/layer/renderer/src/modules/settings/tabs/feeds.tsx | — | 🔁 intentionally replaced — no tipping; feeds aren't shared between accounts |
 
 ## Settings › CLI tab
 
@@ -284,7 +284,7 @@ Folo stores integration secrets locally and never uploads them. The tab has sear
 | Folo feature / setting | Where in Folo (file path, relative to repo root) | Lumen equivalent | Status |
 |---|---|---|---|
 | App and renderer version, commit SHA, copy environment info | apps/desktop/layer/renderer/src/modules/settings/tabs/about.tsx | About page: version, commit, server version (remote), copy diagnostics | ⬜ todo (M7) |
-| Check for updates | apps/desktop/layer/renderer/src/modules/settings/tabs/about.tsx; apps/desktop/layer/main/src/updater | Tauri updater check | ⬜ todo (M6) |
+| Check for updates | apps/desktop/layer/renderer/src/modules/settings/tabs/about.tsx; apps/desktop/layer/main/src/updater | Lumen › Check for Updates… and Settings › General › Desktop app (GitHub Releases); only in builds with the updater key, not yet exercised end to end | ✅ done (M6) |
 | Changelog link, "What's new" notice after upgrade | apps/desktop/layer/renderer/src/modules/settings/tabs/about.tsx; apps/desktop/layer/renderer/src/modules/update-notice | Changelog page plus a post-update toast | ⬜ todo (M7) |
 | App features / tips dialog | apps/desktop/layer/renderer/src/modules/settings/tabs/about.tsx; apps/desktop/layer/renderer/src/modules/app-tip | Feature tour | ⬜ todo (M7) |
 | Rate Folo, review prompt | apps/desktop/layer/renderer/src/modules/settings/tabs/about.tsx; apps/desktop/layer/renderer/src/modules/review-prompt | — | 🔁 intentionally replaced — no app-store rating nags |
@@ -302,13 +302,13 @@ Folo stores integration secrets locally and never uploads them. The tab has sear
 
 | Folo feature / setting | Where in Folo (file path, relative to repo root) | Lumen equivalent | Status |
 |---|---|---|---|
-| Profile: avatar upload/crop, display name, handle, bio, website, social links (Twitter, GitHub, Instagram, Facebook, YouTube, Discord) | apps/desktop/layer/renderer/src/pages/settings/(settings)/profile.tsx; apps/desktop/layer/renderer/src/modules/profile | — | 🔁 intentionally replaced — single-user, no profile |
-| Email: change, verify, approval flow | apps/desktop/layer/renderer/src/pages/settings/(settings)/profile.tsx; locales/settings/en.json (`profile.email.*`) | — | 🔁 intentionally replaced — no accounts |
-| Password: set, change, reset | locales/settings/en.json (`profile.change_password.*`) | No passwords. Protect a remote server with a reverse proxy (Authelia, Caddy basic auth) or a VPN | 🔁 intentionally replaced — no user accounts or login |
-| Two-factor auth (TOTP setup, QR code, verify) | apps/mobile/src/modules/settings/routes/2FASetting.tsx; locales/settings/en.json (`profile.two_factor.*`) | — | 🔁 intentionally replaced — no accounts |
-| Link/unlink social login providers | locales/settings/en.json (`profile.link_social.*`); packages/internal/constants/src/auth-providers.ts | — | 🔁 intentionally replaced — no auth |
-| Delete account | locales/settings/en.json (`profile.delete_account.*`) | "Wipe all data" in Data Control | 🔁 intentionally replaced — no accounts |
-| Sign out | locales/settings/en.json (`titles.sign_out`) | Desktop Remote mode: "Disconnect from server" | 🔁 intentionally replaced — no sessions |
+| Profile: avatar upload/crop, display name, handle, bio, website, social links (Twitter, GitHub, Instagram, Facebook, YouTube, Discord) | apps/desktop/layer/renderer/src/pages/settings/(settings)/profile.tsx; apps/desktop/layer/renderer/src/modules/profile | Name and email in Settings › Account; no avatar, handle or public profile (only opt-in list pages are public) | 🔁 intentionally replaced — name and email only, no public profile |
+| Email: change, verify, approval flow | apps/desktop/layer/renderer/src/pages/settings/(settings)/profile.tsx; locales/settings/en.json (`profile.email.*`) | Settings › Account: change the email (your password is required); no verification email, so no mail server is needed | ✅ done (M6) |
+| Password: set, change, reset | locales/settings/en.json (`profile.change_password.*`) | Settings › Account: change the password (signs out other sessions); admins set a new one in Settings › Users; `lumen-server reset-password` for a locked-out admin | ✅ done (M6) |
+| Two-factor auth (TOTP setup, QR code, verify) | apps/mobile/src/modules/settings/routes/2FASetting.tsx; locales/settings/en.json (`profile.two_factor.*`) | — | 🔁 intentionally replaced — email and password only (ADR 0009) |
+| Link/unlink social login providers | locales/settings/en.json (`profile.link_social.*`); packages/internal/constants/src/auth-providers.ts | — | 🔁 intentionally replaced — email and password only (ADR 0009) |
+| Delete account | locales/settings/en.json (`profile.delete_account.*`) | Settings › Account › Delete account (with your password); admins can delete users | ✅ done (M6) |
+| Sign out | locales/settings/en.json (`titles.sign_out`) | Settings › Account › Sign out, the palette's “Sign out”, and per-session sign-out in Sessions and API tokens | ✅ done (M6) |
 
 ## Settings › Mobile-only settings (not on desktop)
 
@@ -322,7 +322,7 @@ Folo stores integration secrets locally and never uploads them. The tab has sear
 | Hide header while reading (`autoHideReaderHeader`, default `false`) | apps/mobile/src/modules/settings/routes/Reading.tsx | `reader.auto_hide_header` | ⬜ todo (M7) |
 | Haptic feedback (`hapticFeedback`, default `true`) | apps/mobile/src/atoms/settings/ui.ts | — | 🔁 intentionally replaced — no native mobile app (responsive web/PWA only) |
 | Show unread count in view and subscription list (`showUnreadCountViewAndSubscriptionMobile`) | packages/internal/shared/src/settings/defaults.ts | `sidebar.show_unread_counts` covers this | ✅ done (M2) |
-| Show unread count on app icon (`showUnreadCountBadgeMobile`) | packages/internal/shared/src/settings/defaults.ts | PWA Badging API / desktop dock badge | ⬜ todo (M6) |
+| Show unread count on app icon (`showUnreadCountBadgeMobile`) | packages/internal/shared/src/settings/defaults.ts | Desktop app: dock badge with the unread count (the PWA Badging API isn't used) | ✅ done (M6) |
 | Onboarding reading preference: Conservative (on click) / Balanced (on scroll) / Radical (on display) | locales/mobile/default/en.json (`onboarding.reading_*`) | Onboarding step that sets the mark-as-read options | ⬜ todo (M7) |
 | Pull up to go to the next entry | locales/mobile/default/en.json (`entry.pull_up_to_next_entry`) | Overscroll-to-next in the reader (touch) | ⬜ todo (M7) |
 | Save image to album / share image | locales/mobile/default/en.json (`image.*`) | Lightbox: Download (through the proxy, `?download=1` sets `Content-Disposition`), Share (Web Share API, copy fallback), Copy link, Open original | ✅ done (M3) |
@@ -486,11 +486,11 @@ Folo stores integration secrets locally and never uploads them. The tab has sear
 |---|---|---|---|
 | Corner (mini) audio player: play/pause (Space), ±10 s, progress, volume, mute, download, open entry, close, full screen | apps/desktop/layer/renderer/src/modules/player/corner-player.tsx; locales/app/en.json (`player.*`) | Corner player: play/pause (Space), −10 s / +30 s (Shift+←/→), seek bar, volume, mute, speed (0.75–2×), download, open episode, close, full-screen player with artwork and transcript | ✅ done (M3) |
 | Playback position memory, background playback | apps/desktop/layer/renderer/src/modules/player | Positions saved server-side (`PUT /api/entries/{id}/playback`, every 15 s, on pause, on close and on page hide) and resumed on any device; one app-wide audio element keeps playing while you browse; OS media keys via the Media Session API | ✅ done (M3) |
-| Media Session / OS media keys | apps/mobile (native player) | Media Session API / Tauri media keys | ⬜ todo (M6) |
+| Media Session / OS media keys | apps/mobile (native player) | Media Session API / OS media keys | ⬜ todo (M7) |
 | Inline video player and video previews (autoplay setting) | apps/desktop/layer/renderer/src/modules/entry-column/Items/video-item.tsx | Video players in the lightbox and the reader (`autoplay_video` respected), muted hover previews in the Videos grid | ✅ done (M3) |
 | TTS for entries (play entry as audio with the selected voice; ⇧⌘V) | apps/desktop/layer/renderer/src/modules/player/entry-tts.ts; apps/desktop/layer/renderer/src/modules/player/tts-service.ts | TTS via local Piper or a remote provider, played in the mini player | ✅ done (M5) |
 | TTS quota (paid) | locales/settings/en.json (`plan.features.MAX_AI_TEXT_TO_SPEECH_PER_DAY`) | Unlimited | 🔁 intentionally replaced — no quotas |
-| Native context menu on media: save image/video (as), copy image/address, open in browser, save to Eagle | locales/native/en.json (`contextMenu.*`) | Custom context menu on media | ⬜ todo (M6) |
+| Native context menu on media: save image/video (as), copy image/address, open in browser, save to Eagle | locales/native/en.json (`contextMenu.*`) | Custom context menu on media | ⬜ todo (M7) |
 
 ## AI features
 
@@ -595,7 +595,7 @@ Folo calls a rule an "action". Each rule has a name, an enabled flag, a conditio
 | Quick search panel (⌘K) over entries and feeds; search type All / Entry / Feed | apps/desktop/layer/renderer/src/modules/command/commands/global.tsx; locales/app/en.json (`search.*`) | ⌘K finds commands, feeds, lists, inboxes and settings, and searches entries (server-side FTS) | ✅ done (M4) |
 | Local-mode search notice (searches locally cached data) | locales/app/en.json (`search.result_count_local_mode`, `search.tooltip.local_search`) | Not needed: search always runs server-side over the whole archive (SQLite FTS5) | ✅ done (M4) |
 | Discover search for feeds and lists | apps/desktop/layer/renderer/src/modules/discover | Discover: RSSHub catalogue search and following lists by URL | ✅ done (M4) |
-| Find in page (Electron find bar: next/previous match) | apps/desktop/layer/main/src/manager/find-bar.ts; locales/native/en.json (`findBar.*`) | Find in reader (⌘F) | ⬜ todo (M6) |
+| Find in page (Electron find bar: next/previous match) | apps/desktop/layer/main/src/manager/find-bar.ts; locales/native/en.json (`findBar.*`) | Find in reader (⌘F) | ⬜ todo (M7) |
 | CLI search (feeds, lists, trending) | apps/cli/src/commands/search.ts | `lumen search` | ⬜ todo (M7) |
 
 ## Notifications
@@ -603,11 +603,11 @@ Folo calls a rule an "action". Each rule has a name, an enabled flag, a conditio
 | Folo feature / setting | Where in Folo (file path, relative to repo root) | Lumen equivalent | Status |
 |---|---|---|---|
 | New-entry notifications via the Action operation | packages/internal/store/src/modules/action/constant.ts | Rule → notify | ✅ done (M4) |
-| Desktop OS notifications (Electron) | apps/desktop/layer/main | Tauri notification plugin | ⬜ todo (M6) |
+| Desktop OS notifications (Electron) | apps/desktop/layer/main | Native notifications for rule notifications while the window is in the background (notification plugin) | ✅ done (M6) |
 | Web push notifications (browser) | apps/desktop/layer/renderer/src/modules/settings/tabs/notifications.tsx | Web Push with VAPID from the server (RFC 8291/8292, no third-party service), service worker shows it and opens the entry | ✅ done (M4) |
 | Mobile push notifications (FCM/APNs) | apps/mobile; locales/mobile/default/en.json (`permission.notification_denied`) | ntfy / Gotify / Telegram push instead (see additions) | 🔁 intentionally replaced — no native mobile app; self-hosted push channels |
 | Email notification of AI task results | locales/ai/en.json (`tasks.notify.email*`) | SMTP notification channel | ✅ done (M5) |
-| In-app toast for app update available / upgraded | locales/app/en.json (`notify.*`) | Update toast | ⬜ todo (M6) |
+| In-app toast for app update available / upgraded | locales/app/en.json (`notify.*`) | Toast “Lumen x.y is available” with “Restart to update” | ✅ done (M6) |
 
 ## Keyboard shortcuts (default map)
 
@@ -683,7 +683,7 @@ Source of the defaults: `apps/desktop/layer/renderer/src/modules/command/hooks/u
 | AI onboarding guide (chat-based interest discovery, suggestions, selected feeds) | apps/desktop/layer/renderer/src/modules/ai-onboarding; locales/app/en.json (`new_user_guide.*`) | Optional AI step | ✅ done (M5) |
 | Mobile onboarding: language, reading preferences, interests, import, edit profile | locales/mobile/default/en.json (`onboarding.*`) | Covered by the first-run wizard (minus profile) | ⬜ todo (M7) |
 | App tip / feature introduction dialog | apps/desktop/layer/renderer/src/modules/app-tip | "What's new" and tips | ⬜ todo (M7) |
-| Login screen (email/password, magic link, OAuth providers, last used) | apps/desktop/layer/renderer/src/modules/auth; locales/app/en.json (`login.*`) | — (desktop Remote mode asks for server URL plus token) | 🔁 intentionally replaced — no accounts |
+| Login screen (email/password, magic link, OAuth providers, last used) | apps/desktop/layer/renderer/src/modules/auth; locales/app/en.json (`login.*`) | Sign-in screen with email and password, first-run setup, and sign-up when an admin opens it; no magic link or OAuth providers | ✅ done (M6) |
 | Download app prompts (get mobile/desktop app) | apps/desktop/layer/renderer/src/modules/download; locales/app/en.json (`download.*`) | — | 🔁 intentionally replaced — no app-store funnel |
 | Error pages (crash, not found, entry/feed not found, reset local DB, submit issue, RSSHub problem, web app updated) | locales/app/en.json (`errors_page.*`) | Error boundary and 404 pages | ⬜ todo (M7) |
 
@@ -691,23 +691,23 @@ Source of the defaults: `apps/desktop/layer/renderer/src/modules/command/hooks/u
 
 | Folo feature / setting | Where in Folo (file path, relative to repo root) | Lumen equivalent | Status |
 |---|---|---|---|
-| System tray icon (open, quit, unread) and start-in-tray at login | apps/desktop/layer/main/src/lib/tray.ts; packages/internal/shared/src/desktop-launch.ts | Tauri tray | ⬜ todo (M6) |
-| Dock/taskbar unread badge | apps/desktop/layer/main/src/lib/dock.ts | Tauri badge | ⬜ todo (M6) |
-| Application menu: File/Edit/View/Window/Help, Quick Add, Discover, Search, Settings…, Always on top, Toggle full screen, Zoom, Reload/Force reload, Dev tools, Speech, Check for updates, Open log file, Clear all data, Folo releases | apps/desktop/layer/main/src/menu.ts; locales/native/en.json (`menu.*`) | Native menu via Tauri | ⬜ todo (M6) |
-| Always on top window | locales/native/en.json (`menu.alwaysOnTop`) | Window menu toggle | ⬜ todo (M6) |
-| Auto-updater (GitHub releases, store builds, update toast "click to restart") | apps/desktop/layer/main/src/updater; locales/app/en.json (`notify.update_info*`) | Tauri updater plugin | ⬜ todo (M6) |
+| System tray icon (open, quit, unread) and start-in-tray at login | apps/desktop/layer/main/src/lib/tray.ts; packages/internal/shared/src/desktop-launch.ts | Tray: Open Lumen, Refresh all feeds, Quit; unread count in the tooltip; click opens the window; starts in the tray at login | ✅ done (M6) |
+| Dock/taskbar unread badge | apps/desktop/layer/main/src/lib/dock.ts | Dock badge with the unread count (macOS, Linux; Windows has no badge API) | ✅ done (M6) |
+| Application menu: File/Edit/View/Window/Help, Quick Add, Discover, Search, Settings…, Always on top, Toggle full screen, Zoom, Reload/Force reload, Dev tools, Speech, Check for updates, Open log file, Clear all data, Folo releases | apps/desktop/layer/main/src/menu.ts; locales/native/en.json (`menu.*`) | Native menu: Lumen (About, Settings…, Account…, Switch Server…, Check for Updates…, Hide, Quit), File (Add Feed…, Discover…, Refresh All Feeds, Import or Export OPML…), Edit (standard items, Command Palette…), View (Reload, Full Screen), Window (Minimize, Zoom, Always on Top), Help (Keyboard Shortcuts, Lumen on GitHub); items run the web app's commands. Zoom, dev tools, speech and log file items are not included | ✅ done (M6) |
+| Always on top window | locales/native/en.json (`menu.alwaysOnTop`) | Window › Always on Top | ✅ done (M6) |
+| Auto-updater (GitHub releases, store builds, update toast "click to restart") | apps/desktop/layer/main/src/updater; locales/app/en.json (`notify.update_info*`) | Updater plugin against GitHub Releases `latest.json`; signed bundles from the release workflow once `TAURI_SIGNING_PRIVATE_KEY` is set (ADR 0010) | ✅ done (M6) |
 | Renderer OTA hot updates | apps/ota | — | 🔁 intentionally replaced — Tauri updater ships whole builds; the server UI updates with the Docker image |
-| Deep links / custom protocol (open feed, entry, add feed from browser) | apps/desktop/layer/main/src/lib/deep-link.ts | `lumen://` scheme (`lumen://subscribe?url=`, `lumen://entry/:id`), registered as a `feed:` handler | ⬜ todo (M6) |
-| Window state (size, position), multiple-window handling, lifecycle | apps/desktop/layer/main/src/manager/window.ts; apps/desktop/layer/main/src/manager/lifecycle.ts | Tauri window-state plugin | ⬜ todo (M6) |
-| Native context menus (copy, look up, search with Google, spelling, inspect, save image/video/link as) | locales/native/en.json (`contextMenu.*`) | Context menu in the webview | ⬜ todo (M6) |
-| "Open external app?" confirmation for non-http URL schemes | locales/native/en.json (`dialog.openExternalApp.*`) | Confirmation dialog | ⬜ todo (M6) |
-| File downloads (media, attachments) with sane file names | apps/desktop/layer/main/src/lib/download.ts | Tauri download to the Downloads folder | ⬜ todo (M6) |
-| Proxy for app traffic | apps/desktop/layer/main/src/lib/proxy.ts | Desktop proxy setting (local mode); the server has its own | ⬜ todo (M6) |
-| Window blur/vibrancy (opaque sidebar setting) | apps/desktop/layer/renderer/src/modules/settings/tabs/appearance.tsx | Tauri window effects | ⬜ todo (M6) |
+| Deep links / custom protocol (open feed, entry, add feed from browser) | apps/desktop/layer/main/src/lib/deep-link.ts | `lumen://subscribe?url=…` (opens Add feed), `lumen://entry/{id}`, and `feed:` URLs; a second launch hands the link to the running app | ✅ done (M6) |
+| Window state (size, position), multiple-window handling, lifecycle | apps/desktop/layer/main/src/manager/window.ts; apps/desktop/layer/main/src/manager/lifecycle.ts | Window state plugin (size, position); one main window | ✅ done (M6) |
+| Native context menus (copy, look up, search with Google, spelling, inspect, save image/video/link as) | locales/native/en.json (`contextMenu.*`) | Context menu in the webview (save image/link as, look up) | ⬜ todo (M7) |
+| "Open external app?" confirmation for non-http URL schemes | locales/native/en.json (`dialog.openExternalApp.*`) | Pages can only open `http(s)` and `mailto` links; other schemes are refused | 🔁 intentionally replaced — other schemes are refused instead of confirmed |
+| File downloads (media, attachments) with sane file names | apps/desktop/layer/main/src/lib/download.ts | Tauri download to the Downloads folder | ⬜ todo (M7) |
+| Proxy for app traffic | apps/desktop/layer/main/src/lib/proxy.ts | The built-in server uses Settings › Feeds › Proxy; remote mode uses the server's | 🔁 intentionally replaced — the server's own proxy setting covers Lumen's traffic |
+| Window blur/vibrancy (opaque sidebar setting) | apps/desktop/layer/renderer/src/modules/settings/tabs/appearance.tsx | Tauri window effects | ⬜ todo (M7) |
 | Web build of the same app (browser) | apps/desktop (vite.config.ts, wrangler.jsonc) | Leptos WASM web UI served by the Axum server | ✅ done (M2) |
-| Native mobile apps (iOS / Android, React Native) | apps/mobile | Responsive web / installable PWA | 🔁 intentionally replaced — no native mobile app in scope |
+| Native mobile apps (iOS / Android, React Native) | apps/mobile | iPhone: Tauri 2 iOS app in remote mode (ADR 0011); Android: responsive web / installable PWA | ⬜ todo (M7) |
 | Settings sync across devices through the Folo account (with sync indicator, offline, sync queue) | apps/desktop/layer/renderer/src/modules/settings/helper/sync-queue.ts; apps/desktop/layer/renderer/src/modules/settings/helper/SyncIndicator.tsx; locales/app/en.json (`sync_indicator.*`) | Settings live on the self-hosted server; desktop Remote mode reads and writes them there; per-device keys stay local | 🔁 intentionally replaced — self-hosted server instead of Folo cloud sync |
-| Offline local database cache (SQLite/IndexedDB on the client, rebuildable) | packages/internal/database | Desktop local mode embeds the server's SQLite; Remote mode keeps a client cache | ⬜ todo (M6) |
+| Offline local database cache (SQLite/IndexedDB on the client, rebuildable) | packages/internal/database | Local mode runs the server's SQLite on the computer (works offline); a client cache for remote mode is still to do | ⬜ todo (M7) |
 
 ## Paid plan features (all map to "unlimited, no billing")
 
@@ -729,7 +729,7 @@ Plan matrix from folo.is/pricing (Free / Basic / Plus / Pro) and `locales/settin
 | AI model selection (none / none / curated / all) | locales/settings/en.json (`plan.features.AI_MODEL_SELECTION`) | Any model from any configured provider | 🔁 intentionally replaced — no billing, unlimited |
 | Bring your own key (Plus+) | locales/settings/en.json (`plan.features.AI_BRING_YOUR_OWN_KEY`) | Always on (the only way AI works) | 🔁 intentionally replaced — no billing, unlimited |
 | Boosts / feed refresh acceleration (0 / 0 / ×10 / ×100) | locales/settings/en.json (`plan.features.BOOSTS`; apps/desktop/layer/renderer/src/modules/power) | Per-feed and per-folder refresh interval, down to a configurable minimum | 🔁 intentionally replaced — self-hosted scheduler, user sets intervals |
-| Private subscriptions (Basic+) | locales/settings/en.json (`plan.features.PRIVATE_SUBSCRIPTION`) | Everything is private by default | 🔁 intentionally replaced — single-user, nothing public |
+| Private subscriptions (Basic+) | locales/settings/en.json (`plan.features.PRIVATE_SUBSCRIPTION`) | Everything is private by default | 🔁 intentionally replaced — everything is private to its account |
 | Secure image proxy (Basic+) | locales/settings/en.json (`plan.features.SECURE_IMAGE_PROXY`) | Built-in image proxy for everyone | 🔁 intentionally replaced — no billing, unlimited |
 | Third-party integrations (Basic+) | locales/settings/en.json (`plan.features.INTEGRATION_SUPPORTED`) | All integrations free | 🔁 intentionally replaced — no billing, unlimited |
 | Priority support (email / Discord) | locales/settings/en.json (`plan.features.PRIORITY_SUPPORT`) | Community issues | 🔁 intentionally replaced — open-source self-hosted project |
@@ -739,7 +739,7 @@ Plan matrix from folo.is/pricing (Free / Basic / Plus / Pro) and `locales/settin
 
 | Folo feature / setting | Where in Folo (file path, relative to repo root) | Lumen equivalent | Status |
 |---|---|---|---|
-| User accounts, sign-up/sign-in (email, magic link, OAuth: Google, GitHub, Apple, …), one-time token login | apps/desktop/layer/renderer/src/modules/auth; packages/internal/constants/src/auth-providers.ts | Single user; Remote mode uses a server token | 🔁 intentionally replaced — no accounts/auth |
+| User accounts, sign-up/sign-in (email, magic link, OAuth: Google, GitHub, Apple, …), one-time token login | apps/desktop/layer/renderer/src/modules/auth; packages/internal/constants/src/auth-providers.ts | Accounts with email and password (ADR 0009): first-run setup, admin-created users, optional open sign-up, browser sessions and personal API tokens | ✅ done (M6) |
 | Public user profile (subscriptions, created lists, share profile, toggle item style) | apps/desktop/layer/renderer/src/modules/profile; apps/desktop/layer/renderer/src/modules/user; locales/app/en.json (`user_profile.*`) | — (opt-in public list pages only) | 🔁 intentionally replaced — no social profile |
 | Profile OG share images (user, feed, list) | apps/ssr/src/router/og/* | OG meta on public list pages only | 🔁 intentionally replaced — only public lists are shareable |
 | Followers counts / subscriber counts on feeds | locales/common/en.json (`feed.follower_*`) | — | 🔁 intentionally replaced — no community data |
@@ -750,7 +750,7 @@ Plan matrix from folo.is/pricing (Free / Basic / Plus / Pro) and `locales/settin
 | Paid lists / list subscription fee | locales/app/en.json (`feed_form.fee`) | — | 🔁 intentionally replaced — no crypto |
 | Boost feeds with Power | apps/desktop/layer/renderer/src/modules/power | — | 🔁 intentionally replaced — no crypto |
 | Achievements | apps/mobile/src/modules/settings/routes/Achievement.tsx | — | 🔁 intentionally replaced — no gamification |
-| User roles (Admin / Free / Basic / Plus / Pro) | packages/internal/constants/src/enums.ts (`UserRole`) | — | 🔁 intentionally replaced — single user, no tiers |
+| User roles (Admin / Free / Basic / Plus / Pro) | packages/internal/constants/src/enums.ts (`UserRole`) | Admins and regular users; no paid tiers | 🔁 intentionally replaced — admin and regular users, no tiers |
 | Anonymous telemetry / tracker | packages/internal/tracker | — | 🔁 intentionally replaced — no telemetry |
 
 ---
@@ -782,7 +782,7 @@ Lumen-only features. They are not counted in the parity summary above.
 | **Local Piper TTS** (offline voices) | Folo cloud TTS voices | Piper binary on the server (not bundled in the image) and a voice download manager | ✅ done (M5) |
 | **Semantic search via embeddings** ("find similar", natural-language search, related entries) | Keyword quick search | `entry_embeddings` (unit f32 vectors in SQLite, exact scan, no native extension), hybrid FTS5 + vector ranking (reciprocal rank fusion), related entries in the reader | ✅ done (M5) |
 | **Docker server** (single container: Axum API, WASM UI, SQLite, scheduler; optional RSSHub sidecar in Compose) | Folo cloud backend | `Dockerfile` (static musl on distroless, 30.2 MB) and `docker-compose.yml` (127.0.0.1-only, optional RSSHub profile); arm64 verified locally, amd64 built in CI | ✅ done (M1) |
-| **Desktop "Local" vs "Remote" mode**: embedded server, or connect to a self-hosted server with URL plus token | Folo account sync | Tauri app connection settings | ⬜ todo (M6) |
+| **Desktop "Local" vs "Remote" mode**: embedded server, or connect to a self-hosted server with URL plus token | Folo account sync | First-run page and Lumen › Switch Server…: the built-in server (data in the app folder, stable local port) or a server address, checked with `/api/health`; sign-in is the server's own (ADR 0010) | ✅ done (M6) |
 | **Public read-only list pages** (opt-in per list, with RSS/JSON Feed/OPML output and OG meta) | Folo public list/profile pages (apps/ssr) | Opt-in `/public/lists/{slug}` with RSS, JSON Feed, OPML and OG tags | ✅ done (M4) |
 | **Rules "run on existing entries"** (backfill) | Folo rules apply to new entries | “Run on existing” in the rules editor (`POST /api/rules/{id}/run`) | ✅ done (M4) |
 | **Lumen CLI** (Rust) against the local or remote API | Folo CLI (apps/cli, npx-based, needs a Folo login) | `lumen` binary | ⬜ todo (M7) |

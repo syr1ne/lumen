@@ -23,7 +23,7 @@ Everything stays free; there are no plans or limits.
 ## Sessions and tokens
 
 - **Browser:** signing in sets an `HttpOnly`, `SameSite=Lax` cookie (`Secure` when the request came over HTTPS, directly or via `X-Forwarded-Proto`) holding a random 256-bit token. Only its SHA-256 is stored (`sessions`). Sessions last 30 days and are extended while used; users can see and end their sessions.
-- **Desktop app and scripts:** personal API tokens, sent as `Authorization: Bearer`. The desktop app's remote mode signs in with email and password once and keeps the token it gets back; tokens can be listed and revoked in account settings.
+- **Scripts and other clients:** personal API tokens, sent as `Authorization: Bearer`, created in account settings or with `POST /api/auth/token` (email and password); they can be listed and revoked there. (The desktop app's remote mode ended up using the server's own sign-in page and cookie instead of a stored token; see ADR 0010.)
 - **Cross-site requests:** cookie-authenticated requests that change something must come from Lumen's own origin, on top of `SameSite=Lax`: `Sec-Fetch-Site` must be `same-origin` (or `none`) where the browser sends it, otherwise `Origin`/`Referer` must match `Host` (or `X-Forwarded-Host`). The sign-in endpoints get the same check, so another site can't sign a visitor into its own account. Bearer-token requests aren't affected. For browsers to send a real `Origin` on same-origin requests, the `Referrer-Policy` changed from `no-referrer` to `same-origin` (other sites still get no referrer).
 - **Brute force:** after 5 failed sign-ins for an email or from an address within 15 minutes, further attempts are refused until the window passes. Unknown emails take as long to check as wrong passwords.
 - **Cookie lifetime:** the cookie itself is kept for 400 days (the browser maximum); the server-side expiry (30 days without use) is what ends a session.
@@ -45,4 +45,5 @@ Everything stays free; there are no plans or limits.
 
 - The README's "no authentication" guidance is replaced: Lumen can be exposed directly behind TLS, though a reverse proxy remains recommended.
 - Tests sign in first; the end-to-end suite creates its account in a setup step.
+- Recovery when nobody can sign in: `lumen-server reset-password <email>` on the server.
 - PARITY.md rows that were "intentionally replaced" because Lumen had no accounts (sign-in, profile, sessions) are revisited.

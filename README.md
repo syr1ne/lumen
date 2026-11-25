@@ -1,8 +1,8 @@
 # Lumen
 
-A fast, self-hostable RSS and information reader written in Rust. Single user, no accounts, every feature included.
+A fast, self-hostable RSS and information reader written in Rust, for you or a small group. Sign in with email and password; every feature is included and nothing costs money.
 
-> **Status: milestones 1–5 complete** (backend, reader UI, views and media, power features, AI). The web UI has:
+> **Status: milestones 1–6 complete** (backend, reader UI, views and media, power features, AI, accounts and the desktop app). Lumen has:
 > - a three-pane reader with a nested, drag-and-drop folder tree, six views (Articles, Social, Pictures, Videos, Audio, Notifications), a lightbox, quick look and a podcast player with transcripts
 > - automation rules (hide, star, mark read, rewrite, full text, notify, webhooks) that run on new or starred entries
 > - lists (with optional public pages), smart folders, and inboxes fed by webhook or by a mailbox (IMAP)
@@ -12,6 +12,8 @@ A fast, self-hostable RSS and information reader written in Rust. Single user, n
 > - Spotlight highlighting, a feed manager, full-text search, OPML import/export, a ⌘K palette and vim-style shortcuts
 > - AI with your own key or a local model (Anthropic, OpenAI, Gemini, OpenRouter, Ollama, any OpenAI-compatible server): summaries, bilingual translation, a chat that can search and read your feeds (plus MCP tools), AI shortcuts, scheduled AI reports, sorting by relevance, read aloud, transcripts for episodes without one, and search by meaning
 > - highlights with notes on any passage
+> - accounts: each person has their own library; admins add users; sessions and personal API tokens can be reviewed and revoked
+> - a desktop app (macOS, Windows, Linux) that runs Lumen on your computer or connects to your server, with a tray, unread badge, native notifications and `lumen://` / `feed:` links
 >
 > See [docs/PARITY.md](docs/PARITY.md) for what's left.
 
@@ -23,7 +25,7 @@ A fast, self-hostable RSS and information reader written in Rust. Single user, n
 docker compose up -d
 ```
 
-Then open http://localhost:8420. Data lives in the `lumen-data` volume.
+Then open http://localhost:8420 and create the first account: it becomes the admin, and it gets any library that was already there (from versions before accounts). Data lives in the `lumen-data` volume.
 
 The image is a static binary on an empty distroless base: about 34 MB unpacked with the web UI, around 20 MiB of RAM at idle. It runs as a non-root user and has a built-in healthcheck.
 
@@ -42,6 +44,19 @@ cargo install trunk --locked --version 0.21.14
 cargo build --release -p lumen-server
 ./target/release/lumen-server                         # http://127.0.0.1:8420, data in ./data
 ```
+
+### Desktop app
+
+Download it from [GitHub Releases](https://github.com/lumen-reader/lumen/releases). On first launch it asks whether to run Lumen **on this computer** (your library stays local; nothing else to install) or to **connect to a Lumen server** (enter its address, then sign in as on the web). Switch later from **Lumen › Switch Server…**.
+
+To build it yourself (after building the web UI as above):
+
+```bash
+cargo run -p lumen-desktop                           # development build
+(cd crates/desktop && npx @tauri-apps/cli@2 build)   # installable bundle in target/release/bundle
+```
+
+On Linux you need the system web view first (`libwebkit2gtk-4.1-dev`, `libayatana-appindicator3-dev`, `librsvg2-dev`). See [ADR 0010](docs/ADR/0010-desktop.md) for how it works.
 
 ### UI development
 
@@ -94,80 +109,73 @@ Refresh behaviour lives under `GET/PUT /api/settings/fetch`:
 - RSSHub URL
 - retention
 
+### Accounts
+
+Everyone signs in, also on `localhost`. Admins manage people in **Settings › Users**: add someone with a starting password, make them an admin, set a new password, disable or delete them, or let anyone create an account (open sign-up is off by default). Each account has its own feeds, entries, rules, lists, settings, AI providers and chats; server-wide settings (fetching, images, sign-up) are for admins.
+
+Locked out? On the server, `lumen-server reset-password you@example.com` sets a new random password and prints it (in Docker: `docker compose exec lumen lumen-server reset-password you@example.com`).
+
 Moving from Feedly, Inoreader, Folo, NetNewsWire, Miniflux or FreshRSS? See [docs/MIGRATING.md](docs/MIGRATING.md).
 
 ## Exposing Lumen safely
 
-**Lumen has no login.** Anyone who can reach the port can read and change everything. That's why it binds to `127.0.0.1` by default, and why it logs a warning when you bind to anything else.
+Everything except a few public paths (below) needs a sign-in. Lumen still binds to `127.0.0.1` by default; to reach it from other devices:
 
-If you want to reach it from other devices, pick one of these:
-
-1. **LAN only.** Set `APP_BIND=0.0.0.0` (or publish the Docker port on your LAN IP). Only do this on a network you trust.
-2. **VPN (recommended).** Use Tailscale, WireGuard or ZeroTier, and publish the port only on the VPN interface (e.g. `100.x.y.z:8420:8420`).
-3. **Reverse proxy with its own authentication.** Put Caddy, Traefik or nginx in front, with basic auth, Authelia, Authentik or oauth2-proxy. Caddy example:
+1. **VPN (simplest).** Tailscale, WireGuard or ZeroTier; publish the port only on the VPN interface (e.g. `100.x.y.z:8420:8420`).
+2. **Reverse proxy with TLS.** Put Caddy, Traefik or nginx in front so passwords and session cookies never travel unencrypted:
 
    ```
    reader.example.com {
-       basicauth {
-           me $2a$14$...   # caddy hash-password
-       }
        reverse_proxy 127.0.0.1:8420
    }
    ```
 
-   Keep the long-lived `/api/events` stream unbuffered. Caddy does this by default; for nginx, set `proxy_buffering off`.
+   Lumen marks its session cookie `Secure` when the proxy sends `X-Forwarded-Proto: https` (Caddy and Traefik do). Keep the long-lived `/api/events` stream unbuffered: Caddy does this by default; for nginx, set `proxy_buffering off`. You can still add your proxy's own login on top, but the desktop app and API tokens then need to get past it too.
+3. **LAN only.** `APP_BIND=0.0.0.0` (or publish the Docker port on your LAN IP), on a network you trust: without TLS, passwords cross the network in the clear.
 
-Other hardening that's already on:
+What's already on:
 
-- All feed HTML is sanitised with an allow-list (`ammonia`).
-- Only well-known video hosts may be embedded.
-- Every response carries a strict Content-Security-Policy, plus `nosniff` and `no-referrer`.
+- Passwords are hashed with Argon2id. Sessions and API tokens are random 256-bit values of which only the SHA-256 is stored.
+- The session cookie is `HttpOnly` and `SameSite=Lax`, and requests that change something are refused unless they come from Lumen's own pages (`Sec-Fetch-Site`, or `Origin`/`Referer` against the host).
+- After 5 failed sign-ins for an email or from an address within 15 minutes, further attempts wait.
+- Each person's data is separate: someone else's feed, entry or rule answers 404.
+- All feed HTML is sanitised with an allow-list (`ammonia`), and only well-known video hosts may be embedded.
+- Every response carries a strict Content-Security-Policy, `nosniff` and `Referrer-Policy: same-origin` (other sites get no referrer).
 - Rule webhooks run from the server's job queue with retries; only `http(s)` URLs are accepted.
 
 ### Paths meant for the outside world
 
-Two kinds of path are designed to be reachable without your proxy's login. Leave everything else behind it.
+These work without signing in, each with its own protection:
 
 - **Inbox webhooks**, `POST /api/inboxes/{handle}/webhook`. Each inbox has its own random secret, required in the `X-Lumen-Secret` header (or `Authorization: Bearer …`) and compared in constant time. Unknown handles and wrong secrets get the same 401, so handles can't be probed. Pushed content is sanitised like feed HTML, and you can rotate the secret at any time.
 - **Public list pages**, `GET /public/lists/{slug}` (plus `.rss`, `.json` and `.opml`). These are off unless you switch on "Public page" for a list. They are read-only and show only that list's recent entries and its feed URLs.
-
-With Caddy, for example, let these through and keep basic auth on everything else:
-
-```
-reader.example.com {
-    @open path_regexp ^/(public/lists/[^/]+|api/inboxes/[a-z0-9_-]+/webhook)$
-    handle @open {
-        reverse_proxy 127.0.0.1:8420
-    }
-    handle {
-        basicauth {
-            me $2a$14$...
-        }
-        reverse_proxy 127.0.0.1:8420
-    }
-}
-```
+- **Sign-in**, `/api/auth/*` (throttled, and refused from other sites), `/api/health`, and the MCP OAuth callback (protected by its one-time state).
 
 ## API
 
 - OpenAPI spec: `GET /api/openapi.json` (generated from the code with `utoipa`).
 - Live updates: `GET /api/events` (Server-Sent Events: `entries_added`, `feed_updated`, `feed_error`, `unread_changed`, `tree_changed`, `refresh_started`, `refresh_finished`, and `resync` if a client falls behind).
 
-Examples:
+Scripts authenticate with a personal API token: create one in **Settings › Account**, or sign in for one:
 
 ```bash
-curl -X POST localhost:8420/api/folders -H 'content-type: application/json' -d '{"name":"Tech"}'
-curl -X POST localhost:8420/api/feeds   -H 'content-type: application/json' -d '{"url":"blog.rust-lang.org","folder_id":1}'
-curl localhost:8420/api/tree
-curl 'localhost:8420/api/entries?folder_id=1&filter=unread'
-curl -X POST localhost:8420/api/opml --data-binary @subscriptions.opml
+TOKEN=$(curl -s -X POST localhost:8420/api/auth/token -H 'content-type: application/json' \
+  -d '{"email":"you@example.com","password":"…","name":"my script"}' | jq -r .token)
+auth="Authorization: Bearer $TOKEN"
+curl -X POST localhost:8420/api/folders -H "$auth" -H 'content-type: application/json' -d '{"name":"Tech"}'
+curl -X POST localhost:8420/api/feeds   -H "$auth" -H 'content-type: application/json' -d '{"url":"blog.rust-lang.org","folder_id":1}'
+curl localhost:8420/api/tree -H "$auth"
+curl 'localhost:8420/api/entries?folder_id=1&filter=unread' -H "$auth"
+curl -X POST localhost:8420/api/opml -H "$auth" --data-binary @subscriptions.opml
 ```
+
+Tokens don't expire; revoke them in **Settings › Account**.
 
 ## Development
 
 ```bash
-cargo test --workspace
-cargo clippy --workspace --all-targets -- -D warnings
+cargo test
+cargo clippy --all-targets -- -D warnings      # the default members; the desktop crate: -p lumen-desktop
 ```
 
 The tests need no network: upstream feeds are mocked with `wiremock`, and SQLite runs in memory.
@@ -184,7 +192,7 @@ npx playwright install chromium            # once
 npx playwright test
 ```
 
-The tests cover subscribing, reading, starring, search, nested folders by drag and drop, undo, OPML import, settings, and the Pictures, Social, Audio (playback, resume, transcript) and quick-look flows. Each run starts with an empty data folder (`e2e/.data`). Set `LUMEN_BIN` to test an already-built server binary.
+A setup step creates the test account and the other tests reuse its session. The tests cover sign-in and per-user libraries, subscribing, reading, starring, search, nested folders by drag and drop, undo, OPML import, settings, and the Pictures, Social, Audio (playback, resume, transcript) and quick-look flows. Each run starts with an empty data folder (`e2e/.data`). Set `LUMEN_BIN` to test an already-built server binary.
 
 Workspace layout (see [docs/ADR](docs/ADR)):
 
@@ -193,10 +201,10 @@ crates/
   db/      SQLite schema, migrations, repositories, FTS5 search
   core/    fetch, parse, sanitise, discovery, OPML, scheduler, event bus
   api/     Axum REST + SSE router, OpenAPI
-  server/  lumen-server binary (API + static web UI)
+  server/  lumen-server: the API + static web UI (also a library, embedded by the desktop app)
   types/   shared serde types (also compiled to WASM)
   web/     Leptos UI (WASM): trunk + Tailwind
-  desktop/ Tauri 2 shell            (milestone 6)
+  desktop/ Tauri 2 desktop app: local and remote modes, tray, menu, deep links, updates
 e2e/       Playwright end-to-end tests and the feed/media fixture server
 ```
 
