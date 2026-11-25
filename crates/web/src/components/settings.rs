@@ -55,6 +55,14 @@ pub const SETTINGS_INDEX: &[(&str, SettingsTab)] = &[
     ("Load images through Lumen's proxy", SettingsTab::Media),
     ("Image cache size", SettingsTab::Media),
     ("Image sizes and blur placeholders", SettingsTab::Media),
+    (
+        "Notification channels (ntfy, Gotify, Telegram, webhook)",
+        SettingsTab::Notifications,
+    ),
+    (
+        "Push notifications on this device",
+        SettingsTab::Notifications,
+    ),
     ("Keyboard shortcuts", SettingsTab::Shortcuts),
     ("Import OPML", SettingsTab::Data),
     ("Export OPML", SettingsTab::Data),
@@ -81,6 +89,7 @@ pub fn SettingsDialog(tab: SettingsTab) -> impl IntoView {
                         SettingsTab::Appearance => view! { <AppearanceTab /> }.into_any(),
                         SettingsTab::Feeds => view! { <FeedsTab /> }.into_any(),
                         SettingsTab::Media => view! { <MediaTab /> }.into_any(),
+                        SettingsTab::Notifications => view! { <crate::components::channels::NotificationsTab /> }.into_any(),
                         SettingsTab::Shortcuts => view! { <ShortcutsTab /> }.into_any(),
                         SettingsTab::Data => view! { <DataTab /> }.into_any(),
                     }}

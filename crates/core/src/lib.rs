@@ -17,7 +17,9 @@ pub mod rsshub;
 pub mod rules;
 pub mod sanitize;
 pub mod schedule;
+pub mod secrets;
 pub mod transcript;
+pub mod webpush;
 
 use std::{
     collections::{HashMap, HashSet},
@@ -84,6 +86,8 @@ struct Inner {
     probe_locks: Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>,
     /// Compiled enabled rules per trigger; cleared whenever rules change.
     rule_cache: Mutex<HashMap<lumen_db::rules::RuleTrigger, Arc<rules::RuleSet>>>,
+    /// Encrypts stored credentials (key in `DATA_DIR/secret.key`).
+    secrets: secrets::SecretBox,
 }
 
 /// Cheaply cloneable engine handle.
@@ -104,6 +108,12 @@ impl Engine {
         let settings: FetchSettings = db.settings().await?;
         let client = build_client(&settings)?;
         let (events, _) = broadcast::channel(1024);
+        // The key file sits next to the cache folder, in the data folder.
+        let key_path = cache_dir
+            .as_ref()
+            .and_then(|c| c.parent())
+            .map(|d| d.join("secret.key"));
+        let secrets = secrets::SecretBox::load_or_create(key_path.as_deref())?;
         Ok(Self(Arc::new(Inner {
             db,
             client: Mutex::new((
@@ -121,6 +131,7 @@ impl Engine {
             probe_memo: Mutex::new(HashMap::new()),
             probe_locks: Mutex::new(HashMap::new()),
             rule_cache: Mutex::new(HashMap::new()),
+            secrets,
         })))
     }
 

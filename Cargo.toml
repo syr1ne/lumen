@@ -12,6 +12,9 @@ rust-version = "1.88"
 repository = "https://github.com/lumen-reader/lumen"
 
 [workspace.dependencies]
+aes-gcm = "0.11"
+p256 = { version = "0.14", features = ["ecdh", "ecdsa"] }
+hkdf = "0.13"
 getrandom = "0.4"
 regex = { version = "1", default-features = false, features = ["std", "perf", "unicode"] }
 lumen-types = { path = "crates/types" }

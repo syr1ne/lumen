@@ -786,3 +786,202 @@ async fn rules_apply_at_ingest_on_star_and_on_demand() {
         .unwrap();
     assert_eq!((t.checked, t.matched), (3, 1));
 }
+
+#[tokio::test]
+async fn notification_channels_deliver_with_their_secrets() {
+    use lumen_db::{
+        channels::{ChannelConfig, ChannelInput, ChannelKind},
+        rules::RuleInput,
+    };
+    use lumen_types::Operation;
+    use wiremock::matchers::{body_partial_json, header as h};
+
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/alerts"))
+        .and(h("authorization", "Bearer ntfy-token"))
+        .and(h("title", "Lumen test notification"))
+        .respond_with(ResponseTemplate::new(200))
+        .expect(1)
+        .mount(&server)
+        .await;
+    Mock::given(method("POST"))
+        .and(path("/message"))
+        .and(h("x-gotify-key", "gotify-app"))
+        .respond_with(ResponseTemplate::new(200))
+        .expect(2)
+        .mount(&server)
+        .await;
+    Mock::given(method("POST"))
+        .and(path("/botTOKEN/sendMessage"))
+        .and(body_partial_json(serde_json::json!({"chat_id": "42"})))
+        .respond_with(ResponseTemplate::new(200))
+        .expect(1)
+        .mount(&server)
+        .await;
+    Mock::given(method("POST"))
+        .and(path("/hook"))
+        .respond_with(ResponseTemplate::new(500))
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/feed.xml"))
+        .respond_with(ResponseTemplate::new(200).set_body_string(rss(&[("n1", "Big news")])))
+        .mount(&server)
+        .await;
+
+    let e = engine().await;
+    let mk = |kind, name: &str, config: ChannelConfig, secret: Option<&str>| ChannelInput {
+        kind,
+        name: name.into(),
+        enabled: true,
+        config,
+        secret: secret.map(String::from),
+    };
+    let ntfy = e
+        .create_channel(&mk(
+            ChannelKind::Ntfy,
+            "phone",
+            ChannelConfig {
+                url: Some(server.uri()),
+                topic: Some("alerts".into()),
+                ..Default::default()
+            },
+            Some("ntfy-token"),
+        ))
+        .await
+        .unwrap();
+    assert!(ntfy.has_secret);
+    let gotify = e
+        .create_channel(&mk(
+            ChannelKind::Gotify,
+            "gotify",
+            ChannelConfig {
+                url: Some(server.uri()),
+                ..Default::default()
+            },
+            Some("gotify-app"),
+        ))
+        .await
+        .unwrap();
+    let tg = e
+        .create_channel(&mk(
+            ChannelKind::Telegram,
+            "tg",
+            ChannelConfig {
+                url: Some(server.uri()),
+                chat_id: Some("42".into()),
+                ..Default::default()
+            },
+            Some("TOKEN"),
+        ))
+        .await
+        .unwrap();
+    let hook = e
+        .create_channel(&mk(
+            ChannelKind::Webhook,
+            "hook",
+            ChannelConfig {
+                url: Some(format!("{}/hook", server.uri())),
+                ..Default::default()
+            },
+            None,
+        ))
+        .await
+        .unwrap();
+    // Validation: ntfy without a topic, web push without a subscription.
+    assert!(
+        e.create_channel(&mk(ChannelKind::Ntfy, "x", ChannelConfig::default(), None))
+            .await
+            .is_err()
+    );
+    assert!(
+        e.create_channel(&mk(
+            ChannelKind::WebPush,
+            "x",
+            ChannelConfig::default(),
+            None
+        ))
+        .await
+        .is_err()
+    );
+    // Secrets are stored encrypted.
+    let raw = e.db().channel_secret(ntfy.id).await.unwrap().unwrap();
+    assert!(!String::from_utf8_lossy(&raw).contains("ntfy-token"));
+
+    e.test_channel(ntfy.id).await.unwrap();
+    e.test_channel(tg.id).await.unwrap();
+    let err = e.test_channel(hook.id).await.unwrap_err().to_string();
+    assert!(err.contains("500"), "{err}");
+    assert!(e.db().channel(hook.id).await.unwrap().last_error.is_some());
+
+    // A rule notification goes to every enabled channel (Gotify gets its second call).
+    e.update_channel(
+        ntfy.id,
+        &ChannelInput {
+            enabled: false,
+            ..mk(ChannelKind::Ntfy, "phone", ntfy.config.clone(), None)
+        },
+    )
+    .await
+    .unwrap();
+    e.update_channel(
+        tg.id,
+        &ChannelInput {
+            enabled: false,
+            ..mk(ChannelKind::Telegram, "tg", tg.config.clone(), None)
+        },
+    )
+    .await
+    .unwrap();
+    e.update_channel(
+        hook.id,
+        &ChannelInput {
+            enabled: false,
+            ..mk(ChannelKind::Webhook, "hook", hook.config.clone(), None)
+        },
+    )
+    .await
+    .unwrap();
+    e.create_rule(&RuleInput {
+        name: "notify".into(),
+        enabled: true,
+        operations: vec![Operation::Notify],
+        ..Default::default()
+    })
+    .await
+    .unwrap();
+    e.subscribe(SubscribeRequest {
+        url: format!("{}/feed.xml", server.uri()),
+        ..Default::default()
+    })
+    .await
+    .unwrap();
+    // Delivery runs in background tasks.
+    for _ in 0..50 {
+        if e.db()
+            .channel(gotify.id)
+            .await
+            .unwrap()
+            .last_sent_at
+            .is_some()
+        {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    }
+    assert!(
+        e.db()
+            .channel(gotify.id)
+            .await
+            .unwrap()
+            .last_sent_at
+            .is_some()
+    );
+    e.test_channel(gotify.id).await.unwrap();
+    // The VAPID key is created once and kept.
+    assert_eq!(
+        e.vapid().await.unwrap().public_b64(),
+        e.vapid().await.unwrap().public_b64()
+    );
+}

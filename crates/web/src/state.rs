@@ -83,16 +83,18 @@ pub enum SettingsTab {
     Appearance,
     Feeds,
     Media,
+    Notifications,
     Shortcuts,
     Data,
 }
 
 impl SettingsTab {
-    pub const ALL: [SettingsTab; 6] = [
+    pub const ALL: [SettingsTab; 7] = [
         SettingsTab::General,
         SettingsTab::Appearance,
         SettingsTab::Feeds,
         SettingsTab::Media,
+        SettingsTab::Notifications,
         SettingsTab::Shortcuts,
         SettingsTab::Data,
     ];
@@ -102,6 +104,7 @@ impl SettingsTab {
             SettingsTab::Appearance => "Appearance",
             SettingsTab::Feeds => "Feeds",
             SettingsTab::Media => "Images & media",
+            SettingsTab::Notifications => "Notifications",
             SettingsTab::Shortcuts => "Shortcuts",
             SettingsTab::Data => "Data",
         }

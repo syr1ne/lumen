@@ -138,3 +138,67 @@ pub async fn read_notifications(State(s): State<AppState>) -> ApiResult<StatusCo
     s.engine.db().mark_notifications_read().await?;
     Ok(StatusCode::NO_CONTENT)
 }
+
+// ── Notification channels ───────────────────────────────────────────────────
+
+use lumen_db::channels::{Channel, ChannelInput};
+
+/// Channels (secrets are never returned; `has_secret` says one is stored).
+#[utoipa::path(get, path = "/api/notification-channels", tag = "rules", responses((status = 200, body = Vec<Channel>)))]
+pub async fn list_channels(State(s): State<AppState>) -> ApiResult<Json<Vec<Channel>>> {
+    Ok(Json(s.engine.db().channels().await?))
+}
+
+#[utoipa::path(post, path = "/api/notification-channels", tag = "rules", request_body = ChannelInput,
+    responses((status = 201, body = Channel), (status = 422, body = ErrorBody)))]
+pub async fn create_channel(
+    State(s): State<AppState>,
+    Json(c): Json<ChannelInput>,
+) -> ApiResult<(StatusCode, Json<Channel>)> {
+    Ok((
+        StatusCode::CREATED,
+        Json(s.engine.create_channel(&c).await?),
+    ))
+}
+
+/// Update a channel. Omit `secret` to keep the stored one; `""` removes it.
+#[utoipa::path(put, path = "/api/notification-channels/{id}", tag = "rules", params(("id" = i64, Path)), request_body = ChannelInput,
+    responses((status = 200, body = Channel), (status = 404, body = ErrorBody), (status = 422, body = ErrorBody)))]
+pub async fn update_channel(
+    State(s): State<AppState>,
+    Path(id): Path<i64>,
+    Json(c): Json<ChannelInput>,
+) -> ApiResult<Json<Channel>> {
+    Ok(Json(s.engine.update_channel(id, &c).await?))
+}
+
+#[utoipa::path(delete, path = "/api/notification-channels/{id}", tag = "rules", params(("id" = i64, Path)),
+    responses((status = 204), (status = 404, body = ErrorBody)))]
+pub async fn delete_channel(
+    State(s): State<AppState>,
+    Path(id): Path<i64>,
+) -> ApiResult<StatusCode> {
+    s.engine.db().delete_channel(id).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+/// Send a test notification; 422 with the reason if it fails.
+#[utoipa::path(post, path = "/api/notification-channels/{id}/test", tag = "rules", params(("id" = i64, Path)),
+    responses((status = 204), (status = 404, body = ErrorBody), (status = 422, body = ErrorBody)))]
+pub async fn test_channel(State(s): State<AppState>, Path(id): Path<i64>) -> ApiResult<StatusCode> {
+    s.engine.test_channel(id).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+#[derive(serde::Serialize, utoipa::ToSchema)]
+pub struct VapidKey {
+    /// `applicationServerKey` for `PushManager.subscribe`.
+    public_key: String,
+}
+
+#[utoipa::path(get, path = "/api/notification-channels/vapid", tag = "rules", responses((status = 200, body = VapidKey)))]
+pub async fn vapid_key(State(s): State<AppState>) -> ApiResult<Json<VapidKey>> {
+    Ok(Json(VapidKey {
+        public_key: s.engine.vapid().await?.public_b64(),
+    }))
+}

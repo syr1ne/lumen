@@ -36,6 +36,8 @@ use crate::{
         crate::rules::update_rule, crate::rules::delete_rule, crate::rules::test_rule,
         crate::rules::run_rule, crate::rules::export_rules, crate::rules::import_rules,
         crate::rules::notifications, crate::rules::read_notifications,
+        crate::rules::list_channels, crate::rules::create_channel, crate::rules::update_channel,
+        crate::rules::delete_channel, crate::rules::test_channel, crate::rules::vapid_key,
         crate::collections::list_inboxes, crate::collections::create_inbox, crate::collections::update_inbox,
         crate::collections::rotate_inbox_secret, crate::collections::delete_inbox, crate::collections::inbox_webhook,
         crate::collections::delete_entry, crate::collections::list_lists, crate::collections::create_list,

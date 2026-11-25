@@ -1,4 +1,5 @@
 pub mod add_feed;
+pub mod channels;
 pub mod collections;
 pub mod dialogs;
 pub mod media;

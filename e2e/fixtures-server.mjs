@@ -143,8 +143,23 @@ function send(res, status, type, body, extra = {}) {
   res.end(body);
 }
 
+// Webhook receiver: POST /hook/<name> stores the last body; GET returns it.
+const hooks = new Map();
+
 createServer((req, res) => {
   const url = new URL(req.url, BASE);
+  if (url.pathname.startsWith("/hook/")) {
+    if (req.method === "POST") {
+      let body = "";
+      req.on("data", (c) => (body += c));
+      req.on("end", () => {
+        hooks.set(url.pathname, { body, headers: req.headers });
+        send(res, 200, "application/json", "{}");
+      });
+      return;
+    }
+    return send(res, 200, "application/json", JSON.stringify(hooks.get(url.pathname) ?? null));
+  }
   const seed = url.searchParams.get("seed") ?? "x";
   const p = url.pathname;
   if (p === "/articles.xml") return send(res, 200, "application/rss+xml", articles(seed, Number(url.searchParams.get("n") ?? 5)));

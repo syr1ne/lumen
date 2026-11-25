@@ -55,12 +55,14 @@ cd crates/web && trunk serve    # live-reloading UI on :8080; it proxies /api to
 |---|---|---|
 | `APP_BIND` | `127.0.0.1` | Address to listen on. The Docker image sets `0.0.0.0` inside the container, and compose publishes the port on `127.0.0.1` only. |
 | `APP_PORT` | `8420` | Port. |
-| `DATA_DIR` | `./data` (`/data` in Docker) | Holds `lumen.db` (SQLite in WAL mode) and `cache/` (proxied images, safe to delete). Back up `lumen.db`. |
+| `DATA_DIR` | `./data` (`/data` in Docker) | Holds `lumen.db` (SQLite in WAL mode), `secret.key` (encrypts stored tokens) and `cache/` (proxied images, safe to delete). Back up `lumen.db` **and** `secret.key`: without the key, saved channel and integration tokens can't be decrypted and must be entered again. |
 | `WEB_DIR` | `./crates/web/dist` (`/web` in Docker) | Built web UI. If it's missing, a status page is served. |
 | `RSSHUB_URL` | `https://rsshub.app` | RSSHub instance for `rsshub://` routes. It only seeds the setting on first run; after that, change it in settings or with `PUT /api/settings/fetch`. |
 | `RUST_LOG` | `info,sqlx=warn` | Log filter. |
+| `LUMEN_SECRET_KEY` | (unset) | Base64 32-byte key used instead of `DATA_DIR/secret.key`, e.g. from a secrets manager. |
+| `LUMEN_VAPID_SUBJECT` | `mailto:lumen@localhost` | Contact sent to browser push services with Web Push notifications. |
 
-These are reserved for later milestones and not read yet: `ENCRYPTION_KEY` (AI and integration secrets, M5), `SMTP_*` and `IMAP_*` (email inbox, M4).
+Notification channels (ntfy, Gotify, Telegram, webhooks, browser push) are configured under Settings › Notifications; their tokens are stored encrypted with that key and are never sent back to the browser.
 
 Images and media live under `GET/PUT /api/settings/media`:
 

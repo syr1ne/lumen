@@ -81,3 +81,108 @@ pub fn show(app: App, entry_id: Option<i64>, title: &str, body: Option<&str>) {
         None => app.toast(text),
     }
 }
+
+// ── Web Push ────────────────────────────────────────────────────────────────
+
+use js_sys::{Function, Object, Promise, Reflect};
+use wasm_bindgen::JsValue;
+use wasm_bindgen_futures::JsFuture;
+
+fn call(target: &JsValue, method: &str, args: &[JsValue]) -> Result<JsValue, String> {
+    let f: Function = Reflect::get(target, &method.into())
+        .ok()
+        .and_then(|f| f.dyn_into().ok())
+        .ok_or_else(|| format!("{method} isn't available"))?;
+    let arr = js_sys::Array::new();
+    for a in args {
+        arr.push(a);
+    }
+    f.apply(target, &arr).map_err(|e| format!("{e:?}"))
+}
+
+async fn wait(p: JsValue) -> Result<JsValue, String> {
+    let p: Promise = p.dyn_into().map_err(|_| "not a promise".to_string())?;
+    JsFuture::from(p).await.map_err(|e| {
+        Reflect::get(&e, &"message".into())
+            .ok()
+            .and_then(|m| m.as_string())
+            .unwrap_or_else(|| format!("{e:?}"))
+    })
+}
+
+pub fn push_supported() -> bool {
+    let nav = window().navigator();
+    Reflect::has(&nav, &"serviceWorker".into()).unwrap_or(false)
+        && Reflect::has(&window(), &"PushManager".into()).unwrap_or(false)
+}
+
+async fn push_manager() -> Result<JsValue, String> {
+    let sw = Reflect::get(&window().navigator(), &"serviceWorker".into())
+        .map_err(|_| "no service workers")?;
+    wait(call(&sw, "register", &["/sw.js".into()])?).await?;
+    let ready = wait(Reflect::get(&sw, &"ready".into()).map_err(|_| "no service worker")?).await?;
+    Reflect::get(&ready, &"pushManager".into()).map_err(|_| "push isn't available".into())
+}
+
+/// Subscribe this browser; returns the subscription JSON for the server.
+pub async fn subscribe_push(vapid_b64: &str) -> Result<String, String> {
+    use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
+    let key = URL_SAFE_NO_PAD
+        .decode(vapid_b64)
+        .map_err(|e| e.to_string())?;
+    let pm = push_manager().await?;
+    let opts = Object::new();
+    let _ = Reflect::set(&opts, &"userVisibleOnly".into(), &true.into());
+    let _ = Reflect::set(
+        &opts,
+        &"applicationServerKey".into(),
+        &js_sys::Uint8Array::from(key.as_slice()),
+    );
+    let sub = wait(call(&pm, "subscribe", &[opts.into()])?).await?;
+    js_sys::JSON::stringify(&sub)
+        .map(String::from)
+        .map_err(|_| "couldn't read the subscription".into())
+}
+
+/// Drop this browser's subscription (best effort).
+pub async fn unsubscribe_push() {
+    if let Ok(pm) = push_manager().await
+        && let Ok(sub) = call(&pm, "getSubscription", &[]).map(wait)
+        && let Ok(sub) = sub.await
+        && !sub.is_null()
+    {
+        let _ = call(&sub, "unsubscribe", &[]).map(wait);
+    }
+}
+
+/// A short name for this device ("Chrome on macOS").
+pub fn device_name() -> String {
+    let ua = window().navigator().user_agent().unwrap_or_default();
+    let browser = if ua.contains("Firefox") {
+        "Firefox"
+    } else if ua.contains("Edg/") {
+        "Edge"
+    } else if ua.contains("Chrome") {
+        "Chrome"
+    } else if ua.contains("Safari") {
+        "Safari"
+    } else {
+        "Browser"
+    };
+    let os = if ua.contains("Mac OS") {
+        if ua.contains("iPhone") || ua.contains("iPad") {
+            "iOS"
+        } else {
+            "macOS"
+        }
+    } else if ua.contains("Android") {
+        "Android"
+    } else if ua.contains("Windows") {
+        "Windows"
+    } else if ua.contains("Linux") {
+        "Linux"
+    } else {
+        "this device"
+    };
+    format!("{browser} on {os}")
+}

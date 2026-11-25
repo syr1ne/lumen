@@ -9,8 +9,10 @@
 //! Every JSON column maps to a typed struct here, so the UI never has to render
 //! an opaque blob.
 
+mod channels;
 mod collections;
 mod rules;
+pub use channels::*;
 pub use collections::*;
 pub use rules::*;
 

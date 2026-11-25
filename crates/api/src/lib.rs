@@ -145,6 +145,19 @@ pub fn router(engine: Engine) -> Router {
         )
         .route("/api/rules/{id}/run", post(rules::run_rule))
         .route("/api/notifications", get(rules::notifications))
+        .route(
+            "/api/notification-channels",
+            get(rules::list_channels).post(rules::create_channel),
+        )
+        .route("/api/notification-channels/vapid", get(rules::vapid_key))
+        .route(
+            "/api/notification-channels/{id}",
+            axum::routing::put(rules::update_channel).delete(rules::delete_channel),
+        )
+        .route(
+            "/api/notification-channels/{id}/test",
+            post(rules::test_channel),
+        )
         .route("/api/notifications/read", post(rules::read_notifications))
         .route("/api/events", get(events))
         .route("/api/openapi.json", get(openapi))

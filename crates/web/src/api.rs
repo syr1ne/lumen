@@ -329,3 +329,35 @@ pub async fn update_smart(id: i64, s: &SmartFolderInput) -> ApiResult<SmartFolde
 pub async fn delete_smart(id: i64) -> ApiResult<()> {
     delete(&format!("/api/smart-folders/{id}")).await
 }
+
+pub async fn channels() -> ApiResult<Vec<Channel>> {
+    get("/api/notification-channels").await
+}
+
+pub async fn create_channel(c: &ChannelInput) -> ApiResult<Channel> {
+    with_body(Method::POST, "/api/notification-channels", c).await
+}
+
+pub async fn update_channel(id: i64, c: &ChannelInput) -> ApiResult<Channel> {
+    with_body(Method::PUT, &format!("/api/notification-channels/{id}"), c).await
+}
+
+pub async fn delete_channel(id: i64) -> ApiResult<()> {
+    delete(&format!("/api/notification-channels/{id}")).await
+}
+
+pub async fn test_channel(id: i64) -> ApiResult<()> {
+    send(
+        Request::post(&format!("/api/notification-channels/{id}/test")),
+        None,
+    )
+    .await
+}
+
+pub async fn vapid_key() -> ApiResult<serde_json::Value> {
+    get("/api/notification-channels/vapid").await
+}
+
+pub async fn notifications_list() -> ApiResult<Vec<Notification>> {
+    get("/api/notifications?limit=20").await
+}

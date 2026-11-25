@@ -1,5 +1,6 @@
 //! Lumen persistence layer: SQLite (WAL) via sqlx, migrations, repositories and FTS5 search.
 
+pub mod channels;
 pub mod collections;
 pub mod entries;
 pub mod feeds;
