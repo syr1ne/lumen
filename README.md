@@ -2,15 +2,14 @@
 
 A fast, self-hostable RSS and information reader written in Rust. Single user, no accounts, every feature included.
 
-> **Status: milestones 1 (backend), 2 (reader UI) and 3 (views and media) complete.** The web UI has:
-> - a three-pane reader with a nested, drag-and-drop folder tree (multi-select, Move to…, undo)
-> - six views: Articles, Social (post cards), Pictures (masonry or grid), Videos (grid with inline players), Audio (podcasts) and Notifications
-> - a lightbox for images and videos, a quick-look window and a wide layout
-> - a podcast player that keeps playing while you browse, remembers your position on every device and shows episode transcripts
-> - full-text extraction, starring, read later, history and full-text search
-> - OPML import with preview and export with layouts
-> - a settings dialog, a ⌘K command palette and vim-style shortcuts
-> - shareable URLs, light and dark themes, and phone layouts
+> **Status: milestones 1–4 complete** (backend, reader UI, views and media, power features). The web UI has:
+> - a three-pane reader with a nested, drag-and-drop folder tree, six views (Articles, Social, Pictures, Videos, Audio, Notifications), a lightbox, quick look and a podcast player with transcripts
+> - automation rules (hide, star, mark read, rewrite, full text, notify, webhooks) that run on new or starred entries
+> - lists (with optional public pages), smart folders, and inboxes fed by webhook or by a mailbox (IMAP)
+> - notifications to ntfy, Gotify, Telegram, webhooks and browser push
+> - integrations: Readwise, Instapaper, wallabag, Readeck, linkding, Karakeep, Cubox, Obsidian, Notion, Outline, Zotero, Eagle, qBittorrent, Transmission, plus your own HTTP or URL-scheme ones
+> - Discover: RSSHub routes with a parameter form and fallback instances, and turning any web page into a feed
+> - Spotlight highlighting, a feed manager, full-text search, OPML import/export, a ⌘K palette and vim-style shortcuts
 >
 > See [docs/PARITY.md](docs/PARITY.md) for what's left.
 

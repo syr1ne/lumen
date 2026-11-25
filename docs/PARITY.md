@@ -46,7 +46,7 @@ Paths in the second column are relative to the root of the Folo repository (the 
 ## Summary counts
 
 <!-- SUMMARY-START -->
-Last updated: 2026-11-25 (M1–M3 complete; M4 in progress: rules, inboxes, lists, smart folders, notification channels and integrations done), against a local clone of the Folo repository.
+Last updated: 2026-11-25 (M1–M4 complete), against a local clone of the Folo repository.
 
 **Folo parity rows: 475** (every row above "Lumen additions beyond Folo"; 464 originally, plus 11 rows split out of M2 rows whose later-milestone parts moved to M3/M4/M5/M7)
 
@@ -55,14 +55,14 @@ Last updated: 2026-11-25 (M1–M3 complete; M4 in progress: rules, inboxes, list
 | ⬜ todo (M1) Foundation | 0 |
 | ⬜ todo (M2) Core reader UI | 0 |
 | ⬜ todo (M3) All views & media | 0 |
-| ⬜ todo (M4) Power features | 23 |
+| ⬜ todo (M4) Power features | 0 |
 | ⬜ todo (M5) AI | 62 |
 | ⬜ todo (M6) Desktop/Tauri | 28 |
 | ⬜ todo (M7) Polish & settings | 59 |
 | 🔁 intentionally replaced | 79 |
-| ✅ done | 224 |
+| ✅ done | 247 |
 
-**Lumen additions: 26 rows** (done: 19, including the Docker server, nested folders, read-later, smart folders, ntfy/Gotify/Telegram channels, eight extra integrations and public list pages; todo: M4: 2, M5: 3, M6: 1, M7: 1)
+**Lumen additions: 26 rows** (done: 21, everything planned up to M4, including smart folders, IMAP inboxes, ntfy/Gotify/Telegram, eight extra integrations and public list pages; todo: M5: 3, M6: 1, M7: 1)
 
 Settings tabs covered: General, Appearance, AI, Plan, Integration (+ custom integrations), Spotlight, CLI, Data Control, Shortcuts, Notifications, Lists, Feeds, Account (profile), About. Also covered: the Actions page, the RSSHub page, and the mobile-only settings screens (Appearance, Reading, General, Data, Privacy, Discover settings, Achievement).
 <!-- SUMMARY-END -->
@@ -147,7 +147,7 @@ These settings have no tab of their own. Folo writes them from the UI and syncs 
 | Pictures view: masonry vs grid (`pictureViewMasonry`, default `true`) | packages/internal/shared/src/settings/defaults.ts; apps/desktop/layer/renderer/src/modules/entry-column/layouts/buttons/SwitchToMasonryButton.tsx | `ui.pictures_masonry`, overridable per folder (`pictures_masonry` in folder settings); header toggle and `timeline.masonry` command | ✅ done (M3) |
 | Pictures view: image only (`pictureViewImageOnly`, default `false`) | packages/internal/shared/src/settings/defaults.ts | `ui.pictures_image_only`; header toggle and `timeline.image_only` command | ✅ done (M3) |
 | Wide mode (`wideMode`, default `false`). Hides the reader pane for wide views. | packages/internal/shared/src/settings/defaults.ts; packages/internal/constants/src/tabs.tsx | `ui.wide_mode` (+ `layout.wide` command): the list takes the reader's space and entries open in quick look. Pictures and Videos are always wide | ✅ done (M3) |
-| Discover language (`discoverLanguage`, `all`/`eng`/`cmn`/`fra`). Default depends on the UI language. | packages/internal/shared/src/settings/defaults.ts; apps/mobile/src/screens/(modal)/DiscoverSettingsScreen.tsx | `discover.language` filter for the RSSHub catalogue | ⬜ todo (M4) |
+| Discover language (`discoverLanguage`, `all`/`eng`/`cmn`/`fra`). Default depends on the UI language. | packages/internal/shared/src/settings/defaults.ts; apps/mobile/src/screens/(modal)/DiscoverSettingsScreen.tsx | `ui.discover_language` (All, English, Chinese, Japanese, French, German) for the RSSHub catalogue | ✅ done (M4) |
 | Subscription sort (alphabetical asc/desc, unread count asc/desc) | locales/app/en.json (`sidebar.sort.*`); apps/desktop/layer/renderer/src/modules/subscription-column/sort-by | `sidebar.sort` (applies within each folder level) | ✅ done (M2) |
 | Sidebar collapsed state (toggle subscription column) | apps/desktop/layer/renderer/src/modules/command/commands/layout.tsx | `layout.sidebar_collapsed` | ✅ done (M2) |
 | AI chat panel style (`panelStyle`, Floating/Fixed, default Floating) | apps/desktop/layer/renderer/src/atoms/settings/ai.ts | `ai.panel_style` | ⬜ todo (M5) |
@@ -211,10 +211,10 @@ Folo stores integration secrets locally and never uploads them. The tab has sear
 
 | Folo feature / setting | Where in Folo (file path, relative to repo root) | Lumen equivalent | Status |
 |---|---|---|---|
-| Spotlight rules list (`spotlights[]`, default empty). Highlights words or patterns in the timeline, opened entries and AI summaries. When rules overlap, the higher rule wins. | apps/desktop/layer/renderer/src/modules/settings/tabs/spotlight.tsx; packages/internal/shared/src/spotlight.ts; apps/desktop/layer/renderer/src/modules/spotlight/HighlightedText.tsx | `highlight_rules[]` (global, or scoped to a folder) | ⬜ todo (M4) |
-| Rule fields: enabled, pattern, type (keyword / regex, with regex validation), case sensitive, color (10 presets or custom) | apps/desktop/layer/renderer/src/modules/settings/tabs/spotlight.tsx; packages/internal/shared/src/spotlight.ts | The same fields | ⬜ todo (M4) |
-| Add rule, delete, move up / move down (priority) | apps/desktop/layer/renderer/src/modules/settings/tabs/spotlight.tsx | Drag-to-reorder | ⬜ todo (M4) |
-| Spotlight rules sync with the appearance settings | apps/desktop/layer/renderer/src/atoms/settings/spotlight.ts | Stored server-side | ⬜ todo (M4) |
+| Spotlight rules list (`spotlights[]`, default empty). Highlights words or patterns in the timeline, opened entries and AI summaries. When rules overlap, the higher rule wins. | apps/desktop/layer/renderer/src/modules/settings/tabs/spotlight.tsx; packages/internal/shared/src/spotlight.ts; apps/desktop/layer/renderer/src/modules/spotlight/HighlightedText.tsx | `ui.spotlights[]`: highlights in every list layout, social posts and the reader (global; folder scoping isn't needed with rules and smart folders) | ✅ done (M4) |
+| Rule fields: enabled, pattern, type (keyword / regex, with regex validation), case sensitive, color (10 presets or custom) | apps/desktop/layer/renderer/src/modules/settings/tabs/spotlight.tsx; packages/internal/shared/src/spotlight.ts | Same fields: on/off, pattern, keyword or regex (validated), case sensitive, ten colours or a custom one | ✅ done (M4) |
+| Add rule, delete, move up / move down (priority) | apps/desktop/layer/renderer/src/modules/settings/tabs/spotlight.tsx | Add, delete, move up / down | ✅ done (M4) |
+| Spotlight rules sync with the appearance settings | apps/desktop/layer/renderer/src/atoms/settings/spotlight.ts | Stored server-side with the reader preferences (every device) | ✅ done (M4) |
 
 ## Settings › Data Control tab
 
@@ -264,8 +264,8 @@ Folo stores integration secrets locally and never uploads them. The tab has sear
 
 | Folo feature / setting | Where in Folo (file path, relative to repo root) | Lumen equivalent | Status |
 |---|---|---|---|
-| Subscribed feeds table: name, view, subscribed date, updates/week, followers, subs count, tips, latest entry published, error state. Filter: All / RSSHub. | apps/desktop/layer/renderer/src/modules/settings/tabs/feeds.tsx | "Feed manager" table: name, folder path, view, added date, updates/week, last fetch, last error, entry count. Sort and filter (RSSHub / errored / stale). | ⬜ todo (M4) |
-| Bulk select → Move to View / Unsubscribe | apps/desktop/layer/renderer/src/modules/settings/tabs/feeds.tsx | Bulk move-to-folder, change view, unsubscribe, refresh, set refresh interval | ⬜ todo (M4) |
+| Subscribed feeds table: name, view, subscribed date, updates/week, followers, subs count, tips, latest entry published, error state. Filter: All / RSSHub. | apps/desktop/layer/renderer/src/modules/settings/tabs/feeds.tsx | Feed manager (Settings › Feeds, ⌘K): name, URL, folder path, view, added, posts per week, latest entry, status; filter (failing, paused, quiet, RSSHub) and sort; no follower counts (single user) | ✅ done (M4) |
+| Bulk select → Move to View / Unsubscribe | apps/desktop/layer/renderer/src/modules/settings/tabs/feeds.tsx | Bulk move to folder, change view, refresh interval, refresh, pause/resume, unsubscribe | ✅ done (M4) |
 | Claimed feeds section (claim to receive tips) | apps/desktop/layer/renderer/src/modules/settings/tabs/feeds.tsx; apps/desktop/layer/renderer/src/modules/claim | No feed claiming | 🔁 intentionally replaced — no social ownership or tips |
 | Followers / tip amount columns | apps/desktop/layer/renderer/src/modules/settings/tabs/feeds.tsx | — | 🔁 intentionally replaced — single-user, no tipping |
 
@@ -326,7 +326,7 @@ Folo stores integration secrets locally and never uploads them. The tab has sear
 | Pull up to go to the next entry | locales/mobile/default/en.json (`entry.pull_up_to_next_entry`) | Overscroll-to-next in the reader (touch) | ⬜ todo (M7) |
 | Save image to album / share image | locales/mobile/default/en.json (`image.*`) | Lightbox: Download (through the proxy, `?download=1` sets `Content-Disposition`), Share (Web Share API, copy fallback), Copy link, Open original | ✅ done (M3) |
 | Store update prompt (App Store / Google Play) | locales/mobile/default/en.json (`update.store.*`) | — | 🔁 intentionally replaced — no app-store distribution |
-| Discover settings screen (language filter) | apps/mobile/src/screens/(modal)/DiscoverSettingsScreen.tsx | `discover.language` | ⬜ todo (M4) |
+| Discover settings screen (language filter) | apps/mobile/src/screens/(modal)/DiscoverSettingsScreen.tsx | Language filter in Discover, remembered in `ui.discover_language` | ✅ done (M4) |
 | Achievement screen (placeholder) | apps/mobile/src/modules/settings/routes/Achievement.tsx | — | 🔁 intentionally replaced — gamification tied to the account/Power system |
 
 ---
@@ -357,35 +357,35 @@ Folo stores integration secrets locally and never uploads them. The tab has sear
 | Folo feature / setting | Where in Folo (file path, relative to repo root) | Lumen equivalent | Status |
 |---|---|---|---|
 | Discover page: unified search box (URL, RSSHub route, or keyword), auto-detecting the input type | apps/desktop/layer/renderer/src/modules/discover/UnifiedDiscoverForm.tsx; apps/desktop/layer/renderer/src/pages/(main)/(layer)/(subview)/discover/index.tsx | Add-feed dialog: URL, bare domain, `feed:` and `rsshub://` auto-detected, with autodiscovery; a keyword gets a pointer to Discover (keyword search is split out to M4) | ✅ done (M2) |
-| Discover: search feeds by keyword | apps/desktop/layer/renderer/src/modules/discover | Discover page keyword search (with the RSSHub catalog) | ⬜ todo (M4) |
-| Keyword search for feeds and lists across Folo's catalogue ("Search for: Feeds / Lists") | apps/desktop/layer/renderer/src/modules/discover/DiscoveryContent.tsx; locales/app/en.json (`discover.target.*`) | Keyword search over the RSSHub route catalogue and a curated OPML directory. No cloud user catalogue. | ⬜ todo (M4) |
+| Discover: search feeds by keyword | apps/desktop/layer/renderer/src/modules/discover | Discover: keyword search over the RSSHub catalogue (typing a word in Add feed opens it); sites are found by pasting their address | ✅ done (M4) |
+| Keyword search for feeds and lists across Folo's catalogue ("Search for: Feeds / Lists") | apps/desktop/layer/renderer/src/modules/discover/DiscoveryContent.tsx; locales/app/en.json (`discover.target.*`) | RSSHub route catalogue search; shared lists are followed by URL (there's no central catalogue between Lumen servers) | ✅ done (M4) |
 | Feed autodiscovery from a site URL | apps/desktop/layer/renderer/src/modules/discover | `POST /api/discover` (HTML `<link>` scan plus common paths) | ✅ done (M1) |
 | Follow form fields: View, Category, custom Title, Private follow, Hide from timeline | apps/desktop/layer/renderer/src/modules/discover/FeedForm.tsx; locales/app/en.json (`feed_form.*`) | Subscribe form: view, **folder (tree picker)**, custom title, hide-from-timeline. No private flag. | ✅ done (M2) |
 | Feed preview before following (latest entries, description, updates/week, followers) | apps/desktop/layer/renderer/src/modules/discover/DiscoverFeedCard.tsx; apps/desktop/layer/renderer/src/modules/discover/FeedSummary.tsx | Preview of the latest entries plus estimated update frequency | ✅ done (M2) |
 | Quick Add / Quick Follow panel (⌘N) | apps/desktop/layer/renderer/src/modules/command/commands/global.tsx; locales/app/en.json (`quick_add.*`) | Quick-add dialog | ✅ done (M2) |
-| Discover categories (Popular, ACG, BBS, Blog, Design, Finance, Forecast, Gaming, Government, Journal, Live, Multimedia, New Media, Picture, App Updates, Programming, Reading, Shopping, Social Media, Study, News, Travel, University) | locales/common/en.json (`discover.category.*`); apps/desktop/layer/renderer/src/pages/(main)/(layer)/(subview)/discover/category/[category].tsx | Browse RSSHub routes by category | ⬜ todo (M4) |
-| Discover language filter (All / English / Chinese / French) | locales/settings/en.json (`discoverFilters.*`) | `discover.language` | ⬜ todo (M4) |
+| Discover categories (Popular, ACG, BBS, Blog, Design, Finance, Forecast, Gaming, Government, Journal, Live, Multimedia, New Media, Picture, App Updates, Programming, Reading, Shopping, Social Media, Study, News, Travel, University) | locales/common/en.json (`discover.category.*`); apps/desktop/layer/renderer/src/pages/(main)/(layer)/(subview)/discover/category/[category].tsx | Category chips from the instance's route metadata, with counts | ✅ done (M4) |
+| Discover language filter (All / English / Chinese / French) | locales/settings/en.json (`discoverFilters.*`) | Same, plus Japanese and German | ✅ done (M4) |
 | Trending feeds | apps/desktop/layer/renderer/src/modules/trending/index.tsx; apps/desktop/layer/renderer/src/modules/discover/TrendingFeedCard.tsx | — | 🔁 intentionally replaced — needs Folo's cloud user base; Lumen offers a curated starter OPML instead |
 | Recommendations ("go to Discover" hints, recommended feeds) | apps/desktop/layer/renderer/src/modules/discover/recommendations.tsx; apps/desktop/layer/renderer/src/modules/discover/RecommendationContent.tsx | AI recommendations (M5) and starter packs | ⬜ todo (M5) |
-| **HTML to RSS** transform tool: CSS selectors for item, title (+attr), link (+attr), description (+attr), pubDate (+attr), content, encoding, feed title | apps/desktop/layer/renderer/src/modules/discover/DiscoverTransform.tsx; locales/app/en.json (`discover.transform.*`) | "Scrape page" feed source (CSS selectors, run by the Lumen fetcher) | ⬜ todo (M4) |
+| **HTML to RSS** transform tool: CSS selectors for item, title (+attr), link (+attr), description (+attr), pubDate (+attr), content, encoding, feed title | apps/desktop/layer/renderer/src/modules/discover/DiscoverTransform.tsx; locales/app/en.json (`discover.transform.*`) | Page to feed: CSS selectors for item, title, link, description, date (each with optional attribute), body and encoding; live preview; applied on every refresh | ✅ done (M4) |
 | **Follow User** tool (subscribe to another Folo user's public subscriptions) | apps/desktop/layer/renderer/src/modules/discover/DiscoverUser.tsx | Import another reader's OPML or a public Lumen list | 🔁 intentionally replaced — no user directory |
 | **Import OPML** tool in Discover: upload (≤500 KB, .opml/.xml), preview, search, select all / select filtered, step-by-step guides for Feedly, Inoreader and other readers | apps/desktop/layer/renderer/src/modules/discover/DiscoverImport.tsx; apps/desktop/layer/renderer/src/modules/discover/OpmlSelectionModal.tsx; apps/desktop/layer/renderer/src/modules/discover/opml-import.ts | OPML import with preview and per-feed selection, keeping nested folders. No size quota. | ✅ done (M2) |
-| Inbox tool in Discover (create/manage inboxes) | apps/desktop/layer/renderer/src/modules/discover/DiscoverInboxList.tsx | See the Inbox section | ⬜ todo (M4) |
-| Add list (subscribe to a list by URL/ID) | locales/app/en.json (`feed_form.add_list`); apps/desktop/layer/renderer/src/modules/discover/ListForm.tsx | Subscribe to a remote Lumen public list (via its feed/OPML URL) | ⬜ todo (M4) |
+| Inbox tool in Discover (create/manage inboxes) | apps/desktop/layer/renderer/src/modules/discover/DiscoverInboxList.tsx | Discover › Inboxes: list, manage, create | ✅ done (M4) |
+| Add list (subscribe to a list by URL/ID) | locales/app/en.json (`feed_form.add_list`); apps/desktop/layer/renderer/src/modules/discover/ListForm.tsx | Discover › Follow a list: a public Lumen list as one feed (RSS) or import its feeds (OPML via `/api/opml/fetch`) | ✅ done (M4) |
 | Onboarding feeds (pre-subscribed samples) | locales/app/en.json (`feed_item.onboarding_feed`) | Optional starter pack on first run | ⬜ todo (M7) |
 
 ## RSSHub
 
 | Folo feature / setting | Where in Folo (file path, relative to repo root) | Lumen equivalent | Status |
 |---|---|---|---|
-| `rsshub://` route subscriptions, route parameter form (required/optional params, defaults, maintainers credit, docs link) | apps/desktop/layer/renderer/src/modules/discover/DiscoverFeedForm.tsx; packages/internal/constants/src/rsshub.ts; locales/app/en.json (`discover.rss_hub_route`, `discover.route_param_required`) | RSSHub route form driven by the instance's route metadata | ⬜ todo (M4) |
+| `rsshub://` route subscriptions, route parameter form (required/optional params, defaults, maintainers credit, docs link) | apps/desktop/layer/renderer/src/modules/discover/DiscoverFeedForm.tsx; packages/internal/constants/src/rsshub.ts; locales/app/en.json (`discover.rss_hub_route`, `discover.route_param_required`) | Route form from the catalogue: required/optional parameters, defaults and choices, example, maintainers, docs link, live `rsshub://` preview | ✅ done (M4) |
 | Folo's built-in official RSSHub instance (tried first) | locales/settings/en.json (`rsshub.official.*`, `rsshub.description`) | Default public instance, or a bundled RSSHub container in Docker Compose | 🔁 intentionally replaced — no Folo-hosted instance; user picks or self-hosts |
-| RSSHub instance page: list of available instances (owner, description, user count/limit, private, in use, error/unavailable) | apps/desktop/layer/renderer/src/pages/(main)/(layer)/(subview)/rsshub/index.tsx; apps/desktop/layer/renderer/src/modules/rsshub | `rsshub.instances[]` setting: base URL, access key, priority | ⬜ todo (M4) |
-| Add your own instance (base URL, optional access key; validation rejects credentials, query or fragment in the URL) | locales/settings/en.json (`rsshub.addModal.*`) | Same | ⬜ todo (M4) |
-| "Use only this" vs "Use as fallback" instance modes | locales/settings/en.json (`rsshub.table.use_only`, `use_as_fallback`) | Primary instance plus an ordered fallback list | ⬜ todo (M4) |
+| RSSHub instance page: list of available instances (owner, description, user count/limit, private, in use, error/unavailable) | apps/desktop/layer/renderer/src/pages/(main)/(layer)/(subview)/rsshub/index.tsx; apps/desktop/layer/renderer/src/modules/rsshub | Settings › Feeds: primary instance with access key and an ordered list of fallback instances (there's no public directory of instances to list) | ✅ done (M4) |
+| Add your own instance (base URL, optional access key; validation rejects credentials, query or fragment in the URL) | locales/settings/en.json (`rsshub.addModal.*`) | Same validation: no credentials, query or fragment | ✅ done (M4) |
+| "Use only this" vs "Use as fallback" instance modes | locales/settings/en.json (`rsshub.table.use_only`, `use_as_fallback`) | No fallbacks = use only the primary; fallbacks are tried in order when it fails | ✅ done (M4) |
 | Hosting a shared instance for other users (user limits, paid with Power) | apps/desktop/layer/renderer/src/modules/rsshub | — | 🔁 intentionally replaced — no multi-user marketplace |
 | RSSHub subscription quota (30 / 200 / 500 / 5K by plan) | locales/settings/en.json (`plan.features.MAX_RSSHUB_SUBSCRIPTIONS`) | Unlimited | 🔁 intentionally replaced — no quotas |
-| "Powered by RSSHub" note on feeds | locales/common/en.json (`feed.powered_by_rsshub`) | Badge on RSSHub-backed feeds | ⬜ todo (M4) |
+| "Powered by RSSHub" note on feeds | locales/common/en.json (`feed.powered_by_rsshub`) | “Powered by RSSHub” in the feed dialog and “via RSSHub” in the reader | ✅ done (M4) |
 
 ## Subscription sidebar & organisation
 
@@ -441,7 +441,7 @@ Folo stores integration secrets locally and never uploads them. The tab has sear
 | Open entry with Enter / L / →, close with Backspace / Esc / H / ← | apps/desktop/layer/renderer/src/modules/entry-column/EntryColumnShortcutHandler.tsx | Same bindings | ✅ done (M2) |
 | Entry peek / preview modal (open entry without leaving the list) | locales/app/en.json (`peek_modal.*`) | Quick look (`entry.peek`, P, or opening an entry in a wide list): the reader in a window over the list; j/k/←/→ move between entries, Esc closes | ✅ done (M3) |
 | Star icon and read state on items; dim read | apps/desktop/layer/renderer/src/modules/entry-column/star-icon.tsx | Same | ✅ done (M2) |
-| Spotlight highlighting in titles and descriptions | apps/desktop/layer/renderer/src/modules/entry-column/translation.tsx; apps/desktop/layer/renderer/src/modules/spotlight/HighlightedText.tsx | Highlight rules applied in the list | ⬜ todo (M4) |
+| Spotlight highlighting in titles and descriptions | apps/desktop/layer/renderer/src/modules/entry-column/translation.tsx; apps/desktop/layer/renderer/src/modules/spotlight/HighlightedText.tsx | Highlight rules applied in the list | ✅ done (M4) |
 | Bilingual translation rendering in the list | apps/desktop/layer/renderer/src/modules/entry-column/translation.tsx | Same | ⬜ todo (M5) |
 | AI timeline: reorder the timeline by importance | locales/app/en.json (`entry_list_header.ai_timeline*`) | "Sort by AI relevance" | ⬜ todo (M5) |
 | Summarize timeline (opens an AI chat with a timeline summary) | locales/app/en.json (`entry_list_header.timeline_summary`) | "Summarize this folder/timeline" | ⬜ todo (M5) |
@@ -589,9 +589,9 @@ Folo calls a rule an "action". Each rule has a name, an enabled flag, a conditio
 
 | Folo feature / setting | Where in Folo (file path, relative to repo root) | Lumen equivalent | Status |
 |---|---|---|---|
-| Quick search panel (⌘K) over entries and feeds; search type All / Entry / Feed | apps/desktop/layer/renderer/src/modules/command/commands/global.tsx; locales/app/en.json (`search.*`) | Command palette plus search (SQLite FTS5) | ⬜ todo (M4) |
+| Quick search panel (⌘K) over entries and feeds; search type All / Entry / Feed | apps/desktop/layer/renderer/src/modules/command/commands/global.tsx; locales/app/en.json (`search.*`) | ⌘K finds commands, feeds, lists, inboxes and settings, and searches entries (server-side FTS) | ✅ done (M4) |
 | Local-mode search notice (searches locally cached data) | locales/app/en.json (`search.result_count_local_mode`, `search.tooltip.local_search`) | Not needed: search always runs server-side over the whole archive (SQLite FTS5) | ✅ done (M4) |
-| Discover search for feeds and lists | apps/desktop/layer/renderer/src/modules/discover | RSSHub catalogue search | ⬜ todo (M4) |
+| Discover search for feeds and lists | apps/desktop/layer/renderer/src/modules/discover | Discover: RSSHub catalogue search and following lists by URL | ✅ done (M4) |
 | Find in page (Electron find bar: next/previous match) | apps/desktop/layer/main/src/manager/find-bar.ts; locales/native/en.json (`findBar.*`) | Find in reader (⌘F) | ⬜ todo (M6) |
 | CLI search (feeds, lists, trending) | apps/cli/src/commands/search.ts | `lumen search` | ⬜ todo (M7) |
 
@@ -760,10 +760,10 @@ Lumen-only features. They are not counted in the parity summary above.
 |---|---|---|---|
 | **Nested folders of any depth**: drag-and-drop tree, collapse state, move feeds and folders, recursive mark-read and unsubscribe | Flat categories (apps/desktop/layer/renderer/src/modules/subscription-column/FeedCategory.tsx) | `folders(id, parent_id, position)`; feeds reference a folder | ✅ done (M2) |
 | **Folder roll-up unread counts** (sum of all descendants) | Category unread count | Recursive CTE or maintained counters | ✅ done (M2) |
-| **Folder-level inherited defaults**: view, refresh interval, readability, auto-summary/translate, sort order, hide-from-timeline, notification rule. Children inherit unless they override. | — | `folder_settings` with nearest-ancestor resolution | ⬜ todo (M4) |
+| **Folder-level inherited defaults**: view, refresh interval, readability, auto-summary/translate, sort order, hide-from-timeline, notification rule. Children inherit unless they override. | — | Folder settings with nearest-ancestor resolution: view, refresh interval, full text, sort, hide from timeline, picture layout; notifications via folder-scoped rules. Auto-summary/translate follow with M5 | ✅ done (M4) |
 | **Smart folders**: saved searches or rule-based virtual folders (e.g. "unread in Tech from the last 3 days containing 'Rust'") | — | Smart folders: unread, age, view, folder, search words and rule conditions (`/api/smart-folders`, `smart_id` on `/api/entries`) | ✅ done (M4) |
 | **Read-later queue** (separate from star) | — (Folo has only starred) | `entries.read_later_at` plus a smart view | ✅ done (M2) |
-| **IMAP/SMTP inbox**: poll a user-owned IMAP mailbox or receive via a built-in SMTP listener; newsletters become inbox entries | Folo inbox email on its own domain (wiki/Folo-Flavored-Feed-Spec.md, Convert from Email) | `inbox_sources(imap…)`; email → entry modeliser | ⬜ todo (M4) |
+| **IMAP/SMTP inbox**: poll a user-owned IMAP mailbox or receive via a built-in SMTP listener; newsletters become inbox entries | Folo inbox email on its own domain (wiki/Folo-Flavored-Feed-Spec.md, Convert from Email) | IMAP polling per inbox (TLS, encrypted password, folder, UID tracking); newsletters become inbox entries. A built-in SMTP listener isn't included: it would open a port to the internet | ✅ done (M4) |
 | **ntfy notifications** | Folo push channels | ntfy channel (server, topic, optional token, priority, click link) | ✅ done (M4) |
 | **Gotify notifications** | — | Gotify channel (app token, click link) | ✅ done (M4) |
 | **Telegram notifications** | — (wiki shows n8n → Telegram via webhook) | Telegram channel (bot token, chat id) | ✅ done (M4) |

@@ -1,4 +1,4 @@
-# ADR 0007: Rules, inboxes, lists and smart folders
+# ADR 0007: Milestone 4: rules, collections, notifications, integrations and sources
 
 - Status: accepted
 - Date: 2026-11-25
@@ -33,3 +33,32 @@
 ## Web bundle
 
 The rules editor and the collection dialogs pushed the first-load bundle past the 600 KB budget. With the user's agreement the budget is now 800 KB (docs/PERFORMANCE.md); splitting can be revisited in M7.
+
+## Notification channels and secrets
+
+- **Stored credentials are encrypted** (AES-256-GCM, random nonce per value). The key is `DATA_DIR/secret.key`, created on first start with mode 0600, or `LUMEN_SECRET_KEY`. It lives outside the database, so a copied `lumen.db` doesn't reveal tokens. The API never returns secrets; forms show "saved (type to replace)".
+- **Channels:** ntfy, Gotify, Telegram, a generic webhook, and Web Push per browser. Delivery runs in background tasks; each channel keeps its last success or error, and "Send test" reports problems directly.
+- **Web Push is implemented in-house** (RFC 8291 `aes128gcm` encryption, RFC 8292 VAPID with ES256) on the RustCrypto crates, to keep the static musl build free of OpenSSL and avoid a third-party push relay. The VAPID key pair is generated once and stored encrypted. A 404/410 from the push service disables that browser's channel. Encryption is tested with a receiver-side round trip using the RFC's example keys; delivery through a real browser push service can't be tested offline.
+
+## Integrations
+
+- One catalogue in `lumen-types` (fields, which are secret, which are required) drives the server's validation and the settings forms, so adding a service is one table entry plus its sender.
+- Senders run on the server with the media HTTP client and a 25-second timeout; errors name the service and hint at the usual cause (token, address). When a service returns a link to the saved item, the toast offers "View".
+- Obsidian and URL-scheme custom integrations are rendered on the server but opened by the browser (the server can't launch apps). Writing straight into an Obsidian vault folder comes with the desktop app (M6).
+- Custom HTTP templates escape placeholders for their position: percent-encoding in URLs, JSON string escaping in JSON bodies, newlines removed in headers. `javascript:`, `data:`, `vbscript:` and `file:` schemes are refused.
+
+## Sources: RSSHub, page to feed, email
+
+- **RSSHub instances:** the primary instance plus an ordered list of fallbacks, each with an optional access key. RSSHub feeds are stored by route, so subscribing and every refresh try the instances in order. Addresses with credentials, a query or a fragment are refused (the key has its own field).
+- **Route catalogue:** downloaded from the primary instance's `/api/namespace`, parsed into a flat list (parameters from the path plus their metadata), cached in memory for 12 hours and searched on the server, because the full list is several megabytes.
+- **Page to feed** stores its CSS selectors in the feed's settings and runs them on every refresh in place of the feed parser. Charset comes from the setting, the `Content-Type` or the page's `<meta charset>`.
+- **Email inboxes** poll IMAP over TLS (rustls with the platform certificate store) every 5 minutes, fetching by UID with UIDVALIDITY tracked. Messages go through the same path as webhook items. Plain IMAP is only allowed to localhost. A built-in SMTP listener was not built: it would expose a port to the internet and run a mail server inside Lumen.
+
+## Spotlight and the feed manager
+
+- Spotlight rules live in `UiSettings` and are applied in the browser with the native `RegExp`, which avoids shipping a regex engine in the WASM bundle. List rows render highlighted segments; HTML (social posts, the reader) is highlighted by wrapping matches in text nodes, skipping `code`, `pre`, `script` and `style`.
+- The feed manager reads the tree plus `GET /api/feeds/stats` (entries, posts per week over 30 days, latest entry) and applies bulk operations through `POST /api/feeds/bulk`, which gained `set_interval`.
+
+## Bundle size
+
+M4's screens took the first-load bundle to about 793 KB gzipped, just under the 800 KB budget (CI allows 819,200 bytes). M5 (AI chat, summaries, translation UI) will not fit without code splitting; see docs/PERFORMANCE.md.
