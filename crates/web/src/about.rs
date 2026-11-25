@@ -4,7 +4,9 @@ use leptos::{prelude::*, task::spawn_local};
 
 use crate::{
     api,
+    i18n::t,
     state::{App, Modal, SettingsTab},
+    tf,
 };
 
 pub const REPO: &str = "https://github.com/S1ngularitarians/lumen";
@@ -64,8 +66,8 @@ pub fn after_ui_loaded(app: App) {
             if !seen.is_empty() {
                 let v = version.clone();
                 app.toast_action(
-                    format!("Lumen was updated to {v}"),
-                    "What's new",
+                    tf!("Lumen was updated to {version}", version = v),
+                    &t("What's new"),
                     move || {
                         crate::reader_extras::open_url(&format!("{REPO}/releases"));
                     },
@@ -102,7 +104,7 @@ pub fn Welcome() -> impl IntoView {
                 }
                 app.reload_tree();
                 app.reload_entries();
-                app.toast(format!("Subscribed to {n} feeds"));
+                app.toast(tf!("Subscribed to {n} feeds", n = n));
             });
         }
     };
@@ -118,17 +120,17 @@ pub fn Welcome() -> impl IntoView {
             <div class="modal welcome" role="dialog" aria-modal="true" aria-labelledby="welcome-title">
                 {move || match step.get() {
                     0 => view! {
-                        <h2 id="welcome-title">"Welcome to Lumen"</h2>
-                        <p class="muted">"A calm place for feeds, newsletters, podcasts and videos. Everything has a shortcut: press ⌘K for the command palette and ? for the list."</p>
+                        <h2 id="welcome-title">{t("Welcome to Lumen")}</h2>
+                        <p class="muted">{t("A calm place for feeds, newsletters, podcasts and videos. Everything has a shortcut: press ⌘K for the command palette and ? for the list.")}</p>
                         <div class="row-buttons">
-                            <button class="button" on:click=move |_| app.theme.set(crate::state::Theme::Light)>"Light"</button>
-                            <button class="button" on:click=move |_| app.theme.set(crate::state::Theme::Dark)>"Dark"</button>
-                            <button class="button" on:click=move |_| app.theme.set(crate::state::Theme::System)>"Match system"</button>
+                            <button class="button" on:click=move |_| app.theme.set(crate::state::Theme::Light)>{t("Light")}</button>
+                            <button class="button" on:click=move |_| app.theme.set(crate::state::Theme::Dark)>{t("Dark")}</button>
+                            <button class="button" on:click=move |_| app.theme.set(crate::state::Theme::System)>{t("Match system")}</button>
                         </div>
                     }.into_any(),
                     1 => view! {
-                        <h2 id="welcome-title">"Something to read"</h2>
-                        <p class="muted">"Pick a few to start with, or import the subscriptions you have elsewhere."</p>
+                        <h2 id="welcome-title">{t("Something to read")}</h2>
+                        <p class="muted">{t("Pick a few to start with, or import the subscriptions you have elsewhere.")}</p>
                         <div class="starter-list">
                             {STARTER.iter().enumerate().map(|(i, (name, _))| view! {
                                 <label class="check">
@@ -138,30 +140,30 @@ pub fn Welcome() -> impl IntoView {
                                 </label>
                             }).collect_view()}
                         </div>
-                        <button class="link" on:click=move |_| { app.update_ui(|u| u.onboarded = true); app.modal.set(Modal::Data) }>"Import an OPML file instead…"</button>
+                        <button class="link" on:click=move |_| { app.update_ui(|u| u.onboarded = true); app.modal.set(Modal::Data) }>{t("Import an OPML file instead…")}</button>
                     }.into_any(),
                     2 => view! {
-                        <h2 id="welcome-title">"How should things count as read?"</h2>
+                        <h2 id="welcome-title">{t("How should things count as read?")}</h2>
                         <div class="choices">
-                            <button class="button" on:click=move |_| { style("click"); step.set(3) }>"When I open them"</button>
-                            <button class="button" on:click=move |_| { style("scroll"); step.set(3) }>"Also when I scroll past"</button>
-                            <button class="button" on:click=move |_| { style("display"); step.set(3) }>"As soon as they've been on screen"</button>
+                            <button class="button" on:click=move |_| { style("click"); step.set(3) }>{t("When I open them")}</button>
+                            <button class="button" on:click=move |_| { style("scroll"); step.set(3) }>{t("Also when I scroll past")}</button>
+                            <button class="button" on:click=move |_| { style("display"); step.set(3) }>{t("As soon as they've been on screen")}</button>
                         </div>
-                        <p class="muted small">"You can change this in Settings › General."</p>
+                        <p class="muted small">{t("You can change this in Settings › General.")}</p>
                     }.into_any(),
                     _ => view! {
-                        <h2 id="welcome-title">"AI, if you want it"</h2>
-                        <p class="muted">"Summaries, translation and a chat about your feeds work with your own key or a local model. Nothing is sent anywhere until you add a provider."</p>
-                        <button class="link" on:click=move |_| { finish(); app.modal.set(Modal::Settings(SettingsTab::Ai)) }>"Set up AI now"</button>
+                        <h2 id="welcome-title">{t("AI, if you want it")}</h2>
+                        <p class="muted">{t("Summaries, translation and a chat about your feeds work with your own key or a local model. Nothing is sent anywhere until you add a provider.")}</p>
+                        <button class="link" on:click=move |_| { finish(); app.modal.set(Modal::Settings(SettingsTab::Ai)) }>{t("Set up AI now")}</button>
                     }.into_any(),
                 }}
                 <div class="welcome-nav">
-                    <span class="muted small">{move || format!("{} of 4", step.get() + 1)}</span>
-                    <button class="button" on:click=move |_| finish()>"Skip"</button>
+                    <span class="muted small">{move || tf!("{n} of {total}", n = step.get() + 1, total = 4)}</span>
+                    <button class="button" on:click=move |_| finish()>{t("Skip")}</button>
                     <Show when=move || step.get() < 3 fallback=move || view! {
-                        <button class="button primary" on:click=move |_| finish()>"Start reading"</button>
+                        <button class="button primary" on:click=move |_| finish()>{t("Start reading")}</button>
                     }>
-                        <button class="button primary" on:click=move |_| step.update(|s| *s += 1)>"Next"</button>
+                        <button class="button primary" on:click=move |_| step.update(|s| *s += 1)>{t("Next")}</button>
                     </Show>
                 </div>
             </div>
@@ -210,27 +212,27 @@ pub fn AboutTab() -> impl IntoView {
     view! {
         <section class="settings-section about">
             <div class="about-head"><span class="brand-mark" aria-hidden="true"></span><strong>"Lumen"</strong>
-                <span class="muted">{move || format!("version {}", server.get())}</span></div>
-            {move || desktop.get().map(|v| view! { <p class="muted small">{format!("Desktop app {v}")}</p> })}
-            <p class="muted small">"A self-hosted RSS reader. MIT or Apache-2.0. It contains no code, icons or branding from other readers."</p>
+                <span class="muted">{move || tf!("version {version}", version = server.get())}</span></div>
+            {move || desktop.get().map(|v| view! { <p class="muted small">{tf!("Desktop app {version}", version = v)}</p> })}
+            <p class="muted small">{t("A self-hosted RSS reader. MIT or Apache-2.0. It contains no code, icons or branding from other readers.")}</p>
             <div class="row-buttons">
-                <button class="button" on:click=move |_| crate::reader_extras::open_url(&format!("{REPO}/releases"))>"What's new"</button>
-                <button class="button" on:click=move |_| crate::reader_extras::open_url(REPO)>"Source code"</button>
-                <button class="button" on:click=move |_| crate::reader_extras::open_url(&format!("{REPO}/issues/new"))>"Report a problem"</button>
-                <button class="button" on:click=move |_| { crate::util::copy_to_clipboard(&diagnostics()); app.toast("Diagnostics copied") }>"Copy diagnostics"</button>
+                <button class="button" on:click=move |_| crate::reader_extras::open_url(&format!("{REPO}/releases"))>{t("What's new")}</button>
+                <button class="button" on:click=move |_| crate::reader_extras::open_url(REPO)>{t("Source code")}</button>
+                <button class="button" on:click=move |_| crate::reader_extras::open_url(&format!("{REPO}/issues/new"))>{t("Report a problem")}</button>
+                <button class="button" on:click=move |_| { crate::util::copy_to_clipboard(&diagnostics()); app.toast(t("Diagnostics copied")) }>{t("Copy diagnostics")}</button>
             </div>
         </section>
         <section class="settings-section">
-            <h3>"Tips"</h3>
+            <h3>{t("Tips")}</h3>
             <ul class="tips">
-                <li>"⌘K opens the command palette: every action and setting is in it."</li>
-                <li>"J and K move through entries; Space scrolls the article; M toggles read; S stars."</li>
-                <li>"Rules (the lightning button) can hide, star, rewrite or notify you about new entries."</li>
-                <li>"Inboxes turn newsletters into feeds, by webhook or from a mailbox."</li>
-                <li>"Select text in an article to highlight it, ask AI about it, or save a quote card."</li>
-                <li>"Lists can be published as pages with their own RSS feed."</li>
+                <li>{t("⌘K opens the command palette: every action and setting is in it.")}</li>
+                <li>{t("J and K move through entries; Space scrolls the article; M toggles read; S stars.")}</li>
+                <li>{t("Rules (the lightning button) can hide, star, rewrite or notify you about new entries.")}</li>
+                <li>{t("Inboxes turn newsletters into feeds, by webhook or from a mailbox.")}</li>
+                <li>{t("Select text in an article to highlight it, ask AI about it, or save a quote card.")}</li>
+                <li>{t("Lists can be published as pages with their own RSS feed.")}</li>
             </ul>
-            <button class="button" on:click=move |_| app.modal.set(Modal::Welcome)>"Show the welcome tour again"</button>
+            <button class="button" on:click=move |_| app.modal.set(Modal::Welcome)>{t("Show the welcome tour again")}</button>
         </section>
     }
 }
@@ -247,16 +249,21 @@ pub fn install_panic_screen() {
         if let Ok(el) = doc.create_element("div") {
             el.set_id("lumen-crash");
             el.set_inner_html(&format!(
-                "<div class=\"crash-card\"><h1>Something went wrong</h1>\
-                 <p>Lumen hit an error it couldn't recover from. Reloading usually fixes it; \
-                 if it keeps happening, please report it with the details below.</p>\
+                "<div class=\"crash-card\"><h1>{}</h1>\
+                 <p>{}</p>\
                  <pre>{}</pre>\
-                 <p><a class=\"crash-reload\" href=\"/\">Reload</a> \
-                 <a href=\"{REPO}/issues/new\" target=\"_blank\" rel=\"noopener\">Report the problem</a></p></div>",
+                 <p><a class=\"crash-reload\" href=\"/\">{}</a> \
+                 <a href=\"{REPO}/issues/new\" target=\"_blank\" rel=\"noopener\">{}</a></p></div>",
+                t("Something went wrong"),
+                t(
+                    "Lumen hit an error it couldn't recover from. Reloading usually fixes it; if it keeps happening, please report it with the details below.",
+                ),
                 info.to_string()
                     .replace('&', "&amp;")
                     .replace('<', "&lt;")
-                    .replace('>', "&gt;")
+                    .replace('>', "&gt;"),
+                t("Reload"),
+                t("Report the problem"),
             ));
             let _ = body.append_child(&el);
         }

@@ -6,7 +6,7 @@ use std::{cell::RefCell, collections::HashMap};
 
 use lumen_types::*;
 
-use crate::util::proxied;
+use crate::{tf, util::proxied};
 
 /// How a video can be played inside Lumen.
 #[derive(Debug, Clone, PartialEq)]
@@ -163,10 +163,10 @@ pub fn clock(secs: f64) -> String {
 pub fn human_duration(secs: u64) -> String {
     let (h, m) = (secs / 3600, (secs % 3600) / 60);
     match (h, m) {
-        (0, 0) => format!("{secs} s"),
-        (0, m) => format!("{m} min"),
-        (h, 0) => format!("{h} h"),
-        (h, m) => format!("{h} h {m} min"),
+        (0, 0) => tf!("{n} s", n = secs),
+        (0, m) => tf!("{m} min", m = m),
+        (h, 0) => tf!("{h} h", h = h),
+        (h, m) => tf!("{h} h {m} min", h = h, m = m),
     }
 }
 

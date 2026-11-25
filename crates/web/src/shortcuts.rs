@@ -7,8 +7,10 @@ use leptos::prelude::*;
 
 use crate::{
     commands::{COMMANDS, Category, Command},
+    i18n::t,
     keys::hotkey_matches,
     state::App,
+    tf,
     util::{load_pref, save_pref},
 };
 
@@ -173,18 +175,23 @@ pub fn ShortcutEditor() -> impl IntoView {
         let Some(spec) = spec_of(&ev) else { return };
         let clash = conflicts(id, &spec);
         if !clash.is_empty() {
-            app.toast(format!("{spec} is also used by “{}”", clash.join("”, “")));
+            let names: Vec<String> = clash.into_iter().map(t).collect();
+            app.toast(tf!(
+                "{keys} is also used by “{commands}”",
+                keys = spec,
+                commands = names.join("”, “")
+            ));
         }
         set(id, Some(spec));
         recording.set(None);
     });
     view! {
-        <p class="muted small">"Click a shortcut to change it, then press the new keys (Esc cancels). Changes are kept on this device."</p>
-        <div class="row-buttons"><button class="button" on:click=move |_| { reset_all(); app.toast("All shortcuts reset") }>"Reset all"</button></div>
+        <p class="muted small">{t("Click a shortcut to change it, then press the new keys (Esc cancels). Changes are kept on this device.")}</p>
+        <div class="row-buttons"><button class="button" on:click=move |_| { reset_all(); app.toast(t("All shortcuts reset")) }>{t("Reset all")}</button></div>
         <div class="shortcuts editable">
             {Category::ALL.into_iter().map(|cat| view! {
                 <section>
-                    <h3>{cat.label()}</h3>
+                    <h3>{t(cat.label())}</h3>
                     <dl>
                         {COMMANDS.iter().filter(|c| c.category == cat && (c.palette || !c.keys.is_empty())).map(|c| {
                             let id = c.id;
@@ -193,25 +200,25 @@ pub fn ShortcutEditor() -> impl IntoView {
                                 <div class="shortcut">
                                     <dt>
                                         <button class="keys-btn" class:recording=move || recording.get() == Some(id)
-                                            aria-label=format!("Change the shortcut for {}", c.title)
+                                            aria-label=tf!("Change the shortcut for {command}", command = t(c.title))
                                             on:click=move |_| recording.set(Some(id))>
                                             {move || if recording.get() == Some(id) {
-                                                view! { <span class="muted">"Press keys…"</span> }.into_any()
+                                                view! { <span class="muted">{t("Press keys…")}</span> }.into_any()
                                             } else {
                                                 let k = keys_for(c);
                                                 if k.is_empty() {
-                                                    view! { <span class="muted">"Add"</span> }.into_any()
+                                                    view! { <span class="muted">{t("Add")}</span> }.into_any()
                                                 } else {
                                                     view! { <kbd>{k}</kbd> }.into_any()
                                                 }
                                             }}
                                         </button>
                                         <Show when=custom>
-                                            <span class="pill">"Custom"</span>
-                                            <button class="link" on:click=move |_| set(id, None)>"Reset"</button>
+                                            <span class="pill">{t("Custom")}</span>
+                                            <button class="link" on:click=move |_| set(id, None)>{t("Reset")}</button>
                                         </Show>
                                     </dt>
-                                    <dd>{c.title}</dd>
+                                    <dd>{t(c.title)}</dd>
                                 </div>
                             }
                         }).collect_view()}

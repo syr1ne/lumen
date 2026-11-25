@@ -8,7 +8,7 @@ use std::collections::{HashMap, HashSet};
 use leptos::{prelude::*, task::spawn_local};
 use lumen_types::*;
 
-use crate::{api, media::Slide, player::Player};
+use crate::{api, i18n::t, media::Slide, player::Player, tf};
 
 /// Image / video viewer state (shown above everything else).
 #[derive(Debug, Clone, PartialEq)]
@@ -368,7 +368,7 @@ impl App {
                 s.remove(0);
             }
         });
-        self.push_toast(text.into(), Some(("Undo".into(), cb)), false);
+        self.push_toast(text.into(), Some((t("Undo"), cb)), false);
     }
 
     /// A toast with one action button.
@@ -378,11 +378,7 @@ impl App {
         label: &str,
         f: impl Fn() + Send + Sync + 'static,
     ) {
-        self.push_toast(
-            text.into(),
-            Some((label.into(), std::sync::Arc::new(f))),
-            false,
-        );
+        self.push_toast(text.into(), Some((t(label), std::sync::Arc::new(f))), false);
     }
 
     /// Open an entry the way a rule asked (full text or the website), once
@@ -422,7 +418,7 @@ impl App {
     pub fn undo_last(&self) {
         match self.undo_stack.try_update_value(|s| s.pop()).flatten() {
             Some(cb) => cb(),
-            None => self.toast("Nothing to undo"),
+            None => self.toast(t("Nothing to undo")),
         }
     }
 
@@ -513,7 +509,7 @@ impl App {
                 let ui = this.ui.get_untracked();
                 spawn_local(async move {
                     if let Err(e) = api::save_ui_settings(&ui).await {
-                        this.error(format!("Couldn't save settings: {e}"));
+                        this.error(tf!("Couldn't save settings: {e}", e = e));
                     }
                 });
             },
@@ -586,7 +582,7 @@ impl App {
                 }),
                 (Err(e), _, _) | (_, Err(e), _) | (_, _, Err(e)) => {
                     if e.status != 0 {
-                        this.error(format!("Couldn't load lists and inboxes: {e}"));
+                        this.error(tf!("Couldn't load lists and inboxes: {e}", e = e));
                     }
                 }
             }
@@ -617,7 +613,7 @@ impl App {
                 }
                 Err(e) => {
                     this.connected.set(e.status != 0);
-                    this.error(format!("Couldn't load subscriptions: {e}"));
+                    this.error(tf!("Couldn't load subscriptions: {e}", e = e));
                 }
             }
         });
@@ -697,7 +693,7 @@ impl App {
             )
             .await
             {
-                this.error(format!("Couldn't save folder state: {e}"));
+                this.error(tf!("Couldn't save folder state: {e}", e = e));
             }
         });
     }
@@ -914,7 +910,7 @@ impl App {
                 }
                 Err(e) => {
                     this.entries.set(vec![]);
-                    this.error(format!("Couldn't load entries: {e}"));
+                    this.error(tf!("Couldn't load entries: {e}", e = e));
                 }
             }
         });
@@ -944,7 +940,7 @@ impl App {
                     });
                     this.cursor.set(page.next_cursor);
                 }
-                Err(e) => this.error(format!("Couldn't load more: {e}")),
+                Err(e) => this.error(tf!("Couldn't load more: {e}", e = e)),
             }
         });
     }
@@ -1057,7 +1053,7 @@ impl App {
                 if let Some(fid) = feed_id {
                     this.adjust_unread(fid, if read { 1 } else { -1 });
                 }
-                this.error(format!("Couldn't update entry: {e}"));
+                this.error(tf!("Couldn't update entry: {e}", e = e));
             }
         });
     }
@@ -1085,7 +1081,7 @@ impl App {
             .await
             {
                 this.patch_local(id, move |_, s, _| *s = (!on).then_some(now));
-                this.error(format!("Couldn't star entry: {e}"));
+                this.error(tf!("Couldn't star entry: {e}", e = e));
             }
         });
     }
@@ -1098,7 +1094,7 @@ impl App {
         let now = js_sys::Date::now() as i64;
         self.patch_local(id, move |_, _, l| *l = on.then_some(now));
         if on {
-            self.toast("Saved for later");
+            self.toast(t("Saved for later"));
         }
         let this = *self;
         spawn_local(async move {
@@ -1110,7 +1106,7 @@ impl App {
             .await
             {
                 this.patch_local(id, move |_, _, l| *l = (!on).then_some(now));
-                this.error(format!("Couldn't update entry: {e}"));
+                this.error(tf!("Couldn't update entry: {e}", e = e));
             }
         });
     }
@@ -1152,7 +1148,7 @@ impl App {
                     });
                     this.apply_open_mode(id);
                 }
-                Err(e) => this.error(format!("Couldn't load entry: {e}")),
+                Err(e) => this.error(tf!("Couldn't load entry: {e}", e = e)),
             }
         });
     }
@@ -1170,13 +1166,13 @@ impl App {
         });
         let next = match idx {
             Some(i) if i as i64 + delta < 0 => {
-                self.toast("Already at the first entry");
+                self.toast(t("Already at the first entry"));
                 return;
             }
             Some(i)
                 if i as i64 + delta >= list_len && self.cursor.with_untracked(|c| c.is_none()) =>
             {
-                self.toast("Already at the last entry");
+                self.toast(t("Already at the last entry"));
                 return;
             }
             Some(i) => (i as i64 + delta).clamp(0, list_len - 1),
@@ -1212,14 +1208,14 @@ impl App {
                     .collect()
             });
             if ids.is_empty() {
-                self.toast("Already all read");
+                self.toast(t("Already all read"));
             } else {
                 self.mark_read_batch(ids);
             }
             return;
         }
         let Some(scope) = self.current_scope() else {
-            self.toast("Nothing to mark here");
+            self.toast(t("Nothing to mark here"));
             return;
         };
         let this = *self;
@@ -1236,12 +1232,12 @@ impl App {
             })
             .await
             {
-                Ok(r) if r.ids.is_empty() => this.toast("Already all read"),
+                Ok(r) if r.ids.is_empty() => this.toast(t("Already all read")),
                 Ok(r) => {
                     this.reload_tree();
                     let ids = r.ids.clone();
                     let n = ids.len();
-                    this.toast_undo(format!("Marked {n} as read"), move || {
+                    this.toast_undo(tf!("Marked {n} as read", n = n), move || {
                         let ids = ids.clone();
                         let before = before.clone();
                         spawn_local(async move {
@@ -1256,14 +1252,14 @@ impl App {
                                     this.entries.set(before);
                                     this.reload_tree();
                                 }
-                                Err(e) => this.error(format!("Undo failed: {e}")),
+                                Err(e) => this.error(tf!("Undo failed: {e}", e = e)),
                             }
                         });
                     });
                 }
                 Err(e) => {
                     this.entries.set(before);
-                    this.error(format!("Couldn't mark as read: {e}"));
+                    this.error(tf!("Couldn't mark as read: {e}", e = e));
                 }
             }
         });
@@ -1288,7 +1284,7 @@ impl App {
                     let ids = r.ids;
                     let n = ids.len();
                     if n > 0 {
-                        this.toast_undo(format!("Marked {n} as read"), move || {
+                        this.toast_undo(tf!("Marked {n} as read", n = n), move || {
                             let ids = ids.clone();
                             spawn_local(async move {
                                 let _ = api::set_state(&EntryStatePatch {
@@ -1303,7 +1299,7 @@ impl App {
                         });
                     }
                 }
-                Err(e) => this.error(format!("Couldn't mark as read: {e}")),
+                Err(e) => this.error(tf!("Couldn't mark as read: {e}", e = e)),
             }
         });
     }
@@ -1324,12 +1320,12 @@ impl App {
                 Ok(v) => {
                     let n = v.get("queued").and_then(|q| q.as_u64()).unwrap_or(0);
                     this.toast(if n == 1 {
-                        "Refreshing 1 feed…".into()
+                        t("Refreshing 1 feed…")
                     } else {
-                        format!("Refreshing {n} feeds…")
+                        tf!("Refreshing {n} feeds…", n = n)
                     });
                 }
-                Err(e) => this.error(format!("Couldn't refresh: {e}")),
+                Err(e) => this.error(tf!("Couldn't refresh: {e}", e = e)),
             }
         });
     }
@@ -1368,7 +1364,7 @@ impl App {
             })
             .await
             {
-                this.error(format!("Couldn't mark as read: {e}"));
+                this.error(tf!("Couldn't mark as read: {e}", e = e));
                 this.reload_tree();
             }
         });
@@ -1382,7 +1378,7 @@ impl App {
     /// Mark everything above or below an entry (in list order) as read.
     pub fn mark_relative(&self, id: i64, above: bool) {
         let Some(scope) = self.current_scope() else {
-            self.toast("Open a feed, folder or view to use this");
+            self.toast(t("Open a feed, folder or view to use this"));
             return;
         };
         let Some((idx, ts)) = self.entries.with_untracked(|l| {
@@ -1420,7 +1416,7 @@ impl App {
                     this.reload_tree();
                     let ids = r.ids;
                     let n = ids.len();
-                    this.toast_undo(format!("Marked {n} as read"), move || {
+                    this.toast_undo(tf!("Marked {n} as read", n = n), move || {
                         let ids = ids.clone();
                         let before = before.clone();
                         spawn_local(async move {
@@ -1440,7 +1436,7 @@ impl App {
                 }
                 Err(e) => {
                     this.entries.set(before);
-                    this.error(format!("Couldn't mark as read: {e}"));
+                    this.error(tf!("Couldn't mark as read: {e}", e = e));
                 }
             }
         });
@@ -1451,13 +1447,13 @@ impl App {
         let name = self
             .feed(id)
             .map(|f| f.display_title().to_string())
-            .unwrap_or_else(|| "feed".into());
+            .unwrap_or_else(|| t("feed"));
         if self.source.get_untracked() == Source::Feed(id) {
             self.select_source(Source::All);
         }
         let this = *self;
         self.deferred(
-            format!("Unsubscribed from {name}"),
+            tf!("Unsubscribed from {name}", name = name),
             TreeKey::Feed(id),
             move || {
                 spawn_local(async move {
@@ -1472,7 +1468,7 @@ impl App {
                             this.pending_removal.update(|p| {
                                 p.remove(&TreeKey::Feed(id));
                             });
-                            this.error(format!("Couldn't unsubscribe: {e}"));
+                            this.error(tf!("Couldn't unsubscribe: {e}", e = e));
                         }
                     }
                 });
@@ -1485,32 +1481,28 @@ impl App {
         let name = self
             .folder(id)
             .map(|f| f.name)
-            .unwrap_or_else(|| "folder".into());
+            .unwrap_or_else(|| t("folder"));
         if self.source.get_untracked() == Source::Folder(id) {
             self.select_source(Source::All);
         }
         let this = *self;
-        let what = if mode == DeleteMode::DeleteFeeds {
-            "and its feeds "
+        let text = if mode == DeleteMode::DeleteFeeds {
+            tf!("Deleted {name} and its feeds", name = name)
         } else {
-            ""
+            tf!("Deleted {name}", name = name)
         };
-        self.deferred(
-            format!("Deleted {name} {what}"),
-            TreeKey::Folder(id),
-            move || {
-                spawn_local(async move {
-                    let result = api::delete_folder(id, mode).await;
-                    this.pending_removal.update(|p| {
-                        p.remove(&TreeKey::Folder(id));
-                    });
-                    match result {
-                        Ok(()) => this.reload_tree(),
-                        Err(e) => this.error(format!("Couldn't delete folder: {e}")),
-                    }
+        self.deferred(text, TreeKey::Folder(id), move || {
+            spawn_local(async move {
+                let result = api::delete_folder(id, mode).await;
+                this.pending_removal.update(|p| {
+                    p.remove(&TreeKey::Folder(id));
                 });
-            },
-        );
+                match result {
+                    Ok(()) => this.reload_tree(),
+                    Err(e) => this.error(tf!("Couldn't delete folder: {e}", e = e)),
+                }
+            });
+        });
     }
 
     /// Open the "Move to…" picker for these items.
@@ -1546,7 +1538,7 @@ impl App {
             };
             match api::update_feed(id, &patch).await {
                 Ok(_) => this.reload_tree(),
-                Err(e) => this.error(format!("Couldn't move feed: {e}")),
+                Err(e) => this.error(tf!("Couldn't move feed: {e}", e = e)),
             }
         });
     }
@@ -1654,21 +1646,21 @@ impl App {
     /// Re-fetch a feed ignoring HTTP caches.
     pub fn refetch(&self, id: i64) {
         let this = *self;
-        self.toast("Re-fetching…");
+        self.toast(t("Re-fetching…"));
         spawn_local(async move {
             match api::refetch(id).await {
                 Ok(r) => {
                     match r.error {
-                        Some(e) => this.error(format!("Re-fetch failed: {e}")),
+                        Some(e) => this.error(tf!("Re-fetch failed: {e}", e = e)),
                         None if r.new_entries > 0 => {
-                            this.toast(format!("{} new entries", r.new_entries))
+                            this.toast(tf!("{n} new entries", n = r.new_entries))
                         }
-                        None => this.toast("Feed is up to date"),
+                        None => this.toast(t("Feed is up to date")),
                     }
                     this.reload_tree();
                     this.reload_entries();
                 }
-                Err(e) => this.error(format!("Re-fetch failed: {e}")),
+                Err(e) => this.error(tf!("Re-fetch failed: {e}", e = e)),
             }
         });
     }

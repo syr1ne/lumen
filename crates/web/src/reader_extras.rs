@@ -4,7 +4,11 @@
 use leptos::{prelude::*, task::spawn_local};
 use wasm_bindgen::{JsCast, JsValue};
 
-use crate::state::{App, Modal};
+use crate::{
+    i18n::t,
+    state::{App, Modal},
+    tf,
+};
 
 // ── Code colouring ──────────────────────────────────────────────────────────
 
@@ -283,7 +287,7 @@ pub fn Toc(headings: RwSignal<Vec<Heading>>) -> impl IntoView {
     view! {
         <Show when=move || headings.with(|h| h.len() >= 3)>
             <details class="toc">
-                <summary>"Contents"</summary>
+                <summary>{t("Contents")}</summary>
                 <ol>
                     {move || headings.get().into_iter().map(|h| {
                         let id = h.id.clone();
@@ -348,7 +352,7 @@ pub fn FindBar(open: RwSignal<bool>) -> impl IntoView {
     view! {
         <Show when=move || open.get()>
             <div class="find-bar" role="search">
-                <input node_ref=input type="search" placeholder="Find in page" aria-label="Find in page"
+                <input node_ref=input type="search" placeholder=t("Find in page") aria-label=t("Find in page")
                     class:missing=move || missing.get()
                     prop:value=move || text.get()
                     on:input=move |ev| text.set(event_target_value(&ev))
@@ -357,9 +361,9 @@ pub fn FindBar(open: RwSignal<bool>) -> impl IntoView {
                         "Escape" => { ev.prevent_default(); open.set(false); }
                         _ => {}
                     } />
-                <button class="icon-btn small" aria-label="Previous match" on:click=move |_| go(true)>"↑"</button>
-                <button class="icon-btn small" aria-label="Next match" on:click=move |_| go(false)>"↓"</button>
-                <button class="icon-btn small" aria-label="Close" on:click=move |_| open.set(false)>"×"</button>
+                <button class="icon-btn small" aria-label=t("Previous match") on:click=move |_| go(true)>"↑"</button>
+                <button class="icon-btn small" aria-label=t("Next match") on:click=move |_| go(false)>"↓"</button>
+                <button class="icon-btn small" aria-label=t("Close") on:click=move |_| open.set(false)>"×"</button>
             </div>
         </Show>
     }
@@ -438,17 +442,17 @@ pub fn ExternalLinkDialog(url: String) -> impl IntoView {
     view! {
         <div class="modal-backdrop" on:click=move |ev| if ev.target() == ev.current_target() { app.modal.set(Modal::None) }>
             <div class="modal small-modal" role="alertdialog" aria-modal="true" aria-labelledby="leave-title">
-                <h2 id="leave-title">"Open a link to another site?"</h2>
+                <h2 id="leave-title">{t("Open a link to another site?")}</h2>
                 <p class="muted link-preview">{url.clone()}</p>
                 <div class="row-buttons">
-                    <button class="button primary" on:click=move |_| { open_url(&u1); app.modal.set(Modal::None); }>"Open"</button>
+                    <button class="button primary" on:click=move |_| { open_url(&u1); app.modal.set(Modal::None); }>{t("Open")}</button>
                     <button class="button" on:click=move |_| {
                         let h = h2.clone();
                         app.update_ui(move |u| if !u.trusted_domains.contains(&h) { u.trusted_domains.push(h) });
                         open_url(&u2);
                         app.modal.set(Modal::None);
-                    }>{format!("Always trust {host}")}</button>
-                    <button class="button" on:click=move |_| app.modal.set(Modal::None)>"Cancel"</button>
+                    }>{tf!("Always trust {host}", host = host)}</button>
+                    <button class="button" on:click=move |_| app.modal.set(Modal::None)>{t("Cancel")}</button>
                 </div>
             </div>
         </div>
@@ -546,7 +550,7 @@ pub fn quote_card(app: App, quote: String, source: String) {
     a.set_href(&data);
     a.set_download("lumen-quote.png");
     a.click();
-    spawn_local(async move { app.toast("Quote card saved") });
+    spawn_local(async move { app.toast(t("Quote card saved")) });
 }
 
 #[cfg(test)]

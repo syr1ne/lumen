@@ -38,6 +38,7 @@ use crate::{
         sidebar::Sidebar,
         timeline::Timeline,
     },
+    i18n::t,
     state::{App, Modal, Pane, Theme},
     util::{load_pref, save_pref},
 };
@@ -70,9 +71,9 @@ fn Root() -> impl IntoView {
         None => view! { <div class="auth-loading" aria-busy="true"></div> }.into_any(),
         Some(Err(e)) => view! {
             <main class="auth"><div class="auth-card">
-                <h1>"Can't reach Lumen"</h1>
+                <h1>{t("Can't reach Lumen")}</h1>
                 <p class="muted">{e}</p>
-                <button class="button primary" on:click=move |_| { let _ = window().location().reload(); }>"Try again"</button>
+                <button class="button primary" on:click=move |_| { let _ = window().location().reload(); }>{t("Try again")}</button>
             </div></main>
         }.into_any(),
         Some(Ok(s)) => match s.user.clone() {
@@ -143,15 +144,15 @@ fn MainApp() -> impl IntoView {
             style:--sidebar-w=move || format!("{}px", sidebar_w.get())
             style:--list-w=move || format!("{}px", list_w.get())>
             <Sidebar />
-            <Resizer width=sidebar_w min=200.0 max=420.0 default=272.0 pref="sidebar_w" label="Resize sidebar (double-click to reset)" />
+            <Resizer width=sidebar_w min=200.0 max=420.0 default=272.0 pref="sidebar_w" label=t("Resize sidebar (double-click to reset)") />
             <Timeline />
             // Wide lists take the reader's place; entries open in quick look.
             <Show when=move || !app.is_wide()>
-                <Resizer width=list_w min=300.0 max=640.0 default=400.0 pref="list_w" label="Resize entry list (double-click to reset)" />
+                <Resizer width=list_w min=300.0 max=640.0 default=400.0 pref="list_w" label=t("Resize entry list (double-click to reset)") />
                 <Reader />
             </Show>
             <Show when=move || !app.connected.get()>
-                <div class="offline" role="status">"Reconnecting to the server…"</div>
+                <div class="offline" role="status">{t("Reconnecting to the server…")}</div>
             </Show>
         </div>
         {move || match app.modal.get() {
@@ -196,7 +197,7 @@ fn PeekWindow() -> impl IntoView {
         <div class="modal-backdrop peek-backdrop" on:click=move |ev| {
             if ev.target() == ev.current_target() { app.modal.set(Modal::None); }
         }>
-            <div class="peek" role="dialog" aria-modal="true" aria-label="Quick look">
+            <div class="peek" role="dialog" aria-modal="true" aria-label=t("Quick look")>
                 <Reader peek=true />
             </div>
         </div>
@@ -211,7 +212,7 @@ fn Resizer(
     max: f64,
     default: f64,
     pref: &'static str,
-    label: &'static str,
+    label: String,
 ) -> impl IntoView {
     let dragging = StoredValue::new(None::<(f64, f64)>); // (start x, start width)
     let on_down = move |ev: web_sys::PointerEvent| {
@@ -263,19 +264,19 @@ fn ThemeToggle() -> impl IntoView {
     };
     view! {
         <div class="corner">
-            <button class="icon-btn small" title="Rules" aria-label="Rules"
+            <button class="icon-btn small" title=t("Rules") aria-label=t("Rules")
                 on:click=move |_| app.modal.set(Modal::Rules)>
                 <icons::Icon i=icons::I::Bolt size=15 />
             </button>
-            <button class="icon-btn small" title="Import / export OPML" aria-label="Import or export OPML"
+            <button class="icon-btn small" title=t("Import / export OPML") aria-label=t("Import or export OPML")
                 on:click=move |_| app.modal.set(Modal::Data)>
                 <icons::Icon i=icons::I::Upload size=15 />
             </button>
-            <button class="icon-btn small" title=move || format!("Theme: {} (click to change)", app.theme.get().as_str())
-                aria-label="Change theme" on:click=move |_| app.theme.set(next())>
+            <button class="icon-btn small" title=move || tf!("Theme: {theme} (click to change)", theme = t(app.theme.get().as_str()))
+                aria-label=t("Change theme") on:click=move |_| app.theme.set(next())>
                 {move || view! { <icons::Icon i=if app.theme.get() == Theme::Light { icons::I::Sun } else { icons::I::Moon } size=15 /> }}
             </button>
-            <button class="icon-btn small" title="Keyboard shortcuts (?)" aria-label="Keyboard shortcuts"
+            <button class="icon-btn small" title=t("Keyboard shortcuts (?)") aria-label=t("Keyboard shortcuts")
                 on:click=move |_| app.modal.set(Modal::Help)>
                 <icons::Icon i=icons::I::Keyboard size=15 />
             </button>

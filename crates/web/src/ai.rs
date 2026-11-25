@@ -8,7 +8,7 @@ use lumen_types::*;
 
 use wasm_bindgen::JsCast;
 
-use crate::{api, state::App};
+use crate::{api, i18n::t, state::App, tf};
 
 /// Where the chat is shown.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -122,7 +122,7 @@ impl AiState {
                 spawn_local(async move {
                     match api::save_ai_settings(&s).await {
                         Ok(saved) => this.settings.set(saved),
-                        Err(e) => app.error(format!("Couldn't save AI settings: {e}")),
+                        Err(e) => app.error(tf!("Couldn't save AI settings: {e}", e = e)),
                     }
                 });
             },
@@ -149,7 +149,7 @@ impl AiState {
     pub fn summarize(&self, app: App, id: i64, refresh: bool, auto: bool) {
         if !self.ready(AiTask::Summary) {
             if !auto {
-                app.error("Add an AI provider in Settings → AI first");
+                app.error(t("Add an AI provider in Settings → AI first"));
             }
             return;
         }
@@ -198,7 +198,7 @@ impl AiState {
             return;
         }
         if !self.ready(AiTask::Translation) {
-            app.error("Add an AI provider in Settings → AI first");
+            app.error(t("Add an AI provider in Settings → AI first"));
             return;
         }
         self.translated.update(|t| {
@@ -232,20 +232,20 @@ impl AiState {
             };
             match api::translate(&req).await {
                 Ok(mut v) if !v.is_empty() => {
-                    let t = v.remove(0);
-                    if t.same_language && !auto {
-                        app.toast("This entry is already in your language");
+                    let tr = v.remove(0);
+                    if tr.same_language && !auto {
+                        app.toast(t("This entry is already in your language"));
                         this.translated.update(|s| {
                             s.remove(&id);
                         });
                     }
-                    if auto && !t.same_language {
+                    if auto && !tr.same_language {
                         this.translated.update(|s| {
                             s.insert(id);
                         });
                     }
                     this.articles.update(|a| {
-                        a.insert(id, Pending::Ready(t));
+                        a.insert(id, Pending::Ready(tr));
                     });
                 }
                 Ok(_) => {
@@ -427,7 +427,7 @@ impl AiState {
         let tts = self.settings.with_untracked(|s| s.tts.clone());
         let Some(e) = app.cache.with_untracked(|c| c.get(&id).cloned()) else {
             app.ensure_cached(id);
-            app.toast("Loading the entry…");
+            app.toast(t("Loading the entry…"));
             return;
         };
         if tts.engine != TtsEngine::Browser {
@@ -440,16 +440,16 @@ impl AiState {
                 crate::player::Track {
                     entry_id: id,
                     url: format!("/api/entries/{id}/speech"),
-                    title: e.title.clone().unwrap_or_else(|| "Untitled".into()),
+                    title: e.title.clone().unwrap_or_else(|| t("Untitled")),
                     feed,
                     image: None,
                 },
             );
-            app.toast("Preparing audio…");
+            app.toast(t("Preparing audio…"));
             return;
         }
         let Some(synth) = web_sys::window().and_then(|w| w.speech_synthesis().ok()) else {
-            app.error("This browser can't read text aloud");
+            app.error(t("This browser can't read text aloud"));
             return;
         };
         if synth.speaking() {

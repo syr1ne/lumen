@@ -8,7 +8,7 @@ use leptos::{prelude::*, task::spawn_local};
 use lumen_types::*;
 use wasm_bindgen::{JsCast, prelude::Closure};
 
-use crate::{api, state::App, util::proxied};
+use crate::{api, i18n::t, state::App, util::proxied};
 
 /// Save the position at most this often while playing (seconds).
 const SAVE_EVERY: f64 = 15.0;
@@ -141,9 +141,9 @@ impl Player {
                 if p.track.get_untracked().is_some() {
                     p.buffering.set(false);
                     p.playing.set(false);
-                    app.error(
+                    app.error(t(
                         "Couldn't play this episode. Try “Download” to open the file directly.",
-                    );
+                    ));
                 }
             }),
         );
@@ -191,7 +191,7 @@ impl Player {
             return;
         }
         let Some((track, resume)) = track_for(app, entry_id) else {
-            app.toast("This entry has no audio");
+            app.toast(t("This entry has no audio"));
             return;
         };
         // Save where the previous episode stopped.
@@ -386,7 +386,7 @@ fn track_for(app: App, id: i64) -> Option<(Track, Option<f64>)> {
         Track {
             entry_id: id,
             url,
-            title: title.unwrap_or_else(|| "Untitled episode".into()),
+            title: title.unwrap_or_else(|| t("Untitled episode")),
             feed: feed.map(|f| f.display_title().to_string()),
             image,
         },

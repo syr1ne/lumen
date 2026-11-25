@@ -5,7 +5,7 @@
 use leptos::prelude::*;
 use wasm_bindgen::{JsCast, prelude::Closure};
 
-use crate::state::App;
+use crate::{i18n::t, state::App};
 
 /// "granted", "denied" or "default" (not asked yet); "unsupported" without the API.
 pub fn permission() -> String {
@@ -83,7 +83,7 @@ pub fn show(app: App, entry_id: Option<i64>, title: &str, body: Option<&str>) {
         None => title.to_string(),
     };
     match entry_id {
-        Some(id) => app.toast_action(text, "Open", move || {
+        Some(id) => app.toast_action(text, &t("Open"), move || {
             app.ensure_cached(id);
             app.activate_entry(id);
         }),
@@ -127,10 +127,11 @@ pub fn push_supported() -> bool {
 
 async fn push_manager() -> Result<JsValue, String> {
     let sw = Reflect::get(&window().navigator(), &"serviceWorker".into())
-        .map_err(|_| "no service workers")?;
+        .map_err(|_| t("no service workers"))?;
     wait(call(&sw, "register", &["/sw.js".into()])?).await?;
-    let ready = wait(Reflect::get(&sw, &"ready".into()).map_err(|_| "no service worker")?).await?;
-    Reflect::get(&ready, &"pushManager".into()).map_err(|_| "push isn't available".into())
+    let ready =
+        wait(Reflect::get(&sw, &"ready".into()).map_err(|_| t("no service worker"))?).await?;
+    Reflect::get(&ready, &"pushManager".into()).map_err(|_| t("push isn't available"))
 }
 
 /// Subscribe this browser; returns the subscription JSON for the server.
@@ -150,7 +151,7 @@ pub async fn subscribe_push(vapid_b64: &str) -> Result<String, String> {
     let sub = wait(call(&pm, "subscribe", &[opts.into()])?).await?;
     js_sys::JSON::stringify(&sub)
         .map(String::from)
-        .map_err(|_| "couldn't read the subscription".into())
+        .map_err(|_| t("couldn't read the subscription"))
 }
 
 /// Drop this browser's subscription (best effort).

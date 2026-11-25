@@ -25,23 +25,25 @@ pub fn now_ms() -> f64 {
 pub fn relative_time(ts_ms: i64) -> String {
     let diff = ((now_ms() - ts_ms as f64) / 1000.0).max(0.0) as i64;
     match diff {
-        0..=59 => "now".into(),
-        60..=3599 => format!("{}m", diff / 60),
-        3600..=86_399 => format!("{}h", diff / 3600),
-        86_400..=604_799 => format!("{}d", diff / 86_400),
+        0..=59 => crate::i18n::t("now"),
+        60..=3599 => crate::tf!("{n}m", n = diff / 60),
+        3600..=86_399 => crate::tf!("{n}h", n = diff / 3600),
+        86_400..=604_799 => crate::tf!("{n}d", n = diff / 86_400),
         _ if !crate::appearance::date_format().is_empty() => numeric_date(ts_ms, false),
         _ => {
+            // Month names and order follow the UI language.
             let d = js_sys::Date::new(&wasm_bindgen::JsValue::from_f64(ts_ms as f64));
-            let months = [
-                "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
-            ];
             let this_year = js_sys::Date::new_0().get_full_year();
-            let m = months[d.get_month() as usize % 12];
-            if d.get_full_year() == this_year {
-                format!("{} {}", m, d.get_date())
-            } else {
-                format!("{} {}, {}", m, d.get_date(), d.get_full_year())
+            let opts = js_sys::Object::new();
+            let set = |k: &str, v: &str| {
+                let _ = js_sys::Reflect::set(&opts, &k.into(), &v.into());
+            };
+            set("month", "short");
+            set("day", "numeric");
+            if d.get_full_year() != this_year {
+                set("year", "numeric");
             }
+            d.to_locale_date_string(&crate::i18n::lang(), &opts).into()
         }
     }
 }

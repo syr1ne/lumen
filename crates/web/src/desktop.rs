@@ -7,7 +7,7 @@ use leptos::{prelude::*, task::spawn_local};
 use serde::{Deserialize, de::DeserializeOwned};
 use wasm_bindgen::{JsCast, JsValue};
 
-use crate::{commands, state::App};
+use crate::{commands, i18n::t, state::App, tf};
 
 fn internals() -> Option<JsValue> {
     js_sys::Reflect::get(&window(), &JsValue::from_str("__TAURI_INTERNALS__"))
@@ -98,11 +98,11 @@ pub fn check_updates(app: App, manual: bool) {
     spawn_local(async move {
         match invoke::<Option<UpdateInfo>>("check_update", serde_json::json!({})).await {
             Ok(Some(u)) => app.toast_action(
-                format!("Lumen {} is available", u.version),
-                "Restart to update",
+                tf!("Lumen {version} is available", version = u.version),
+                &t("Restart to update"),
                 move || {
                     spawn_local(async move {
-                        app.toast("Downloading the update…");
+                        app.toast(t("Downloading the update…"));
                         if let Err(e) = invoke::<()>("install_update", serde_json::json!({})).await
                         {
                             app.error(e);
@@ -110,7 +110,7 @@ pub fn check_updates(app: App, manual: bool) {
                     })
                 },
             ),
-            Ok(None) if manual => app.toast("Lumen is up to date"),
+            Ok(None) if manual => app.toast(t("Lumen is up to date")),
             Err(e) if manual => app.error(e),
             _ => {}
         }
@@ -197,36 +197,36 @@ pub fn DesktopSection() -> impl IntoView {
     view! {
         {move || info.get().map(|i| {
             let server = match (i.mode.as_deref(), i.server_url.as_deref()) {
-                (Some("remote"), Some(u)) => format!("Connected to {u}"),
-                _ => "Lumen runs on this computer".to_string(),
+                (Some("remote"), Some(u)) => tf!("Connected to {url}", url = u),
+                _ => t("Lumen runs on this computer"),
             };
             view! {
                 <section class="settings-section">
-                    <h3>"Desktop app"</h3>
+                    <h3>{t("Desktop app")}</h3>
                     <label class="setting">
-                        <span class="setting-text"><span>"Open at login"</span><small>"Starts in the tray, ready with new entries."</small></span>
+                        <span class="setting-text"><span>{t("Open at login")}</span><small>{t("Starts in the tray, ready with new entries.")}</small></span>
                         <input type="checkbox" class="switch" role="switch" prop:checked=i.launch_at_login
                             on:change=move |ev| set("launch_at_login", event_target_checked(&ev)) />
                     </label>
                     <label class="setting">
-                        <span class="setting-text"><span>"Keep running in the tray when the window is closed"</span></span>
+                        <span class="setting-text"><span>{t("Keep running in the tray when the window is closed")}</span></span>
                         <input type="checkbox" class="switch" role="switch" prop:checked=i.close_to_tray
                             on:change=move |ev| set("close_to_tray", event_target_checked(&ev)) />
                     </label>
                     <label class="setting">
-                        <span class="setting-text"><span>"Unread count on the app icon"</span></span>
+                        <span class="setting-text"><span>{t("Unread count on the app icon")}</span></span>
                         <input type="checkbox" class="switch" role="switch" prop:checked=move || app.ui.with(|u| u.dock_badge)
                             on:change=move |ev| { let v = event_target_checked(&ev); app.update_ui(move |u| u.dock_badge = v) } />
                     </label>
                     <div class="setting">
-                        <span class="setting-text"><span>"Server"</span><small>{server}</small></span>
-                        <button class="button" on:click=move |_| fire("switch_server", serde_json::json!({}))>"Switch…"</button>
+                        <span class="setting-text"><span>{t("Server")}</span><small>{server}</small></span>
+                        <button class="button" on:click=move |_| fire("switch_server", serde_json::json!({}))>{t("Switch…")}</button>
                     </div>
                     <div class="setting">
                         <span class="setting-text"><span>{format!("Lumen {}", i.version)}</span>
-                            <small>{if i.updater { "Updates come from GitHub Releases." } else { "This build doesn't update itself." }}</small></span>
+                            <small>{if i.updater { t("Updates come from GitHub Releases.") } else { t("This build doesn't update itself.") }}</small></span>
                         {i.updater.then(|| view! {
-                            <button class="button" on:click=move |_| check_updates(app, true)>"Check for updates"</button>
+                            <button class="button" on:click=move |_| check_updates(app, true)>{t("Check for updates")}</button>
                         })}
                     </div>
                 </section>

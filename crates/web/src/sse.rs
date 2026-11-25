@@ -4,13 +4,16 @@ use leptos::prelude::*;
 use lumen_types::Event;
 use wasm_bindgen::{JsCast, prelude::Closure};
 
-use crate::state::{App, Source};
+use crate::{
+    i18n::t,
+    state::{App, Source},
+};
 
 /// Connect and keep the connection for the app's lifetime. The browser's
 /// `EventSource` reconnects by itself; on reconnect we resync everything.
 pub fn connect(app: App) {
     let Ok(es) = web_sys::EventSource::new("/api/events") else {
-        app.error("Live updates unavailable");
+        app.error(t("Live updates unavailable"));
         return;
     };
 

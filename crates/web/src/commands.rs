@@ -7,7 +7,9 @@ use leptos::prelude::*;
 use lumen_types::{SortOrder, ViewType};
 
 use crate::{
+    i18n::t,
     state::{App, Modal, Pane, SettingsTab, Source, Theme, TreeKey, visible_rows},
+    tf,
     util::{copy_to_clipboard, open_in_new_tab},
 };
 
@@ -217,7 +219,7 @@ pub static COMMANDS: &[Command] = &[
         |a| {
             if let Some(u) = selected_url(a) {
                 copy_to_clipboard(&u);
-                a.toast("Link copied");
+                a.toast(t("Link copied"));
             }
         }
     ),
@@ -228,9 +230,9 @@ pub static COMMANDS: &[Command] = &[
         "Shift+⌘B",
         true,
         |a| {
-            if let Some(t) = selected_title(a) {
-                copy_to_clipboard(&t);
-                a.toast("Title copied");
+            if let Some(title) = selected_title(a) {
+                copy_to_clipboard(&title);
+                a.toast(t("Title copied"));
             }
         }
     ),
@@ -397,7 +399,7 @@ pub static COMMANDS: &[Command] = &[
         |a| match a.current_subscription() {
             Some(TreeKey::Feed(id)) => a.modal.set(Modal::EditFeed(id)),
             Some(TreeKey::Folder(id)) => a.modal.set(Modal::EditFolder(id)),
-            None => a.toast("Select a feed or folder first"),
+            None => a.toast(t("Select a feed or folder first")),
         }
     ),
     cmd!(
@@ -414,7 +416,7 @@ pub static COMMANDS: &[Command] = &[
                 sel.into_iter().collect()
             };
             if items.is_empty() {
-                a.toast("Select a feed or folder first")
+                a.toast(t("Select a feed or folder first"))
             } else {
                 a.ask_move(items)
             }
@@ -430,7 +432,7 @@ pub static COMMANDS: &[Command] = &[
             Some(TreeKey::Feed(id)) => a.unsubscribe(id),
             Some(TreeKey::Folder(id)) =>
                 a.delete_folder(id, lumen_types::DeleteMode::MoveChildrenUp),
-            None => a.toast("Select a feed or folder first"),
+            None => a.toast(t("Select a feed or folder first")),
         }
     ),
     cmd!(
@@ -582,12 +584,12 @@ pub static COMMANDS: &[Command] = &[
                     })
                     .unwrap_or_default();
                 if slides.is_empty() {
-                    a.toast("No images in this entry")
+                    a.toast(t("No images in this entry"))
                 } else {
                     a.open_lightbox(slides, 0)
                 }
             }
-            None => a.toast("Select an entry first"),
+            None => a.toast(t("Select an entry first")),
         }
     }),
     cmd!(
@@ -636,7 +638,10 @@ pub static COMMANDS: &[Command] = &[
                     .unwrap_or(0);
                 u.player_rate = crate::player::RATES[(i + 1) % crate::player::RATES.len()];
             });
-            a.toast(format!("Speed {}×", a.ui.with_untracked(|u| u.player_rate)));
+            a.toast(tf!(
+                "Speed {rate}×",
+                rate = a.ui.with_untracked(|u| u.player_rate)
+            ));
         }
     ),
     cmd!(
@@ -649,7 +654,7 @@ pub static COMMANDS: &[Command] = &[
             if a.player.track.with_untracked(|t| t.is_some()) {
                 a.player.expanded.update(|e| *e = !*e);
             } else {
-                a.toast("Nothing is playing");
+                a.toast(t("Nothing is playing"));
             }
         }
     ),
@@ -810,7 +815,7 @@ pub fn run(app: App, id: &str) {
 fn with_selected(a: App, f: fn(App, i64)) {
     match a.selected.get_untracked() {
         Some(id) => f(a, id),
-        None => a.toast("Select an entry first"),
+        None => a.toast(t("Select an entry first")),
     }
 }
 
@@ -848,7 +853,10 @@ fn open_entry(a: App) {
 
 fn goto_view(a: App, v: ViewType) {
     if a.ui.with_untracked(|u| u.hidden_views.contains(&v)) {
-        a.toast(format!("{} is hidden; showing it anyway", v.label()));
+        a.toast(tf!(
+            "{view} is hidden; showing it anyway",
+            view = t(v.label())
+        ));
     }
     a.set_view(v);
 }
@@ -860,7 +868,7 @@ fn player_toggle(a: App) {
     } else if let Some(id) = a.selected.get_untracked() {
         a.player.play(a, id, None);
     } else {
-        a.toast("Nothing is playing");
+        a.toast(t("Nothing is playing"));
     }
 }
 
@@ -869,7 +877,9 @@ fn picture_layout_toggle(a: App) {
     a.update_ui(|u| u.pictures_masonry = !masonry);
     // A folder override would win over the global setting: say so.
     if untrack(|| a.pictures_masonry()) == masonry {
-        a.toast("This folder sets its own picture layout (Edit folder to change it)");
+        a.toast(t(
+            "This folder sets its own picture layout (Edit folder to change it)",
+        ));
     }
 }
 
@@ -889,7 +899,7 @@ pub fn toggle_full_text(a: App, id: i64) {
         });
         return;
     }
-    a.toast("Fetching full text…");
+    a.toast(t("Fetching full text…"));
     leptos::task::spawn_local(async move {
         match crate::api::full_text(id).await {
             Ok(e) => {
@@ -900,7 +910,7 @@ pub fn toggle_full_text(a: App, id: i64) {
                     s.insert(id);
                 });
             }
-            Err(e) => a.error(format!("Full text unavailable: {e}")),
+            Err(e) => a.error(tf!("Full text unavailable: {e}", e = e)),
         }
     });
 }
@@ -919,7 +929,7 @@ fn share(a: App) {
         let _ = nav.share_with_data(&data);
     } else {
         copy_to_clipboard(&url);
-        a.toast("Link copied (sharing isn't available in this browser)");
+        a.toast(t("Link copied (sharing isn't available in this browser)"));
     }
 }
 
