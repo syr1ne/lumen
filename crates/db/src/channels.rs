@@ -47,10 +47,13 @@ const SELECT: &str =
     last_sent_at, last_error, created_at FROM notification_channels";
 
 impl Db {
-    pub async fn channels(&self) -> DbResult<Vec<Channel>> {
-        let rows: Vec<Row> = sqlx::query_as(sqlx::AssertSqlSafe(format!("{SELECT} ORDER BY id")))
-            .fetch_all(&self.pool)
-            .await?;
+    pub async fn channels(&self, uid: i64) -> DbResult<Vec<Channel>> {
+        let rows: Vec<Row> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
+            "{SELECT} WHERE user_id = ? ORDER BY id"
+        )))
+        .bind(uid)
+        .fetch_all(&self.pool)
+        .await?;
         Ok(rows.into_iter().filter_map(Row::into_channel).collect())
     }
 
@@ -75,13 +78,15 @@ impl Db {
 
     pub async fn create_channel(
         &self,
+        uid: i64,
         c: &ChannelInput,
         secret: Option<Vec<u8>>,
     ) -> DbResult<Channel> {
         let id: i64 = sqlx::query_scalar(
-            "INSERT INTO notification_channels (kind, name, enabled, config_json, secret_enc, created_at)
-             VALUES (?, ?, ?, ?, ?, ?) RETURNING id",
+            "INSERT INTO notification_channels (user_id, kind, name, enabled, config_json, secret_enc, created_at)
+             VALUES (?, ?, ?, ?, ?, ?, ?) RETURNING id",
         )
+        .bind(uid)
         .bind(c.kind.as_str())
         .bind(c.name.trim())
         .bind(c.enabled)

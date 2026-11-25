@@ -145,8 +145,13 @@ async fn send_email(c: &Channel, m: &Message, password: Option<&str>) -> Result<
 
 impl Engine {
     /// Send a message to some channels (scheduled AI task reports).
-    pub(crate) async fn send_to_channels(&self, ids: &[i64], m: Message) {
-        for id in ids {
+    pub(crate) async fn send_to_channels(&self, uid: i64, ids: &[i64], m: Message) {
+        let ids = self
+            .db()
+            .owned_ids("notification_channels", ids, uid)
+            .await
+            .unwrap_or_default();
+        for id in &ids {
             let Ok(c) = self.db().channel(*id).await else {
                 continue;
             };
@@ -190,7 +195,7 @@ impl Engine {
         Ok(v)
     }
 
-    pub async fn create_channel(&self, c: &ChannelInput) -> EngineResult<Channel> {
+    pub async fn create_channel(&self, uid: i64, c: &ChannelInput) -> EngineResult<Channel> {
         validate(c)?;
         if c.kind == ChannelKind::WebPush {
             let sub = c.secret.as_deref().unwrap_or("");
@@ -202,10 +207,16 @@ impl Engine {
             .as_deref()
             .filter(|s| !s.is_empty())
             .map(|s| self.seal(s));
-        Ok(self.db().create_channel(c, secret).await?)
+        Ok(self.db().create_channel(uid, c, secret).await?)
     }
 
-    pub async fn update_channel(&self, id: i64, c: &ChannelInput) -> EngineResult<Channel> {
+    pub async fn update_channel(
+        &self,
+        uid: i64,
+        id: i64,
+        c: &ChannelInput,
+    ) -> EngineResult<Channel> {
+        self.db().owns("notification_channels", id, uid).await?;
         validate(c)?;
         let change = match c.secret.as_deref() {
             None => SecretChange::Keep,
@@ -231,8 +242,9 @@ impl Engine {
 
     /// Send a stored notification to every enabled channel. Failures are
     /// recorded on the channel, never fatal.
-    pub(crate) async fn dispatch_notification(&self, n: &Notification) {
-        let channels = match self.db().channels().await {
+    pub(crate) async fn dispatch_notification(&self, uid: Option<i64>, n: &Notification) {
+        let Some(uid) = uid else { return };
+        let channels = match self.db().channels(uid).await {
             Ok(c) => c,
             Err(e) => {
                 tracing::warn!(error = %e, "could not load notification channels");

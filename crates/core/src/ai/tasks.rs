@@ -97,7 +97,7 @@ fn validate(t: &AiTaskInput) -> EngineResult<()> {
 }
 
 impl Engine {
-    pub async fn create_ai_task(&self, t: &AiTaskInput) -> EngineResult<AiTaskDef> {
+    pub async fn create_ai_task(&self, uid: i64, t: &AiTaskInput) -> EngineResult<AiTaskDef> {
         validate(t)?;
         let next = next_run(&t.schedule, t.tz_offset_min, lumen_db::now_ms());
         if next.is_none() && !t.paused {
@@ -108,12 +108,18 @@ impl Engine {
         } else {
             TaskStatus::Scheduled
         };
-        let task = self.db().create_ai_task(t, status, next).await?;
-        self.emit(Event::AiChanged);
+        let task = self.db().create_ai_task(uid, t, status, next).await?;
+        self.emit_to(Some(uid), Event::AiChanged);
         Ok(task)
     }
 
-    pub async fn update_ai_task(&self, id: i64, t: &AiTaskInput) -> EngineResult<AiTaskDef> {
+    pub async fn update_ai_task(
+        &self,
+        uid: i64,
+        id: i64,
+        t: &AiTaskInput,
+    ) -> EngineResult<AiTaskDef> {
+        self.db().owns("ai_tasks", id, uid).await?;
         validate(t)?;
         let next = next_run(&t.schedule, t.tz_offset_min, lumen_db::now_ms());
         let status = match (t.paused, next) {
@@ -122,24 +128,30 @@ impl Engine {
             (false, None) => TaskStatus::Completed,
         };
         let task = self.db().update_ai_task(id, t, status, next).await?;
-        self.emit(Event::AiChanged);
+        self.emit_to(Some(uid), Event::AiChanged);
         Ok(task)
     }
 
-    pub async fn delete_ai_task(&self, id: i64) -> EngineResult<()> {
+    pub async fn delete_ai_task(&self, uid: i64, id: i64) -> EngineResult<()> {
+        self.db().owns("ai_tasks", id, uid).await?;
         self.db().delete_ai_task(id).await?;
-        self.emit(Event::AiChanged);
+        self.emit_to(Some(uid), Event::AiChanged);
         Ok(())
     }
 
     /// Run a task now (also used by the scheduler). Returns its session id.
     pub async fn run_ai_task(&self, id: i64, scheduled: bool) -> EngineResult<i64> {
         let task = self.db().ai_task(id).await?;
+        let uid = self
+            .db()
+            .owner_of("ai_tasks", id)
+            .await?
+            .ok_or_else(|| invalid("this task has no owner"))?;
         let session_id = match task.session_id {
             Some(s) if self.db().chat_session(s).await.is_ok() => s,
             _ => {
                 self.db()
-                    .create_chat_session(&task.name, SessionKind::Task, Some(task.id))
+                    .create_chat_session(uid, &task.name, SessionKind::Task, Some(task.id))
                     .await?
                     .id
             }
@@ -150,7 +162,7 @@ impl Engine {
              short, well-structured report.\n\n{}",
             task.name, task.prompt
         );
-        let result = self.answer_now(session_id, &prompt).await;
+        let result = self.answer_now(uid, session_id, &prompt).await;
         let (error, report) = match &result {
             Ok(m) if m.status == MessageStatus::Done => (None, Some(m.clone())),
             Ok(m) => (
@@ -175,8 +187,8 @@ impl Engine {
         self.db()
             .record_ai_task_run(id, error.as_deref(), next, status, Some(session_id))
             .await?;
-        self.emit(Event::AiChanged);
-        self.emit(Event::ChatSessionsChanged);
+        self.emit_to(Some(uid), Event::AiChanged);
+        self.emit_to(Some(uid), Event::ChatSessionsChanged);
         if let Some(m) = report
             && !task.channel_ids.is_empty()
         {
@@ -190,6 +202,7 @@ impl Engine {
                 .collect::<Vec<_>>()
                 .join("\n\n");
             self.send_to_channels(
+                uid,
                 &task.channel_ids,
                 Message {
                     title: format!("AI report: {}", task.name),

@@ -159,7 +159,12 @@ impl Engine {
     }
 
     /// Run one of Lumen's tools. `Err` is reported to the model as a tool error.
-    pub async fn run_lumen_tool(&self, name: &str, input: &Value) -> Result<String, String> {
+    pub async fn run_lumen_tool(
+        &self,
+        uid: i64,
+        name: &str,
+        input: &Value,
+    ) -> Result<String, String> {
         let s = |e: crate::EngineError| e.to_string();
         let d = |e: lumen_db::DbError| e.to_string();
         let out = match name {
@@ -169,7 +174,7 @@ impl Engine {
                     return Err("give some words to search for".into());
                 }
                 let limit = input["limit"].as_i64().unwrap_or(10).clamp(1, 30);
-                let hits = self.db().search_entries(q, limit).await.map_err(d)?;
+                let hits = self.db().search_entries(uid, q, limit).await.map_err(d)?;
                 let mut rows = vec![];
                 for h in hits {
                     rows.push(json!({
@@ -185,6 +190,7 @@ impl Engine {
             }
             "get_entry" => {
                 let id = input["id"].as_i64().ok_or("give an entry id")?;
+                self.db().owns("entries", id, uid).await.map_err(d)?;
                 let e = self.db().entry(id).await.map_err(d)?;
                 json!({
                     "id": e.id,
@@ -210,14 +216,17 @@ impl Engine {
                     .map(|d| lumen_db::now_ms() - d.clamp(1, 3650) * 86_400_000);
                 let page = self
                     .db()
-                    .list_entries(&EntryQuery {
-                        feed_id: input["feed_id"].as_i64(),
-                        folder_id: input["folder_id"].as_i64(),
-                        filter,
-                        sort: SortOrder::Newest,
-                        limit: Some(if since.is_some() { 200 } else { limit }),
-                        ..Default::default()
-                    })
+                    .list_entries(
+                        uid,
+                        &EntryQuery {
+                            feed_id: input["feed_id"].as_i64(),
+                            folder_id: input["folder_id"].as_i64(),
+                            filter,
+                            sort: SortOrder::Newest,
+                            limit: Some(if since.is_some() { 200 } else { limit }),
+                            ..Default::default()
+                        },
+                    )
                     .await
                     .map_err(d)?;
                 let mut rows = vec![];
@@ -242,7 +251,7 @@ impl Engine {
                 json!({"entries": rows})
             }
             "list_subscriptions" => {
-                let tree = self.db().tree().await.map_err(d)?;
+                let tree = self.db().tree(uid).await.map_err(d)?;
                 fn feeds(f: &[lumen_types::FeedWithCount]) -> Vec<Value> {
                     f.iter()
                         .map(|x| json!({"id": x.feed.id, "title": x.feed.display_title(), "site": x.feed.site_url, "unread": x.unread}))
@@ -284,14 +293,17 @@ impl Engine {
                     return Err("give the feed address".into());
                 }
                 let feed = self
-                    .subscribe(SubscribeRequest {
-                        url,
-                        folder_id: input["folder_id"].as_i64(),
-                        title: None,
-                        view_type: None,
-                        hide_from_timeline: false,
-                        scrape: None,
-                    })
+                    .subscribe(
+                        uid,
+                        SubscribeRequest {
+                            url,
+                            folder_id: input["folder_id"].as_i64(),
+                            title: None,
+                            view_type: None,
+                            hide_from_timeline: false,
+                            scrape: None,
+                        },
+                    )
                     .await
                     .map_err(s)?;
                 json!({"subscribed": {"id": feed.id, "title": feed.display_title(), "url": feed.url}})
@@ -314,8 +326,8 @@ impl Engine {
                         ..Default::default()
                     }
                 };
-                let n = self.db().set_entry_state(&patch).await.map_err(d)?;
-                self.emit(Event::UnreadChanged);
+                let n = self.db().set_entry_state(uid, &patch).await.map_err(d)?;
+                self.emit_to(Some(uid), Event::UnreadChanged);
                 json!({"changed": n})
             }
             other => return Err(format!("unknown tool `{other}`")),

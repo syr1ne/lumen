@@ -50,10 +50,11 @@ const RULE_COLS: &str = "id, name, enabled, sort_order, trigger, scope_json, con
     operations_json, created_at, updated_at";
 
 impl Db {
-    pub async fn rules(&self) -> DbResult<Vec<Rule>> {
+    pub async fn rules(&self, uid: i64) -> DbResult<Vec<Rule>> {
         let rows: Vec<RuleRow> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
-            "SELECT {RULE_COLS} FROM actions ORDER BY sort_order, id"
+            "SELECT {RULE_COLS} FROM actions WHERE user_id = ? ORDER BY sort_order, id"
         )))
+        .bind(uid)
         .fetch_all(&self.pool)
         .await?;
         rows.into_iter().map(RuleRow::into_rule).collect()
@@ -69,23 +70,24 @@ impl Db {
         row.ok_or(DbError::NotFound)?.into_rule()
     }
 
-    pub async fn create_rule(&self, r: &RuleInput) -> DbResult<Rule> {
+    pub async fn create_rule(&self, uid: i64, r: &RuleInput) -> DbResult<Rule> {
         let now = now_ms();
-        let sort = match r.sort_order {
-            Some(s) => s,
-            None => {
-                sqlx::query_scalar::<_, f64>(
-                    "SELECT COALESCE(MAX(sort_order), 0.0) + 1.0 FROM actions",
+        let sort =
+            match r.sort_order {
+                Some(s) => s,
+                None => sqlx::query_scalar::<_, f64>(
+                    "SELECT COALESCE(MAX(sort_order), 0.0) + 1.0 FROM actions WHERE user_id = ?",
                 )
+                .bind(uid)
                 .fetch_one(&self.pool)
-                .await?
-            }
-        };
+                .await?,
+            };
         let id: i64 = sqlx::query_scalar(
-            "INSERT INTO actions (name, enabled, sort_order, trigger, scope_json, conditions_json,
+            "INSERT INTO actions (user_id, name, enabled, sort_order, trigger, scope_json, conditions_json,
                 operations_json, created_at, updated_at)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id",
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id",
         )
+        .bind(uid)
         .bind(r.name.trim())
         .bind(r.enabled)
         .bind(sort)
@@ -196,14 +198,16 @@ impl Db {
 
     pub async fn add_notification(
         &self,
+        uid: Option<i64>,
         entry_id: Option<i64>,
         title: &str,
         body: Option<&str>,
     ) -> DbResult<Notification> {
         let n: Notification = sqlx::query_as(
-            "INSERT INTO notifications (entry_id, title, body, channel, created_at)
-             VALUES (?, ?, ?, 'app', ?) RETURNING id, entry_id, title, body, read_at, created_at",
+            "INSERT INTO notifications (user_id, entry_id, title, body, channel, created_at)
+             VALUES (?, ?, ?, ?, 'app', ?) RETURNING id, entry_id, title, body, read_at, created_at",
         )
+        .bind(uid)
         .bind(entry_id)
         .bind(title)
         .bind(body)
@@ -212,32 +216,35 @@ impl Db {
         .await?;
         // Keep the table small.
         sqlx::query(
-            "DELETE FROM notifications WHERE id NOT IN
-                (SELECT id FROM notifications ORDER BY id DESC LIMIT 500)",
+            "DELETE FROM notifications WHERE user_id IS ?1 AND id NOT IN
+                (SELECT id FROM notifications WHERE user_id IS ?1 ORDER BY id DESC LIMIT 500)",
         )
+        .bind(uid)
         .execute(&self.pool)
         .await?;
         Ok(n)
     }
 
-    pub async fn notifications(&self, limit: i64) -> DbResult<Vec<Notification>> {
+    pub async fn notifications(&self, uid: i64, limit: i64) -> DbResult<Vec<Notification>> {
         Ok(sqlx::query_as(
             "SELECT id, entry_id, title, body, read_at, created_at FROM notifications
-             ORDER BY id DESC LIMIT ?",
+             WHERE user_id = ? ORDER BY id DESC LIMIT ?",
         )
+        .bind(uid)
         .bind(limit.clamp(1, 500))
         .fetch_all(&self.pool)
         .await?)
     }
 
-    pub async fn mark_notifications_read(&self) -> DbResult<u64> {
-        Ok(
-            sqlx::query("UPDATE notifications SET read_at = ? WHERE read_at IS NULL")
-                .bind(now_ms())
-                .execute(&self.pool)
-                .await?
-                .rows_affected(),
+    pub async fn mark_notifications_read(&self, uid: i64) -> DbResult<u64> {
+        Ok(sqlx::query(
+            "UPDATE notifications SET read_at = ? WHERE read_at IS NULL AND user_id = ?",
         )
+        .bind(now_ms())
+        .bind(uid)
+        .execute(&self.pool)
+        .await?
+        .rows_affected())
     }
 }
 

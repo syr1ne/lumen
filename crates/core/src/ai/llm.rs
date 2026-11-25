@@ -152,6 +152,8 @@ pub struct Reply {
 #[derive(Clone)]
 pub struct Llm {
     pub kind: ProviderKind,
+    /// The user whose provider this is (token use is logged for them).
+    pub owner: Option<i64>,
     pub provider_name: String,
     pub model: String,
     base: String,
@@ -263,6 +265,7 @@ impl Llm {
     ) -> Self {
         Llm {
             kind,
+            owner: None,
             provider_name,
             model,
             base: base.trim_end_matches('/').to_string(),

@@ -51,29 +51,32 @@ fn kind_str(k: CustomKind) -> &'static str {
 }
 
 impl Db {
-    pub async fn integration_rows(&self) -> DbResult<Vec<IntegrationRow>> {
-        Ok(
-            sqlx::query_as("SELECT kind, enabled, config_json, secrets_enc FROM integrations")
-                .fetch_all(&self.pool)
-                .await?,
+    pub async fn integration_rows(&self, uid: i64) -> DbResult<Vec<IntegrationRow>> {
+        Ok(sqlx::query_as(
+            "SELECT kind, enabled, config_json, secrets_enc FROM integrations WHERE user_id = ?",
         )
+        .bind(uid)
+        .fetch_all(&self.pool)
+        .await?)
     }
 
-    pub async fn integration_row(&self, kind: &str) -> DbResult<Option<IntegrationRow>> {
+    pub async fn integration_row(&self, uid: i64, kind: &str) -> DbResult<Option<IntegrationRow>> {
         Ok(sqlx::query_as(
-            "SELECT kind, enabled, config_json, secrets_enc FROM integrations WHERE kind = ?",
+            "SELECT kind, enabled, config_json, secrets_enc FROM integrations WHERE user_id = ? AND kind = ?",
         )
+        .bind(uid)
         .bind(kind)
         .fetch_optional(&self.pool)
         .await?)
     }
 
-    pub async fn save_integration_row(&self, row: &IntegrationRow) -> DbResult<()> {
+    pub async fn save_integration_row(&self, uid: i64, row: &IntegrationRow) -> DbResult<()> {
         sqlx::query(
-            "INSERT INTO integrations (kind, enabled, config_json, secrets_enc, updated_at) VALUES (?, ?, ?, ?, ?)
-             ON CONFLICT(kind) DO UPDATE SET enabled = excluded.enabled, config_json = excluded.config_json,
+            "INSERT INTO integrations (user_id, kind, enabled, config_json, secrets_enc, updated_at) VALUES (?, ?, ?, ?, ?, ?)
+             ON CONFLICT(user_id, kind) DO UPDATE SET enabled = excluded.enabled, config_json = excluded.config_json,
                 secrets_enc = excluded.secrets_enc, updated_at = excluded.updated_at",
         )
+        .bind(uid)
         .bind(&row.kind)
         .bind(row.enabled)
         .bind(&row.config_json)
@@ -84,10 +87,12 @@ impl Db {
         Ok(())
     }
 
-    pub async fn custom_integrations(&self) -> DbResult<Vec<CustomIntegration>> {
+    pub async fn custom_integrations(&self, uid: i64) -> DbResult<Vec<CustomIntegration>> {
         let rows: Vec<CustomRow> = sqlx::query_as(
-            "SELECT id, name, icon, kind, template_json, enabled, created_at FROM custom_integrations ORDER BY name",
+            "SELECT id, name, icon, kind, template_json, enabled, created_at FROM custom_integrations
+             WHERE user_id = ? ORDER BY name",
         )
+        .bind(uid)
         .fetch_all(&self.pool)
         .await?;
         Ok(rows.into_iter().map(CustomRow::into_custom).collect())
@@ -105,12 +110,14 @@ impl Db {
 
     pub async fn create_custom_integration(
         &self,
+        uid: i64,
         c: &CustomIntegrationInput,
     ) -> DbResult<CustomIntegration> {
         let id: i64 = sqlx::query_scalar(
-            "INSERT INTO custom_integrations (name, icon, kind, template_json, enabled, created_at)
-             VALUES (?, ?, ?, ?, ?, ?) RETURNING id",
+            "INSERT INTO custom_integrations (user_id, name, icon, kind, template_json, enabled, created_at)
+             VALUES (?, ?, ?, ?, ?, ?, ?) RETURNING id",
         )
+        .bind(uid)
         .bind(c.name.trim())
         .bind(&c.icon)
         .bind(kind_str(c.kind))

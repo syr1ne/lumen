@@ -107,10 +107,11 @@ fn status_str(s: TaskStatus) -> &'static str {
 }
 
 impl Db {
-    pub async fn mcp_servers(&self) -> DbResult<Vec<McpServer>> {
+    pub async fn mcp_servers(&self, uid: i64) -> DbResult<Vec<McpServer>> {
         let rows: Vec<McpRow> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
-            "SELECT {MCP_COLS} FROM mcp_servers ORDER BY id"
+            "SELECT {MCP_COLS} FROM mcp_servers WHERE user_id = ? ORDER BY id"
         )))
+        .bind(uid)
         .fetch_all(&self.pool)
         .await?;
         Ok(rows.into_iter().map(Into::into).collect())
@@ -138,14 +139,16 @@ impl Db {
 
     pub async fn create_mcp_server(
         &self,
+        uid: i64,
         s: &McpServerInput,
         header_names: &[String],
         headers_enc: Option<Vec<u8>>,
     ) -> DbResult<McpServer> {
         let id: i64 = sqlx::query_scalar(
-            "INSERT INTO mcp_servers (name, transport, url, enabled, header_names, headers_enc, created_at)
-             VALUES (?, ?, ?, ?, ?, ?, ?) RETURNING id",
+            "INSERT INTO mcp_servers (user_id, name, transport, url, enabled, header_names, headers_enc, created_at)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?) RETURNING id",
         )
+        .bind(uid)
         .bind(s.name.trim())
         .bind(transport_str(s.transport))
         .bind(s.url.trim())
@@ -265,10 +268,11 @@ impl Db {
 
     // ── Scheduled tasks ────────────────────────────────────────────────────
 
-    pub async fn ai_tasks(&self) -> DbResult<Vec<AiTaskDef>> {
+    pub async fn ai_tasks(&self, uid: i64) -> DbResult<Vec<AiTaskDef>> {
         let rows: Vec<TaskRow> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
-            "SELECT {TASK_COLS} FROM ai_tasks ORDER BY id"
+            "SELECT {TASK_COLS} FROM ai_tasks WHERE user_id = ? ORDER BY id"
         )))
+        .bind(uid)
         .fetch_all(&self.pool)
         .await?;
         Ok(rows.into_iter().filter_map(TaskRow::into_task).collect())
@@ -286,14 +290,16 @@ impl Db {
 
     pub async fn create_ai_task(
         &self,
+        uid: i64,
         t: &AiTaskInput,
         status: TaskStatus,
         next_run_at: Option<i64>,
     ) -> DbResult<AiTaskDef> {
         let id: i64 = sqlx::query_scalar(
-            "INSERT INTO ai_tasks (name, prompt, schedule_json, tz_offset_min, status, channel_ids_json,
-                next_run_at, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?) RETURNING id",
+            "INSERT INTO ai_tasks (user_id, name, prompt, schedule_json, tz_offset_min, status, channel_ids_json,
+                next_run_at, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id",
         )
+        .bind(uid)
         .bind(t.name.trim())
         .bind(t.prompt.trim())
         .bind(serde_json::to_string(&t.schedule)?)

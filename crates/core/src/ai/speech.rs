@@ -81,8 +81,9 @@ impl Engine {
     }
 
     /// Spoken audio of an entry (title and text), generated once and cached.
-    pub async fn entry_speech(&self, id: i64) -> EngineResult<Speech> {
-        let s = self.ai_settings().await?.tts;
+    pub async fn entry_speech(&self, uid: i64, id: i64) -> EngineResult<Speech> {
+        self.db().owns("entries", id, uid).await?;
+        let s = self.ai_settings(uid).await?.tts;
         let e = self.db().entry(id).await?;
         let text = format!(
             "{}.\n\n{}",
@@ -125,7 +126,7 @@ impl Engine {
                     ));
                 }
                 let llm = self
-                    .llm(m.provider_id.unwrap_or_default(), &m.model)
+                    .llm(uid, m.provider_id.unwrap_or_default(), &m.model)
                     .await?;
                 let mut out = vec![];
                 for piece in chunks(&text, CHUNK) {

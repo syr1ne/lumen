@@ -127,6 +127,20 @@ impl Db {
         let now = now_ms();
         let mut out = InsertOutcome::default();
         let mut tx = self.pool.begin().await?;
+        // Entries belong to the owner of their feed or inbox.
+        let owner: Option<i64> = match (feed_id, inbox_id) {
+            (Some(f), _) => sqlx::query_scalar("SELECT user_id FROM feeds WHERE id = ?")
+                .bind(f)
+                .fetch_optional(&mut *tx)
+                .await?
+                .flatten(),
+            (None, Some(i)) => sqlx::query_scalar("SELECT user_id FROM inboxes WHERE id = ?")
+                .bind(i)
+                .fetch_optional(&mut *tx)
+                .await?
+                .flatten(),
+            _ => None,
+        };
         for e in entries {
             let hash = dedupe_hash(e.url.as_deref(), e.title.as_deref());
             let existing: Option<(i64, Option<String>, Option<String>)> = sqlx::query_as(
@@ -164,12 +178,13 @@ impl Db {
                 }
                 None => {
                     let id = sqlx::query(
-                        "INSERT INTO entries (feed_id, inbox_id, guid, dedupe_hash, url, title,
+                        "INSERT INTO entries (user_id, feed_id, inbox_id, guid, dedupe_hash, url, title,
                              author, description, content_html, published_at, inserted_at,
                              media_json, attachments_json, categories_json, author_url,
                              author_avatar, language, extra_links_json)
-                         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                     )
+                    .bind(owner)
                     .bind(feed_id)
                     .bind(inbox_id)
                     .bind(&e.guid)
@@ -210,10 +225,11 @@ impl Db {
     }
 
     /// The most recent entries (by id), including hidden ones, for rules.
-    pub async fn latest_entries(&self, limit: i64) -> DbResult<Vec<Entry>> {
+    pub async fn latest_entries(&self, uid: i64, limit: i64) -> DbResult<Vec<Entry>> {
         Ok(sqlx::query_as(AssertSqlSafe(format!(
-            "SELECT {ENTRY_COLS} FROM entries ORDER BY id DESC LIMIT ?"
+            "SELECT {ENTRY_COLS} FROM entries WHERE user_id = ? ORDER BY id DESC LIMIT ?"
         )))
+        .bind(uid)
         .bind(limit.clamp(1, 100_000))
         .fetch_all(&self.pool)
         .await?)
@@ -224,6 +240,7 @@ impl Db {
     /// age, view, folder and full-text search. Returns (entry, sort ts).
     pub async fn smart_candidates(
         &self,
+        uid: i64,
         sq: &lumen_types::SmartQuery,
         unread_only: bool,
         sort: SortOrder,
@@ -235,8 +252,10 @@ impl Db {
         let mut qb: QueryBuilder<Sqlite> = QueryBuilder::new(format!(
             "SELECT {ENTRY_COLS}, {ts} AS sort_ts FROM entries
              WHERE entries.hidden = 0 AND (entries.feed_id IS NULL OR NOT EXISTS
-                (SELECT 1 FROM feeds f WHERE f.id = entries.feed_id AND f.unsubscribed_at IS NOT NULL))"
+                (SELECT 1 FROM feeds f WHERE f.id = entries.feed_id AND f.unsubscribed_at IS NOT NULL))
+             AND entries.user_id = "
         ));
+        qb.push_bind(uid);
         if unread_only || sq.unread_only {
             qb.push(" AND entries.read_at IS NULL");
         }
@@ -287,7 +306,7 @@ impl Db {
 
     /// Timeline page. Uses keyset pagination on (sort timestamp, id) so deep
     /// pages stay O(log n).
-    pub async fn list_entries(&self, q: &EntryQuery) -> DbResult<EntryPage> {
+    pub async fn list_entries(&self, uid: i64, q: &EntryQuery) -> DbResult<EntryPage> {
         let limit = q.limit.unwrap_or(50).clamp(1, 500);
         let ts_expr = match q.filter {
             Filter::Starred => "e.starred_at",
@@ -311,8 +330,9 @@ impl Db {
              {PLAYBACK_JOIN}
              LEFT JOIN feeds f ON f.id = e.feed_id
              LEFT JOIN inboxes i ON i.id = e.inbox_id
-             WHERE e.hidden = 0"
+             WHERE e.hidden = 0 AND e.user_id = "
         ));
+        qb.push_bind(uid);
         push_scope(&mut qb, q.scope());
         // A view combined with a feed/folder scope narrows that scope further.
         if let (Some(v), false) = (q.view, matches!(q.scope(), Scope::View(_))) {
@@ -330,7 +350,7 @@ impl Db {
                 // "Hide from timeline" (feed or inherited from a folder) applies to
                 // the All timeline; opening the feed or folder still shows them.
                 if matches!(q.scope(), Scope::All | Scope::View(_)) {
-                    let hidden = self.timeline_hidden_feed_ids().await?;
+                    let hidden = self.timeline_hidden_feed_ids(uid).await?;
                     if !hidden.is_empty() {
                         qb.push(" AND (e.feed_id IS NULL OR e.feed_id NOT IN (");
                         let mut sep = qb.separated(", ");
@@ -384,7 +404,7 @@ impl Db {
     }
 
     /// Apply read / star / read-later changes. Returns the number of rows touched.
-    pub async fn set_entry_state(&self, p: &EntryStatePatch) -> DbResult<u64> {
+    pub async fn set_entry_state(&self, uid: i64, p: &EntryStatePatch) -> DbResult<u64> {
         if p.ids.is_empty() {
             return Ok(0);
         }
@@ -406,7 +426,9 @@ impl Db {
             } else {
                 qb.push("NULL");
             }
-            qb.push(" WHERE id IN (");
+            qb.push(" WHERE user_id = ")
+                .push_bind(uid)
+                .push(" AND id IN (");
             let mut sep = qb.separated(", ");
             for id in &p.ids {
                 sep.push_bind(*id);
@@ -420,12 +442,13 @@ impl Db {
 
     /// Mark everything unread in `scope` as read. Returns the affected ids so the
     /// caller can offer an undo.
-    pub async fn mark_scope_read(&self, req: &MarkReadRequest) -> DbResult<Vec<i64>> {
+    pub async fn mark_scope_read(&self, uid: i64, req: &MarkReadRequest) -> DbResult<Vec<i64>> {
         let mut qb: QueryBuilder<Sqlite> = QueryBuilder::new(
             "SELECT e.id FROM entries e LEFT JOIN feeds f ON f.id = e.feed_id
              LEFT JOIN inboxes i ON i.id = e.inbox_id
-             WHERE e.read_at IS NULL AND e.hidden = 0",
+             WHERE e.read_at IS NULL AND e.hidden = 0 AND e.user_id = ",
         );
+        qb.push_bind(uid);
         push_scope(&mut qb, req.scope);
         if let Some(t) = req.older_than {
             qb.push(" AND COALESCE(e.published_at, e.inserted_at) < ")
@@ -437,11 +460,14 @@ impl Db {
         }
         let ids: Vec<i64> = qb.build_query_scalar().fetch_all(&self.pool).await?;
         for chunk in ids.chunks(500) {
-            self.set_entry_state(&EntryStatePatch {
-                ids: chunk.to_vec(),
-                read: Some(true),
-                ..Default::default()
-            })
+            self.set_entry_state(
+                uid,
+                &EntryStatePatch {
+                    ids: chunk.to_vec(),
+                    read: Some(true),
+                    ..Default::default()
+                },
+            )
             .await?;
         }
         Ok(ids)
@@ -459,7 +485,12 @@ impl Db {
 
     /// Full-text search. `query` is user text; it is turned into a safe FTS5
     /// prefix query (each term quoted, last term prefix-matched).
-    pub async fn search_entries(&self, query: &str, limit: i64) -> DbResult<Vec<SearchHit>> {
+    pub async fn search_entries(
+        &self,
+        uid: i64,
+        query: &str,
+        limit: i64,
+    ) -> DbResult<Vec<SearchHit>> {
         let Some(fts) = to_fts_query(query) else {
             return Ok(vec![]);
         };
@@ -468,10 +499,11 @@ impl Db {
                     snippet(entries_fts, -1, '<mark>', '</mark>', '…', 24) AS snippet
              FROM entries_fts JOIN entries e ON e.id = entries_fts.rowid
              {PLAYBACK_JOIN}
-             WHERE entries_fts MATCH ? AND e.hidden = 0
+             WHERE entries_fts MATCH ? AND e.hidden = 0 AND e.user_id = ?
              ORDER BY bm25(entries_fts, 10.0, 2.0, 4.0, 1.0, 3.0) LIMIT ?"
         )))
         .bind(fts)
+        .bind(uid)
         .bind(limit.clamp(1, 200))
         .fetch_all(&self.pool)
         .await?;

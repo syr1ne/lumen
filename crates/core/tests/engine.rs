@@ -27,10 +27,14 @@ fn rss(items: &[(&str, &str)]) -> String {
     )
 }
 
-async fn engine() -> Engine {
-    Engine::new(Db::open_in_memory().await.unwrap())
+async fn engine() -> (Engine, i64) {
+    let db = Db::open_in_memory().await.unwrap();
+    let uid = db
+        .create_user("test@example.com", "Test", "x", true)
         .await
         .unwrap()
+        .id;
+    (Engine::new(db).await.unwrap(), uid)
 }
 
 #[tokio::test]
@@ -55,32 +59,42 @@ async fn subscribe_then_conditional_refresh() {
         .mount(&server)
         .await;
 
-    let e = engine().await;
+    let (e, uid) = engine().await;
     let folder = e
         .db()
-        .create_folder(NewFolder {
-            name: "News".into(),
-            ..Default::default()
-        })
+        .create_folder(
+            uid,
+            NewFolder {
+                name: "News".into(),
+                ..Default::default()
+            },
+        )
         .await
         .unwrap();
     let mut events = e.subscribe_events();
     let feed = e
-        .subscribe(SubscribeRequest {
-            url: format!("{}/feed.xml", server.uri()),
-            folder_id: Some(folder.id),
-            ..Default::default()
-        })
+        .subscribe(
+            uid,
+            SubscribeRequest {
+                url: format!("{}/feed.xml", server.uri()),
+                folder_id: Some(folder.id),
+                ..Default::default()
+            },
+        )
         .await
         .unwrap();
     assert_eq!(feed.title.as_deref(), Some("Mock"));
     assert_eq!(feed.folder_id, Some(folder.id));
     assert!(feed.next_check_at > lumen_db::now_ms());
-    let page = e.db().list_entries(&EntryQuery::default()).await.unwrap();
+    let page = e
+        .db()
+        .list_entries(uid, &EntryQuery::default())
+        .await
+        .unwrap();
     assert_eq!(page.entries.len(), 2);
     assert!(matches!(
         events.recv().await.unwrap(),
-        lumen_core::Event::EntriesAdded { .. }
+        (Some(to), lumen_core::Event::EntriesAdded { .. }) if to == uid
     ));
 
     let report = e
@@ -88,23 +102,26 @@ async fn subscribe_then_conditional_refresh() {
         .await
         .unwrap();
     assert!(report.not_modified, "{report:?}");
-    assert_eq!(e.db().tree().await.unwrap().total_unread, 2);
+    assert_eq!(e.db().tree(uid).await.unwrap().total_unread, 2);
 }
 
 #[tokio::test]
 async fn refresh_errors_back_off_and_recover() {
     let server = MockServer::start().await;
-    let e = engine().await;
+    let (e, uid) = engine().await;
     Mock::given(path("/f"))
         .respond_with(ResponseTemplate::new(200).set_body_string(rss(&[("1", "One")])))
         .up_to_n_times(1)
         .mount(&server)
         .await;
     let feed = e
-        .subscribe(SubscribeRequest {
-            url: format!("{}/f", server.uri()),
-            ..Default::default()
-        })
+        .subscribe(
+            uid,
+            SubscribeRequest {
+                url: format!("{}/f", server.uri()),
+                ..Default::default()
+            },
+        )
         .await
         .unwrap();
 
@@ -122,7 +139,7 @@ async fn refresh_errors_back_off_and_recover() {
         let f = e.db().feed(feed.id).await.unwrap();
         assert_eq!(f.error_count, expected);
     }
-    let broken = e.db().broken_feeds().await.unwrap();
+    let broken = e.db().broken_feeds(uid).await.unwrap();
     assert_eq!(broken.len(), 1);
     let since = broken[0]
         .error_since
@@ -162,7 +179,7 @@ async fn scheduler_pass_refreshes_due_feeds_concurrently() {
             .mount(&server)
             .await;
     }
-    let e = engine().await;
+    let (e, uid) = engine().await;
     let opml_doc: String = format!(
         r#"<opml version="2.0"><body><outline text="All">{}</outline></body></opml>"#,
         (0..30)
@@ -172,23 +189,29 @@ async fn scheduler_pass_refreshes_due_feeds_concurrently() {
             ))
             .collect::<String>()
     );
-    let rep = e.import_opml(&opml_doc, None).await.unwrap();
+    let rep = e.import_opml(uid, &opml_doc, None).await.unwrap();
     assert_eq!((rep.folders_created, rep.feeds_added), (1, 30));
     let (feeds, new_entries) = e.refresh_due().await.unwrap();
     assert_eq!((feeds, new_entries), (30, 30));
     // Nothing is due any more.
     assert_eq!(e.refresh_due().await.unwrap(), (0, 0));
-    assert_eq!(e.db().tree().await.unwrap().folders[0].unread, 30);
+    assert_eq!(e.db().tree(uid).await.unwrap().folders[0].unread, 30);
 }
 
 #[tokio::test]
 async fn opml_round_trip_preserves_nesting() {
-    let e = engine().await;
-    let rep = e.import_opml(&fixture("nested.opml"), None).await.unwrap();
+    let (e, uid) = engine().await;
+    let rep = e
+        .import_opml(uid, &fixture("nested.opml"), None)
+        .await
+        .unwrap();
     assert_eq!(rep.feeds_added, 5);
     assert_eq!(rep.folders_created, 4); // Tech, Rust, WASM, Empty folder
     // Importing again skips duplicates and reuses folders.
-    let again = e.import_opml(&fixture("nested.opml"), None).await.unwrap();
+    let again = e
+        .import_opml(uid, &fixture("nested.opml"), None)
+        .await
+        .unwrap();
     assert_eq!(
         (
             again.feeds_added,
@@ -198,14 +221,14 @@ async fn opml_round_trip_preserves_nesting() {
         (0, 5, 0)
     );
 
-    let exported = e.export_opml().await.unwrap();
+    let exported = e.export_opml(uid).await.unwrap();
     let a = opml::parse(&fixture("nested.opml")).unwrap();
     let b = opml::parse(&exported).unwrap();
     assert_eq!(b.feed_count(), a.feed_count());
 
     // Re-import the export into a fresh DB and compare trees structurally.
-    let e2 = engine().await;
-    e2.import_opml(&exported, None).await.unwrap();
+    let (e2, uid2) = engine().await;
+    e2.import_opml(uid2, &exported, None).await.unwrap();
     let shape = |t: &lumen_db::Tree| {
         fn walk(n: &lumen_db::FolderNode, out: &mut Vec<String>, prefix: &str) {
             let p = format!("{prefix}/{}", n.folder.name);
@@ -228,11 +251,11 @@ async fn opml_round_trip_preserves_nesting() {
         out
     };
     assert_eq!(
-        shape(&e.db().tree().await.unwrap()),
-        shape(&e2.db().tree().await.unwrap())
+        shape(&e.db().tree(uid).await.unwrap()),
+        shape(&e2.db().tree(uid2).await.unwrap())
     );
     assert!(
-        shape(&e2.db().tree().await.unwrap())
+        shape(&e2.db().tree(uid2).await.unwrap())
             .contains(&"/Tech/Rust/WASM:https://leptos.example/feed.xml".to_string())
     );
 }
@@ -246,7 +269,7 @@ async fn discovery_from_html_page() {
         ))
         .mount(&server)
         .await;
-    let e = engine().await;
+    let (e, _) = engine().await;
     let found = e.discover(&server.uri()).await.unwrap();
     assert_eq!(found.len(), 1);
     assert_eq!(found[0].url, format!("{}/atom.xml", server.uri()));
@@ -267,7 +290,7 @@ async fn discovery_probes_common_paths() {
         )
         .mount(&server)
         .await;
-    let e = engine().await;
+    let (e, _) = engine().await;
     let found = e.discover(&server.uri()).await.unwrap();
     assert_eq!(
         found.iter().map(|c| c.url.clone()).collect::<Vec<_>>(),
@@ -278,7 +301,7 @@ async fn discovery_probes_common_paths() {
 #[tokio::test]
 async fn permanent_redirect_migrates_feed_url_temporary_does_not() {
     let server = MockServer::start().await;
-    let e = engine().await;
+    let (e, uid) = engine().await;
     Mock::given(path("/new.xml"))
         .respond_with(ResponseTemplate::new(200).set_body_string(rss(&[("1", "One")])))
         .mount(&server)
@@ -294,10 +317,13 @@ async fn permanent_redirect_migrates_feed_url_temporary_does_not() {
 
     // Subscribe to the temporary URL: following works, URL is kept.
     let t = e
-        .subscribe(SubscribeRequest {
-            url: format!("{}/temp.xml", server.uri()),
-            ..Default::default()
-        })
+        .subscribe(
+            uid,
+            SubscribeRequest {
+                url: format!("{}/temp.xml", server.uri()),
+                ..Default::default()
+            },
+        )
         .await
         .unwrap();
     e.refresh_feed(&e.db().feed(t.id).await.unwrap())
@@ -313,6 +339,7 @@ async fn permanent_redirect_migrates_feed_url_temporary_does_not() {
     let f = e
         .db()
         .insert_feed(lumen_db::feeds::NewFeed {
+            user_id: uid,
             url: old_url.clone(),
             ..Default::default()
         })
@@ -333,12 +360,15 @@ async fn retry_after_delays_next_check() {
         .up_to_n_times(1)
         .mount(&server)
         .await;
-    let e = engine().await;
+    let (e, uid) = engine().await;
     let feed = e
-        .subscribe(SubscribeRequest {
-            url: format!("{}/f", server.uri()),
-            ..Default::default()
-        })
+        .subscribe(
+            uid,
+            SubscribeRequest {
+                url: format!("{}/f", server.uri()),
+                ..Default::default()
+            },
+        )
         .await
         .unwrap();
     server.reset().await;
@@ -368,13 +398,16 @@ async fn folder_refresh_interval_is_inherited() {
         .respond_with(ResponseTemplate::new(200).set_body_string(rss(&[("1", "One")])))
         .mount(&server)
         .await;
-    let e = engine().await;
+    let (e, uid) = engine().await;
     let parent = e
         .db()
-        .create_folder(NewFolder {
-            name: "Slow".into(),
-            ..Default::default()
-        })
+        .create_folder(
+            uid,
+            NewFolder {
+                name: "Slow".into(),
+                ..Default::default()
+            },
+        )
         .await
         .unwrap();
     e.db()
@@ -392,11 +425,14 @@ async fn folder_refresh_interval_is_inherited() {
         .unwrap();
     let child = e
         .db()
-        .create_folder(NewFolder {
-            name: "Child".into(),
-            parent_id: Some(parent.id),
-            ..Default::default()
-        })
+        .create_folder(
+            uid,
+            NewFolder {
+                name: "Child".into(),
+                parent_id: Some(parent.id),
+                ..Default::default()
+            },
+        )
         .await
         .unwrap();
     assert_eq!(
@@ -410,11 +446,14 @@ async fn folder_refresh_interval_is_inherited() {
 
     let before = lumen_db::now_ms();
     let feed = e
-        .subscribe(SubscribeRequest {
-            url: format!("{}/f", server.uri()),
-            folder_id: Some(child.id),
-            ..Default::default()
-        })
+        .subscribe(
+            uid,
+            SubscribeRequest {
+                url: format!("{}/f", server.uri()),
+                folder_id: Some(child.id),
+                ..Default::default()
+            },
+        )
         .await
         .unwrap();
     let delay = feed.next_check_at - before;
@@ -481,11 +520,14 @@ async fn media_probe_job_fills_dimensions_and_blurhash() {
         )
         .mount(&server)
         .await;
-    let e = engine().await;
-    e.subscribe(SubscribeRequest {
-        url: format!("{}/feed", server.uri()),
-        ..Default::default()
-    })
+    let (e, uid) = engine().await;
+    e.subscribe(
+        uid,
+        SubscribeRequest {
+            url: format!("{}/feed", server.uri()),
+            ..Default::default()
+        },
+    )
     .await
     .unwrap();
     assert_eq!(
@@ -497,7 +539,7 @@ async fn media_probe_job_fills_dimensions_and_blurhash() {
 
     let id = e
         .db()
-        .list_entries(&EntryQuery::default())
+        .list_entries(uid, &EntryQuery::default())
         .await
         .unwrap()
         .entries[0]
@@ -553,16 +595,23 @@ async fn shared_artwork_is_probed_once() {
         .expect(1) // five entries share it; parallel jobs single-flight on the URL
         .mount(&server)
         .await;
-    let e = engine().await;
-    e.subscribe(SubscribeRequest {
-        url: format!("{}/feed", server.uri()),
-        ..Default::default()
-    })
+    let (e, uid) = engine().await;
+    e.subscribe(
+        uid,
+        SubscribeRequest {
+            url: format!("{}/feed", server.uri()),
+            ..Default::default()
+        },
+    )
     .await
     .unwrap();
     // All five probe jobs are claimed in one batch and run concurrently.
     assert_eq!(e.run_jobs_once().await.unwrap(), 5);
-    let page = e.db().list_entries(&EntryQuery::default()).await.unwrap();
+    let page = e
+        .db()
+        .list_entries(uid, &EntryQuery::default())
+        .await
+        .unwrap();
     for s in &page.entries {
         let m = &e.db().entry(s.id).await.unwrap().media[0];
         assert_eq!((m.width, m.height), (Some(20), Some(20)));
@@ -596,14 +645,21 @@ async fn podcast_transcript_is_fetched_once_and_cached() {
         .expect(1)
         .mount(&server)
         .await;
-    let e = engine().await;
-    e.subscribe(SubscribeRequest {
-        url: format!("{}/feed.xml", server.uri()),
-        ..Default::default()
-    })
+    let (e, uid) = engine().await;
+    e.subscribe(
+        uid,
+        SubscribeRequest {
+            url: format!("{}/feed.xml", server.uri()),
+            ..Default::default()
+        },
+    )
     .await
     .unwrap();
-    let page = e.db().list_entries(&EntryQuery::default()).await.unwrap();
+    let page = e
+        .db()
+        .list_entries(uid, &EntryQuery::default())
+        .await
+        .unwrap();
     let id = page.entries[0].id;
     assert!(page.entries[0].audio().is_some());
     let t = e.transcript(id).await.unwrap();
@@ -639,68 +695,84 @@ async fn rules_apply_at_ingest_on_star_and_on_demand() {
         .expect(2)
         .mount(&server)
         .await;
-    let e = engine().await;
+    let (e, uid) = engine().await;
     let cond = |field, op, value: &str| Condition {
         field,
         op,
         value: value.into(),
     };
-    e.create_rule(&RuleInput {
-        name: "Clean and star releases".into(),
-        enabled: true,
-        conditions: Conditions {
-            any: vec![vec![cond(Field::EntryTitle, Op::Contains, "release")]],
+    e.create_rule(
+        uid,
+        &RuleInput {
+            name: "Clean and star releases".into(),
+            enabled: true,
+            conditions: Conditions {
+                any: vec![vec![cond(Field::EntryTitle, Op::Contains, "release")]],
+            },
+            operations: vec![
+                Operation::Rewrite {
+                    rules: vec![Rewrite {
+                        from: " [AD]".into(),
+                        to: "".into(),
+                        regex: false,
+                        target: RewriteTarget::Title,
+                    }],
+                },
+                Operation::Star,
+                Operation::Notify,
+                Operation::Webhook {
+                    urls: vec![format!("{}/hook", server.uri())],
+                },
+            ],
+            ..Default::default()
         },
-        operations: vec![
-            Operation::Rewrite {
-                rules: vec![Rewrite {
-                    from: " [AD]".into(),
-                    to: "".into(),
-                    regex: false,
-                    target: RewriteTarget::Title,
-                }],
-            },
-            Operation::Star,
-            Operation::Notify,
-            Operation::Webhook {
-                urls: vec![format!("{}/hook", server.uri())],
-            },
-        ],
-        ..Default::default()
-    })
+    )
     .await
     .unwrap();
-    e.create_rule(&RuleInput {
-        name: "Hide ads".into(),
-        enabled: true,
-        conditions: Conditions {
-            any: vec![vec![cond(Field::EntryTitle, Op::Regex, "^Sponsored")]],
+    e.create_rule(
+        uid,
+        &RuleInput {
+            name: "Hide ads".into(),
+            enabled: true,
+            conditions: Conditions {
+                any: vec![vec![cond(Field::EntryTitle, Op::Regex, "^Sponsored")]],
+            },
+            operations: vec![Operation::Block],
+            ..Default::default()
         },
-        operations: vec![Operation::Block],
-        ..Default::default()
-    })
+    )
     .await
     .unwrap();
     let starred_hook = e
-        .create_rule(&RuleInput {
-            name: "Forward starred".into(),
-            enabled: true,
-            trigger: RuleTrigger::Starred,
-            operations: vec![Operation::Webhook {
-                urls: vec![format!("{}/hook", server.uri())],
-            }],
-            ..Default::default()
-        })
+        .create_rule(
+            uid,
+            &RuleInput {
+                name: "Forward starred".into(),
+                enabled: true,
+                trigger: RuleTrigger::Starred,
+                operations: vec![Operation::Webhook {
+                    urls: vec![format!("{}/hook", server.uri())],
+                }],
+                ..Default::default()
+            },
+        )
         .await
         .unwrap();
 
-    e.subscribe(SubscribeRequest {
-        url: format!("{}/feed.xml", server.uri()),
-        ..Default::default()
-    })
+    e.subscribe(
+        uid,
+        SubscribeRequest {
+            url: format!("{}/feed.xml", server.uri()),
+            ..Default::default()
+        },
+    )
     .await
     .unwrap();
-    let page = e.db().list_entries(&EntryQuery::default()).await.unwrap();
+    let page = e
+        .db()
+        .list_entries(uid, &EntryQuery::default())
+        .await
+        .unwrap();
     let titles: Vec<_> = page
         .entries
         .iter()
@@ -718,7 +790,7 @@ async fn rules_apply_at_ingest_on_star_and_on_demand() {
         .unwrap();
     assert!(release.starred_at.is_some());
     assert_eq!(
-        e.db().notifications(10).await.unwrap()[0].title,
+        e.db().notifications(uid, 10).await.unwrap()[0].title,
         "Rust release"
     );
 
@@ -729,11 +801,14 @@ async fn rules_apply_at_ingest_on_star_and_on_demand() {
         .find(|x| x.title.as_deref() == Some("Plain news"))
         .unwrap();
     e.db()
-        .set_entry_state(&EntryStatePatch {
-            ids: vec![plain.id],
-            starred: Some(true),
-            ..Default::default()
-        })
+        .set_entry_state(
+            uid,
+            &EntryStatePatch {
+                ids: vec![plain.id],
+                starred: Some(true),
+                ..Default::default()
+            },
+        )
         .await
         .unwrap();
     e.on_starred(&[plain.id]).await.unwrap();
@@ -745,43 +820,52 @@ async fn rules_apply_at_ingest_on_star_and_on_demand() {
     // Stale versions are refused.
     let mut edit = RuleInput::from(&starred_hook);
     edit.name = "Renamed".into();
-    e.update_rule(starred_hook.id, &edit).await.unwrap();
+    e.update_rule(uid, starred_hook.id, &edit).await.unwrap();
     assert!(matches!(
-        e.update_rule(starred_hook.id, &edit).await,
+        e.update_rule(uid, starred_hook.id, &edit).await,
         Err(lumen_core::EngineError::Db(lumen_db::DbError::Conflict(_)))
     ));
 
     // Run on existing entries: mark everything read.
     let all_read = e
-        .create_rule(&RuleInput {
-            name: "Read all".into(),
-            enabled: false,
-            operations: vec![Operation::MarkRead],
-            ..Default::default()
-        })
+        .create_rule(
+            uid,
+            &RuleInput {
+                name: "Read all".into(),
+                enabled: false,
+                operations: vec![Operation::MarkRead],
+                ..Default::default()
+            },
+        )
         .await
         .unwrap();
-    let r = e.run_rule(all_read.id).await.unwrap();
+    let r = e.run_rule(uid, all_read.id).await.unwrap();
     assert_eq!(r.matched, 3);
     let unread = e
         .db()
-        .list_entries(&EntryQuery {
-            filter: Filter::Unread,
-            ..Default::default()
-        })
+        .list_entries(
+            uid,
+            &EntryQuery {
+                filter: Filter::Unread,
+                ..Default::default()
+            },
+        )
         .await
         .unwrap();
     assert!(unread.entries.is_empty());
     // Testing a rule doesn't change anything.
     let t = e
-        .test_rule(&RuleInput {
-            name: "t".into(),
-            operations: vec![Operation::Star],
-            conditions: Conditions {
-                any: vec![vec![cond(Field::EntryTitle, Op::Contains, "news")]],
+        .test_rule(
+            uid,
+            &RuleInput {
+                name: "t".into(),
+                operations: vec![Operation::Star],
+                conditions: Conditions {
+                    any: vec![vec![cond(Field::EntryTitle, Op::Contains, "news")]],
+                },
+                ..Default::default()
             },
-            ..Default::default()
-        })
+        )
         .await
         .unwrap();
     assert_eq!((t.checked, t.matched), (3, 1));
@@ -830,7 +914,7 @@ async fn notification_channels_deliver_with_their_secrets() {
         .mount(&server)
         .await;
 
-    let e = engine().await;
+    let (e, uid) = engine().await;
     let mk = |kind, name: &str, config: ChannelConfig, secret: Option<&str>| ChannelInput {
         kind,
         name: name.into(),
@@ -839,69 +923,82 @@ async fn notification_channels_deliver_with_their_secrets() {
         secret: secret.map(String::from),
     };
     let ntfy = e
-        .create_channel(&mk(
-            ChannelKind::Ntfy,
-            "phone",
-            ChannelConfig {
-                url: Some(server.uri()),
-                topic: Some("alerts".into()),
-                ..Default::default()
-            },
-            Some("ntfy-token"),
-        ))
+        .create_channel(
+            uid,
+            &mk(
+                ChannelKind::Ntfy,
+                "phone",
+                ChannelConfig {
+                    url: Some(server.uri()),
+                    topic: Some("alerts".into()),
+                    ..Default::default()
+                },
+                Some("ntfy-token"),
+            ),
+        )
         .await
         .unwrap();
     assert!(ntfy.has_secret);
     let gotify = e
-        .create_channel(&mk(
-            ChannelKind::Gotify,
-            "gotify",
-            ChannelConfig {
-                url: Some(server.uri()),
-                ..Default::default()
-            },
-            Some("gotify-app"),
-        ))
+        .create_channel(
+            uid,
+            &mk(
+                ChannelKind::Gotify,
+                "gotify",
+                ChannelConfig {
+                    url: Some(server.uri()),
+                    ..Default::default()
+                },
+                Some("gotify-app"),
+            ),
+        )
         .await
         .unwrap();
     let tg = e
-        .create_channel(&mk(
-            ChannelKind::Telegram,
-            "tg",
-            ChannelConfig {
-                url: Some(server.uri()),
-                chat_id: Some("42".into()),
-                ..Default::default()
-            },
-            Some("TOKEN"),
-        ))
+        .create_channel(
+            uid,
+            &mk(
+                ChannelKind::Telegram,
+                "tg",
+                ChannelConfig {
+                    url: Some(server.uri()),
+                    chat_id: Some("42".into()),
+                    ..Default::default()
+                },
+                Some("TOKEN"),
+            ),
+        )
         .await
         .unwrap();
     let hook = e
-        .create_channel(&mk(
-            ChannelKind::Webhook,
-            "hook",
-            ChannelConfig {
-                url: Some(format!("{}/hook", server.uri())),
-                ..Default::default()
-            },
-            None,
-        ))
+        .create_channel(
+            uid,
+            &mk(
+                ChannelKind::Webhook,
+                "hook",
+                ChannelConfig {
+                    url: Some(format!("{}/hook", server.uri())),
+                    ..Default::default()
+                },
+                None,
+            ),
+        )
         .await
         .unwrap();
     // Validation: ntfy without a topic, web push without a subscription.
     assert!(
-        e.create_channel(&mk(ChannelKind::Ntfy, "x", ChannelConfig::default(), None))
-            .await
-            .is_err()
+        e.create_channel(
+            uid,
+            &mk(ChannelKind::Ntfy, "x", ChannelConfig::default(), None)
+        )
+        .await
+        .is_err()
     );
     assert!(
-        e.create_channel(&mk(
-            ChannelKind::WebPush,
-            "x",
-            ChannelConfig::default(),
-            None
-        ))
+        e.create_channel(
+            uid,
+            &mk(ChannelKind::WebPush, "x", ChannelConfig::default(), None)
+        )
         .await
         .is_err()
     );
@@ -917,6 +1014,7 @@ async fn notification_channels_deliver_with_their_secrets() {
 
     // A rule notification goes to every enabled channel (Gotify gets its second call).
     e.update_channel(
+        uid,
         ntfy.id,
         &ChannelInput {
             enabled: false,
@@ -926,6 +1024,7 @@ async fn notification_channels_deliver_with_their_secrets() {
     .await
     .unwrap();
     e.update_channel(
+        uid,
         tg.id,
         &ChannelInput {
             enabled: false,
@@ -935,6 +1034,7 @@ async fn notification_channels_deliver_with_their_secrets() {
     .await
     .unwrap();
     e.update_channel(
+        uid,
         hook.id,
         &ChannelInput {
             enabled: false,
@@ -943,18 +1043,24 @@ async fn notification_channels_deliver_with_their_secrets() {
     )
     .await
     .unwrap();
-    e.create_rule(&RuleInput {
-        name: "notify".into(),
-        enabled: true,
-        operations: vec![Operation::Notify],
-        ..Default::default()
-    })
+    e.create_rule(
+        uid,
+        &RuleInput {
+            name: "notify".into(),
+            enabled: true,
+            operations: vec![Operation::Notify],
+            ..Default::default()
+        },
+    )
     .await
     .unwrap();
-    e.subscribe(SubscribeRequest {
-        url: format!("{}/feed.xml", server.uri()),
-        ..Default::default()
-    })
+    e.subscribe(
+        uid,
+        SubscribeRequest {
+            url: format!("{}/feed.xml", server.uri()),
+            ..Default::default()
+        },
+    )
     .await
     .unwrap();
     // Delivery runs in background tasks.

@@ -3,6 +3,7 @@
 //! The [`Engine`] is shared by the HTTP API (web/Docker) and, later, the Tauri
 //! desktop shell, so both run exactly the same code path.
 
+pub mod accounts;
 pub mod ai;
 pub mod collections;
 pub mod discover;
@@ -63,9 +64,12 @@ pub enum EngineError {
     Proxy(#[from] proxy::ProxyError),
     #[error("{0}")]
     Invalid(String),
-    /// A webhook secret didn't match.
-    #[error("wrong or missing secret")]
+    /// A webhook secret didn't match, or sign-in failed.
+    #[error("wrong or missing credentials")]
     Unauthorized,
+    /// Signed in, but not allowed (admin only, sign-up closed…).
+    #[error("{0}")]
+    Forbidden(String),
     #[error(transparent)]
     Other(#[from] anyhow::Error),
 }
@@ -76,7 +80,8 @@ struct Inner {
     db: Db,
     /// (settings they were built from, feed client, media client)
     client: Mutex<(FetchSettings, reqwest::Client, reqwest::Client)>,
-    events: broadcast::Sender<Event>,
+    /// Events with the user they're for (`None`: everyone).
+    events: broadcast::Sender<(Option<i64>, Event)>,
     wake: Notify,
     jobs_wake: Notify,
     in_flight: Mutex<HashSet<i64>>,
@@ -89,7 +94,7 @@ struct Inner {
     probe_memo: Mutex<HashMap<String, jobs::Probed>>,
     probe_locks: Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>,
     /// Compiled enabled rules per trigger; cleared whenever rules change.
-    rule_cache: Mutex<HashMap<lumen_db::rules::RuleTrigger, Arc<rules::RuleSet>>>,
+    rule_cache: Mutex<HashMap<(i64, lumen_db::rules::RuleTrigger), Arc<rules::RuleSet>>>,
     /// RSSHub route catalogue and when it was downloaded.
     rsshub_catalogue: Mutex<Option<(std::time::Instant, Arc<Vec<lumen_types::RsshubRoute>>)>>,
     /// Encrypts stored credentials (key in `DATA_DIR/secret.key`).
@@ -146,12 +151,27 @@ impl Engine {
         &self.0.db
     }
 
-    pub fn subscribe_events(&self) -> broadcast::Receiver<Event> {
+    /// Events with the user each is for (`None`: every signed-in user).
+    pub fn subscribe_events(&self) -> broadcast::Receiver<(Option<i64>, Event)> {
         self.0.events.subscribe()
     }
 
+    /// An event for everyone (it carries nothing private).
     pub fn emit(&self, e: Event) {
-        let _ = self.0.events.send(e);
+        let _ = self.0.events.send((None, e));
+    }
+
+    /// An event for one user's open clients.
+    pub fn emit_to(&self, uid: Option<i64>, e: Event) {
+        if let Some(uid) = uid {
+            let _ = self.0.events.send((Some(uid), e));
+        }
+    }
+
+    /// An event for the owner of a feed.
+    pub(crate) async fn emit_for_feed(&self, feed_id: i64, e: Event) {
+        let owner = self.0.db.owner_of("feeds", feed_id).await.ok().flatten();
+        self.emit_to(owner, e);
     }
 
     /// Current HTTP client, rebuilt if fetch settings changed.
@@ -241,7 +261,7 @@ impl Engine {
     }
 
     /// Fetch and parse a feed URL for the subscribe dialog, without saving.
-    pub async fn preview(&self, input: &str) -> EngineResult<FeedPreview> {
+    pub async fn preview(&self, uid: i64, input: &str) -> EngineResult<FeedPreview> {
         let (url, route, parsed, _) = self.fetch_parsed(input, None).await?;
         let stored_url = if route.is_some() {
             input.trim().to_string()
@@ -251,7 +271,7 @@ impl Engine {
         let already = self
             .0
             .db
-            .feed_by_url(&stored_url)
+            .feed_by_url(uid, &stored_url)
             .await?
             .filter(|f| f.unsubscribed_at.is_none())
             .map(|f| f.id);
@@ -279,7 +299,7 @@ impl Engine {
     }
 
     /// Subscribe: fetch, store the feed and its current entries, schedule refreshes.
-    pub async fn subscribe(&self, req: SubscribeRequest) -> EngineResult<Feed> {
+    pub async fn subscribe(&self, uid: i64, req: SubscribeRequest) -> EngineResult<Feed> {
         let (url, route, parsed, fetched) =
             self.fetch_parsed(&req.url, req.scrape.as_ref()).await?;
         // RSSHub feeds are stored by route so changing the instance keeps working.
@@ -293,7 +313,10 @@ impl Engine {
             (None, Some(fid)) => self
                 .0
                 .db
-                .folder(fid)
+                .folder({
+                    self.0.db.owns("folders", fid, uid).await?;
+                    fid
+                })
                 .await?
                 .default_view
                 .unwrap_or_else(|| suggest_view(&parsed)),
@@ -303,6 +326,7 @@ impl Engine {
             .0
             .db
             .insert_feed(NewFeed {
+                user_id: uid,
                 url: stored_url,
                 site_url: parsed.site_url.clone(),
                 title: parsed.title.clone(),
@@ -332,7 +356,7 @@ impl Engine {
                 .await?;
         }
         self.store_fetch(&feed, parsed, fetched).await?;
-        self.emit(Event::TreeChanged);
+        self.emit_to(Some(uid), Event::TreeChanged);
         Ok(self.0.db.feed(feed.id).await?)
     }
 
@@ -402,12 +426,17 @@ impl Engine {
             )
             .await?;
         if !visible.is_empty() {
-            self.emit(Event::EntriesAdded {
-                feed_id: feed.id,
-                entry_ids: visible,
-            });
+            self.emit_for_feed(
+                feed.id,
+                Event::EntriesAdded {
+                    feed_id: feed.id,
+                    entry_ids: visible,
+                },
+            )
+            .await;
         }
-        self.emit(Event::FeedUpdated { feed_id: feed.id });
+        self.emit_for_feed(feed.id, Event::FeedUpdated { feed_id: feed.id })
+            .await;
         Ok(out.inserted.len())
     }
 
@@ -550,10 +579,14 @@ impl Engine {
                     .record_fetch_error(feed.id, &error, now_ms() + secs * 1000)
                     .await?;
                 tracing::debug!(feed_id = feed.id, %error, "feed refresh failed");
-                self.emit(Event::FeedError {
-                    feed_id: feed.id,
-                    error: error.clone(),
-                });
+                self.emit_for_feed(
+                    feed.id,
+                    Event::FeedError {
+                        feed_id: feed.id,
+                        error: error.clone(),
+                    },
+                )
+                .await;
                 Ok(RefreshReport {
                     feed_id: feed.id,
                     new_entries: 0,
@@ -587,7 +620,17 @@ impl Engine {
             return Ok((0, 0));
         }
         let count = due.len();
-        self.emit(Event::RefreshStarted { feeds: count });
+        // Each owner hears about their own feeds.
+        let mut owners: HashMap<i64, Option<i64>> = HashMap::new();
+        let mut per_owner: HashMap<Option<i64>, (usize, usize)> = HashMap::new();
+        for f in &due {
+            let o = self.0.db.owner_of("feeds", f.id).await.unwrap_or(None);
+            owners.insert(f.id, o);
+            per_owner.entry(o).or_default().0 += 1;
+        }
+        for (o, (n, _)) in &per_owner {
+            self.emit_to(*o, Event::RefreshStarted { feeds: *n });
+        }
         let global = Arc::new(Semaphore::new(settings.concurrency.max(1)));
         let mut set = tokio::task::JoinSet::new();
         for feed in due {
@@ -597,21 +640,24 @@ impl Engine {
                 let _permit = global.acquire_owned().await;
                 let r = engine.refresh_feed(&feed).await;
                 engine.0.in_flight.lock().unwrap().remove(&feed.id);
-                r
+                (feed.id, r)
             });
         }
         let mut new_entries = 0;
         while let Some(r) = set.join_next().await {
             match r {
-                Ok(Ok(rep)) => new_entries += rep.new_entries,
-                Ok(Err(e)) => tracing::warn!(error = %e, "refresh task failed"),
+                Ok((id, Ok(rep))) => {
+                    new_entries += rep.new_entries;
+                    let o = owners.get(&id).copied().flatten();
+                    per_owner.entry(o).or_default().1 += rep.new_entries;
+                }
+                Ok((_, Err(e))) => tracing::warn!(error = %e, "refresh task failed"),
                 Err(e) => tracing::error!(error = %e, "refresh task panicked"),
             }
         }
-        self.emit(Event::RefreshFinished {
-            feeds: count,
-            new_entries,
-        });
+        for (o, (feeds, new_entries)) in per_owner {
+            self.emit_to(o, Event::RefreshFinished { feeds, new_entries });
+        }
         Ok((count, new_entries))
     }
 
@@ -658,16 +704,18 @@ impl Engine {
     /// stored immediately (no network) and fetched by the scheduler.
     pub async fn import_opml(
         &self,
+        uid: i64,
         xml: &str,
         into_folder: Option<i64>,
     ) -> EngineResult<ImportReport> {
-        self.import_opml_selected(xml, into_folder, None).await
+        self.import_opml_selected(uid, xml, into_folder, None).await
     }
 
     /// Import only the feeds whose URLs are in `include` (all when `None`).
     /// Folders that would end up empty because of the selection are skipped.
     pub async fn import_opml_selected(
         &self,
+        uid: i64,
         xml: &str,
         into_folder: Option<i64>,
         include: Option<&[String]>,
@@ -677,21 +725,24 @@ impl Engine {
             let set: HashSet<&str> = inc.iter().map(String::as_str).collect();
             doc.root = opml::retain_feeds(doc.root, &|url| set.contains(url));
         }
+        if let Some(f) = into_folder {
+            self.0.db.owns("folders", f, uid).await?;
+        }
         let mut report = ImportReport::default();
-        let before = self.0.db.folders().await?.len();
+        let before = self.0.db.folders(uid).await?.len();
         let mut stack: Vec<(Option<i64>, &[OpmlNode])> = vec![(into_folder, &doc.root)];
         while let Some((parent, nodes)) = stack.pop() {
             for node in nodes {
                 match node {
                     OpmlNode::Folder { name, children } => {
-                        let f = self.0.db.ensure_folder(parent, name).await?;
+                        let f = self.0.db.ensure_folder(uid, parent, name).await?;
                         stack.push((Some(f.id), children));
                     }
                     OpmlNode::Feed(feed) => {
                         if self
                             .0
                             .db
-                            .feed_by_url(&feed.xml_url)
+                            .feed_by_url(uid, &feed.xml_url)
                             .await?
                             .is_some_and(|f| f.unsubscribed_at.is_none())
                         {
@@ -702,6 +753,7 @@ impl Engine {
                         self.0
                             .db
                             .insert_feed(NewFeed {
+                                user_id: uid,
                                 url: feed.xml_url.clone(),
                                 title: feed.title.clone(),
                                 site_url: feed.html_url.clone(),
@@ -717,14 +769,14 @@ impl Engine {
                 }
             }
         }
-        report.folders_created = self.0.db.folders().await?.len() - before;
-        self.emit(Event::TreeChanged);
+        report.folders_created = self.0.db.folders(uid).await?.len() - before;
+        self.emit_to(Some(uid), Event::TreeChanged);
         self.0.wake.notify_one();
         Ok(report)
     }
 
-    pub async fn export_opml(&self) -> EngineResult<String> {
-        self.export_opml_with(lumen_types::OpmlLayout::Folders, false)
+    pub async fn export_opml(&self, uid: i64) -> EngineResult<String> {
+        self.export_opml_with(uid, lumen_types::OpmlLayout::Folders, false)
             .await
     }
 
@@ -732,10 +784,11 @@ impl Engine {
     /// with `rsshub://` routes resolved to full URLs on the configured instance.
     pub async fn export_opml_with(
         &self,
+        uid: i64,
         layout: lumen_types::OpmlLayout,
         resolve_rsshub: bool,
     ) -> EngineResult<String> {
-        let tree = self.0.db.tree().await?;
+        let tree = self.0.db.tree(uid).await?;
         let rsshub = if resolve_rsshub {
             Some(self.client().await?.0.rsshub_url)
         } else {
@@ -750,13 +803,17 @@ impl Engine {
     }
 
     /// Parse an OPML file and report what an import would do.
-    pub async fn preview_opml(&self, xml: &str) -> EngineResult<lumen_types::OpmlPreview> {
+    pub async fn preview_opml(
+        &self,
+        uid: i64,
+        xml: &str,
+    ) -> EngineResult<lumen_types::OpmlPreview> {
         use lumen_types::OpmlPreviewNode as P;
         let doc = opml::parse(xml)?;
         let subscribed: HashSet<String> = self
             .0
             .db
-            .feeds()
+            .feeds(uid)
             .await?
             .into_iter()
             .map(|f| f.url)

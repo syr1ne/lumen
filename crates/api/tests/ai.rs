@@ -21,7 +21,33 @@ async fn app() -> (Router, Engine) {
     let engine = Engine::new(Db::open_in_memory().await.unwrap())
         .await
         .unwrap();
-    (lumen_api::router(engine.clone()), engine)
+    (signed_in(&engine).await, engine)
+}
+
+/// The API as the first (admin) user: every request without its own
+/// `Authorization` header gets that user's token. The user has id 1.
+async fn signed_in(engine: &Engine) -> Router {
+    let user = engine
+        .db()
+        .create_user("test@example.com", "Test", "x", true)
+        .await
+        .unwrap();
+    let (token, _) = engine
+        .issue_token(user.id, lumen_types::TokenKind::Token, "tests", None)
+        .await
+        .unwrap();
+    let auth = axum::http::HeaderValue::from_str(&format!("Bearer {token}")).unwrap();
+    lumen_api::router(engine.clone()).layer(axum::middleware::map_request(
+        move |mut req: Request<Body>| {
+            let auth = auth.clone();
+            async move {
+                if !req.headers().contains_key(header::AUTHORIZATION) {
+                    req.headers_mut().insert(header::AUTHORIZATION, auth);
+                }
+                req
+            }
+        },
+    ))
 }
 
 async fn call(app: &Router, method: &str, uri: &str, body: Option<Value>) -> (StatusCode, Value) {
@@ -687,16 +713,16 @@ async fn mcp_servers_list_tools_and_run_them_in_chat() {
     assert!(server["connected_at"].is_i64());
 
     // Only offered to chat when MCP is switched on.
-    assert!(engine.mcp_tools().await.unwrap().is_empty());
+    assert!(engine.mcp_tools(1).await.unwrap().is_empty());
     let (_, mut settings) = call(&app, "GET", "/api/settings/ai", None).await;
     settings["mcp_enabled"] = json!(true);
     call(&app, "PUT", "/api/settings/ai", Some(settings)).await;
-    let tools = engine.mcp_tools().await.unwrap();
+    let tools = engine.mcp_tools(1).await.unwrap();
     let name = &tools[0].name;
     assert!(name.starts_with("mcp_") && name.ends_with("_weather"));
     assert_eq!(
         engine
-            .run_mcp_tool(name, &json!({"city": "Oslo"}))
+            .run_mcp_tool(1, name, &json!({"city": "Oslo"}))
             .await
             .unwrap(),
         "Sunny in Oslo"
@@ -856,7 +882,7 @@ async fn semantic_search_related_entries_and_speech() {
         (st["indexed"].as_i64(), st["total"].as_i64()),
         (Some(0), Some(3))
     );
-    while engine.index_embeddings_once().await.unwrap() > 0 {}
+    while engine.index_embeddings_once(1).await.unwrap() > 0 {}
     let (_, st) = call(&app, "GET", "/api/ai/semantic/status", None).await;
     assert_eq!(st["indexed"], 3);
     assert_eq!(st["model"], "fake-embed");
@@ -1186,9 +1212,9 @@ async fn mcp_servers_sign_in_with_oauth_and_refresh_tokens() {
     let mut settings: Value = call(&app, "GET", "/api/settings/ai", None).await.1;
     settings["mcp_enabled"] = json!(true);
     call(&app, "PUT", "/api/settings/ai", Some(settings)).await;
-    let name = engine.mcp_tools().await.unwrap()[0].name.clone();
+    let name = engine.mcp_tools(1).await.unwrap()[0].name.clone();
     assert_eq!(
-        engine.run_mcp_tool(&name, &json!({})).await.unwrap(),
+        engine.run_mcp_tool(1, &name, &json!({})).await.unwrap(),
         "Bearer tok-2"
     );
 

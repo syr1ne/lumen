@@ -19,14 +19,20 @@ use utoipa::{IntoParams, OpenApi, ToSchema};
 
 use crate::{
     AppState,
+    auth::{Admin, CurrentUser},
     error::{ApiError, ApiResult, ErrorBody},
 };
 
 #[derive(OpenApi)]
 #[openapi(
-    info(title = "Lumen API", description = "Self-hosted RSS reader API. Single user, no authentication: bind to localhost or put it behind your own auth proxy."),
+    info(title = "Lumen API", description = "Self-hosted RSS reader API. Sign in with a session cookie (`/api/auth/login`) or send a personal API token as `Authorization: Bearer`."),
     paths(
-        health, tree, create_folder, get_folder, update_folder, delete_folder, export_folder_opml,
+        health, crate::auth::status, crate::auth::setup, crate::auth::signup, crate::auth::login,
+        crate::auth::token_login, crate::auth::logout, crate::auth::account, crate::auth::update_account,
+        crate::auth::change_password, crate::auth::delete_account, crate::auth::sessions,
+        crate::auth::delete_session, crate::auth::create_token, crate::auth::list_users,
+        crate::auth::create_user, crate::auth::update_user, crate::auth::delete_user,
+        crate::auth::get_server_settings, crate::auth::put_server_settings, tree, create_folder, get_folder, update_folder, delete_folder, export_folder_opml,
         list_feeds, subscribe, feed_health, feed_stats, preview_feed, bulk_feeds, get_feed, update_feed, delete_feed,
         discover, refresh, list_entries, set_entry_state, mark_read, get_entry, search,
         get_fetch_settings, put_fetch_settings, get_media_settings, put_media_settings, proxy_image,
@@ -67,6 +73,7 @@ use crate::{
     ),
     components(schemas(ErrorBody, Scope, ViewType)),
     tags(
+        (name = "accounts", description = "Sign-in, your account, API tokens and user administration"),
         (name = "subscriptions", description = "Folders and feeds"),
         (name = "entries", description = "Timeline, reading state and search"),
         (name = "rules", description = "Automation rules and notifications"),
@@ -96,24 +103,30 @@ pub async fn health() -> Json<Health> {
 
 /// The full sidebar tree: nested folders, feeds and rolled-up unread counts.
 #[utoipa::path(get, path = "/api/tree", tag = "subscriptions", responses((status = 200, body = Tree)))]
-pub async fn tree(State(s): State<AppState>) -> ApiResult<Json<Tree>> {
-    Ok(Json(s.engine.db().tree().await?))
+pub async fn tree(State(s): State<AppState>, u: CurrentUser) -> ApiResult<Json<Tree>> {
+    Ok(Json(s.engine.db().tree(u.id).await?))
 }
 
 #[utoipa::path(post, path = "/api/folders", tag = "subscriptions", request_body = NewFolder,
     responses((status = 201, body = Folder), (status = 404, body = ErrorBody), (status = 422, body = ErrorBody)))]
 pub async fn create_folder(
     State(s): State<AppState>,
+    u: CurrentUser,
     Json(body): Json<NewFolder>,
 ) -> ApiResult<(StatusCode, Json<Folder>)> {
-    let f = s.engine.db().create_folder(body).await?;
-    s.engine.emit(Event::TreeChanged);
+    let f = s.engine.db().create_folder(u.id, body).await?;
+    u.emit(&s, Event::TreeChanged);
     Ok((StatusCode::CREATED, Json(f)))
 }
 
 #[utoipa::path(get, path = "/api/folders/{id}", tag = "subscriptions", params(("id" = i64, Path)),
     responses((status = 200, body = Folder), (status = 404, body = ErrorBody)))]
-pub async fn get_folder(State(s): State<AppState>, Path(id): Path<i64>) -> ApiResult<Json<Folder>> {
+pub async fn get_folder(
+    State(s): State<AppState>,
+    u: CurrentUser,
+    Path(id): Path<i64>,
+) -> ApiResult<Json<Folder>> {
+    u.owns(&s, "folders", id).await?;
     Ok(Json(s.engine.db().folder(id).await?))
 }
 
@@ -123,11 +136,13 @@ pub async fn get_folder(State(s): State<AppState>, Path(id): Path<i64>) -> ApiRe
     responses((status = 200, body = Folder), (status = 404, body = ErrorBody), (status = 422, body = ErrorBody)))]
 pub async fn update_folder(
     State(s): State<AppState>,
+    u: CurrentUser,
     Path(id): Path<i64>,
     Json(body): Json<FolderPatch>,
 ) -> ApiResult<Json<Folder>> {
+    u.owns(&s, "folders", id).await?;
     let f = s.engine.db().update_folder(id, body).await?;
-    s.engine.emit(Event::TreeChanged);
+    u.emit(&s, Event::TreeChanged);
     Ok(Json(f))
 }
 
@@ -142,12 +157,14 @@ pub struct DeleteFolderParams {
     responses((status = 204), (status = 404, body = ErrorBody)))]
 pub async fn delete_folder(
     State(s): State<AppState>,
+    u: CurrentUser,
     Path(id): Path<i64>,
     Query(p): Query<DeleteFolderParams>,
 ) -> ApiResult<StatusCode> {
+    u.owns(&s, "folders", id).await?;
     s.engine.db().delete_folder(id, p.mode).await?;
-    s.engine.emit(Event::TreeChanged);
-    s.engine.emit(Event::UnreadChanged);
+    u.emit(&s, Event::TreeChanged);
+    u.emit(&s, Event::UnreadChanged);
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -156,9 +173,10 @@ pub async fn delete_folder(
     responses((status = 200, content_type = "text/x-opml", body = String), (status = 404, body = ErrorBody)))]
 pub async fn export_folder_opml(
     State(s): State<AppState>,
+    u: CurrentUser,
     Path(id): Path<i64>,
 ) -> ApiResult<impl IntoResponse> {
-    let tree = s.engine.db().tree().await?;
+    let tree = s.engine.db().tree(u.id).await?;
     fn find(nodes: &[lumen_db::FolderNode], id: i64) -> Option<&lumen_db::FolderNode> {
         nodes.iter().find_map(|n| {
             if n.folder.id == id {
@@ -176,8 +194,8 @@ pub async fn export_folder_opml(
 }
 
 #[utoipa::path(get, path = "/api/feeds", tag = "subscriptions", responses((status = 200, body = Vec<Feed>)))]
-pub async fn list_feeds(State(s): State<AppState>) -> ApiResult<Json<Vec<Feed>>> {
-    Ok(Json(s.engine.db().feeds().await?))
+pub async fn list_feeds(State(s): State<AppState>, u: CurrentUser) -> ApiResult<Json<Vec<Feed>>> {
+    Ok(Json(s.engine.db().feeds(u.id).await?))
 }
 
 /// Subscribe to a feed URL, site URL or `rsshub://` route. Fetches it immediately.
@@ -186,15 +204,19 @@ pub async fn list_feeds(State(s): State<AppState>) -> ApiResult<Json<Vec<Feed>>>
         (status = 422, body = ErrorBody, description = "Not a feed"), (status = 502, body = ErrorBody)))]
 pub async fn subscribe(
     State(s): State<AppState>,
+    u: CurrentUser,
     Json(body): Json<SubscribeRequest>,
 ) -> ApiResult<(StatusCode, Json<Feed>)> {
-    Ok((StatusCode::CREATED, Json(s.engine.subscribe(body).await?)))
+    Ok((
+        StatusCode::CREATED,
+        Json(s.engine.subscribe(u.id, body).await?),
+    ))
 }
 
 /// Feeds whose last refresh failed, with their last error.
 #[utoipa::path(get, path = "/api/feeds/health", tag = "subscriptions", responses((status = 200, body = Vec<Feed>)))]
-pub async fn feed_health(State(s): State<AppState>) -> ApiResult<Json<Vec<Feed>>> {
-    Ok(Json(s.engine.db().broken_feeds().await?))
+pub async fn feed_health(State(s): State<AppState>, u: CurrentUser) -> ApiResult<Json<Vec<Feed>>> {
+    Ok(Json(s.engine.db().broken_feeds(u.id).await?))
 }
 
 #[derive(Deserialize, ToSchema)]
@@ -207,9 +229,10 @@ pub struct UrlBody {
     responses((status = 200, body = FeedPreview), (status = 422, body = ErrorBody), (status = 502, body = ErrorBody)))]
 pub async fn preview_feed(
     State(s): State<AppState>,
+    u: CurrentUser,
     Json(b): Json<UrlBody>,
 ) -> ApiResult<Json<FeedPreview>> {
-    Ok(Json(s.engine.preview(&b.url).await?))
+    Ok(Json(s.engine.preview(u.id, &b.url).await?))
 }
 
 /// Find feeds on a web page (or confirm the URL is itself a feed).
@@ -254,9 +277,13 @@ pub struct BulkRequest {
     responses((status = 204), (status = 404, body = ErrorBody)))]
 pub async fn bulk_feeds(
     State(s): State<AppState>,
+    u: CurrentUser,
     Json(b): Json<BulkRequest>,
 ) -> ApiResult<StatusCode> {
     let db = s.engine.db();
+    if db.owned_ids("feeds", &b.feed_ids, u.id).await?.len() != b.feed_ids.len() {
+        return Err(ApiError::not_found());
+    }
     match b.op {
         BulkOp::Refresh => s.engine.request_refresh(&b.feed_ids).await?,
         op => {
@@ -308,8 +335,8 @@ pub async fn bulk_feeds(
                     BulkOp::Refresh => unreachable!(),
                 }
             }
-            s.engine.emit(Event::TreeChanged);
-            s.engine.emit(Event::UnreadChanged);
+            u.emit(&s, Event::TreeChanged);
+            u.emit(&s, Event::UnreadChanged);
         }
     }
     Ok(StatusCode::NO_CONTENT)
@@ -318,13 +345,21 @@ pub async fn bulk_feeds(
 /// Per-feed activity for the feed manager.
 #[utoipa::path(get, path = "/api/feeds/stats", tag = "subscriptions",
     responses((status = 200, body = Vec<lumen_types::FeedStats>)))]
-pub async fn feed_stats(State(s): State<AppState>) -> ApiResult<Json<Vec<lumen_types::FeedStats>>> {
-    Ok(Json(s.engine.db().feed_stats().await?))
+pub async fn feed_stats(
+    State(s): State<AppState>,
+    u: CurrentUser,
+) -> ApiResult<Json<Vec<lumen_types::FeedStats>>> {
+    Ok(Json(s.engine.db().feed_stats(u.id).await?))
 }
 
 #[utoipa::path(get, path = "/api/feeds/{id}", tag = "subscriptions", params(("id" = i64, Path)),
     responses((status = 200, body = Feed), (status = 404, body = ErrorBody)))]
-pub async fn get_feed(State(s): State<AppState>, Path(id): Path<i64>) -> ApiResult<Json<Feed>> {
+pub async fn get_feed(
+    State(s): State<AppState>,
+    u: CurrentUser,
+    Path(id): Path<i64>,
+) -> ApiResult<Json<Feed>> {
+    u.owns(&s, "feeds", id).await?;
     Ok(Json(s.engine.db().feed(id).await?))
 }
 
@@ -334,20 +369,27 @@ pub async fn get_feed(State(s): State<AppState>, Path(id): Path<i64>) -> ApiResu
     responses((status = 200, body = Feed), (status = 404, body = ErrorBody), (status = 422, body = ErrorBody)))]
 pub async fn update_feed(
     State(s): State<AppState>,
+    u: CurrentUser,
     Path(id): Path<i64>,
     Json(body): Json<FeedPatch>,
 ) -> ApiResult<Json<Feed>> {
+    u.owns(&s, "feeds", id).await?;
     let f = s.engine.db().update_feed(id, body).await?;
-    s.engine.emit(Event::TreeChanged);
+    u.emit(&s, Event::TreeChanged);
     Ok(Json(f))
 }
 
 #[utoipa::path(delete, path = "/api/feeds/{id}", tag = "subscriptions", params(("id" = i64, Path)),
     responses((status = 204), (status = 404, body = ErrorBody)))]
-pub async fn delete_feed(State(s): State<AppState>, Path(id): Path<i64>) -> ApiResult<StatusCode> {
+pub async fn delete_feed(
+    State(s): State<AppState>,
+    u: CurrentUser,
+    Path(id): Path<i64>,
+) -> ApiResult<StatusCode> {
+    u.owns(&s, "feeds", id).await?;
     s.engine.db().delete_feed(id).await?;
-    s.engine.emit(Event::TreeChanged);
-    s.engine.emit(Event::UnreadChanged);
+    u.emit(&s, Event::TreeChanged);
+    u.emit(&s, Event::UnreadChanged);
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -371,10 +413,17 @@ pub struct RefreshResponse {
     responses((status = 202, body = RefreshResponse), (status = 404, body = ErrorBody)))]
 pub async fn refresh(
     State(s): State<AppState>,
+    u: CurrentUser,
     body: Option<Json<RefreshRequest>>,
 ) -> ApiResult<(StatusCode, Json<RefreshResponse>)> {
     let req = body.map(|b| b.0).unwrap_or_default();
     let db = s.engine.db();
+    if let Some(id) = req.feed_id {
+        u.owns(&s, "feeds", id).await?;
+    }
+    if let Some(id) = req.folder_id {
+        u.owns(&s, "folders", id).await?;
+    }
     if let (Some(id), true) = (req.feed_id, req.wait) {
         let report = s.engine.refresh_feed(&db.feed(id).await?).await?;
         return Ok((
@@ -392,7 +441,7 @@ pub async fn refresh(
             db.feed_ids_in_folder(fid).await?
         }
         (None, None) => db
-            .feeds()
+            .feeds(u.id)
             .await?
             .into_iter()
             .filter(|f| !f.paused)
@@ -417,17 +466,23 @@ pub async fn refresh(
     responses((status = 200, body = EntryPage), (status = 422, body = ErrorBody)))]
 pub async fn list_entries(
     State(s): State<AppState>,
+    u: CurrentUser,
     Query(q): Query<EntryQuery>,
 ) -> ApiResult<Json<EntryPage>> {
     if let Some(id) = q.smart_id {
-        return Ok(Json(s.engine.smart_entries(id, &q).await?));
+        return Ok(Json(s.engine.smart_entries(u.id, id, &q).await?));
     }
-    Ok(Json(s.engine.db().list_entries(&q).await?))
+    Ok(Json(s.engine.db().list_entries(u.id, &q).await?))
 }
 
 #[utoipa::path(get, path = "/api/entries/{id}", tag = "entries", params(("id" = i64, Path)),
     responses((status = 200, body = Entry), (status = 404, body = ErrorBody)))]
-pub async fn get_entry(State(s): State<AppState>, Path(id): Path<i64>) -> ApiResult<Json<Entry>> {
+pub async fn get_entry(
+    State(s): State<AppState>,
+    u: CurrentUser,
+    Path(id): Path<i64>,
+) -> ApiResult<Json<Entry>> {
+    u.owns(&s, "entries", id).await?;
     Ok(Json(s.engine.db().entry(id).await?))
 }
 
@@ -441,11 +496,12 @@ pub struct Affected {
     responses((status = 200, body = Affected)))]
 pub async fn set_entry_state(
     State(s): State<AppState>,
+    u: CurrentUser,
     Json(p): Json<EntryStatePatch>,
 ) -> ApiResult<Json<Affected>> {
-    let affected = s.engine.db().set_entry_state(&p).await?;
+    let affected = s.engine.db().set_entry_state(u.id, &p).await?;
     if p.read.is_some() {
-        s.engine.emit(Event::UnreadChanged);
+        u.emit(&s, Event::UnreadChanged);
     }
     // "When starred" rules run in the background.
     if p.starred == Some(true) {
@@ -470,10 +526,11 @@ pub struct MarkReadResponse {
     responses((status = 200, body = MarkReadResponse)))]
 pub async fn mark_read(
     State(s): State<AppState>,
+    u: CurrentUser,
     Json(r): Json<MarkReadRequest>,
 ) -> ApiResult<Json<MarkReadResponse>> {
-    let ids = s.engine.db().mark_scope_read(&r).await?;
-    s.engine.emit(Event::UnreadChanged);
+    let ids = s.engine.db().mark_scope_read(u.id, &r).await?;
+    u.emit(&s, Event::UnreadChanged);
     Ok(Json(MarkReadResponse { ids }))
 }
 
@@ -488,12 +545,13 @@ pub struct SearchParams {
     responses((status = 200, body = Vec<SearchHit>)))]
 pub async fn search(
     State(s): State<AppState>,
+    u: CurrentUser,
     Query(p): Query<SearchParams>,
 ) -> ApiResult<Json<Vec<SearchHit>>> {
     Ok(Json(
         s.engine
             .db()
-            .search_entries(&p.q, p.limit.unwrap_or(50))
+            .search_entries(u.id, &p.q, p.limit.unwrap_or(50))
             .await?,
     ))
 }
@@ -501,7 +559,10 @@ pub async fn search(
 // ── Settings ────────────────────────────────────────────────────────────────
 
 #[utoipa::path(get, path = "/api/settings/fetch", tag = "settings", responses((status = 200, body = FetchSettings)))]
-pub async fn get_fetch_settings(State(s): State<AppState>) -> ApiResult<Json<FetchSettings>> {
+pub async fn get_fetch_settings(
+    State(s): State<AppState>,
+    _: Admin,
+) -> ApiResult<Json<FetchSettings>> {
     Ok(Json(s.engine.db().settings().await?))
 }
 
@@ -509,6 +570,7 @@ pub async fn get_fetch_settings(State(s): State<AppState>) -> ApiResult<Json<Fet
     responses((status = 200, body = FetchSettings), (status = 422, body = ErrorBody)))]
 pub async fn put_fetch_settings(
     State(s): State<AppState>,
+    _: Admin,
     Json(v): Json<FetchSettings>,
 ) -> ApiResult<Json<FetchSettings>> {
     if v.concurrency == 0 || v.concurrency > 256 {
@@ -553,6 +615,7 @@ pub async fn get_media_settings(State(s): State<AppState>) -> ApiResult<Json<Med
     responses((status = 200, body = MediaSettings), (status = 422, body = ErrorBody)))]
 pub async fn put_media_settings(
     State(s): State<AppState>,
+    _: Admin,
     Json(v): Json<MediaSettings>,
 ) -> ApiResult<Json<MediaSettings>> {
     if v.image_cache_mb > 100_000 {
@@ -670,11 +733,12 @@ pub struct ExportParams {
     responses((status = 200, content_type = "text/x-opml", body = String)))]
 pub async fn export_opml(
     State(s): State<AppState>,
+    u: CurrentUser,
     Query(p): Query<ExportParams>,
 ) -> ApiResult<impl IntoResponse> {
     Ok(opml_response(
         s.engine
-            .export_opml_with(p.layout, p.resolve_rsshub)
+            .export_opml_with(u.id, p.layout, p.resolve_rsshub)
             .await?,
         "lumen-subscriptions",
     ))
@@ -742,9 +806,10 @@ pub async fn scrape_preview(
     responses((status = 200, body = lumen_types::OpmlPreview), (status = 422, body = ErrorBody)))]
 pub async fn preview_opml(
     State(s): State<AppState>,
+    u: CurrentUser,
     body: String,
 ) -> ApiResult<Json<lumen_types::OpmlPreview>> {
-    Ok(Json(s.engine.preview_opml(&body).await?))
+    Ok(Json(s.engine.preview_opml(u.id, &body).await?))
 }
 
 /// Import selected feeds from an OPML document.
@@ -752,11 +817,12 @@ pub async fn preview_opml(
     responses((status = 200, body = ImportReport), (status = 422, body = ErrorBody)))]
 pub async fn import_opml_selected(
     State(s): State<AppState>,
+    u: CurrentUser,
     Json(r): Json<lumen_types::OpmlImportRequest>,
 ) -> ApiResult<Json<ImportReport>> {
     Ok(Json(
         s.engine
-            .import_opml_selected(&r.xml, r.folder_id, r.include.as_deref())
+            .import_opml_selected(u.id, &r.xml, r.folder_id, r.include.as_deref())
             .await?,
     ))
 }
@@ -773,16 +839,22 @@ pub struct ImportParams {
     responses((status = 200, body = ImportReport), (status = 422, body = ErrorBody)))]
 pub async fn import_opml(
     State(s): State<AppState>,
+    u: CurrentUser,
     Query(p): Query<ImportParams>,
     body: String,
 ) -> ApiResult<Json<ImportReport>> {
-    Ok(Json(s.engine.import_opml(&body, p.folder_id).await?))
+    Ok(Json(s.engine.import_opml(u.id, &body, p.folder_id).await?))
 }
 
 /// Fetch the original page and extract the article text (cached on the entry).
 #[utoipa::path(post, path = "/api/entries/{id}/full-text", tag = "entries", params(("id" = i64, Path)),
     responses((status = 200, body = Entry), (status = 404, body = ErrorBody), (status = 422, body = ErrorBody), (status = 502, body = ErrorBody)))]
-pub async fn full_text(State(s): State<AppState>, Path(id): Path<i64>) -> ApiResult<Json<Entry>> {
+pub async fn full_text(
+    State(s): State<AppState>,
+    u: CurrentUser,
+    Path(id): Path<i64>,
+) -> ApiResult<Json<Entry>> {
+    u.owns(&s, "entries", id).await?;
     Ok(Json(s.engine.extract_full_text(id).await?))
 }
 
@@ -791,20 +863,26 @@ pub async fn full_text(State(s): State<AppState>, Path(id): Path<i64>) -> ApiRes
     responses((status = 200, body = RefreshReport), (status = 404, body = ErrorBody)))]
 pub async fn refetch_feed(
     State(s): State<AppState>,
+    u: CurrentUser,
     Path(id): Path<i64>,
 ) -> ApiResult<Json<RefreshReport>> {
+    u.owns(&s, "feeds", id).await?;
     Ok(Json(s.engine.refetch_feed(id).await?))
 }
 
 #[utoipa::path(get, path = "/api/settings/ui", tag = "settings", responses((status = 200, body = UiSettings)))]
-pub async fn get_ui_settings(State(s): State<AppState>) -> ApiResult<Json<UiSettings>> {
-    Ok(Json(s.engine.db().settings().await?))
+pub async fn get_ui_settings(
+    State(s): State<AppState>,
+    u: CurrentUser,
+) -> ApiResult<Json<UiSettings>> {
+    Ok(Json(s.engine.db().user_settings(u.id).await?))
 }
 
 #[utoipa::path(put, path = "/api/settings/ui", tag = "settings", request_body = UiSettings,
     responses((status = 200, body = UiSettings), (status = 422, body = ErrorBody)))]
 pub async fn put_ui_settings(
     State(s): State<AppState>,
+    u: CurrentUser,
     Json(v): Json<UiSettings>,
 ) -> ApiResult<Json<UiSettings>> {
     if v.hover_delay_ms > 10_000 {
@@ -812,7 +890,7 @@ pub async fn put_ui_settings(
             "hover_delay_ms must be at most 10000",
         ));
     }
-    s.engine.db().save_settings(&v).await?;
+    s.engine.db().save_user_settings(u.id, &v).await?;
     Ok(Json(v))
 }
 
@@ -821,20 +899,23 @@ pub async fn put_ui_settings(
     responses((status = 200, description = "The group's default values"), (status = 404, body = ErrorBody)))]
 pub async fn reset_settings(
     State(s): State<AppState>,
+    u: CurrentUser,
     Path(group): Path<String>,
 ) -> ApiResult<Json<serde_json::Value>> {
     let db = s.engine.db();
     let v = match group.as_str() {
         "fetch" => {
+            require_admin(&u)?;
             db.reset_settings::<FetchSettings>().await?;
             serde_json::to_value(FetchSettings::default())
         }
         "media" => {
+            require_admin(&u)?;
             db.reset_settings::<MediaSettings>().await?;
             serde_json::to_value(MediaSettings::default())
         }
         "ui" => {
-            db.reset_settings::<UiSettings>().await?;
+            db.reset_user_settings::<UiSettings>(u.id).await?;
             serde_json::to_value(UiSettings::default())
         }
         _ => return Err(ApiError::not_found()),
@@ -842,14 +923,26 @@ pub async fn reset_settings(
     Ok(Json(v.unwrap_or_default()))
 }
 
+fn require_admin(u: &CurrentUser) -> ApiResult<()> {
+    if u.admin {
+        Ok(())
+    } else {
+        Err(ApiError::new(
+            StatusCode::FORBIDDEN,
+            "forbidden",
+            "only an admin can do this",
+        ))
+    }
+}
+
 #[utoipa::path(post, path = "/api/maintenance/vacuum", tag = "data", responses((status = 204)))]
-pub async fn vacuum(State(s): State<AppState>) -> ApiResult<StatusCode> {
+pub async fn vacuum(State(s): State<AppState>, _: Admin) -> ApiResult<StatusCode> {
     s.engine.db().vacuum().await?;
     Ok(StatusCode::NO_CONTENT)
 }
 
 #[utoipa::path(post, path = "/api/maintenance/reindex", tag = "data", responses((status = 204)))]
-pub async fn reindex(State(s): State<AppState>) -> ApiResult<StatusCode> {
+pub async fn reindex(State(s): State<AppState>, _: Admin) -> ApiResult<StatusCode> {
     s.engine.db().rebuild_search_index().await?;
     Ok(StatusCode::NO_CONTENT)
 }
@@ -861,8 +954,10 @@ pub async fn reindex(State(s): State<AppState>) -> ApiResult<StatusCode> {
     responses((status = 200, body = Option<lumen_types::Playback>)))]
 pub async fn get_playback(
     State(s): State<AppState>,
+    u: CurrentUser,
     Path(id): Path<i64>,
 ) -> ApiResult<Json<Option<lumen_types::Playback>>> {
+    u.owns(&s, "entries", id).await?;
     Ok(Json(s.engine.db().playback(id).await?))
 }
 
@@ -872,12 +967,14 @@ pub async fn get_playback(
     responses((status = 204), (status = 404, body = ErrorBody)))]
 pub async fn put_playback(
     State(s): State<AppState>,
+    u: CurrentUser,
     Path(id): Path<i64>,
     Json(p): Json<lumen_types::Playback>,
 ) -> ApiResult<StatusCode> {
     if !p.position_secs.is_finite() || p.duration_secs.is_some_and(|d| !d.is_finite()) {
         return Err(ApiError::bad_request("position must be a finite number"));
     }
+    u.owns(&s, "entries", id).await?;
     s.engine.db().save_playback(id, &p).await?;
     Ok(StatusCode::NO_CONTENT)
 }
@@ -887,8 +984,10 @@ pub async fn put_playback(
     responses((status = 200, body = lumen_types::Transcript), (status = 404, body = ErrorBody), (status = 422, body = ErrorBody)))]
 pub async fn transcript(
     State(s): State<AppState>,
+    u: CurrentUser,
     Path(id): Path<i64>,
 ) -> ApiResult<Json<lumen_types::Transcript>> {
+    u.owns(&s, "entries", id).await?;
     Ok(Json(s.engine.transcript(id).await?))
 }
 
@@ -898,7 +997,8 @@ pub async fn transcript(
     responses((status = 200, body = lumen_types::Transcript), (status = 422, body = ErrorBody)))]
 pub async fn transcribe(
     State(s): State<AppState>,
+    u: CurrentUser,
     Path(id): Path<i64>,
 ) -> ApiResult<Json<lumen_types::Transcript>> {
-    Ok(Json(s.engine.transcribe_entry(id).await?))
+    Ok(Json(s.engine.transcribe_entry(u.id, id).await?))
 }

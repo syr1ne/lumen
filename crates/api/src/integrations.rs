@@ -16,23 +16,28 @@ use utoipa::{IntoParams, ToSchema};
 
 use crate::{
     AppState,
+    auth::CurrentUser,
     error::{ApiResult, ErrorBody},
 };
 
 /// Built-in integrations and their settings (secrets are only flagged).
 #[utoipa::path(get, path = "/api/integrations", tag = "integrations", responses((status = 200, body = Vec<IntegrationState>)))]
-pub async fn list(State(s): State<AppState>) -> ApiResult<Json<Vec<IntegrationState>>> {
-    Ok(Json(s.engine.integration_states().await?))
+pub async fn list(
+    State(s): State<AppState>,
+    u: CurrentUser,
+) -> ApiResult<Json<Vec<IntegrationState>>> {
+    Ok(Json(s.engine.integration_states(u.id).await?))
 }
 
 #[utoipa::path(put, path = "/api/integrations/{kind}", tag = "integrations", params(("kind" = String, Path)), request_body = IntegrationInput,
     responses((status = 200, body = IntegrationState), (status = 422, body = ErrorBody)))]
 pub async fn save(
     State(s): State<AppState>,
+    u: CurrentUser,
     Path(kind): Path<String>,
     Json(i): Json<IntegrationInput>,
 ) -> ApiResult<Json<IntegrationState>> {
-    Ok(Json(s.engine.save_integration(&kind, &i).await?))
+    Ok(Json(s.engine.save_integration(u.id, &kind, &i).await?))
 }
 
 /// Send an entry to a built-in integration.
@@ -41,11 +46,12 @@ pub async fn save(
     responses((status = 200, body = SaveResult), (status = 404, body = ErrorBody), (status = 422, body = ErrorBody)))]
 pub async fn save_entry(
     State(s): State<AppState>,
+    u: CurrentUser,
     Path((id, kind)): Path<(i64, String)>,
     body: Option<Json<SaveRequest>>,
 ) -> ApiResult<Json<SaveResult>> {
     let sel = body.and_then(|b| b.0.selection);
-    Ok(Json(s.engine.save_to(&kind, id, sel).await?))
+    Ok(Json(s.engine.save_to(u.id, &kind, id, sel).await?))
 }
 
 #[derive(Deserialize, ToSchema)]
@@ -66,11 +72,12 @@ pub struct NamedItem {
     responses((status = 200, body = Vec<NamedItem>), (status = 422, body = ErrorBody)))]
 pub async fn notion_databases(
     State(s): State<AppState>,
+    u: CurrentUser,
     Json(t): Json<NotionToken>,
 ) -> ApiResult<Json<Vec<NamedItem>>> {
     Ok(Json(
         s.engine
-            .notion_databases(t.token)
+            .notion_databases(u.id, t.token)
             .await?
             .into_iter()
             .map(|(id, name)| NamedItem { id, name })
@@ -83,11 +90,12 @@ pub async fn notion_databases(
     responses((status = 200, body = Vec<NamedItem>), (status = 422, body = ErrorBody)))]
 pub async fn notion_properties(
     State(s): State<AppState>,
+    u: CurrentUser,
     Path(id): Path<String>,
 ) -> ApiResult<Json<Vec<NamedItem>>> {
     Ok(Json(
         s.engine
-            .notion_properties(&id)
+            .notion_properties(u.id, &id)
             .await?
             .into_iter()
             .map(|(name, kind)| NamedItem { id: kind, name })
@@ -98,20 +106,24 @@ pub async fn notion_properties(
 // ── Custom ──────────────────────────────────────────────────────────────────
 
 #[utoipa::path(get, path = "/api/integrations/custom", tag = "integrations", responses((status = 200, body = Vec<CustomIntegration>)))]
-pub async fn list_custom(State(s): State<AppState>) -> ApiResult<Json<Vec<CustomIntegration>>> {
-    Ok(Json(s.engine.db().custom_integrations().await?))
+pub async fn list_custom(
+    State(s): State<AppState>,
+    u: CurrentUser,
+) -> ApiResult<Json<Vec<CustomIntegration>>> {
+    Ok(Json(s.engine.db().custom_integrations(u.id).await?))
 }
 
 #[utoipa::path(post, path = "/api/integrations/custom", tag = "integrations", request_body = CustomIntegrationInput,
     responses((status = 201, body = CustomIntegration), (status = 422, body = ErrorBody)))]
 pub async fn create_custom(
     State(s): State<AppState>,
+    u: CurrentUser,
     Json(c): Json<CustomIntegrationInput>,
 ) -> ApiResult<(StatusCode, Json<CustomIntegration>)> {
     lumen_core::Engine::validate_custom(&c)?;
     Ok((
         StatusCode::CREATED,
-        Json(s.engine.db().create_custom_integration(&c).await?),
+        Json(s.engine.db().create_custom_integration(u.id, &c).await?),
     ))
 }
 
@@ -119,10 +131,12 @@ pub async fn create_custom(
     responses((status = 200, body = CustomIntegration), (status = 404, body = ErrorBody), (status = 422, body = ErrorBody)))]
 pub async fn update_custom(
     State(s): State<AppState>,
+    u: CurrentUser,
     Path(id): Path<i64>,
     Json(c): Json<CustomIntegrationInput>,
 ) -> ApiResult<Json<CustomIntegration>> {
     lumen_core::Engine::validate_custom(&c)?;
+    u.owns(&s, "custom_integrations", id).await?;
     Ok(Json(s.engine.db().update_custom_integration(id, &c).await?))
 }
 
@@ -130,8 +144,10 @@ pub async fn update_custom(
     responses((status = 204), (status = 404, body = ErrorBody)))]
 pub async fn delete_custom(
     State(s): State<AppState>,
+    u: CurrentUser,
     Path(id): Path<i64>,
 ) -> ApiResult<StatusCode> {
+    u.owns(&s, "custom_integrations", id).await?;
     s.engine.db().delete_custom_integration(id).await?;
     Ok(StatusCode::NO_CONTENT)
 }
@@ -149,11 +165,12 @@ pub struct PreviewRequest {
     responses((status = 200, body = RenderedRequest), (status = 404, body = ErrorBody)))]
 pub async fn preview_custom(
     State(s): State<AppState>,
+    u: CurrentUser,
     Json(p): Json<PreviewRequest>,
 ) -> ApiResult<Json<RenderedRequest>> {
     Ok(Json(
         s.engine
-            .preview_custom(&p.integration, p.entry_id, p.selection)
+            .preview_custom(u.id, &p.integration, p.entry_id, p.selection)
             .await?,
     ))
 }
@@ -164,11 +181,12 @@ pub async fn preview_custom(
     responses((status = 200, body = SaveResult), (status = 404, body = ErrorBody), (status = 422, body = ErrorBody)))]
 pub async fn run_custom(
     State(s): State<AppState>,
+    u: CurrentUser,
     Path((id, cid)): Path<(i64, i64)>,
     body: Option<Json<SaveRequest>>,
 ) -> ApiResult<Json<SaveResult>> {
     let sel = body.and_then(|b| b.0.selection);
-    Ok(Json(s.engine.run_custom(cid, id, sel).await?))
+    Ok(Json(s.engine.run_custom(u.id, cid, id, sel).await?))
 }
 
 // ── Export / import ─────────────────────────────────────────────────────────
@@ -184,6 +202,7 @@ pub struct ExportParams {
     responses((status = 200, body = IntegrationsExport)))]
 pub async fn export(
     State(s): State<AppState>,
+    u: CurrentUser,
     Query(p): Query<ExportParams>,
 ) -> ApiResult<impl IntoResponse> {
     Ok((
@@ -191,7 +210,7 @@ pub async fn export(
             header::CONTENT_DISPOSITION,
             "attachment; filename=\"lumen-integrations.json\"",
         )],
-        Json(s.engine.export_integrations(p.secrets).await?),
+        Json(s.engine.export_integrations(u.id, p.secrets).await?),
     ))
 }
 
@@ -205,9 +224,10 @@ pub struct ImportedIntegrations {
     responses((status = 200, body = ImportedIntegrations), (status = 422, body = ErrorBody)))]
 pub async fn import(
     State(s): State<AppState>,
+    u: CurrentUser,
     Json(x): Json<IntegrationsExport>,
 ) -> ApiResult<Json<ImportedIntegrations>> {
-    let (integrations, custom) = s.engine.import_integrations(&x).await?;
+    let (integrations, custom) = s.engine.import_integrations(u.id, &x).await?;
     Ok(Json(ImportedIntegrations {
         integrations,
         custom,

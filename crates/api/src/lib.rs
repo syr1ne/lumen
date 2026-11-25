@@ -4,6 +4,7 @@
 //! third-party tools all talk to it the same way.
 
 mod ai;
+pub mod auth;
 mod collections;
 pub mod error;
 mod integrations;
@@ -35,6 +36,37 @@ pub fn router(engine: Engine) -> Router {
     let state = AppState { engine };
     Router::new()
         .route("/api/health", get(routes::health))
+        .route("/api/auth/status", get(auth::status))
+        .route("/api/auth/setup", post(auth::setup))
+        .route("/api/auth/signup", post(auth::signup))
+        .route("/api/auth/login", post(auth::login))
+        .route("/api/auth/token", post(auth::token_login))
+        .route("/api/auth/logout", post(auth::logout))
+        .route(
+            "/api/account",
+            get(auth::account)
+                .patch(auth::update_account)
+                .delete(auth::delete_account),
+        )
+        .route("/api/account/password", post(auth::change_password))
+        .route("/api/account/sessions", get(auth::sessions))
+        .route(
+            "/api/account/sessions/{id}",
+            axum::routing::delete(auth::delete_session),
+        )
+        .route("/api/account/tokens", post(auth::create_token))
+        .route(
+            "/api/admin/users",
+            get(auth::list_users).post(auth::create_user),
+        )
+        .route(
+            "/api/admin/users/{id}",
+            axum::routing::patch(auth::update_user).delete(auth::delete_user),
+        )
+        .route(
+            "/api/settings/server",
+            get(auth::get_server_settings).put(auth::put_server_settings),
+        )
         .route("/api/tree", get(routes::tree))
         .route("/api/folders", post(routes::create_folder))
         .route(
@@ -281,6 +313,10 @@ pub fn router(engine: Engine) -> Router {
         .route("/api/events", get(events))
         .route("/api/openapi.json", get(openapi))
         .layer(DefaultBodyLimit::max(16 * 1024 * 1024))
+        .layer(axum::middleware::from_fn_with_state(
+            state.clone(),
+            auth::require_auth,
+        ))
         .with_state(state)
 }
 
@@ -296,20 +332,28 @@ async fn openapi() -> Json<utoipa::openapi::OpenApi> {
     responses((status = 200, description = "text/event-stream of Event objects", body = lumen_core::Event)))]
 pub async fn events(
     State(s): State<AppState>,
+    user: auth::CurrentUser,
 ) -> Sse<impl Stream<Item = Result<SseEvent, Infallible>>> {
     let rx = s.engine.subscribe_events();
-    let stream = BroadcastStream::new(rx).map(|msg| {
-        Ok(match msg {
-            Ok(ev) => {
-                let data = serde_json::to_string(&ev).unwrap_or_default();
-                let kind = serde_json::to_value(&ev)
-                    .ok()
-                    .and_then(|v| v.get("type").and_then(|t| t.as_str()).map(String::from))
-                    .unwrap_or_else(|| "message".into());
-                SseEvent::default().event(kind).data(data)
-            }
-            Err(_lagged) => SseEvent::default().event("resync").data("{}"),
+    let me = user.id;
+    // Only events for everyone or for this user.
+    let stream = BroadcastStream::new(rx)
+        .filter(move |msg| match msg {
+            Ok((to, _)) => to.is_none_or(|u| u == me),
+            Err(_) => true,
         })
-    });
+        .map(|msg| {
+            Ok(match msg {
+                Ok((_, ev)) => {
+                    let data = serde_json::to_string(&ev).unwrap_or_default();
+                    let kind = serde_json::to_value(&ev)
+                        .ok()
+                        .and_then(|v| v.get("type").and_then(|t| t.as_str()).map(String::from))
+                        .unwrap_or_else(|| "message".into());
+                    SseEvent::default().event(kind).data(data)
+                }
+                Err(_lagged) => SseEvent::default().event("resync").data("{}"),
+            })
+        });
     Sse::new(stream).keep_alive(KeepAlive::new().interval(Duration::from_secs(20)))
 }

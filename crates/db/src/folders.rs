@@ -11,12 +11,13 @@ use crate::{
 };
 
 impl Db {
-    pub async fn folders(&self) -> DbResult<Vec<Folder>> {
+    pub async fn folders(&self, uid: i64) -> DbResult<Vec<Folder>> {
         Ok(sqlx::query_as::<_, Folder>(
             "SELECT id, parent_id, name, icon, color, sort_order, collapsed, default_view,
                     settings_json AS settings, created_at
-             FROM folders ORDER BY sort_order, name COLLATE NOCASE",
+             FROM folders WHERE user_id = ? ORDER BY sort_order, name COLLATE NOCASE",
         )
+        .bind(uid)
         .fetch_all(&self.pool)
         .await?)
     }
@@ -33,24 +34,26 @@ impl Db {
         .ok_or(DbError::NotFound)
     }
 
-    pub async fn create_folder(&self, f: NewFolder) -> DbResult<Folder> {
+    pub async fn create_folder(&self, uid: i64, f: NewFolder) -> DbResult<Folder> {
         let name = f.name.trim();
         if name.is_empty() {
             return Err(DbError::Invalid("folder name is empty".into()));
         }
         if let Some(p) = f.parent_id {
-            self.folder(p).await?;
+            self.owns("folders", p, uid).await?;
         }
         let next: f64 = sqlx::query_scalar(
-            "SELECT COALESCE(MAX(sort_order), 0.0) + 1.0 FROM folders WHERE parent_id IS ?",
+            "SELECT COALESCE(MAX(sort_order), 0.0) + 1.0 FROM folders WHERE parent_id IS ? AND user_id = ?",
         )
         .bind(f.parent_id)
+        .bind(uid)
         .fetch_one(&self.pool)
         .await?;
         let id = sqlx::query(
-            "INSERT INTO folders (parent_id, name, icon, color, sort_order, created_at)
-             VALUES (?, ?, ?, ?, ?, ?)",
+            "INSERT INTO folders (user_id, parent_id, name, icon, color, sort_order, created_at)
+             VALUES (?, ?, ?, ?, ?, ?, ?)",
         )
+        .bind(uid)
         .bind(f.parent_id)
         .bind(name)
         .bind(f.icon)
@@ -64,10 +67,16 @@ impl Db {
     }
 
     /// Find a direct child folder by name, or create it. Used by OPML import.
-    pub async fn ensure_folder(&self, parent_id: Option<i64>, name: &str) -> DbResult<Folder> {
+    pub async fn ensure_folder(
+        &self,
+        uid: i64,
+        parent_id: Option<i64>,
+        name: &str,
+    ) -> DbResult<Folder> {
         let existing: Option<i64> = sqlx::query_scalar(
-            "SELECT id FROM folders WHERE parent_id IS ? AND name = ? COLLATE NOCASE LIMIT 1",
+            "SELECT id FROM folders WHERE user_id = ? AND parent_id IS ? AND name = ? COLLATE NOCASE LIMIT 1",
         )
+        .bind(uid)
         .bind(parent_id)
         .bind(name.trim())
         .fetch_optional(&self.pool)
@@ -75,11 +84,14 @@ impl Db {
         match existing {
             Some(id) => self.folder(id).await,
             None => {
-                self.create_folder(NewFolder {
-                    name: name.into(),
-                    parent_id,
-                    ..Default::default()
-                })
+                self.create_folder(
+                    uid,
+                    NewFolder {
+                        name: name.into(),
+                        parent_id,
+                        ..Default::default()
+                    },
+                )
                 .await
             }
         }
@@ -114,8 +126,11 @@ impl Db {
 
     pub async fn update_folder(&self, id: i64, p: FolderPatch) -> DbResult<Folder> {
         let current = self.folder(id).await?;
+        let owner = self.owner_of("folders", id).await?;
         if let Some(Some(new_parent)) = p.parent_id {
-            self.folder(new_parent).await?;
+            if self.owner_of("folders", new_parent).await? != owner {
+                return Err(DbError::NotFound);
+            }
             if self.is_ancestor_or_self(id, new_parent).await? {
                 return Err(DbError::Invalid(
                     "cannot move a folder into itself or one of its sub-folders".into(),
@@ -144,9 +159,10 @@ impl Db {
                 (Some(s), _) => s,
                 // Re-parented without an explicit position: append at the end.
                 (None, Some(_)) if parent_id != current.parent_id => sqlx::query_scalar(
-                    "SELECT COALESCE(MAX(sort_order), 0.0) + 1.0 FROM folders WHERE parent_id IS ?",
+                    "SELECT COALESCE(MAX(sort_order), 0.0) + 1.0 FROM folders WHERE parent_id IS ? AND user_id IS ?",
                 )
                 .bind(parent_id)
+                .bind(owner)
                 .fetch_one(&self.pool)
                 .await?,
                 _ => current.sort_order,
@@ -234,22 +250,23 @@ impl Db {
     }
 
     /// Unread (visible) entry count per feed.
-    pub async fn unread_counts(&self) -> DbResult<HashMap<i64, i64>> {
+    pub async fn unread_counts(&self, uid: i64) -> DbResult<HashMap<i64, i64>> {
         let rows: Vec<(i64, i64)> = sqlx::query_as(
             "SELECT e.feed_id, COUNT(*) FROM entries e JOIN feeds f ON f.id = e.feed_id
-             WHERE e.read_at IS NULL AND e.hidden = 0 AND f.unsubscribed_at IS NULL
+             WHERE e.user_id = ? AND e.read_at IS NULL AND e.hidden = 0 AND f.unsubscribed_at IS NULL
              GROUP BY e.feed_id",
         )
+        .bind(uid)
         .fetch_all(&self.pool)
         .await?;
         Ok(rows.into_iter().collect())
     }
 
     /// The whole sidebar tree with unread counts rolled up through ancestors.
-    pub async fn tree(&self) -> DbResult<Tree> {
-        let folders = self.folders().await?;
-        let feeds = self.feeds().await?;
-        let counts = self.unread_counts().await?;
+    pub async fn tree(&self, uid: i64) -> DbResult<Tree> {
+        let folders = self.folders(uid).await?;
+        let feeds = self.feeds(uid).await?;
+        let counts = self.unread_counts(uid).await?;
         Ok(build_tree(folders, feeds, &counts))
     }
 }

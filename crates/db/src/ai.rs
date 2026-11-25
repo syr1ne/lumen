@@ -5,11 +5,17 @@ pub use lumen_types::{
     TranslateFields,
 };
 
-use crate::{Db, DbError, DbResult, channels::SecretChange, now_ms, settings::SettingsGroup};
+use crate::{
+    Db, DbError, DbResult,
+    channels::SecretChange,
+    now_ms,
+    settings::{SettingsGroup, UserSettings},
+};
 
 impl SettingsGroup for AiSettings {
     const KEY: &'static str = "ai";
 }
+impl UserSettings for AiSettings {}
 
 #[derive(sqlx::FromRow)]
 struct ProviderRow {
@@ -71,10 +77,11 @@ pub struct CachedTranslation {
 }
 
 impl Db {
-    pub async fn ai_providers(&self) -> DbResult<Vec<AiProvider>> {
+    pub async fn ai_providers(&self, uid: i64) -> DbResult<Vec<AiProvider>> {
         let rows: Vec<ProviderRow> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
-            "{PROVIDER_SELECT} ORDER BY id"
+            "{PROVIDER_SELECT} WHERE user_id = ? ORDER BY id"
         )))
+        .bind(uid)
         .fetch_all(&self.pool)
         .await?;
         Ok(rows
@@ -106,13 +113,15 @@ impl Db {
 
     pub async fn create_ai_provider(
         &self,
+        uid: i64,
         p: &AiProviderInput,
         key: Option<Vec<u8>>,
     ) -> DbResult<AiProvider> {
         let id: i64 = sqlx::query_scalar(
-            "INSERT INTO ai_providers (kind, name, base_url, headers_json, key_enc, created_at)
-             VALUES (?, ?, ?, ?, ?, ?) RETURNING id",
+            "INSERT INTO ai_providers (user_id, kind, name, base_url, headers_json, key_enc, created_at)
+             VALUES (?, ?, ?, ?, ?, ?, ?) RETURNING id",
         )
+        .bind(uid)
         .bind(p.kind.as_str())
         .bind(p.name.trim())
         .bind(base_url(p))
@@ -311,8 +320,11 @@ impl Db {
     }
 
     /// Drop every cached translation (the output language changed).
-    pub async fn clear_ai_translations(&self) -> DbResult<()> {
-        sqlx::query("DELETE FROM ai_translations")
+    pub async fn clear_ai_translations(&self, uid: i64) -> DbResult<()> {
+        sqlx::query(
+            "DELETE FROM ai_translations WHERE entry_id IN (SELECT id FROM entries WHERE user_id = ?)",
+        )
+            .bind(uid)
             .execute(&self.pool)
             .await?;
         Ok(())
@@ -351,6 +363,7 @@ impl Db {
 
     pub async fn record_ai_usage(
         &self,
+        uid: Option<i64>,
         provider: &str,
         model: &str,
         task: &str,
@@ -358,9 +371,10 @@ impl Db {
         output_tokens: u64,
     ) -> DbResult<()> {
         sqlx::query(
-            "INSERT INTO ai_usage (at, provider, model, task, input_tokens, output_tokens)
-             VALUES (?, ?, ?, ?, ?, ?)",
+            "INSERT INTO ai_usage (user_id, at, provider, model, task, input_tokens, output_tokens)
+             VALUES (?, ?, ?, ?, ?, ?, ?)",
         )
+        .bind(uid)
         .bind(now_ms())
         .bind(provider)
         .bind(model)
@@ -373,12 +387,13 @@ impl Db {
     }
 
     /// Token use per (provider, model, task) since `since` (ms).
-    pub async fn ai_usage(&self, since: i64) -> DbResult<Vec<lumen_types::UsageRow>> {
+    pub async fn ai_usage(&self, uid: i64, since: i64) -> DbResult<Vec<lumen_types::UsageRow>> {
         let rows: Vec<(String, String, String, i64, i64, i64)> = sqlx::query_as(
             "SELECT provider, model, task, COUNT(*), SUM(input_tokens), SUM(output_tokens)
-             FROM ai_usage WHERE at >= ? GROUP BY provider, model, task
+             FROM ai_usage WHERE user_id = ? AND at >= ? GROUP BY provider, model, task
              ORDER BY SUM(input_tokens) + SUM(output_tokens) DESC",
         )
+        .bind(uid)
         .bind(since)
         .fetch_all(&self.pool)
         .await?;
@@ -430,15 +445,21 @@ pub struct EmbedCandidate {
 
 impl Db {
     /// Newest entries without an embedding for `model`.
-    pub async fn entries_to_embed(&self, model: &str, limit: i64) -> DbResult<Vec<EmbedCandidate>> {
+    pub async fn entries_to_embed(
+        &self,
+        uid: i64,
+        model: &str,
+        limit: i64,
+    ) -> DbResult<Vec<EmbedCandidate>> {
         type Row = (i64, Option<String>, Option<String>, Option<String>);
         let rows: Vec<Row> = sqlx::query_as(
             "SELECT e.id, e.title, e.description, COALESCE(e.content_readable, e.content_html)
              FROM entries e LEFT JOIN entry_embeddings v ON v.entry_id = e.id AND v.model = ?
-             WHERE v.entry_id IS NULL AND e.hidden = 0
+             WHERE v.entry_id IS NULL AND e.hidden = 0 AND e.user_id = ?
              ORDER BY e.id DESC LIMIT ?",
         )
         .bind(model)
+        .bind(uid)
         .bind(limit)
         .fetch_all(&self.pool)
         .await?;
@@ -488,15 +509,17 @@ impl Db {
     /// A page of (entry id, vector) for `model`, by entry id after `after`.
     pub async fn embeddings_page(
         &self,
+        uid: i64,
         model: &str,
         after: i64,
         limit: i64,
     ) -> DbResult<Vec<(i64, Vec<u8>)>> {
         Ok(sqlx::query_as(
             "SELECT v.entry_id, v.vector FROM entry_embeddings v JOIN entries e ON e.id = v.entry_id
-             WHERE v.model = ? AND v.entry_id > ? AND e.hidden = 0 ORDER BY v.entry_id LIMIT ?",
+             WHERE v.model = ? AND e.user_id = ? AND v.entry_id > ? AND e.hidden = 0 ORDER BY v.entry_id LIMIT ?",
         )
         .bind(model)
+        .bind(uid)
         .bind(after)
         .bind(limit)
         .fetch_all(&self.pool)
@@ -504,20 +527,26 @@ impl Db {
     }
 
     /// (indexed for `model`, all visible entries).
-    pub async fn embedding_counts(&self, model: &str) -> DbResult<(i64, i64)> {
-        let indexed: i64 =
-            sqlx::query_scalar("SELECT COUNT(*) FROM entry_embeddings WHERE model = ?")
-                .bind(model)
+    pub async fn embedding_counts(&self, uid: i64, model: &str) -> DbResult<(i64, i64)> {
+        let indexed: i64 = sqlx::query_scalar(
+            "SELECT COUNT(*) FROM entry_embeddings v JOIN entries e ON e.id = v.entry_id
+             WHERE v.model = ? AND e.user_id = ?",
+        )
+        .bind(model)
+        .bind(uid)
+        .fetch_one(&self.pool)
+        .await?;
+        let total: i64 =
+            sqlx::query_scalar("SELECT COUNT(*) FROM entries WHERE hidden = 0 AND user_id = ?")
+                .bind(uid)
                 .fetch_one(&self.pool)
                 .await?;
-        let total: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM entries WHERE hidden = 0")
-            .fetch_one(&self.pool)
-            .await?;
         Ok((indexed, total))
     }
 
-    pub async fn clear_embeddings(&self) -> DbResult<()> {
-        sqlx::query("DELETE FROM entry_embeddings")
+    pub async fn clear_embeddings(&self, uid: i64) -> DbResult<()> {
+        sqlx::query("DELETE FROM entry_embeddings WHERE entry_id IN (SELECT id FROM entries WHERE user_id = ?)")
+            .bind(uid)
             .execute(&self.pool)
             .await?;
         Ok(())

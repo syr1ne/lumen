@@ -20,24 +20,29 @@ use utoipa::ToSchema;
 
 use crate::{
     AppState,
+    auth::CurrentUser,
     error::{ApiError, ApiResult, ErrorBody},
 };
 
 // ── Inboxes ─────────────────────────────────────────────────────────────────
 
 #[utoipa::path(get, path = "/api/inboxes", tag = "collections", responses((status = 200, body = Vec<Inbox>)))]
-pub async fn list_inboxes(State(s): State<AppState>) -> ApiResult<Json<Vec<Inbox>>> {
-    Ok(Json(s.engine.db().inboxes().await?))
+pub async fn list_inboxes(
+    State(s): State<AppState>,
+    u: CurrentUser,
+) -> ApiResult<Json<Vec<Inbox>>> {
+    Ok(Json(s.engine.db().inboxes(u.id).await?))
 }
 
 #[utoipa::path(post, path = "/api/inboxes", tag = "collections", request_body = NewInbox,
     responses((status = 201, body = Inbox), (status = 409, body = ErrorBody), (status = 422, body = ErrorBody)))]
 pub async fn create_inbox(
     State(s): State<AppState>,
+    u: CurrentUser,
     Json(n): Json<NewInbox>,
 ) -> ApiResult<(StatusCode, Json<Inbox>)> {
-    let inbox = s.engine.db().create_inbox(&n).await?;
-    s.engine.emit(lumen_core::Event::CollectionsChanged);
+    let inbox = s.engine.db().create_inbox(u.id, &n).await?;
+    u.emit(&s, lumen_core::Event::CollectionsChanged);
     Ok((StatusCode::CREATED, Json(inbox)))
 }
 
@@ -45,11 +50,13 @@ pub async fn create_inbox(
     responses((status = 200, body = Inbox), (status = 404, body = ErrorBody)))]
 pub async fn update_inbox(
     State(s): State<AppState>,
+    u: CurrentUser,
     Path(id): Path<i64>,
     Json(p): Json<InboxPatch>,
 ) -> ApiResult<Json<Inbox>> {
+    u.owns(&s, "inboxes", id).await?;
     let inbox = s.engine.db().update_inbox(id, &p).await?;
-    s.engine.emit(lumen_core::Event::CollectionsChanged);
+    u.emit(&s, lumen_core::Event::CollectionsChanged);
     Ok(Json(inbox))
 }
 
@@ -58,17 +65,24 @@ pub async fn update_inbox(
     responses((status = 200, body = Inbox), (status = 404, body = ErrorBody)))]
 pub async fn rotate_inbox_secret(
     State(s): State<AppState>,
+    u: CurrentUser,
     Path(id): Path<i64>,
 ) -> ApiResult<Json<Inbox>> {
+    u.owns(&s, "inboxes", id).await?;
     Ok(Json(s.engine.db().rotate_inbox_secret(id).await?))
 }
 
 /// Delete an inbox and every entry in it.
 #[utoipa::path(delete, path = "/api/inboxes/{id}", tag = "collections", params(("id" = i64, Path)),
     responses((status = 204), (status = 404, body = ErrorBody)))]
-pub async fn delete_inbox(State(s): State<AppState>, Path(id): Path<i64>) -> ApiResult<StatusCode> {
+pub async fn delete_inbox(
+    State(s): State<AppState>,
+    u: CurrentUser,
+    Path(id): Path<i64>,
+) -> ApiResult<StatusCode> {
+    u.owns(&s, "inboxes", id).await?;
     s.engine.db().delete_inbox(id).await?;
-    s.engine.emit(lumen_core::Event::CollectionsChanged);
+    u.emit(&s, lumen_core::Event::CollectionsChanged);
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -130,33 +144,47 @@ pub async fn inbox_webhook(
 /// Delete an inbox entry (feed entries can't be deleted; hide them with a rule).
 #[utoipa::path(delete, path = "/api/entries/{id}", tag = "entries", params(("id" = i64, Path)),
     responses((status = 204), (status = 404, body = ErrorBody), (status = 422, body = ErrorBody)))]
-pub async fn delete_entry(State(s): State<AppState>, Path(id): Path<i64>) -> ApiResult<StatusCode> {
+pub async fn delete_entry(
+    State(s): State<AppState>,
+    u: CurrentUser,
+    Path(id): Path<i64>,
+) -> ApiResult<StatusCode> {
+    u.owns(&s, "entries", id).await?;
     s.engine.db().delete_inbox_entry(id).await?;
-    s.engine.emit(lumen_core::Event::UnreadChanged);
+    u.emit(&s, lumen_core::Event::UnreadChanged);
     Ok(StatusCode::NO_CONTENT)
 }
 
 // ── Lists ───────────────────────────────────────────────────────────────────
 
 #[utoipa::path(get, path = "/api/lists", tag = "collections", responses((status = 200, body = Vec<FeedList>)))]
-pub async fn list_lists(State(s): State<AppState>) -> ApiResult<Json<Vec<FeedList>>> {
-    Ok(Json(s.engine.db().lists().await?))
+pub async fn list_lists(
+    State(s): State<AppState>,
+    u: CurrentUser,
+) -> ApiResult<Json<Vec<FeedList>>> {
+    Ok(Json(s.engine.db().lists(u.id).await?))
 }
 
 #[utoipa::path(post, path = "/api/lists", tag = "collections", request_body = ListInput,
     responses((status = 201, body = FeedList), (status = 409, body = ErrorBody), (status = 422, body = ErrorBody)))]
 pub async fn create_list(
     State(s): State<AppState>,
+    u: CurrentUser,
     Json(l): Json<ListInput>,
 ) -> ApiResult<(StatusCode, Json<FeedList>)> {
-    let list = s.engine.db().create_list(&l).await?;
-    s.engine.emit(lumen_core::Event::CollectionsChanged);
+    let list = s.engine.db().create_list(u.id, &l).await?;
+    u.emit(&s, lumen_core::Event::CollectionsChanged);
     Ok((StatusCode::CREATED, Json(list)))
 }
 
 #[utoipa::path(get, path = "/api/lists/{id}", tag = "collections", params(("id" = i64, Path)),
     responses((status = 200, body = FeedList), (status = 404, body = ErrorBody)))]
-pub async fn get_list(State(s): State<AppState>, Path(id): Path<i64>) -> ApiResult<Json<FeedList>> {
+pub async fn get_list(
+    State(s): State<AppState>,
+    u: CurrentUser,
+    Path(id): Path<i64>,
+) -> ApiResult<Json<FeedList>> {
+    u.owns(&s, "lists", id).await?;
     Ok(Json(s.engine.db().list(id).await?))
 }
 
@@ -164,11 +192,13 @@ pub async fn get_list(State(s): State<AppState>, Path(id): Path<i64>) -> ApiResu
     responses((status = 200, body = FeedList), (status = 404, body = ErrorBody), (status = 409, body = ErrorBody)))]
 pub async fn update_list(
     State(s): State<AppState>,
+    u: CurrentUser,
     Path(id): Path<i64>,
     Json(l): Json<ListInput>,
 ) -> ApiResult<Json<FeedList>> {
+    u.owns(&s, "lists", id).await?;
     let list = s.engine.db().update_list(id, &l).await?;
-    s.engine.emit(lumen_core::Event::CollectionsChanged);
+    u.emit(&s, lumen_core::Event::CollectionsChanged);
     Ok(Json(list))
 }
 
@@ -177,38 +207,49 @@ pub async fn update_list(
     responses((status = 200, body = FeedList), (status = 404, body = ErrorBody)))]
 pub async fn patch_list_feeds(
     State(s): State<AppState>,
+    u: CurrentUser,
     Path(id): Path<i64>,
     Json(p): Json<ListFeedsPatch>,
 ) -> ApiResult<Json<FeedList>> {
+    u.owns(&s, "lists", id).await?;
     let list = s.engine.db().patch_list_feeds(id, &p).await?;
-    s.engine.emit(lumen_core::Event::CollectionsChanged);
+    u.emit(&s, lumen_core::Event::CollectionsChanged);
     Ok(Json(list))
 }
 
 #[utoipa::path(delete, path = "/api/lists/{id}", tag = "collections", params(("id" = i64, Path)),
     responses((status = 204), (status = 404, body = ErrorBody)))]
-pub async fn delete_list(State(s): State<AppState>, Path(id): Path<i64>) -> ApiResult<StatusCode> {
+pub async fn delete_list(
+    State(s): State<AppState>,
+    u: CurrentUser,
+    Path(id): Path<i64>,
+) -> ApiResult<StatusCode> {
+    u.owns(&s, "lists", id).await?;
     s.engine.db().delete_list(id).await?;
-    s.engine.emit(lumen_core::Event::CollectionsChanged);
+    u.emit(&s, lumen_core::Event::CollectionsChanged);
     Ok(StatusCode::NO_CONTENT)
 }
 
 // ── Smart folders ───────────────────────────────────────────────────────────
 
 #[utoipa::path(get, path = "/api/smart-folders", tag = "collections", responses((status = 200, body = Vec<SmartFolder>)))]
-pub async fn list_smart(State(s): State<AppState>) -> ApiResult<Json<Vec<SmartFolder>>> {
-    Ok(Json(s.engine.db().smart_folders().await?))
+pub async fn list_smart(
+    State(s): State<AppState>,
+    u: CurrentUser,
+) -> ApiResult<Json<Vec<SmartFolder>>> {
+    Ok(Json(s.engine.db().smart_folders(u.id).await?))
 }
 
 #[utoipa::path(post, path = "/api/smart-folders", tag = "collections", request_body = SmartFolderInput,
     responses((status = 201, body = SmartFolder), (status = 422, body = ErrorBody)))]
 pub async fn create_smart(
     State(s): State<AppState>,
+    u: CurrentUser,
     Json(i): Json<SmartFolderInput>,
 ) -> ApiResult<(StatusCode, Json<SmartFolder>)> {
     validate_smart(&i)?;
-    let f = s.engine.db().create_smart_folder(&i).await?;
-    s.engine.emit(lumen_core::Event::CollectionsChanged);
+    let f = s.engine.db().create_smart_folder(u.id, &i).await?;
+    u.emit(&s, lumen_core::Event::CollectionsChanged);
     Ok((StatusCode::CREATED, Json(f)))
 }
 
@@ -216,20 +257,27 @@ pub async fn create_smart(
     responses((status = 200, body = SmartFolder), (status = 404, body = ErrorBody), (status = 422, body = ErrorBody)))]
 pub async fn update_smart(
     State(s): State<AppState>,
+    u: CurrentUser,
     Path(id): Path<i64>,
     Json(i): Json<SmartFolderInput>,
 ) -> ApiResult<Json<SmartFolder>> {
     validate_smart(&i)?;
+    u.owns(&s, "smart_folders", id).await?;
     let f = s.engine.db().update_smart_folder(id, &i).await?;
-    s.engine.emit(lumen_core::Event::CollectionsChanged);
+    u.emit(&s, lumen_core::Event::CollectionsChanged);
     Ok(Json(f))
 }
 
 #[utoipa::path(delete, path = "/api/smart-folders/{id}", tag = "collections", params(("id" = i64, Path)),
     responses((status = 204), (status = 404, body = ErrorBody)))]
-pub async fn delete_smart(State(s): State<AppState>, Path(id): Path<i64>) -> ApiResult<StatusCode> {
+pub async fn delete_smart(
+    State(s): State<AppState>,
+    u: CurrentUser,
+    Path(id): Path<i64>,
+) -> ApiResult<StatusCode> {
+    u.owns(&s, "smart_folders", id).await?;
     s.engine.db().delete_smart_folder(id).await?;
-    s.engine.emit(lumen_core::Event::CollectionsChanged);
+    u.emit(&s, lumen_core::Event::CollectionsChanged);
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -272,16 +320,19 @@ fn rfc3339(ms: i64) -> String {
         .unwrap_or_default()
 }
 
-async fn public_entries(s: &AppState, list: &FeedList) -> ApiResult<Vec<EntrySummary>> {
+async fn public_entries(s: &AppState, owner: i64, list: &FeedList) -> ApiResult<Vec<EntrySummary>> {
     let page = s
         .engine
         .db()
-        .list_entries(&EntryQuery {
-            list_id: Some(list.id),
-            sort: SortOrder::Newest,
-            limit: Some(50),
-            ..Default::default()
-        })
+        .list_entries(
+            owner,
+            &EntryQuery {
+                list_id: Some(list.id),
+                sort: SortOrder::Newest,
+                limit: Some(50),
+                ..Default::default()
+            },
+        )
         .await?;
     Ok(page.entries)
 }
@@ -298,12 +349,18 @@ pub async fn public_list(
         _ => (file.clone(), "html"),
     };
     let list = s.engine.db().public_list(&slug).await?;
+    let owner = s
+        .engine
+        .db()
+        .owner_of("lists", list.id)
+        .await?
+        .ok_or_else(ApiError::not_found)?;
     let host = headers
         .get(header::HOST)
         .and_then(|h| h.to_str().ok())
         .unwrap_or("localhost");
     let base = format!("http://{host}/public/lists/{slug}");
-    let tree = s.engine.db().tree().await?;
+    let tree = s.engine.db().tree(owner).await?;
     let mut feed_names = std::collections::HashMap::new();
     let mut feeds = vec![];
     fn walk(nodes: &[lumen_db::FolderNode], out: &mut Vec<lumen_db::Feed>) {
@@ -337,7 +394,7 @@ pub async fn public_list(
         body.push_str("</body></opml>\n");
         return Ok(([(header::CONTENT_TYPE, "text/x-opml; charset=utf-8")], body).into_response());
     }
-    let entries = public_entries(&s, &list).await?;
+    let entries = public_entries(&s, owner, &list).await?;
     match ext {
         "rss" => {
             let mut body = format!(
@@ -477,11 +534,13 @@ ul{{list-style:none;padding:0;margin:0}}li{{padding:14px 0;border-bottom:1px sol
     responses((status = 200, body = Inbox), (status = 404, body = ErrorBody), (status = 422, body = ErrorBody)))]
 pub async fn set_inbox_imap(
     State(s): State<AppState>,
+    u: CurrentUser,
     Path(id): Path<i64>,
     Json(i): Json<lumen_types::ImapInput>,
 ) -> ApiResult<Json<Inbox>> {
+    u.owns(&s, "inboxes", id).await?;
     let inbox = s.engine.set_inbox_imap(id, &i).await?;
-    s.engine.emit(lumen_core::Event::CollectionsChanged);
+    u.emit(&s, lumen_core::Event::CollectionsChanged);
     Ok(Json(inbox))
 }
 
@@ -495,8 +554,10 @@ pub struct MailChecked {
     responses((status = 200, body = MailChecked), (status = 404, body = ErrorBody), (status = 422, body = ErrorBody)))]
 pub async fn check_inbox_mail(
     State(s): State<AppState>,
+    u: CurrentUser,
     Path(id): Path<i64>,
 ) -> ApiResult<Json<MailChecked>> {
+    u.owns(&s, "inboxes", id).await?;
     Ok(Json(MailChecked {
         added: s.engine.check_inbox_mail(id).await?,
     }))

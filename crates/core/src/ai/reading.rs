@@ -194,8 +194,8 @@ struct ListItem {
 impl Engine {
     /// Whether auto-summary / auto-translate apply to an entry (feed setting,
     /// else the nearest folder, else the global setting).
-    async fn auto_flags(&self, e: &Entry) -> EngineResult<(bool, bool)> {
-        let s = self.ai_settings().await?;
+    async fn auto_flags(&self, uid: i64, e: &Entry) -> EngineResult<(bool, bool)> {
+        let s = self.ai_settings(uid).await?;
         let (mut summary, mut translate) = (s.auto_summary, s.auto_translate);
         if let Some(fid) = e.feed_id
             && let Ok(feed) = self.db().feed(fid).await
@@ -218,11 +218,11 @@ impl Engine {
         Ok((summary, translate))
     }
 
-    async fn output_language(&self, requested: &str) -> EngineResult<String> {
+    async fn output_language(&self, uid: i64, requested: &str) -> EngineResult<String> {
         if !requested.trim().is_empty() {
             return Ok(requested.trim().to_string());
         }
-        let s = self.ai_settings().await?;
+        let s = self.ai_settings(uid).await?;
         Ok(if s.output_language.trim().is_empty() {
             "en".into()
         } else {
@@ -234,12 +234,14 @@ impl Engine {
     /// only a cached summary is returned unless auto-summary is on for it.
     pub async fn summarize_entry(
         &self,
+        uid: i64,
         id: i64,
         req: &SummaryRequest,
         auto: bool,
     ) -> EngineResult<Option<AiSummary>> {
+        self.db().owns("entries", id, uid).await?;
         let e = self.db().entry(id).await?;
-        let language = self.output_language(&req.language).await?;
+        let language = self.output_language(uid, &req.language).await?;
         let text = entry_text(&e);
         let title = e.title.clone().unwrap_or_default();
         let content_hash = hash(&[&title, &text]);
@@ -249,13 +251,13 @@ impl Engine {
         {
             return Ok(Some(c.summary));
         }
-        if auto && !self.auto_flags(&e).await?.0 {
+        if auto && !self.auto_flags(uid, &e).await?.0 {
             return Ok(None);
         }
         if text.chars().count() < 80 {
             return Err(invalid("this entry is too short to summarise"));
         }
-        let llm = self.llm_for(AiTask::Summary).await?;
+        let llm = self.llm_for(uid, AiTask::Summary).await?;
         let cut = text.chars().count() > SUMMARY_INPUT_MAX;
         let body = if cut {
             text.chars().take(SUMMARY_INPUT_MAX).collect::<String>()
@@ -266,7 +268,7 @@ impl Engine {
             "{}\n\nSummarise the article the user sends. Write in {}. Give the gist in 2–4 \
              sentences, or up to 5 short bullet points if the article is a list of separate \
              items. Plain Markdown, no heading, no preamble such as “This article…”.",
-            self.base_system_prompt().await,
+            self.base_system_prompt(uid).await,
             language_name(&language)
         );
         let user = format!(
@@ -300,14 +302,21 @@ impl Engine {
     /// is off only get cached results.
     pub async fn translate_entries(
         &self,
+        uid: i64,
         req: &TranslateRequest,
         auto: bool,
     ) -> EngineResult<Vec<EntryTranslation>> {
-        let language = self.output_language(&req.language).await?;
+        let language = self.output_language(uid, &req.language).await?;
+        let owned: std::collections::HashSet<i64> = self
+            .db()
+            .owned_ids("entries", &req.entry_ids, uid)
+            .await?
+            .into_iter()
+            .collect();
         let target = base_language(&language);
         let mut out = vec![];
         let mut todo = vec![];
-        for id in req.entry_ids.iter().take(100) {
+        for id in req.entry_ids.iter().filter(|i| owned.contains(i)).take(100) {
             let Ok(e) = self.db().entry(*id).await else {
                 continue;
             };
@@ -344,7 +353,7 @@ impl Engine {
                 out.push(t);
                 continue;
             }
-            if auto && !self.auto_flags(&e).await?.1 {
+            if auto && !self.auto_flags(uid, &e).await?.1 {
                 continue;
             }
             todo.push((e, h));
@@ -352,7 +361,7 @@ impl Engine {
         if todo.is_empty() {
             return Ok(out);
         }
-        let llm = self.llm_for(AiTask::Translation).await?;
+        let llm = self.llm_for(uid, AiTask::Translation).await?;
         match req.fields {
             TranslateFields::Summary => {
                 for batch in todo.chunks(LIST_BATCH) {
@@ -530,12 +539,19 @@ impl Engine {
     }
 
     /// Order entries by how much they match the user's interests.
-    pub async fn rank_entries(&self, ids: &[i64]) -> EngineResult<Vec<i64>> {
-        let ids: Vec<i64> = ids.iter().copied().take(150).collect();
+    pub async fn rank_entries(&self, uid: i64, ids: &[i64]) -> EngineResult<Vec<i64>> {
+        let ids: Vec<i64> = self
+            .db()
+            .owned_ids(
+                "entries",
+                &ids.iter().copied().take(150).collect::<Vec<_>>(),
+                uid,
+            )
+            .await?;
         if ids.len() < 2 {
             return Ok(ids);
         }
-        let s = self.ai_settings().await?;
+        let s = self.ai_settings(uid).await?;
         let mut lines = String::new();
         for id in &ids {
             let Ok(e) = self.db().entry(*id).await else {
@@ -570,9 +586,9 @@ impl Engine {
             "{}\n\nRank the entries the user sends (one per line: id | feed | title | \
              description) from most to least worth reading. {guidance} Answer with only a \
              JSON array of the ids.",
-            self.base_system_prompt().await
+            self.base_system_prompt(uid).await
         );
-        let llm = self.llm_for(AiTask::Chat).await?;
+        let llm = self.llm_for(uid, AiTask::Chat).await?;
         let reply = llm.complete(&system, &lines, 8192).await?;
         self.record_usage(&llm, "ranking", reply.usage).await;
         let ranked: Vec<i64> = serde_json::from_str(unfence(&reply.text))
@@ -589,10 +605,12 @@ impl Engine {
     /// Queue background summaries / translations (from rules).
     pub(crate) async fn enqueue_ai(
         &self,
+        uid: Option<i64>,
         kind: &'static str,
         jobs: &[(i64, String)],
     ) -> EngineResult<()> {
-        if jobs.is_empty() || !self.ai_ready(AiTask::Chat).await {
+        let Some(uid) = uid else { return Ok(()) };
+        if jobs.is_empty() || !self.ai_ready(uid, AiTask::Chat).await {
             return Ok(());
         }
         let now = now_ms();
@@ -614,13 +632,17 @@ impl Engine {
     }
 
     pub(crate) async fn run_ai_job(&self, kind: &str, job: AiJob) -> EngineResult<()> {
+        // Background work acts for the entry's owner.
+        let Some(uid) = self.db().owner_of("entries", job.entry_id).await? else {
+            return Ok(());
+        };
         match kind {
             SUMMARY_JOB => {
                 let req = SummaryRequest {
                     language: job.language,
                     ..Default::default()
                 };
-                self.summarize_entry(job.entry_id, &req, false).await?;
+                self.summarize_entry(uid, job.entry_id, &req, false).await?;
             }
             _ => {
                 let req = TranslateRequest {
@@ -629,7 +651,7 @@ impl Engine {
                     language: job.language,
                     auto: false,
                 };
-                self.translate_entries(&req, false).await?;
+                self.translate_entries(uid, &req, false).await?;
             }
         }
         Ok(())

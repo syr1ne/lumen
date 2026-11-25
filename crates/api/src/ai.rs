@@ -15,11 +15,19 @@ use lumen_types::{
 use serde::Deserialize;
 use utoipa::IntoParams;
 
-use crate::{AppState, error::ApiResult, error::ErrorBody};
+use crate::{
+    AppState,
+    auth::{Admin, CurrentUser},
+    error::ApiResult,
+    error::ErrorBody,
+};
 
 #[utoipa::path(get, path = "/api/settings/ai", tag = "ai", responses((status = 200, body = AiSettings)))]
-pub async fn get_settings(State(s): State<AppState>) -> ApiResult<Json<AiSettings>> {
-    Ok(Json(s.engine.ai_settings().await?))
+pub async fn get_settings(
+    State(s): State<AppState>,
+    u: CurrentUser,
+) -> ApiResult<Json<AiSettings>> {
+    Ok(Json(s.engine.ai_settings(u.id).await?))
 }
 
 /// Save AI settings. Changing the output language clears cached translations.
@@ -27,15 +35,19 @@ pub async fn get_settings(State(s): State<AppState>) -> ApiResult<Json<AiSetting
     responses((status = 200, body = AiSettings), (status = 422, body = ErrorBody)))]
 pub async fn put_settings(
     State(s): State<AppState>,
+    u: CurrentUser,
     Json(v): Json<AiSettings>,
 ) -> ApiResult<Json<AiSettings>> {
-    Ok(Json(s.engine.save_ai_settings(v).await?))
+    Ok(Json(s.engine.save_ai_settings(u.id, v).await?))
 }
 
 /// Providers (keys are never returned; `has_key` says one is stored).
 #[utoipa::path(get, path = "/api/ai/providers", tag = "ai", responses((status = 200, body = Vec<AiProvider>)))]
-pub async fn list_providers(State(s): State<AppState>) -> ApiResult<Json<Vec<AiProvider>>> {
-    Ok(Json(s.engine.db().ai_providers().await?))
+pub async fn list_providers(
+    State(s): State<AppState>,
+    u: CurrentUser,
+) -> ApiResult<Json<Vec<AiProvider>>> {
+    Ok(Json(s.engine.db().ai_providers(u.id).await?))
 }
 
 /// Add a provider. The first one also becomes the chat model's provider.
@@ -43,11 +55,12 @@ pub async fn list_providers(State(s): State<AppState>) -> ApiResult<Json<Vec<AiP
     responses((status = 201, body = AiProvider), (status = 422, body = ErrorBody)))]
 pub async fn create_provider(
     State(s): State<AppState>,
+    u: CurrentUser,
     Json(p): Json<AiProviderInput>,
 ) -> ApiResult<(StatusCode, Json<AiProvider>)> {
     Ok((
         StatusCode::CREATED,
-        Json(s.engine.create_ai_provider(&p).await?),
+        Json(s.engine.create_ai_provider(u.id, &p).await?),
     ))
 }
 
@@ -56,19 +69,21 @@ pub async fn create_provider(
     responses((status = 200, body = AiProvider), (status = 404, body = ErrorBody), (status = 422, body = ErrorBody)))]
 pub async fn update_provider(
     State(s): State<AppState>,
+    u: CurrentUser,
     Path(id): Path<i64>,
     Json(p): Json<AiProviderInput>,
 ) -> ApiResult<Json<AiProvider>> {
-    Ok(Json(s.engine.update_ai_provider(id, &p).await?))
+    Ok(Json(s.engine.update_ai_provider(u.id, id, &p).await?))
 }
 
 #[utoipa::path(delete, path = "/api/ai/providers/{id}", tag = "ai", params(("id" = i64, Path)),
     responses((status = 204), (status = 404, body = ErrorBody)))]
 pub async fn delete_provider(
     State(s): State<AppState>,
+    u: CurrentUser,
     Path(id): Path<i64>,
 ) -> ApiResult<StatusCode> {
-    s.engine.delete_ai_provider(id).await?;
+    s.engine.delete_ai_provider(u.id, id).await?;
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -77,9 +92,10 @@ pub async fn delete_provider(
     responses((status = 200, body = ProviderTest), (status = 404, body = ErrorBody)))]
 pub async fn test_provider(
     State(s): State<AppState>,
+    u: CurrentUser,
     Path(id): Path<i64>,
 ) -> ApiResult<Json<ProviderTest>> {
-    Ok(Json(s.engine.test_ai_provider(id).await?))
+    Ok(Json(s.engine.test_ai_provider(u.id, id).await?))
 }
 
 #[derive(Deserialize, IntoParams)]
@@ -92,11 +108,12 @@ pub struct UsageQuery {
 #[utoipa::path(get, path = "/api/ai/usage", tag = "ai", params(UsageQuery), responses((status = 200, body = Vec<UsageRow>)))]
 pub async fn usage(
     State(s): State<AppState>,
+    u: CurrentUser,
     Query(q): Query<UsageQuery>,
 ) -> ApiResult<Json<Vec<UsageRow>>> {
     let days = q.days.unwrap_or(30).clamp(1, 3650);
     let since = lumen_db::now_ms() - days * 86_400_000;
-    Ok(Json(s.engine.db().ai_usage(since).await?))
+    Ok(Json(s.engine.db().ai_usage(u.id, since).await?))
 }
 
 /// Summarise an entry in the output language (cached). With `auto`, answers
@@ -105,14 +122,17 @@ pub async fn usage(
     responses((status = 200, body = AiSummary), (status = 204), (status = 404, body = ErrorBody), (status = 422, body = ErrorBody)))]
 pub async fn summarize(
     State(s): State<AppState>,
+    u: CurrentUser,
     Path(id): Path<i64>,
     Json(req): Json<SummaryRequest>,
 ) -> ApiResult<axum::response::Response> {
     use axum::response::IntoResponse;
-    Ok(match s.engine.summarize_entry(id, &req, req.auto).await? {
-        Some(sum) => Json(sum).into_response(),
-        None => StatusCode::NO_CONTENT.into_response(),
-    })
+    Ok(
+        match s.engine.summarize_entry(u.id, id, &req, req.auto).await? {
+            Some(sum) => Json(sum).into_response(),
+            None => StatusCode::NO_CONTENT.into_response(),
+        },
+    )
 }
 
 /// Translate entries: titles and descriptions (lists) or the whole article.
@@ -121,9 +141,12 @@ pub async fn summarize(
     responses((status = 200, body = Vec<EntryTranslation>), (status = 422, body = ErrorBody)))]
 pub async fn translate(
     State(s): State<AppState>,
+    u: CurrentUser,
     Json(req): Json<TranslateRequest>,
 ) -> ApiResult<Json<Vec<EntryTranslation>>> {
-    Ok(Json(s.engine.translate_entries(&req, req.auto).await?))
+    Ok(Json(
+        s.engine.translate_entries(u.id, &req, req.auto).await?,
+    ))
 }
 
 /// Order entries by relevance to the user (most relevant first).
@@ -131,28 +154,33 @@ pub async fn translate(
     responses((status = 200, body = Vec<i64>), (status = 422, body = ErrorBody)))]
 pub async fn rank(
     State(s): State<AppState>,
+    u: CurrentUser,
     Json(req): Json<RankRequest>,
 ) -> ApiResult<Json<Vec<i64>>> {
-    Ok(Json(s.engine.rank_entries(&req.entry_ids).await?))
+    Ok(Json(s.engine.rank_entries(u.id, &req.entry_ids).await?))
 }
 
 // ── Chat ────────────────────────────────────────────────────────────────────
 
 /// Chat sessions, most recent first (scheduled task reports included).
 #[utoipa::path(get, path = "/api/ai/chats", tag = "ai", responses((status = 200, body = Vec<ChatSession>)))]
-pub async fn list_chats(State(s): State<AppState>) -> ApiResult<Json<Vec<ChatSession>>> {
-    Ok(Json(s.engine.db().chat_sessions(200).await?))
+pub async fn list_chats(
+    State(s): State<AppState>,
+    u: CurrentUser,
+) -> ApiResult<Json<Vec<ChatSession>>> {
+    Ok(Json(s.engine.db().chat_sessions(u.id, 200).await?))
 }
 
 #[utoipa::path(post, path = "/api/ai/chats", tag = "ai", request_body = NewChat,
     responses((status = 201, body = ChatSession)))]
 pub async fn create_chat(
     State(s): State<AppState>,
+    u: CurrentUser,
     Json(c): Json<NewChat>,
 ) -> ApiResult<(StatusCode, Json<ChatSession>)> {
     Ok((
         StatusCode::CREATED,
-        Json(s.engine.new_chat(c.title.as_deref()).await?),
+        Json(s.engine.new_chat(u.id, c.title.as_deref()).await?),
     ))
 }
 
@@ -161,9 +189,10 @@ pub async fn create_chat(
     responses((status = 200, body = ChatThread), (status = 404, body = ErrorBody)))]
 pub async fn get_chat(
     State(s): State<AppState>,
+    u: CurrentUser,
     Path(id): Path<i64>,
 ) -> ApiResult<Json<ChatThread>> {
-    Ok(Json(s.engine.chat_thread(id, true).await?))
+    Ok(Json(s.engine.chat_thread(u.id, id, true).await?))
 }
 
 #[derive(Deserialize, utoipa::ToSchema)]
@@ -176,24 +205,30 @@ pub struct ChatPatch {
     responses((status = 200, body = ChatSession), (status = 404, body = ErrorBody)))]
 pub async fn update_chat(
     State(s): State<AppState>,
+    u: CurrentUser,
     Path(id): Path<i64>,
     Json(p): Json<ChatPatch>,
 ) -> ApiResult<Json<ChatSession>> {
+    u.owns(&s, "chat_sessions", id).await?;
     let out = s
         .engine
         .db()
         .update_chat_session(id, p.title.as_deref(), p.unread)
         .await?;
-    s.engine.emit(lumen_types::Event::ChatSessionsChanged);
+    u.emit(&s, lumen_types::Event::ChatSessionsChanged);
     Ok(Json(out))
 }
 
 #[utoipa::path(delete, path = "/api/ai/chats/{id}", tag = "ai", params(("id" = i64, Path)),
     responses((status = 204), (status = 404, body = ErrorBody)))]
-pub async fn delete_chat(State(s): State<AppState>, Path(id): Path<i64>) -> ApiResult<StatusCode> {
-    s.engine.stop_chat(id).await?;
+pub async fn delete_chat(
+    State(s): State<AppState>,
+    u: CurrentUser,
+    Path(id): Path<i64>,
+) -> ApiResult<StatusCode> {
+    s.engine.stop_chat(u.id, id).await?;
     s.engine.db().delete_chat_session(id).await?;
-    s.engine.emit(lumen_types::Event::ChatSessionsChanged);
+    u.emit(&s, lumen_types::Event::ChatSessionsChanged);
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -204,10 +239,11 @@ pub async fn delete_chat(State(s): State<AppState>, Path(id): Path<i64>) -> ApiR
     responses((status = 200, body = ChatThread), (status = 404, body = ErrorBody), (status = 422, body = ErrorBody)))]
 pub async fn send_message(
     State(s): State<AppState>,
+    u: CurrentUser,
     Path(id): Path<i64>,
     Json(input): Json<ChatInput>,
 ) -> ApiResult<Json<ChatThread>> {
-    Ok(Json(s.engine.send_chat(id, &input).await?))
+    Ok(Json(s.engine.send_chat(u.id, id, &input).await?))
 }
 
 /// Answer the last message again.
@@ -215,15 +251,20 @@ pub async fn send_message(
     responses((status = 200, body = ChatThread), (status = 422, body = ErrorBody)))]
 pub async fn retry_chat(
     State(s): State<AppState>,
+    u: CurrentUser,
     Path(id): Path<i64>,
 ) -> ApiResult<Json<ChatThread>> {
-    Ok(Json(s.engine.retry_chat(id).await?))
+    Ok(Json(s.engine.retry_chat(u.id, id).await?))
 }
 
 /// Stop the answer being written.
 #[utoipa::path(post, path = "/api/ai/chats/{id}/stop", tag = "ai", params(("id" = i64, Path)), responses((status = 204)))]
-pub async fn stop_chat(State(s): State<AppState>, Path(id): Path<i64>) -> ApiResult<StatusCode> {
-    s.engine.stop_chat(id).await?;
+pub async fn stop_chat(
+    State(s): State<AppState>,
+    u: CurrentUser,
+    Path(id): Path<i64>,
+) -> ApiResult<StatusCode> {
+    s.engine.stop_chat(u.id, id).await?;
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -232,10 +273,11 @@ pub async fn stop_chat(State(s): State<AppState>, Path(id): Path<i64>) -> ApiRes
     responses((status = 200, content_type = "text/markdown", body = String)))]
 pub async fn export_chat(
     State(s): State<AppState>,
+    u: CurrentUser,
     Path(id): Path<i64>,
 ) -> ApiResult<axum::response::Response> {
     use axum::response::IntoResponse;
-    let t = s.engine.chat_thread(id, false).await?;
+    let t = s.engine.chat_thread(u.id, id, false).await?;
     let name: String = t
         .session
         .title
@@ -281,6 +323,7 @@ pub struct UploadQuery {
     responses((status = 201, body = UploadedFile), (status = 422, body = ErrorBody)))]
 pub async fn upload_file(
     State(s): State<AppState>,
+    u: CurrentUser,
     Query(q): Query<UploadQuery>,
     headers: axum::http::HeaderMap,
     body: axum::body::Bytes,
@@ -295,15 +338,22 @@ pub async fn upload_file(
         .to_string();
     Ok((
         StatusCode::CREATED,
-        Json(s.engine.upload_chat_file(&q.name, &mime, &body).await?),
+        Json(
+            s.engine
+                .upload_chat_file(u.id, &q.name, &mime, &body)
+                .await?,
+        ),
     ))
 }
 
 // ── MCP ─────────────────────────────────────────────────────────────────────
 
 #[utoipa::path(get, path = "/api/ai/mcp", tag = "ai", responses((status = 200, body = Vec<McpServer>)))]
-pub async fn list_mcp(State(s): State<AppState>) -> ApiResult<Json<Vec<McpServer>>> {
-    Ok(Json(s.engine.db().mcp_servers().await?))
+pub async fn list_mcp(
+    State(s): State<AppState>,
+    u: CurrentUser,
+) -> ApiResult<Json<Vec<McpServer>>> {
+    Ok(Json(s.engine.db().mcp_servers(u.id).await?))
 }
 
 /// Add an MCP server; Lumen connects and lists its tools right away.
@@ -311,11 +361,12 @@ pub async fn list_mcp(State(s): State<AppState>) -> ApiResult<Json<Vec<McpServer
     responses((status = 201, body = McpServer), (status = 422, body = ErrorBody)))]
 pub async fn create_mcp(
     State(s): State<AppState>,
+    u: CurrentUser,
     Json(m): Json<McpServerInput>,
 ) -> ApiResult<(StatusCode, Json<McpServer>)> {
     Ok((
         StatusCode::CREATED,
-        Json(s.engine.create_mcp_server(&m).await?),
+        Json(s.engine.create_mcp_server(u.id, &m).await?),
     ))
 }
 
@@ -324,17 +375,23 @@ pub async fn create_mcp(
     responses((status = 200, body = McpServer), (status = 404, body = ErrorBody), (status = 422, body = ErrorBody)))]
 pub async fn update_mcp(
     State(s): State<AppState>,
+    u: CurrentUser,
     Path(id): Path<i64>,
     Json(m): Json<McpServerInput>,
 ) -> ApiResult<Json<McpServer>> {
-    Ok(Json(s.engine.update_mcp_server(id, &m).await?))
+    Ok(Json(s.engine.update_mcp_server(u.id, id, &m).await?))
 }
 
 #[utoipa::path(delete, path = "/api/ai/mcp/{id}", tag = "ai", params(("id" = i64, Path)),
     responses((status = 204), (status = 404, body = ErrorBody)))]
-pub async fn delete_mcp(State(s): State<AppState>, Path(id): Path<i64>) -> ApiResult<StatusCode> {
+pub async fn delete_mcp(
+    State(s): State<AppState>,
+    u: CurrentUser,
+    Path(id): Path<i64>,
+) -> ApiResult<StatusCode> {
+    u.owns(&s, "mcp_servers", id).await?;
     s.engine.db().delete_mcp_server(id).await?;
-    s.engine.emit(lumen_types::Event::AiChanged);
+    u.emit(&s, lumen_types::Event::AiChanged);
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -343,27 +400,33 @@ pub async fn delete_mcp(State(s): State<AppState>, Path(id): Path<i64>) -> ApiRe
     responses((status = 200, body = McpServer), (status = 422, body = ErrorBody)))]
 pub async fn refresh_mcp(
     State(s): State<AppState>,
+    u: CurrentUser,
     Path(id): Path<i64>,
 ) -> ApiResult<Json<McpServer>> {
+    u.owns(&s, "mcp_servers", id).await?;
     Ok(Json(s.engine.refresh_mcp_server(id).await?))
 }
 
 // ── Scheduled tasks ─────────────────────────────────────────────────────────
 
 #[utoipa::path(get, path = "/api/ai/tasks", tag = "ai", responses((status = 200, body = Vec<AiTaskDef>)))]
-pub async fn list_tasks(State(s): State<AppState>) -> ApiResult<Json<Vec<AiTaskDef>>> {
-    Ok(Json(s.engine.db().ai_tasks().await?))
+pub async fn list_tasks(
+    State(s): State<AppState>,
+    u: CurrentUser,
+) -> ApiResult<Json<Vec<AiTaskDef>>> {
+    Ok(Json(s.engine.db().ai_tasks(u.id).await?))
 }
 
 #[utoipa::path(post, path = "/api/ai/tasks", tag = "ai", request_body = AiTaskInput,
     responses((status = 201, body = AiTaskDef), (status = 422, body = ErrorBody)))]
 pub async fn create_task(
     State(s): State<AppState>,
+    u: CurrentUser,
     Json(t): Json<AiTaskInput>,
 ) -> ApiResult<(StatusCode, Json<AiTaskDef>)> {
     Ok((
         StatusCode::CREATED,
-        Json(s.engine.create_ai_task(&t).await?),
+        Json(s.engine.create_ai_task(u.id, &t).await?),
     ))
 }
 
@@ -371,16 +434,21 @@ pub async fn create_task(
     responses((status = 200, body = AiTaskDef), (status = 404, body = ErrorBody), (status = 422, body = ErrorBody)))]
 pub async fn update_task(
     State(s): State<AppState>,
+    u: CurrentUser,
     Path(id): Path<i64>,
     Json(t): Json<AiTaskInput>,
 ) -> ApiResult<Json<AiTaskDef>> {
-    Ok(Json(s.engine.update_ai_task(id, &t).await?))
+    Ok(Json(s.engine.update_ai_task(u.id, id, &t).await?))
 }
 
 #[utoipa::path(delete, path = "/api/ai/tasks/{id}", tag = "ai", params(("id" = i64, Path)),
     responses((status = 204), (status = 404, body = ErrorBody)))]
-pub async fn delete_task(State(s): State<AppState>, Path(id): Path<i64>) -> ApiResult<StatusCode> {
-    s.engine.delete_ai_task(id).await?;
+pub async fn delete_task(
+    State(s): State<AppState>,
+    u: CurrentUser,
+    Path(id): Path<i64>,
+) -> ApiResult<StatusCode> {
+    s.engine.delete_ai_task(u.id, id).await?;
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -393,7 +461,12 @@ pub struct TaskRun {
 /// Run a task now (a test run; the schedule is unchanged). Waits for the report.
 #[utoipa::path(post, path = "/api/ai/tasks/{id}/run", tag = "ai", params(("id" = i64, Path)),
     responses((status = 200, body = TaskRun), (status = 422, body = ErrorBody)))]
-pub async fn run_task(State(s): State<AppState>, Path(id): Path<i64>) -> ApiResult<Json<TaskRun>> {
+pub async fn run_task(
+    State(s): State<AppState>,
+    u: CurrentUser,
+    Path(id): Path<i64>,
+) -> ApiResult<Json<TaskRun>> {
+    u.owns(&s, "ai_tasks", id).await?;
     Ok(Json(TaskRun {
         session_id: s.engine.run_ai_task(id, false).await?,
     }))
@@ -402,8 +475,11 @@ pub async fn run_task(State(s): State<AppState>, Path(id): Path<i64>) -> ApiResu
 // ── Semantic search ─────────────────────────────────────────────────────────
 
 #[utoipa::path(get, path = "/api/ai/semantic/status", tag = "ai", responses((status = 200, body = SemanticStatus)))]
-pub async fn semantic_status(State(s): State<AppState>) -> ApiResult<Json<SemanticStatus>> {
-    Ok(Json(s.engine.semantic_status().await?))
+pub async fn semantic_status(
+    State(s): State<AppState>,
+    u: CurrentUser,
+) -> ApiResult<Json<SemanticStatus>> {
+    Ok(Json(s.engine.semantic_status(u.id).await?))
 }
 
 #[derive(Deserialize, IntoParams)]
@@ -418,19 +494,20 @@ pub struct SemanticQuery {
     responses((status = 200, body = Vec<SemanticHit>), (status = 422, body = ErrorBody)))]
 pub async fn semantic_search(
     State(s): State<AppState>,
+    u: CurrentUser,
     Query(q): Query<SemanticQuery>,
 ) -> ApiResult<Json<Vec<SemanticHit>>> {
     Ok(Json(
         s.engine
-            .semantic_search(&q.q, q.limit.unwrap_or(30))
+            .semantic_search(u.id, &q.q, q.limit.unwrap_or(30))
             .await?,
     ))
 }
 
 /// Forget every embedding and index again (after changing the model).
 #[utoipa::path(post, path = "/api/ai/semantic/reindex", tag = "ai", responses((status = 204)))]
-pub async fn semantic_reindex(State(s): State<AppState>) -> ApiResult<StatusCode> {
-    s.engine.db().clear_embeddings().await?;
+pub async fn semantic_reindex(State(s): State<AppState>, u: CurrentUser) -> ApiResult<StatusCode> {
+    s.engine.db().clear_embeddings(u.id).await?;
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -444,11 +521,14 @@ pub struct RelatedQuery {
     responses((status = 200, body = Vec<SemanticHit>), (status = 422, body = ErrorBody)))]
 pub async fn related(
     State(s): State<AppState>,
+    u: CurrentUser,
     Path(id): Path<i64>,
     Query(q): Query<RelatedQuery>,
 ) -> ApiResult<Json<Vec<SemanticHit>>> {
     Ok(Json(
-        s.engine.related_entries(id, q.limit.unwrap_or(6)).await?,
+        s.engine
+            .related_entries(u.id, id, q.limit.unwrap_or(6))
+            .await?,
     ))
 }
 
@@ -460,10 +540,11 @@ pub async fn related(
     responses((status = 200, content_type = "audio/mpeg", body = Vec<u8>), (status = 422, body = ErrorBody)))]
 pub async fn speech(
     State(s): State<AppState>,
+    u: CurrentUser,
     Path(id): Path<i64>,
 ) -> ApiResult<axum::response::Response> {
     use axum::response::IntoResponse;
-    let sp = s.engine.entry_speech(id).await?;
+    let sp = s.engine.entry_speech(u.id, id).await?;
     Ok((
         [
             (axum::http::header::CONTENT_TYPE, sp.mime),
@@ -484,6 +565,7 @@ pub async fn piper_voices(State(s): State<AppState>) -> ApiResult<Json<Vec<Piper
     responses((status = 204), (status = 422, body = ErrorBody)))]
 pub async fn install_voice(
     State(s): State<AppState>,
+    _: Admin,
     Path(key): Path<String>,
 ) -> ApiResult<StatusCode> {
     s.engine.install_piper_voice(&key).await?;
@@ -494,6 +576,7 @@ pub async fn install_voice(
     responses((status = 204), (status = 422, body = ErrorBody)))]
 pub async fn remove_voice(
     State(s): State<AppState>,
+    _: Admin,
     Path(key): Path<String>,
 ) -> ApiResult<StatusCode> {
     s.engine.remove_piper_voice(&key).await?;
@@ -508,8 +591,10 @@ use lumen_types::{Highlight, HighlightInput, HighlightPatch};
     responses((status = 200, body = Vec<Highlight>)))]
 pub async fn highlights(
     State(s): State<AppState>,
+    u: CurrentUser,
     Path(id): Path<i64>,
 ) -> ApiResult<Json<Vec<Highlight>>> {
+    u.owns(&s, "entries", id).await?;
     Ok(Json(s.engine.db().highlights(id).await?))
 }
 
@@ -518,10 +603,11 @@ pub async fn highlights(
     responses((status = 201, body = Highlight), (status = 404, body = ErrorBody), (status = 422, body = ErrorBody)))]
 pub async fn create_highlight(
     State(s): State<AppState>,
+    u: CurrentUser,
     Path(id): Path<i64>,
     Json(h): Json<HighlightInput>,
 ) -> ApiResult<(StatusCode, Json<Highlight>)> {
-    s.engine.db().entry(id).await?;
+    u.owns(&s, "entries", id).await?;
     Ok((
         StatusCode::CREATED,
         Json(s.engine.db().create_highlight(id, &h).await?),
@@ -533,9 +619,11 @@ pub async fn create_highlight(
     responses((status = 200, body = Highlight), (status = 404, body = ErrorBody)))]
 pub async fn update_highlight(
     State(s): State<AppState>,
+    u: CurrentUser,
     Path(id): Path<i64>,
     Json(p): Json<HighlightPatch>,
 ) -> ApiResult<Json<Highlight>> {
+    u.owns(&s, "highlights", id).await?;
     Ok(Json(s.engine.db().update_highlight(id, &p).await?))
 }
 
@@ -543,8 +631,10 @@ pub async fn update_highlight(
     responses((status = 204), (status = 404, body = ErrorBody)))]
 pub async fn delete_highlight(
     State(s): State<AppState>,
+    u: CurrentUser,
     Path(id): Path<i64>,
 ) -> ApiResult<StatusCode> {
+    u.owns(&s, "highlights", id).await?;
     s.engine.db().delete_highlight(id).await?;
     Ok(StatusCode::NO_CONTENT)
 }
@@ -559,9 +649,11 @@ use lumen_types::{OauthRedirect, OauthStart};
     responses((status = 200, body = OauthRedirect), (status = 422, body = ErrorBody)))]
 pub async fn start_oauth(
     State(s): State<AppState>,
+    u: CurrentUser,
     Path(id): Path<i64>,
     Json(b): Json<OauthStart>,
 ) -> ApiResult<Json<OauthRedirect>> {
+    u.owns(&s, "mcp_servers", id).await?;
     Ok(Json(OauthRedirect {
         authorize_url: s.engine.start_mcp_oauth(id, &b.origin).await?,
     }))
@@ -571,8 +663,10 @@ pub async fn start_oauth(
 #[utoipa::path(delete, path = "/api/ai/mcp/{id}/oauth", tag = "ai", params(("id" = i64, Path)), responses((status = 204)))]
 pub async fn sign_out_oauth(
     State(s): State<AppState>,
+    u: CurrentUser,
     Path(id): Path<i64>,
 ) -> ApiResult<StatusCode> {
+    u.owns(&s, "mcp_servers", id).await?;
     s.engine.sign_out_mcp(id).await?;
     Ok(StatusCode::NO_CONTENT)
 }

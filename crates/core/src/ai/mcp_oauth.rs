@@ -327,13 +327,15 @@ impl Engine {
         self.save_mcp_oauth(p.server_id, &p.client, &tokens).await?;
         let server = self.db().mcp_server(p.server_id).await?;
         let _ = self.refresh_mcp_server(p.server_id).await;
-        self.emit(lumen_types::Event::AiChanged);
+        let owner = self.db().owner_of("mcp_servers", p.server_id).await?;
+        self.emit_to(owner, lumen_types::Event::AiChanged);
         Ok(server.name)
     }
 
     pub async fn sign_out_mcp(&self, id: i64) -> EngineResult<()> {
         self.db().set_mcp_oauth(id, None, None).await?;
-        self.emit(lumen_types::Event::AiChanged);
+        let owner = self.db().owner_of("mcp_servers", id).await?;
+        self.emit_to(owner, lumen_types::Event::AiChanged);
         Ok(())
     }
 

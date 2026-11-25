@@ -128,21 +128,27 @@ pub fn to_markdown(t: &ChatThread) -> String {
 }
 
 impl Engine {
-    pub async fn new_chat(&self, title: Option<&str>) -> EngineResult<ChatSession> {
+    pub async fn new_chat(&self, uid: i64, title: Option<&str>) -> EngineResult<ChatSession> {
         let s = self
             .db()
-            .create_chat_session(title.unwrap_or(""), SessionKind::Chat, None)
+            .create_chat_session(uid, title.unwrap_or(""), SessionKind::Chat, None)
             .await?;
-        self.emit(Event::ChatSessionsChanged);
+        self.emit_to(Some(uid), Event::ChatSessionsChanged);
         Ok(s)
     }
 
     /// A session with its messages. Opening it marks it read.
-    pub async fn chat_thread(&self, id: i64, mark_read: bool) -> EngineResult<ChatThread> {
+    pub async fn chat_thread(
+        &self,
+        uid: i64,
+        id: i64,
+        mark_read: bool,
+    ) -> EngineResult<ChatThread> {
+        self.db().owns("chat_sessions", id, uid).await?;
         let mut session = self.db().chat_session(id).await?;
         if mark_read && session.unread {
             session = self.db().update_chat_session(id, None, Some(false)).await?;
-            self.emit(Event::ChatSessionsChanged);
+            self.emit_to(Some(uid), Event::ChatSessionsChanged);
         }
         let live = running().lock().unwrap().contains_key(&id);
         let mut messages = vec![];
@@ -159,6 +165,7 @@ impl Engine {
 
     pub async fn upload_chat_file(
         &self,
+        uid: i64,
         name: &str,
         mime: &str,
         data: &[u8],
@@ -187,6 +194,7 @@ impl Engine {
         Ok(self
             .db()
             .insert_chat_file(
+                uid,
                 &id,
                 if name.is_empty() { "file" } else { &name },
                 mime,
@@ -196,7 +204,13 @@ impl Engine {
     }
 
     /// Add the user's message and start answering in the background.
-    pub async fn send_chat(&self, session_id: i64, input: &ChatInput) -> EngineResult<ChatThread> {
+    pub async fn send_chat(
+        &self,
+        uid: i64,
+        session_id: i64,
+        input: &ChatInput,
+    ) -> EngineResult<ChatThread> {
+        self.db().owns("chat_sessions", session_id, uid).await?;
         if input.text.trim().is_empty() && input.attachments.is_empty() {
             return Err(invalid("write a message"));
         }
@@ -204,7 +218,7 @@ impl Engine {
             return Err(invalid("wait for the current answer or stop it first"));
         }
         self.db().chat_session(session_id).await?;
-        let llm = self.llm_for(AiTask::Chat).await?;
+        let llm = self.llm_for(uid, AiTask::Chat).await?;
         if let Some(edit) = input.edit_of {
             self.db()
                 .delete_chat_messages_from(session_id, edit)
@@ -214,7 +228,7 @@ impl Engine {
         for id in &input.attachments {
             let (f, _) = self
                 .db()
-                .chat_file(id)
+                .chat_file(uid, id)
                 .await
                 .map_err(|_| invalid("an attachment is missing; attach it again"))?;
             parts.push(ChatPart::Attachment {
@@ -239,11 +253,12 @@ impl Engine {
             )
             .await?;
         self.start_answer(session_id, llm).await?;
-        self.chat_thread(session_id, true).await
+        self.chat_thread(uid, session_id, true).await
     }
 
     /// Answer the last user message again.
-    pub async fn retry_chat(&self, session_id: i64) -> EngineResult<ChatThread> {
+    pub async fn retry_chat(&self, uid: i64, session_id: i64) -> EngineResult<ChatThread> {
+        self.db().owns("chat_sessions", session_id, uid).await?;
         if running().lock().unwrap().contains_key(&session_id) {
             return Err(invalid("an answer is still being written"));
         }
@@ -257,12 +272,13 @@ impl Engine {
                 .delete_chat_messages_from(session_id, next.message.id)
                 .await?;
         }
-        let llm = self.llm_for(AiTask::Chat).await?;
+        let llm = self.llm_for(uid, AiTask::Chat).await?;
         self.start_answer(session_id, llm).await?;
-        self.chat_thread(session_id, true).await
+        self.chat_thread(uid, session_id, true).await
     }
 
-    pub async fn stop_chat(&self, session_id: i64) -> EngineResult<()> {
+    pub async fn stop_chat(&self, uid: i64, session_id: i64) -> EngineResult<()> {
+        self.db().owns("chat_sessions", session_id, uid).await?;
         if let Some(n) = running().lock().unwrap().get(&session_id) {
             n.notify_one();
         }
@@ -282,15 +298,14 @@ impl Engine {
             .await?;
         let stop = Arc::new(Notify::new());
         running().lock().unwrap().insert(session_id, stop.clone());
-        self.emit(Event::ChatMessage {
-            message: Box::new(placeholder.clone()),
-        });
+        self.emit_message(llm.owner, placeholder.clone());
         let engine = self.clone();
         let id = placeholder.id;
         tokio::spawn(async move {
+            let owner = llm.owner;
             engine.generate(session_id, id, llm, stop).await;
             running().lock().unwrap().remove(&session_id);
-            engine.emit(Event::ChatSessionsChanged);
+            engine.emit_to(owner, Event::ChatSessionsChanged);
         });
         Ok(placeholder)
     }
@@ -298,10 +313,11 @@ impl Engine {
     /// Run one turn to the end (scheduled tasks): add `prompt` and answer it.
     pub(crate) async fn answer_now(
         &self,
+        uid: i64,
         session_id: i64,
         prompt: &str,
     ) -> EngineResult<ChatMessage> {
-        let llm = self.llm_for(AiTask::Chat).await?;
+        let llm = self.llm_for(uid, AiTask::Chat).await?;
         self.db()
             .insert_chat_message(
                 session_id,
@@ -330,15 +346,19 @@ impl Engine {
         Ok(render(self.db().chat_message(placeholder.id).await?))
     }
 
-    fn emit_message(&self, m: ChatMessage) {
-        self.emit(Event::ChatMessage {
-            message: Box::new(render(m)),
-        });
+    fn emit_message(&self, uid: Option<i64>, m: ChatMessage) {
+        self.emit_to(
+            uid,
+            Event::ChatMessage {
+                message: Box::new(render(m)),
+            },
+        );
     }
 
     /// Write the answer for `assistant_id`.
     async fn generate(&self, session_id: i64, assistant_id: i64, llm: Llm, stop: Arc<Notify>) {
         let started = Instant::now();
+        let uid = llm.owner.unwrap_or_default();
         let base = match self.db().chat_message(assistant_id).await {
             Ok(m) => m,
             Err(_) => return,
@@ -377,7 +397,7 @@ impl Engine {
                 .await
                 .map_err(|e| e.to_string())?;
             let mut tools = lumen_tools();
-            tools.extend(self.mcp_tools().await.unwrap_or_default());
+            tools.extend(self.mcp_tools(uid).await.unwrap_or_default());
             for round in 0..MAX_ROUNDS {
                 let req = Request {
                     system: system.clone(),
@@ -403,7 +423,7 @@ impl Engine {
                             ..snap_base.clone()
                         };
                         drop(d);
-                        engine.emit_message(m);
+                        engine.emit_message(Some(uid), m);
                     }
                 };
                 let reply = tokio::select! {
@@ -465,7 +485,7 @@ impl Engine {
                             is_error: false,
                         });
                     }
-                    self.emit_message(snapshot(&draft, MessageStatus::Streaming, None, None, &model));
+                    self.emit_message(Some(uid), snapshot(&draft, MessageStatus::Streaming, None, None, &model));
                     let schema = tools
                         .iter()
                         .find(|t| t.name == call.name)
@@ -476,7 +496,7 @@ impl Engine {
                         (Ok(v), Some(schema)) => match validate_input(&schema, v) {
                             Err(e) => Err(format!("invalid arguments: {e}")),
                             Ok(()) => {
-                                let fut = self.run_tool(&call.name, v);
+                                let fut = self.run_tool(uid, &call.name, v);
                                 tokio::select! {
                                     r = tokio::time::timeout(TOOL_TIMEOUT, fut) => r.unwrap_or_else(|_| Err("the tool took too long".into())),
                                     _ = stop.notified() => return Err("stopped".to_string()),
@@ -501,7 +521,7 @@ impl Engine {
                             *ie = is_error;
                         }
                     }
-                    self.emit_message(snapshot(&draft, MessageStatus::Streaming, None, None, &model));
+                    self.emit_message(Some(uid), snapshot(&draft, MessageStatus::Streaming, None, None, &model));
                     results.push((call.id.clone(), output, is_error));
                 }
                 rounds.rounds.push(RawRound {
@@ -559,22 +579,22 @@ impl Engine {
             .db()
             .update_chat_session(session_id, None, Some(true))
             .await;
-        self.emit_message(fin);
+        self.emit_message(Some(uid), fin);
         if status == MessageStatus::Done {
-            self.title_chat(session_id).await;
+            self.title_chat(uid, session_id).await;
         }
     }
 
-    async fn run_tool(&self, name: &str, input: &Value) -> Result<String, String> {
+    async fn run_tool(&self, uid: i64, name: &str, input: &Value) -> Result<String, String> {
         if name.starts_with("mcp_") {
-            self.run_mcp_tool(name, input).await
+            self.run_mcp_tool(uid, name, input).await
         } else {
-            self.run_lumen_tool(name, input).await
+            self.run_lumen_tool(uid, name, input).await
         }
     }
 
     /// Give an untitled session a short title.
-    async fn title_chat(&self, session_id: i64) {
+    async fn title_chat(&self, uid: i64, session_id: i64) {
         let Ok(s) = self.db().chat_session(session_id).await else {
             return;
         };
@@ -593,7 +613,7 @@ impl Engine {
         if convo.trim().is_empty() {
             return;
         }
-        let Ok(llm) = self.llm_for(AiTask::Summary).await else {
+        let Ok(llm) = self.llm_for(uid, AiTask::Summary).await else {
             return;
         };
         let reply = llm
@@ -617,7 +637,7 @@ impl Engine {
                     .db()
                     .update_chat_session(session_id, Some(&t), None)
                     .await;
-                self.emit(Event::ChatSessionsChanged);
+                self.emit_to(Some(uid), Event::ChatSessionsChanged);
             }
         }
     }
@@ -629,6 +649,7 @@ impl Engine {
         assistant_id: i64,
         llm: &Llm,
     ) -> EngineResult<(String, Vec<Message>)> {
+        let uid = llm.owner.unwrap_or_default();
         let today = chrono::Utc::now().format("%A, %-d %B %Y");
         let system = format!(
             "{}\n\nToday is {today} (UTC). Use the tools to look things up in the user's feeds \
@@ -636,13 +657,13 @@ impl Engine {
              Markdown links to `/entry/ID`, e.g. [Title](/entry/42). Answer in the user's \
              language unless they ask otherwise. Use Markdown. Only subscribe, mark read or \
              star when the user asks for it.",
-            self.base_system_prompt().await
+            self.base_system_prompt(uid).await
         );
         let stored = self.db().chat_messages(session_id).await?;
         let mut out: Vec<Message> = vec![];
         for m in stored.iter().take_while(|m| m.message.id != assistant_id) {
             let msg = match m.message.role {
-                ChatRole::User => self.user_message(&m.message).await?,
+                ChatRole::User => self.user_message(uid, &m.message).await?,
                 ChatRole::Assistant => {
                     if m.message.parts.is_empty() {
                         continue;
@@ -708,16 +729,16 @@ impl Engine {
         out
     }
 
-    async fn user_message(&self, m: &ChatMessage) -> EngineResult<Message> {
+    async fn user_message(&self, uid: i64, m: &ChatMessage) -> EngineResult<Message> {
         let mut content = vec![];
-        let ctx = self.context_text(&m.context).await?;
+        let ctx = self.context_text(uid, &m.context).await?;
         if !ctx.is_empty() {
             content.push(Content::Text(ctx));
         }
         for p in &m.parts {
             match p {
                 ChatPart::Attachment { id, name, mime, .. } => {
-                    let Ok((_, data)) = self.db().chat_file(id).await else {
+                    let Ok((_, data)) = self.db().chat_file(uid, id).await else {
                         content.push(Content::Text(format!(
                             "[attachment {name} is no longer available]"
                         )));
@@ -752,7 +773,8 @@ impl Engine {
         })
     }
 
-    async fn entry_brief(&self, id: i64, full: bool) -> Option<String> {
+    async fn entry_brief(&self, uid: i64, id: i64, full: bool) -> Option<String> {
+        self.db().owns("entries", id, uid).await.ok()?;
         let e = self.db().entry(id).await.ok()?;
         let feed = match e.feed_id {
             Some(f) => self
@@ -791,13 +813,13 @@ impl Engine {
         })
     }
 
-    async fn recent_list(&self, q: lumen_types::EntryQuery, limit: usize) -> String {
-        let Ok(page) = self.db().list_entries(&q).await else {
+    async fn recent_list(&self, uid: i64, q: lumen_types::EntryQuery, limit: usize) -> String {
+        let Ok(page) = self.db().list_entries(uid, &q).await else {
             return String::new();
         };
         let mut lines = vec![];
         for e in page.entries.iter().take(limit) {
-            if let Some(b) = self.entry_brief(e.id, false).await {
+            if let Some(b) = self.entry_brief(uid, e.id, false).await {
                 lines.push(b);
             }
         }
@@ -805,7 +827,7 @@ impl Engine {
     }
 
     /// What the context chips and @-mentions refer to, as text.
-    pub(crate) async fn context_text(&self, c: &ChatContext) -> EngineResult<String> {
+    pub(crate) async fn context_text(&self, uid: i64, c: &ChatContext) -> EngineResult<String> {
         if c.is_empty() {
             return Ok(String::new());
         }
@@ -816,14 +838,14 @@ impl Engine {
         };
         let mut parts: Vec<String> = vec![];
         if let Some(id) = c.entry_id
-            && let Some(b) = self.entry_brief(id, true).await
+            && let Some(b) = self.entry_brief(uid, id, true).await
         {
             parts.push(format!("The user is reading this entry:\n{b}"));
         }
         if !c.entry_ids.is_empty() {
             let mut lines = vec![];
             for id in c.entry_ids.iter().take(100) {
-                if let Some(b) = self.entry_brief(*id, false).await {
+                if let Some(b) = self.entry_brief(uid, *id, false).await {
                     lines.push(b);
                 }
             }
@@ -832,6 +854,7 @@ impl Engine {
                 lines.join("\n")
             ));
         } else if let Some(fid) = c.feed_id {
+            self.db().owns("feeds", fid, uid).await?;
             let name = self
                 .db()
                 .feed(fid)
@@ -840,6 +863,7 @@ impl Engine {
                 .unwrap_or_default();
             let list = self
                 .recent_list(
+                    uid,
                     lumen_types::EntryQuery {
                         feed_id: Some(fid),
                         filter,
@@ -853,6 +877,7 @@ impl Engine {
                 "The user is looking at the feed “{name}” (id {fid}). Recent entries:\n{list}"
             ));
         } else if let Some(fid) = c.folder_id {
+            self.db().owns("folders", fid, uid).await?;
             let name = self
                 .db()
                 .folder(fid)
@@ -861,6 +886,7 @@ impl Engine {
                 .unwrap_or_default();
             let list = self
                 .recent_list(
+                    uid,
                     lumen_types::EntryQuery {
                         folder_id: Some(fid),
                         filter,
@@ -882,13 +908,14 @@ impl Engine {
         for m in &c.mentions {
             match m {
                 Mention::Entry { id, .. } => {
-                    if let Some(b) = self.entry_brief(*id, true).await {
+                    if let Some(b) = self.entry_brief(uid, *id, true).await {
                         parts.push(format!("Mentioned entry:\n{b}"));
                     }
                 }
                 Mention::Feed { id, label } => {
                     let list = self
                         .recent_list(
+                            uid,
                             lumen_types::EntryQuery {
                                 feed_id: Some(*id),
                                 limit: Some(20),
@@ -904,6 +931,7 @@ impl Engine {
                 Mention::Folder { id, label } => {
                     let list = self
                         .recent_list(
+                            uid,
                             lumen_types::EntryQuery {
                                 folder_id: Some(*id),
                                 limit: Some(20),
@@ -919,6 +947,7 @@ impl Engine {
                 Mention::View { view } => {
                     let list = self
                         .recent_list(
+                            uid,
                             lumen_types::EntryQuery {
                                 view: Some(*view),
                                 limit: Some(20),
@@ -935,10 +964,13 @@ impl Engine {
                 Mention::Range { label, from, to } => {
                     let page = self
                         .db()
-                        .list_entries(&lumen_types::EntryQuery {
-                            limit: Some(300),
-                            ..Default::default()
-                        })
+                        .list_entries(
+                            uid,
+                            &lumen_types::EntryQuery {
+                                limit: Some(300),
+                                ..Default::default()
+                            },
+                        )
                         .await
                         .map(|p| p.entries)
                         .unwrap_or_default();
@@ -951,7 +983,7 @@ impl Engine {
                         })
                         .take(60)
                     {
-                        if let Some(b) = self.entry_brief(e.id, false).await {
+                        if let Some(b) = self.entry_brief(uid, e.id, false).await {
                             lines.push(b);
                         }
                     }

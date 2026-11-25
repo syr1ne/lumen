@@ -13,6 +13,8 @@ const FEED_COLS: &str = "id, url, site_url, title, custom_title, description, im
 
 #[derive(Debug, Clone, Default)]
 pub struct NewFeed {
+    /// The owner.
+    pub user_id: i64,
     pub url: String,
     pub site_url: Option<String>,
     pub title: Option<String>,
@@ -43,23 +45,25 @@ pub struct FeedFetchMeta {
 
 impl Db {
     /// Entry counts and posting rate per feed (last 30 days).
-    pub async fn feed_stats(&self) -> DbResult<Vec<lumen_types::FeedStats>> {
+    pub async fn feed_stats(&self, uid: i64) -> DbResult<Vec<lumen_types::FeedStats>> {
         let since = now_ms() - 30 * 86_400_000;
         Ok(sqlx::query_as(
             "SELECT feed_id, COUNT(*) AS entries,
                 CAST(SUM(CASE WHEN COALESCE(published_at, inserted_at) >= ?1 THEN 1 ELSE 0 END) AS REAL) * 7.0 / 30.0 AS per_week,
                 MAX(COALESCE(published_at, inserted_at)) AS latest_at
-             FROM entries WHERE feed_id IS NOT NULL GROUP BY feed_id",
+             FROM entries WHERE feed_id IS NOT NULL AND user_id = ?2 GROUP BY feed_id",
         )
         .bind(since)
+        .bind(uid)
         .fetch_all(&self.pool)
         .await?)
     }
 
-    pub async fn feeds(&self) -> DbResult<Vec<Feed>> {
+    pub async fn feeds(&self, uid: i64) -> DbResult<Vec<Feed>> {
         Ok(sqlx::query_as::<_, Feed>(AssertSqlSafe(format!(
-            "SELECT {FEED_COLS} FROM feeds WHERE unsubscribed_at IS NULL ORDER BY sort_order, COALESCE(custom_title, title, url) COLLATE NOCASE"
+            "SELECT {FEED_COLS} FROM feeds WHERE user_id = ? AND unsubscribed_at IS NULL ORDER BY sort_order, COALESCE(custom_title, title, url) COLLATE NOCASE"
         )))
+        .bind(uid)
         .fetch_all(&self.pool)
         .await?)
     }
@@ -74,10 +78,11 @@ impl Db {
         .ok_or(DbError::NotFound)
     }
 
-    pub async fn feed_by_url(&self, url: &str) -> DbResult<Option<Feed>> {
+    pub async fn feed_by_url(&self, uid: i64, url: &str) -> DbResult<Option<Feed>> {
         Ok(sqlx::query_as::<_, Feed>(AssertSqlSafe(format!(
-            "SELECT {FEED_COLS} FROM feeds WHERE url = ?"
+            "SELECT {FEED_COLS} FROM feeds WHERE user_id IS ? AND url = ?"
         )))
+        .bind(uid)
         .bind(url)
         .fetch_optional(&self.pool)
         .await?)
@@ -96,10 +101,11 @@ impl Db {
     }
 
     /// Feeds with errors, for the feed-health view.
-    pub async fn broken_feeds(&self) -> DbResult<Vec<Feed>> {
+    pub async fn broken_feeds(&self, uid: i64) -> DbResult<Vec<Feed>> {
         Ok(sqlx::query_as::<_, Feed>(AssertSqlSafe(format!(
-            "SELECT {FEED_COLS} FROM feeds WHERE error_count > 0 AND unsubscribed_at IS NULL ORDER BY error_count DESC, last_checked_at DESC"
+            "SELECT {FEED_COLS} FROM feeds WHERE user_id = ? AND error_count > 0 AND unsubscribed_at IS NULL ORDER BY error_count DESC, last_checked_at DESC"
         )))
+        .bind(uid)
         .fetch_all(&self.pool)
         .await?)
     }
@@ -119,7 +125,7 @@ impl Db {
     /// Insert a feed, or revive it if it was unsubscribed earlier (its saved
     /// entries are kept and it becomes a normal subscription again).
     pub async fn insert_feed(&self, f: NewFeed) -> DbResult<Feed> {
-        let existing = self.feed_by_url(&f.url).await?;
+        let existing = self.feed_by_url(f.user_id, &f.url).await?;
         if let Some(e) = &existing
             && e.unsubscribed_at.is_none()
         {
@@ -129,12 +135,13 @@ impl Db {
             )));
         }
         if let Some(folder) = f.folder_id {
-            self.folder(folder).await?;
+            self.owns("folders", folder, f.user_id).await?;
         }
         let next: f64 = sqlx::query_scalar(
-            "SELECT COALESCE(MAX(sort_order), 0.0) + 1.0 FROM feeds WHERE folder_id IS ?",
+            "SELECT COALESCE(MAX(sort_order), 0.0) + 1.0 FROM feeds WHERE folder_id IS ? AND user_id = ?",
         )
         .bind(f.folder_id)
+        .bind(f.user_id)
         .fetch_one(&self.pool)
         .await?;
         if let Some(old) = existing {
@@ -162,10 +169,11 @@ impl Db {
             return self.feed(old.id).await;
         }
         let id = sqlx::query(
-            "INSERT INTO feeds (url, site_url, title, custom_title, description, image, language,
+            "INSERT INTO feeds (user_id, url, site_url, title, custom_title, description, image, language,
                  folder_id, sort_order, view_type, is_rsshub, rsshub_route, created_at)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
         )
+        .bind(f.user_id)
         .bind(&f.url)
         .bind(f.site_url)
         .bind(f.title)
@@ -187,17 +195,21 @@ impl Db {
 
     pub async fn update_feed(&self, id: i64, p: FeedPatch) -> DbResult<Feed> {
         let cur = self.feed(id).await?;
-        if let Some(Some(folder)) = p.folder_id {
-            self.folder(folder).await?;
+        let owner = self.owner_of("feeds", id).await?;
+        if let Some(Some(folder)) = p.folder_id
+            && self.owner_of("folders", folder).await? != owner
+        {
+            return Err(DbError::NotFound);
         }
         let folder_id = p.folder_id.unwrap_or(cur.folder_id);
         let sort_order =
             match p.sort_order {
                 Some(s) => s,
                 None if folder_id != cur.folder_id => sqlx::query_scalar(
-                    "SELECT COALESCE(MAX(sort_order), 0.0) + 1.0 FROM feeds WHERE folder_id IS ?",
+                    "SELECT COALESCE(MAX(sort_order), 0.0) + 1.0 FROM feeds WHERE folder_id IS ? AND user_id IS ?",
                 )
                 .bind(folder_id)
+                .bind(owner)
                 .fetch_one(&self.pool)
                 .await?,
                 None => cur.sort_order,
@@ -321,7 +333,8 @@ impl Db {
     /// Point a feed at its new URL after a permanent redirect. Returns false (and
     /// changes nothing) if another subscription already uses that URL.
     pub async fn migrate_feed_url(&self, id: i64, new_url: &str) -> DbResult<bool> {
-        if self.feed_by_url(new_url).await?.is_some() {
+        let owner = self.owner_of("feeds", id).await?.unwrap_or(0);
+        if self.feed_by_url(owner, new_url).await?.is_some() {
             return Ok(false);
         }
         sqlx::query(
@@ -352,8 +365,8 @@ impl Db {
 
     /// Feeds hidden from the "All" timeline, by their own setting or one
     /// inherited from a folder.
-    pub async fn timeline_hidden_feed_ids(&self) -> DbResult<Vec<i64>> {
-        let feeds = self.feeds().await?;
+    pub async fn timeline_hidden_feed_ids(&self, uid: i64) -> DbResult<Vec<i64>> {
+        let feeds = self.feeds(uid).await?;
         let mut hidden = vec![];
         let mut folder_cache: std::collections::HashMap<i64, bool> =
             std::collections::HashMap::new();

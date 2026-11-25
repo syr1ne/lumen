@@ -31,6 +31,7 @@ rustls-platform-verifier.workspace = true
 htmd.workspace = true
 pulldown-cmark.workspace = true
 whatlang.workspace = true
+argon2.workspace = true
 lettre.workspace = true
 aes-gcm.workspace = true
 p256.workspace = true

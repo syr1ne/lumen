@@ -387,18 +387,24 @@ impl Engine {
         Session::open(super::http(), s.transport, &s.url, headers).await
     }
 
-    pub async fn create_mcp_server(&self, s: &McpServerInput) -> EngineResult<McpServer> {
+    pub async fn create_mcp_server(&self, uid: i64, s: &McpServerInput) -> EngineResult<McpServer> {
         validate(s)?;
         let headers = s.headers.clone().unwrap_or_default();
         let (names, enc) = self.seal_headers(&headers)?;
-        let created = self.db().create_mcp_server(s, &names, enc).await?;
+        let created = self.db().create_mcp_server(uid, s, &names, enc).await?;
         // Connect right away; errors are recorded on the server.
         let _ = self.refresh_mcp_server(created.id).await;
-        self.emit(lumen_types::Event::AiChanged);
+        self.emit_to(Some(uid), lumen_types::Event::AiChanged);
         Ok(self.db().mcp_server(created.id).await?)
     }
 
-    pub async fn update_mcp_server(&self, id: i64, s: &McpServerInput) -> EngineResult<McpServer> {
+    pub async fn update_mcp_server(
+        &self,
+        uid: i64,
+        id: i64,
+        s: &McpServerInput,
+    ) -> EngineResult<McpServer> {
+        self.db().owns("mcp_servers", id, uid).await?;
         validate(s)?;
         let headers = match &s.headers {
             Some(h) => Some(self.seal_headers(h)?),
@@ -408,7 +414,7 @@ impl Engine {
         if s.enabled {
             let _ = self.refresh_mcp_server(id).await;
         }
-        self.emit(lumen_types::Event::AiChanged);
+        self.emit_to(Some(uid), lumen_types::Event::AiChanged);
         Ok(self.db().mcp_server(id).await?)
     }
 
@@ -482,12 +488,12 @@ impl Engine {
     }
 
     /// Tools from enabled MCP servers, as chat tools.
-    pub async fn mcp_tools(&self) -> EngineResult<Vec<Tool>> {
-        if !self.ai_settings().await?.mcp_enabled {
+    pub async fn mcp_tools(&self, uid: i64) -> EngineResult<Vec<Tool>> {
+        if !self.ai_settings(uid).await?.mcp_enabled {
             return Ok(vec![]);
         }
         let mut out = vec![];
-        for s in self.db().mcp_servers().await? {
+        for s in self.db().mcp_servers(uid).await? {
             if !s.enabled {
                 continue;
             }
@@ -515,10 +521,19 @@ impl Engine {
     }
 
     /// Call an MCP tool by its chat name.
-    pub async fn run_mcp_tool(&self, name: &str, input: &Value) -> Result<String, String> {
+    pub async fn run_mcp_tool(
+        &self,
+        uid: i64,
+        name: &str,
+        input: &Value,
+    ) -> Result<String, String> {
         let rest = name.strip_prefix("mcp_").ok_or("not an MCP tool")?;
         let (sid, _) = rest.split_once('_').ok_or("bad tool name")?;
         let sid: i64 = sid.parse().map_err(|_| "bad tool name")?;
+        self.db()
+            .owns("mcp_servers", sid, uid)
+            .await
+            .map_err(|_| "that MCP server was removed".to_string())?;
         let server = self
             .db()
             .mcp_server(sid)

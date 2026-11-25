@@ -100,8 +100,9 @@ impl From<EngineError> for ApiError {
             EngineError::Unauthorized => Self::new(
                 StatusCode::UNAUTHORIZED,
                 "unauthorized",
-                "wrong or missing secret",
+                "wrong or missing credentials",
             ),
+            EngineError::Forbidden(m) => Self::new(StatusCode::FORBIDDEN, "forbidden", m),
             EngineError::Other(o) => {
                 Self::new(StatusCode::INTERNAL_SERVER_ERROR, "internal", o.to_string())
             }

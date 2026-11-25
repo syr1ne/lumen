@@ -187,11 +187,11 @@ pub fn language_name(tag: &str) -> String {
 }
 
 impl Engine {
-    pub async fn ai_settings(&self) -> EngineResult<AiSettings> {
-        Ok(self.db().settings().await?)
+    pub async fn ai_settings(&self, uid: i64) -> EngineResult<AiSettings> {
+        Ok(self.db().user_settings(uid).await?)
     }
 
-    pub async fn save_ai_settings(&self, mut s: AiSettings) -> EngineResult<AiSettings> {
+    pub async fn save_ai_settings(&self, uid: i64, mut s: AiSettings) -> EngineResult<AiSettings> {
         if s.personal_prompt.chars().count() > lumen_types::PERSONAL_PROMPT_MAX {
             return Err(invalid(format!(
                 "the personal prompt is limited to {} characters",
@@ -199,9 +199,30 @@ impl Engine {
             )));
         }
         s.panel_width = s.panel_width.clamp(280, 800);
-        let before = self.ai_settings().await?;
+        // Models may only point at this user's providers.
+        let mine: std::collections::HashSet<i64> = self
+            .db()
+            .ai_providers(uid)
+            .await?
+            .iter()
+            .map(|p| p.id)
+            .collect();
+        for t in AiTask::ALL {
+            let m = s.models.get_mut(t);
+            if m.provider_id.is_some_and(|id| !mine.contains(&id)) {
+                *m = ModelRef::default();
+            }
+        }
+        if s.tts
+            .provider
+            .provider_id
+            .is_some_and(|id| !mine.contains(&id))
+        {
+            s.tts.provider = ModelRef::default();
+        }
+        let before = self.ai_settings(uid).await?;
         if before.output_language != s.output_language {
-            self.db().clear_ai_translations().await?;
+            self.db().clear_ai_translations(uid).await?;
         }
         let mut ids = std::collections::HashSet::new();
         for sc in &mut s.shortcuts {
@@ -215,12 +236,16 @@ impl Engine {
                 return Err(invalid("every shortcut needs a name and a prompt"));
             }
         }
-        self.db().save_settings(&s).await?;
-        self.emit(lumen_types::Event::AiChanged);
+        self.db().save_user_settings(uid, &s).await?;
+        self.emit_to(Some(uid), lumen_types::Event::AiChanged);
         Ok(s)
     }
 
-    pub async fn create_ai_provider(&self, p: &AiProviderInput) -> EngineResult<AiProvider> {
+    pub async fn create_ai_provider(
+        &self,
+        uid: i64,
+        p: &AiProviderInput,
+    ) -> EngineResult<AiProvider> {
         validate(p)?;
         let key = p
             .api_key
@@ -228,9 +253,9 @@ impl Engine {
             .map(str::trim)
             .filter(|k| !k.is_empty())
             .map(|k| self.seal(k));
-        let created = self.db().create_ai_provider(p, key).await?;
+        let created = self.db().create_ai_provider(uid, p, key).await?;
         // The first provider becomes the chat model's provider.
-        let mut s = self.ai_settings().await?;
+        let mut s = self.ai_settings(uid).await?;
         if s.models.chat.provider_id.is_none() {
             s.models.chat = ModelRef {
                 provider_id: Some(created.id),
@@ -242,17 +267,20 @@ impl Engine {
                     model: p.kind.suggested_model(AiTask::Embeddings).to_string(),
                 };
             }
-            self.db().save_settings(&s).await?;
+            self.db().save_user_settings(uid, &s).await?;
         }
-        self.emit(lumen_types::Event::AiChanged);
+        self.emit_to(Some(uid), lumen_types::Event::AiChanged);
         Ok(created)
     }
 
+    /// Update one of `uid`'s providers.
     pub async fn update_ai_provider(
         &self,
+        uid: i64,
         id: i64,
         p: &AiProviderInput,
     ) -> EngineResult<AiProvider> {
+        self.db().owns("ai_providers", id, uid).await?;
         validate(p)?;
         let change = match p.api_key.as_deref().map(str::trim) {
             None => SecretChange::Keep,
@@ -260,13 +288,14 @@ impl Engine {
             Some(k) => SecretChange::Set(self.seal(k)),
         };
         let out = self.db().update_ai_provider(id, p, change).await?;
-        self.emit(lumen_types::Event::AiChanged);
+        self.emit_to(Some(uid), lumen_types::Event::AiChanged);
         Ok(out)
     }
 
-    pub async fn delete_ai_provider(&self, id: i64) -> EngineResult<()> {
+    pub async fn delete_ai_provider(&self, uid: i64, id: i64) -> EngineResult<()> {
+        self.db().owns("ai_providers", id, uid).await?;
         self.db().delete_ai_provider(id).await?;
-        let mut s = self.ai_settings().await?;
+        let mut s = self.ai_settings(uid).await?;
         let mut changed = false;
         for t in AiTask::ALL {
             let m = s.models.get_mut(t);
@@ -280,14 +309,15 @@ impl Engine {
             changed = true;
         }
         if changed {
-            self.db().save_settings(&s).await?;
+            self.db().save_user_settings(uid, &s).await?;
         }
-        self.emit(lumen_types::Event::AiChanged);
+        self.emit_to(Some(uid), lumen_types::Event::AiChanged);
         Ok(())
     }
 
-    /// A client for a provider and model.
-    pub async fn llm(&self, provider_id: i64, model: &str) -> EngineResult<Llm> {
+    /// A client for one of `uid`'s providers and a model.
+    pub async fn llm(&self, uid: i64, provider_id: i64, model: &str) -> EngineResult<Llm> {
+        self.db().owns("ai_providers", provider_id, uid).await?;
         let p = self.db().ai_provider(provider_id).await?;
         let key = self
             .db()
@@ -297,7 +327,7 @@ impl Engine {
         if p.kind.needs_key() && key.is_none() {
             return Err(invalid(format!("{} has no API key", p.name)));
         }
-        Ok(Llm::new(
+        let mut llm = Llm::new(
             p.kind,
             p.name.clone(),
             p.base(),
@@ -305,31 +335,38 @@ impl Engine {
             p.headers.clone(),
             model.trim().to_string(),
             http(),
-        ))
+        );
+        llm.owner = Some(uid);
+        Ok(llm)
     }
 
-    /// The client configured for a task.
-    pub async fn llm_for(&self, task: AiTask) -> EngineResult<Llm> {
-        let s = self.ai_settings().await?;
+    /// The client `uid` configured for a task.
+    pub async fn llm_for(&self, uid: i64, task: AiTask) -> EngineResult<Llm> {
+        let s = self.ai_settings(uid).await?;
         let m = s.models.for_task(task).ok_or_else(|| {
             invalid(match task {
                 AiTask::Embeddings => {
                     "choose an embeddings model in Settings → AI first".to_string()
                 }
+                AiTask::Transcription => {
+                    "choose a transcription model in Settings → AI first".to_string()
+                }
                 _ => "add an AI provider and choose a model in Settings → AI first".to_string(),
             })
         })?;
-        self.llm(m.provider_id.unwrap_or_default(), &m.model).await
+        self.llm(uid, m.provider_id.unwrap_or_default(), &m.model)
+            .await
     }
 
-    /// Whether a task has a model.
-    pub async fn ai_ready(&self, task: AiTask) -> bool {
-        self.ai_settings()
+    /// Whether `uid` has a model for a task.
+    pub async fn ai_ready(&self, uid: i64, task: AiTask) -> bool {
+        self.ai_settings(uid)
             .await
             .ok()
             .is_some_and(|s| s.models.for_task(task).is_some())
     }
 
+    /// Log token use for the client's owner.
     pub async fn record_usage(&self, llm: &Llm, task: &str, usage: Usage) {
         if usage == Usage::default() {
             return;
@@ -337,6 +374,7 @@ impl Engine {
         if let Err(e) = self
             .db()
             .record_ai_usage(
+                llm.owner,
                 &llm.provider_name,
                 &llm.model,
                 task,
@@ -349,9 +387,10 @@ impl Engine {
         }
     }
 
-    /// Check a provider's settings by listing its models.
-    pub async fn test_ai_provider(&self, id: i64) -> EngineResult<ProviderTest> {
-        let llm = self.llm(id, "").await;
+    /// Check one of `uid`'s providers by listing its models.
+    pub async fn test_ai_provider(&self, uid: i64, id: i64) -> EngineResult<ProviderTest> {
+        self.db().owns("ai_providers", id, uid).await?;
+        let llm = self.llm(uid, id, "").await;
         let result = match llm {
             Ok(llm) => llm.list_models().await.map_err(|e| e.to_string()),
             Err(e) => Err(e.to_string()),
@@ -376,9 +415,9 @@ impl Engine {
         })
     }
 
-    /// The system prompt every request starts with.
-    pub async fn base_system_prompt(&self) -> String {
-        let s = self.ai_settings().await.unwrap_or_default();
+    /// The system prompt every request of `uid` starts with.
+    pub async fn base_system_prompt(&self, uid: i64) -> String {
+        let s = self.ai_settings(uid).await.unwrap_or_default();
         let mut p = String::from(
             "You are the assistant inside Lumen, a feed reader. You help the user read, \
              understand and organise what they follow. Be accurate and concise; when you \

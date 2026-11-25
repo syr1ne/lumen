@@ -107,10 +107,11 @@ pub struct MessageUpdate<'a> {
 }
 
 impl Db {
-    pub async fn chat_sessions(&self, limit: i64) -> DbResult<Vec<ChatSession>> {
+    pub async fn chat_sessions(&self, uid: i64, limit: i64) -> DbResult<Vec<ChatSession>> {
         let rows: Vec<SessionRow> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
-            "SELECT {SESSION_COLS} FROM chat_sessions ORDER BY updated_at DESC, id DESC LIMIT ?"
+            "SELECT {SESSION_COLS} FROM chat_sessions WHERE user_id = ? ORDER BY updated_at DESC, id DESC LIMIT ?"
         )))
+        .bind(uid)
         .bind(limit)
         .fetch_all(&self.pool)
         .await?;
@@ -129,15 +130,17 @@ impl Db {
 
     pub async fn create_chat_session(
         &self,
+        uid: i64,
         title: &str,
         kind: SessionKind,
         task_id: Option<i64>,
     ) -> DbResult<ChatSession> {
         let now = now_ms();
         let id: i64 = sqlx::query_scalar(
-            "INSERT INTO chat_sessions (title, kind, task_id, unread, created_at, updated_at)
-             VALUES (?, ?, ?, 0, ?, ?) RETURNING id",
+            "INSERT INTO chat_sessions (user_id, title, kind, task_id, unread, created_at, updated_at)
+             VALUES (?, ?, ?, ?, 0, ?, ?) RETURNING id",
         )
+        .bind(uid)
         .bind(title.trim())
         .bind(enum_str(&kind))
         .bind(task_id)
@@ -295,14 +298,16 @@ impl Db {
 
     pub async fn insert_chat_file(
         &self,
+        uid: i64,
         id: &str,
         name: &str,
         mime: &str,
         data: &[u8],
     ) -> DbResult<UploadedFile> {
         sqlx::query(
-            "INSERT INTO chat_files (id, name, mime, size, data, created_at) VALUES (?, ?, ?, ?, ?, ?)",
+            "INSERT INTO chat_files (user_id, id, name, mime, size, data, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
         )
+        .bind(uid)
         .bind(id)
         .bind(name)
         .bind(mime)
@@ -319,12 +324,14 @@ impl Db {
         })
     }
 
-    pub async fn chat_file(&self, id: &str) -> DbResult<(UploadedFile, Vec<u8>)> {
-        let row: Option<(String, String, i64, Vec<u8>)> =
-            sqlx::query_as("SELECT name, mime, size, data FROM chat_files WHERE id = ?")
-                .bind(id)
-                .fetch_optional(&self.pool)
-                .await?;
+    pub async fn chat_file(&self, uid: i64, id: &str) -> DbResult<(UploadedFile, Vec<u8>)> {
+        let row: Option<(String, String, i64, Vec<u8>)> = sqlx::query_as(
+            "SELECT name, mime, size, data FROM chat_files WHERE id = ? AND user_id = ?",
+        )
+        .bind(id)
+        .bind(uid)
+        .fetch_optional(&self.pool)
+        .await?;
         let (name, mime, size, data) = row.ok_or(DbError::NotFound)?;
         Ok((
             UploadedFile {

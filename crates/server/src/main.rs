@@ -150,9 +150,12 @@ async fn main() -> anyhow::Result<()> {
         );
     }
     tracing::info!("Lumen listening on http://{addr}");
-    axum::serve(listener, app)
-        .with_graceful_shutdown(shutdown_signal())
-        .await?;
+    axum::serve(
+        listener,
+        app.into_make_service_with_connect_info::<std::net::SocketAddr>(),
+    )
+    .with_graceful_shutdown(shutdown_signal())
+    .await?;
     scheduler.abort();
     jobs.abort();
     mail.abort();
@@ -197,7 +200,7 @@ fn app(engine: Engine, web_dir: &std::path::Path) -> Router {
         ))
         .layer(SetResponseHeaderLayer::overriding(
             header::REFERRER_POLICY,
-            HeaderValue::from_static("no-referrer"),
+            HeaderValue::from_static("same-origin"),
         ))
         .layer(CompressionLayer::new())
         // SSE streams are long-lived; the timeout only bounds request handling time.

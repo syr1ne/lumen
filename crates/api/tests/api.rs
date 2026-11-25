@@ -16,7 +16,33 @@ async fn app() -> (Router, Engine) {
     let engine = Engine::new(Db::open_in_memory().await.unwrap())
         .await
         .unwrap();
-    (lumen_api::router(engine.clone()), engine)
+    (signed_in(&engine).await, engine)
+}
+
+/// The API as the first (admin) user: every request without its own
+/// `Authorization` header gets that user's token. The user has id 1.
+async fn signed_in(engine: &Engine) -> Router {
+    let user = engine
+        .db()
+        .create_user("test@example.com", "Test", "x", true)
+        .await
+        .unwrap();
+    let (token, _) = engine
+        .issue_token(user.id, lumen_types::TokenKind::Token, "tests", None)
+        .await
+        .unwrap();
+    let auth = axum::http::HeaderValue::from_str(&format!("Bearer {token}")).unwrap();
+    lumen_api::router(engine.clone()).layer(axum::middleware::map_request(
+        move |mut req: Request<Body>| {
+            let auth = auth.clone();
+            async move {
+                if !req.headers().contains_key(header::AUTHORIZATION) {
+                    req.headers_mut().insert(header::AUTHORIZATION, auth);
+                }
+                req
+            }
+        },
+    ))
 }
 
 async fn call(app: &Router, method: &str, uri: &str, body: Option<Value>) -> (StatusCode, Value) {
@@ -333,7 +359,7 @@ async fn sse_stream_delivers_events() {
         .unwrap();
     assert_eq!(resp.headers()[header::CONTENT_TYPE], "text/event-stream");
     let mut body = resp.into_body();
-    engine.emit(lumen_core::Event::UnreadChanged);
+    engine.emit_to(Some(1), lumen_core::Event::UnreadChanged);
     let frame = tokio::time::timeout(std::time::Duration::from_secs(2), body.frame())
         .await
         .unwrap()
@@ -444,7 +470,7 @@ async fn image_proxy_caches_on_disk_and_rejects_non_images() {
     )
     .await
     .unwrap();
-    let app = lumen_api::router(engine.clone());
+    let app = signed_in(&engine).await;
 
     let uri = format!("/api/proxy/image?url={}/pic", upstream.uri());
     for expected in ["miss", "hit"] {

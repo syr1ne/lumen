@@ -239,8 +239,12 @@ async fn ok_json(resp: reqwest::Response, service: &str) -> EngineResult<Value> 
 }
 
 impl Engine {
-    async fn integration_settings(&self, kind: &str) -> EngineResult<(bool, Settings)> {
-        let row = self.db().integration_row(kind).await?.unwrap_or_default();
+    async fn integration_settings(&self, uid: i64, kind: &str) -> EngineResult<(bool, Settings)> {
+        let row = self
+            .db()
+            .integration_row(uid, kind)
+            .await?
+            .unwrap_or_default();
         let config: BTreeMap<String, Value> =
             serde_json::from_str(&row.config_json).unwrap_or_default();
         let secrets = row
@@ -253,10 +257,10 @@ impl Engine {
     }
 
     /// Every built-in integration with its (non-secret) settings.
-    pub async fn integration_states(&self) -> EngineResult<Vec<IntegrationState>> {
+    pub async fn integration_states(&self, uid: i64) -> EngineResult<Vec<IntegrationState>> {
         let mut out = vec![];
         for spec in INTEGRATIONS {
-            let (enabled, s) = self.integration_settings(spec.kind).await?;
+            let (enabled, s) = self.integration_settings(uid, spec.kind).await?;
             let configured = spec
                 .fields
                 .iter()
@@ -280,12 +284,13 @@ impl Engine {
 
     pub async fn save_integration(
         &self,
+        uid: i64,
         kind: &str,
         input: &IntegrationInput,
     ) -> EngineResult<IntegrationState> {
         let spec = integration_spec(kind)
             .ok_or_else(|| invalid(format!("unknown integration “{kind}”")))?;
-        let (_, current) = self.integration_settings(kind).await?;
+        let (_, current) = self.integration_settings(uid, kind).await?;
         let mut config = BTreeMap::new();
         let mut secrets = current.secrets.clone();
         for field in spec.fields {
@@ -325,15 +330,18 @@ impl Engine {
         let secrets_enc = (!secrets.is_empty())
             .then(|| self.seal(&serde_json::to_string(&secrets).unwrap_or_default()));
         self.db()
-            .save_integration_row(&IntegrationRow {
-                kind: kind.into(),
-                enabled: input.enabled,
-                config_json: serde_json::to_string(&config).unwrap_or_else(|_| "{}".into()),
-                secrets_enc,
-            })
+            .save_integration_row(
+                uid,
+                &IntegrationRow {
+                    kind: kind.into(),
+                    enabled: input.enabled,
+                    config_json: serde_json::to_string(&config).unwrap_or_else(|_| "{}".into()),
+                    secrets_enc,
+                },
+            )
             .await?;
         Ok(self
-            .integration_states()
+            .integration_states(uid)
             .await?
             .into_iter()
             .find(|s| s.kind == kind)
@@ -342,13 +350,15 @@ impl Engine {
 
     async fn entry_info(
         &self,
+        uid: i64,
         entry_id: i64,
         selection: Option<String>,
     ) -> EngineResult<EntryInfo> {
+        self.db().owns("entries", entry_id, uid).await?;
         let mut entry = self.db().entry(entry_id).await?;
         // "Send the AI summary to integrations": it becomes the description.
         if let Some(sum) = entry.ai_summary.clone().filter(|s| !s.trim().is_empty())
-            && self.ai_settings().await?.summary_as_description
+            && self.ai_settings(uid).await?.summary_as_description
         {
             entry.description = Some(sum);
         }
@@ -392,20 +402,21 @@ impl Engine {
     /// Send an entry to a built-in integration.
     pub async fn save_to(
         &self,
+        uid: i64,
         kind: &str,
         entry_id: i64,
         selection: Option<String>,
     ) -> EngineResult<SaveResult> {
         let spec = integration_spec(kind)
             .ok_or_else(|| invalid(format!("unknown integration “{kind}”")))?;
-        let (enabled, s) = self.integration_settings(kind).await?;
+        let (enabled, s) = self.integration_settings(uid, kind).await?;
         if !enabled {
             return Err(invalid(format!(
                 "{} is turned off in Settings › Integrations",
                 spec.label
             )));
         }
-        let info = self.entry_info(entry_id, selection).await?;
+        let info = self.entry_info(uid, entry_id, selection).await?;
         let (_, client) = self.media_client().await?;
         let send = |r: reqwest::RequestBuilder| async move {
             r.timeout(TIMEOUT)
@@ -811,12 +822,13 @@ impl Engine {
     /// Notion databases the integration can see (for the picker).
     pub async fn notion_databases(
         &self,
+        uid: i64,
         token: Option<String>,
     ) -> EngineResult<Vec<(String, String)>> {
         let token = match token.filter(|t| !t.is_empty()) {
             Some(t) => t,
             None => self
-                .integration_settings("notion")
+                .integration_settings(uid, "notion")
                 .await?
                 .1
                 .need("token", "integration secret")?,
@@ -860,10 +872,11 @@ impl Engine {
     /// A Notion database's properties: (name, type).
     pub async fn notion_properties(
         &self,
+        uid: i64,
         database_id: &str,
     ) -> EngineResult<Vec<(String, String)>> {
         let token = self
-            .integration_settings("notion")
+            .integration_settings(uid, "notion")
             .await?
             .1
             .need("token", "integration secret")?;
@@ -939,26 +952,29 @@ impl Engine {
     /// Preview a custom integration (saved or not) against an entry.
     pub async fn preview_custom(
         &self,
+        uid: i64,
         c: &CustomIntegrationInput,
         entry_id: i64,
         selection: Option<String>,
     ) -> EngineResult<RenderedRequest> {
-        let info = self.entry_info(entry_id, selection).await?;
+        let info = self.entry_info(uid, entry_id, selection).await?;
         Ok(render_custom(&custom_from_input(c), &info))
     }
 
     /// Run a custom integration: send the HTTP request, or return the URL to open.
     pub async fn run_custom(
         &self,
+        uid: i64,
         id: i64,
         entry_id: i64,
         selection: Option<String>,
     ) -> EngineResult<SaveResult> {
+        self.db().owns("custom_integrations", id, uid).await?;
         let c = self.db().custom_integration(id).await?;
         if !c.enabled {
             return Err(invalid(format!("“{}” is turned off", c.name)));
         }
-        let info = self.entry_info(entry_id, selection).await?;
+        let info = self.entry_info(uid, entry_id, selection).await?;
         let r = render_custom(&c, &info);
         if c.kind == CustomKind::UrlScheme {
             return Ok(SaveResult {
@@ -1008,11 +1024,12 @@ impl Engine {
 
     pub async fn export_integrations(
         &self,
+        uid: i64,
         include_secrets: bool,
     ) -> EngineResult<IntegrationsExport> {
         let mut integrations = BTreeMap::new();
         for spec in INTEGRATIONS {
-            let (enabled, s) = self.integration_settings(spec.kind).await?;
+            let (enabled, s) = self.integration_settings(uid, spec.kind).await?;
             if !enabled && s.config.is_empty() && s.secrets.is_empty() {
                 continue;
             }
@@ -1031,7 +1048,7 @@ impl Engine {
         }
         let custom = self
             .db()
-            .custom_integrations()
+            .custom_integrations(uid)
             .await?
             .into_iter()
             .map(|c| CustomIntegrationInput {
@@ -1053,6 +1070,7 @@ impl Engine {
     /// file has none), custom integrations are added.
     pub async fn import_integrations(
         &self,
+        uid: i64,
         x: &IntegrationsExport,
     ) -> EngineResult<(usize, usize)> {
         for c in &x.custom {
@@ -1066,15 +1084,15 @@ impl Engine {
             // A file without secrets keeps the stored ones; don't fail on
             // "needs a token" for an otherwise valid import.
             let mut input = input.clone();
-            let saved = self.save_integration(kind, &input).await;
+            let saved = self.save_integration(uid, kind, &input).await;
             if saved.is_err() {
                 input.enabled = false;
-                self.save_integration(kind, &input).await?;
+                self.save_integration(uid, kind, &input).await?;
             }
             n += 1;
         }
         for c in &x.custom {
-            self.db().create_custom_integration(c).await?;
+            self.db().create_custom_integration(uid, c).await?;
         }
         Ok((n, x.custom.len()))
     }

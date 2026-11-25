@@ -86,7 +86,8 @@ const MAX_AUDIO_BYTES: usize = 25 * 1024 * 1024;
 impl Engine {
     /// Transcribe an episode with the transcription model; the result is
     /// stored as the entry's transcript.
-    pub async fn transcribe_entry(&self, entry_id: i64) -> EngineResult<Transcript> {
+    pub async fn transcribe_entry(&self, uid: i64, entry_id: i64) -> EngineResult<Transcript> {
+        self.db().owns("entries", entry_id, uid).await?;
         let entry = self.db().entry(entry_id).await?;
         if entry.transcript().is_some() {
             return Err(EngineError::Invalid(
@@ -97,7 +98,9 @@ impl Engine {
             .audio()
             .cloned()
             .ok_or_else(|| EngineError::Invalid("this entry has no audio".into()))?;
-        let llm = self.llm_for(lumen_types::AiTask::Transcription).await?;
+        let llm = self
+            .llm_for(uid, lumen_types::AiTask::Transcription)
+            .await?;
         if !llm.kind.has_transcription() {
             return Err(EngineError::Invalid(
                 "this provider can't transcribe audio; choose an OpenAI or OpenAI-compatible one"

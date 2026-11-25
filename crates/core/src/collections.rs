@@ -144,13 +144,14 @@ pub fn secrets_match(a: &str, b: &str) -> bool {
 }
 
 impl Engine {
-    fn inbox_ctx(inbox: &Inbox) -> SourceCtx {
-        SourceCtx {
+    async fn inbox_ctx(&self, inbox: &Inbox) -> EngineResult<SourceCtx> {
+        Ok(SourceCtx {
+            user_id: self.db().owner_of("inboxes", inbox.id).await?,
             feed_id: None,
             title: inbox.title.clone(),
             view: inbox.view_type,
             ..Default::default()
-        }
+        })
     }
 
     /// Store webhook items in an inbox, running new-entry rules. Returns the
@@ -188,7 +189,7 @@ impl Engine {
                     .map_err(|e| EngineError::Invalid(format!("item {}: {e}", i + 1)))
             })
             .collect::<Result<Vec<_>, _>>()?;
-        let src = Self::inbox_ctx(inbox);
+        let src = self.inbox_ctx(inbox).await?;
         self.rewrite_incoming(&src, &mut entries).await?;
         crate::ai::reading::fill_languages(&mut entries);
         let out = self.db().insert_inbox_entries(inbox.id, &entries).await?;
@@ -198,13 +199,19 @@ impl Engine {
             .await?;
         self.enqueue_full_text(&applied.full_text).await?;
         if !out.inserted.is_empty() {
-            self.emit(Event::InboxUpdated { inbox_id: inbox.id });
+            self.emit_to(src.user_id, Event::InboxUpdated { inbox_id: inbox.id });
         }
         Ok(out.inserted)
     }
 
     /// A page of a smart folder.
-    pub async fn smart_entries(&self, id: i64, q: &EntryQuery) -> EngineResult<EntryPage> {
+    pub async fn smart_entries(
+        &self,
+        uid: i64,
+        id: i64,
+        q: &EntryQuery,
+    ) -> EngineResult<EntryPage> {
+        self.db().owns("smart_folders", id, uid).await?;
         let folder = self.db().smart_folder(id).await?;
         let rule = CompiledRule::compile(Rule {
             id: 0,
@@ -232,7 +239,7 @@ impl Engine {
         while out.len() < limit && scanned < SMART_SCAN_LIMIT {
             let batch = self
                 .db()
-                .smart_candidates(&folder.query, unread, q.sort, cursor, 200)
+                .smart_candidates(uid, &folder.query, unread, q.sort, cursor, 200)
                 .await?;
             if batch.is_empty() {
                 exhausted = true;

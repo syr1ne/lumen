@@ -92,19 +92,19 @@ pub fn fuse(lists: &[Vec<i64>]) -> Vec<(i64, f32)> {
 }
 
 impl Engine {
-    async fn embedder(&self) -> EngineResult<Llm> {
-        self.llm_for(AiTask::Embeddings).await
+    async fn embedder(&self, uid: i64) -> EngineResult<Llm> {
+        self.llm_for(uid, AiTask::Embeddings).await
     }
 
-    pub async fn semantic_status(&self) -> EngineResult<SemanticStatus> {
-        let s = self.ai_settings().await?;
+    pub async fn semantic_status(&self, uid: i64) -> EngineResult<SemanticStatus> {
+        let s = self.ai_settings(uid).await?;
         let model = s
             .models
             .for_task(AiTask::Embeddings)
             .map(|m| m.model.clone());
         let (indexed, total) = match &model {
-            Some(m) => self.db().embedding_counts(m).await?,
-            None => (0, self.db().embedding_counts("").await?.1),
+            Some(m) => self.db().embedding_counts(uid, m).await?,
+            None => (0, self.db().embedding_counts(uid, "").await?.1),
         };
         Ok(SemanticStatus {
             model,
@@ -114,9 +114,12 @@ impl Engine {
     }
 
     /// Embed one batch of entries; returns how many were embedded.
-    pub async fn index_embeddings_once(&self) -> EngineResult<usize> {
-        let llm = self.embedder().await?;
-        let todo = self.db().entries_to_embed(&llm.model, BATCH as i64).await?;
+    pub async fn index_embeddings_once(&self, uid: i64) -> EngineResult<usize> {
+        let llm = self.embedder(uid).await?;
+        let todo = self
+            .db()
+            .entries_to_embed(uid, &llm.model, BATCH as i64)
+            .await?;
         if todo.is_empty() {
             return Ok(0);
         }
@@ -135,13 +138,15 @@ impl Engine {
     /// Keep the index up to date while semantic indexing is on.
     pub async fn run_semantic_index(self) {
         loop {
-            let on = self
-                .ai_settings()
-                .await
-                .is_ok_and(|s| s.semantic_index && s.models.for_task(AiTask::Embeddings).is_some());
-            if on {
+            for user in self.db().users().await.unwrap_or_default() {
+                let on = self.ai_settings(user.id).await.is_ok_and(|s| {
+                    s.semantic_index && s.models.for_task(AiTask::Embeddings).is_some()
+                });
+                if !on || user.disabled {
+                    continue;
+                }
                 loop {
-                    match self.index_embeddings_once().await {
+                    match self.index_embeddings_once(user.id).await {
                         Ok(0) => break,
                         Ok(_) => tokio::time::sleep(Duration::from_millis(500)).await,
                         Err(e) => {
@@ -159,6 +164,7 @@ impl Engine {
     /// The `k` entries most similar to a vector.
     async fn nearest(
         &self,
+        uid: i64,
         model: &str,
         q: &[f32],
         k: usize,
@@ -167,7 +173,7 @@ impl Engine {
         let mut best: Vec<(i64, f32)> = vec![];
         let mut after = 0;
         loop {
-            let page = self.db().embeddings_page(model, after, PAGE).await?;
+            let page = self.db().embeddings_page(uid, model, after, PAGE).await?;
             let Some(last) = page.last().map(|r| r.0) else {
                 break;
             };
@@ -187,6 +193,7 @@ impl Engine {
     /// Natural-language search: vector similarity fused with full-text rank.
     pub async fn semantic_search(
         &self,
+        uid: i64,
         query: &str,
         limit: usize,
     ) -> EngineResult<Vec<SemanticHit>> {
@@ -195,14 +202,14 @@ impl Engine {
             return Err(invalid("type something to search for"));
         }
         let limit = limit.clamp(1, 100);
-        let llm = self.embedder().await?;
+        let llm = self.embedder(uid).await?;
         let (mut v, usage) = llm.embed(&[q.to_string()]).await?;
         self.record_usage(&llm, "embeddings", usage).await;
         let qv = normalize(v.pop().unwrap_or_default());
-        let near = self.nearest(&llm.model, &qv, 50, None).await?;
+        let near = self.nearest(uid, &llm.model, &qv, 50, None).await?;
         let fts: Vec<i64> = self
             .db()
-            .search_entries(q, 50)
+            .search_entries(uid, q, 50)
             .await
             .unwrap_or_default()
             .into_iter()
@@ -223,8 +230,14 @@ impl Engine {
     }
 
     /// Entries similar to an entry.
-    pub async fn related_entries(&self, id: i64, limit: usize) -> EngineResult<Vec<SemanticHit>> {
-        let llm = self.embedder().await?;
+    pub async fn related_entries(
+        &self,
+        uid: i64,
+        id: i64,
+        limit: usize,
+    ) -> EngineResult<Vec<SemanticHit>> {
+        self.db().owns("entries", id, uid).await?;
+        let llm = self.embedder(uid).await?;
         let v = match self.db().entry_embedding(id, &llm.model).await? {
             Some(v) => v,
             None => {
@@ -245,7 +258,7 @@ impl Engine {
             }
         };
         let near = self
-            .nearest(&llm.model, &v, limit.clamp(1, 50), Some(id))
+            .nearest(uid, &llm.model, &v, limit.clamp(1, 50), Some(id))
             .await?;
         let mut out = vec![];
         for (eid, score) in near {

@@ -118,10 +118,11 @@ fn unique_violation(e: &sqlx::Error) -> bool {
 impl Db {
     // ── Inboxes ─────────────────────────────────────────────────────────────
 
-    pub async fn inboxes(&self) -> DbResult<Vec<Inbox>> {
+    pub async fn inboxes(&self, uid: i64) -> DbResult<Vec<Inbox>> {
         let rows: Vec<InboxRow> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
-            "{INBOX_SELECT} ORDER BY i.title"
+            "{INBOX_SELECT} WHERE i.user_id = ? ORDER BY i.title"
         )))
+        .bind(uid)
         .fetch_all(&self.pool)
         .await?;
         Ok(rows.into_iter().map(Inbox::from).collect())
@@ -147,7 +148,7 @@ impl Db {
         row.map(Inbox::from).ok_or(DbError::NotFound)
     }
 
-    pub async fn create_inbox(&self, n: &NewInbox) -> DbResult<Inbox> {
+    pub async fn create_inbox(&self, uid: i64, n: &NewInbox) -> DbResult<Inbox> {
         let handle = n.handle.trim().to_string();
         if !valid_handle(&handle) {
             return Err(DbError::Invalid(
@@ -160,9 +161,10 @@ impl Db {
             n.title.trim().to_string()
         };
         let r = sqlx::query_scalar::<_, i64>(
-            "INSERT INTO inboxes (handle, title, webhook_secret, view_type, created_at)
-             VALUES (?, ?, ?, ?, ?) RETURNING id",
+            "INSERT INTO inboxes (user_id, handle, title, webhook_secret, view_type, created_at)
+             VALUES (?, ?, ?, ?, ?, ?) RETURNING id",
         )
+        .bind(uid)
         .bind(&handle)
         .bind(&title)
         .bind(new_secret())
@@ -358,10 +360,11 @@ impl Db {
         })
     }
 
-    pub async fn lists(&self) -> DbResult<Vec<FeedList>> {
+    pub async fn lists(&self, uid: i64) -> DbResult<Vec<FeedList>> {
         let rows: Vec<ListRow> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
-            "{LIST_SELECT} ORDER BY l.title"
+            "{LIST_SELECT} WHERE l.user_id = ? ORDER BY l.title"
         )))
+        .bind(uid)
         .fetch_all(&self.pool)
         .await?;
         let mut out = Vec::with_capacity(rows.len());
@@ -392,6 +395,9 @@ impl Db {
     }
 
     async fn write_list_feeds(&self, id: i64, feed_ids: &[i64]) -> DbResult<()> {
+        // Only the list owner's feeds.
+        let owner = self.owner_of("lists", id).await?.unwrap_or(-1);
+        let feed_ids = self.owned_ids("feeds", feed_ids, owner).await?;
         let mut tx = self.pool.begin().await?;
         sqlx::query("DELETE FROM list_feeds WHERE list_id = ?")
             .bind(id)
@@ -421,14 +427,15 @@ impl Db {
         (!s.is_empty()).then_some(s)
     }
 
-    pub async fn create_list(&self, l: &ListInput) -> DbResult<FeedList> {
+    pub async fn create_list(&self, uid: i64, l: &ListInput) -> DbResult<FeedList> {
         if l.title.trim().is_empty() {
             return Err(DbError::Invalid("a list needs a title".into()));
         }
         let r = sqlx::query_scalar::<_, i64>(
-            "INSERT INTO lists (title, description, image, view_type, is_public, slug, created_at)
-             VALUES (?, ?, ?, ?, ?, ?, ?) RETURNING id",
+            "INSERT INTO lists (user_id, title, description, image, view_type, is_public, slug, created_at)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?) RETURNING id",
         )
+        .bind(uid)
         .bind(l.title.trim())
         .bind(l.description.as_deref().filter(|d| !d.trim().is_empty()))
         .bind(l.image.as_deref().filter(|d| !d.trim().is_empty()))
@@ -509,10 +516,12 @@ impl Db {
 
     // ── Smart folders ───────────────────────────────────────────────────────
 
-    pub async fn smart_folders(&self) -> DbResult<Vec<SmartFolder>> {
+    pub async fn smart_folders(&self, uid: i64) -> DbResult<Vec<SmartFolder>> {
         let rows: Vec<SmartRow> = sqlx::query_as(
-            "SELECT id, name, icon, query, sort_order, created_at FROM smart_folders ORDER BY sort_order, name",
+            "SELECT id, name, icon, query, sort_order, created_at FROM smart_folders WHERE user_id = ?
+             ORDER BY sort_order, name",
         )
+        .bind(uid)
         .fetch_all(&self.pool)
         .await?;
         Ok(rows.into_iter().map(SmartRow::into_smart).collect())
@@ -528,14 +537,19 @@ impl Db {
         row.map(SmartRow::into_smart).ok_or(DbError::NotFound)
     }
 
-    pub async fn create_smart_folder(&self, s: &SmartFolderInput) -> DbResult<SmartFolder> {
+    pub async fn create_smart_folder(
+        &self,
+        uid: i64,
+        s: &SmartFolderInput,
+    ) -> DbResult<SmartFolder> {
         if s.name.trim().is_empty() {
             return Err(DbError::Invalid("a smart folder needs a name".into()));
         }
         let id: i64 = sqlx::query_scalar(
-            "INSERT INTO smart_folders (name, icon, query, sort_order, created_at)
-             VALUES (?, ?, ?, (SELECT COALESCE(MAX(sort_order), 0.0) + 1.0 FROM smart_folders), ?) RETURNING id",
+            "INSERT INTO smart_folders (user_id, name, icon, query, sort_order, created_at)
+             VALUES (?1, ?2, ?3, ?4, (SELECT COALESCE(MAX(sort_order), 0.0) + 1.0 FROM smart_folders WHERE user_id = ?1), ?5) RETURNING id",
         )
+        .bind(uid)
         .bind(s.name.trim())
         .bind(s.icon.clone().flatten())
         .bind(serde_json::to_string(&s.query)?)

@@ -26,6 +26,8 @@ const TEST_LIMIT: i64 = 500;
 /// What a feed (or inbox) looks like to a rule.
 #[derive(Debug, Clone, Default)]
 pub struct SourceCtx {
+    /// Whose feed or inbox this is.
+    pub user_id: Option<i64>,
     pub feed_id: Option<i64>,
     pub title: String,
     pub feed_url: String,
@@ -414,13 +416,16 @@ pub(crate) struct WebhookJob {
     pub body: serde_json::Value,
 }
 
+/// (entry id, language) pairs to queue for an AI job.
+type AiJobs = Vec<(i64, String)>;
+
 impl Engine {
     /// Compiled, enabled rules for a trigger (cached until rules change).
-    pub async fn rule_set(&self, trigger: RuleTrigger) -> EngineResult<Arc<RuleSet>> {
-        if let Some(set) = self.0.rule_cache.lock().unwrap().get(&trigger) {
+    pub async fn rule_set(&self, uid: i64, trigger: RuleTrigger) -> EngineResult<Arc<RuleSet>> {
+        if let Some(set) = self.0.rule_cache.lock().unwrap().get(&(uid, trigger)) {
             return Ok(set.clone());
         }
-        let rules = self.db().rules().await?;
+        let rules = self.db().rules(uid).await?;
         let compiled = rules
             .into_iter()
             .filter(|r| r.enabled && r.trigger == trigger)
@@ -438,7 +443,7 @@ impl Engine {
             .rule_cache
             .lock()
             .unwrap()
-            .insert(trigger, set.clone());
+            .insert((uid, trigger), set.clone());
         Ok(set)
     }
 
@@ -446,28 +451,30 @@ impl Engine {
         self.0.rule_cache.lock().unwrap().clear();
     }
 
-    pub async fn create_rule(&self, r: &RuleInput) -> EngineResult<Rule> {
+    pub async fn create_rule(&self, uid: i64, r: &RuleInput) -> EngineResult<Rule> {
         validate(r).map_err(EngineError::Invalid)?;
-        let rule = self.db().create_rule(r).await?;
+        let rule = self.db().create_rule(uid, r).await?;
         self.invalidate_rules();
         Ok(rule)
     }
 
-    pub async fn update_rule(&self, id: i64, r: &RuleInput) -> EngineResult<Rule> {
+    pub async fn update_rule(&self, uid: i64, id: i64, r: &RuleInput) -> EngineResult<Rule> {
         validate(r).map_err(EngineError::Invalid)?;
+        self.db().owns("actions", id, uid).await?;
         let rule = self.db().update_rule(id, r).await?;
         self.invalidate_rules();
         Ok(rule)
     }
 
-    pub async fn delete_rule(&self, id: i64) -> EngineResult<()> {
+    pub async fn delete_rule(&self, uid: i64, id: i64) -> EngineResult<()> {
+        self.db().owns("actions", id, uid).await?;
         self.db().delete_rule(id).await?;
         self.invalidate_rules();
         Ok(())
     }
 
     /// Import rules (appended after the existing ones). Returns how many.
-    pub async fn import_rules(&self, rules: &[RuleInput]) -> EngineResult<usize> {
+    pub async fn import_rules(&self, uid: i64, rules: &[RuleInput]) -> EngineResult<usize> {
         for (i, r) in rules.iter().enumerate() {
             validate(r)
                 .map_err(|e| EngineError::Invalid(format!("rule {} (“{}”): {e}", i + 1, r.name)))?;
@@ -476,7 +483,7 @@ impl Engine {
             let mut r = r.clone();
             r.sort_order = None;
             r.updated_at = None;
-            self.db().create_rule(&r).await?;
+            self.db().create_rule(uid, &r).await?;
         }
         self.invalidate_rules();
         Ok(rules.len())
@@ -503,6 +510,7 @@ impl Engine {
     pub async fn feed_ctx(&self, feed: &Feed) -> EngineResult<SourceCtx> {
         let (folder_ids, folder_names) = self.folder_chain(feed.folder_id).await?;
         Ok(SourceCtx {
+            user_id: self.db().owner_of("feeds", feed.id).await?,
             feed_id: Some(feed.id),
             title: feed.display_title().to_string(),
             feed_url: feed.url.clone(),
@@ -539,7 +547,10 @@ impl Engine {
         src: &SourceCtx,
         entries: &mut [NewEntry],
     ) -> EngineResult<()> {
-        let set = self.rule_set(RuleTrigger::NewEntry).await?;
+        let Some(uid) = src.user_id else {
+            return Ok(());
+        };
+        let set = self.rule_set(uid, RuleTrigger::NewEntry).await?;
         if !set.rules.iter().any(|r| !r.rewrites.is_empty()) {
             return Ok(());
         }
@@ -563,15 +574,33 @@ impl Engine {
         if entry_ids.is_empty() {
             return Ok(Applied::default());
         }
-        let set = self.rule_set(trigger).await?;
-        if set.rules.is_empty() {
-            return Ok(Applied::default());
-        }
+        let mut sets: HashMap<i64, Arc<RuleSet>> = HashMap::new();
         let mut cache = HashMap::new();
         let mut effects = vec![];
         let mut full_text = vec![];
-        let (mut summarize, mut translate) = (vec![], vec![]);
+        // Per owner: entries to summarize and translate, and whether unread
+        // counts changed.
+        let mut ai: HashMap<i64, (AiJobs, AiJobs)> = HashMap::new();
+        let mut changed: Vec<i64> = vec![];
         for id in entry_ids {
+            let owner = match src.and_then(|s| s.user_id) {
+                Some(u) => u,
+                None => match self.db().owner_of("entries", *id).await? {
+                    Some(u) => u,
+                    None => continue,
+                },
+            };
+            let set = match sets.get(&owner) {
+                Some(s) => s.clone(),
+                None => {
+                    let s = self.rule_set(owner, trigger).await?;
+                    sets.insert(owner, s.clone());
+                    s
+                }
+            };
+            if set.rules.is_empty() {
+                continue;
+            }
             let Ok(entry) = self.db().entry(*id).await else {
                 continue;
             };
@@ -585,31 +614,39 @@ impl Engine {
                 continue;
             }
             if !o.effects.is_empty() {
+                if (o.effects.mark_read || o.effects.hide) && !changed.contains(&owner) {
+                    changed.push(owner);
+                }
                 effects.push((entry.id, o.effects.clone()));
             }
             if o.full_text {
                 full_text.push(entry.id);
             }
             if o.notify && !o.effects.hide {
-                self.notify_entry(&entry, &s).await?;
+                self.notify_entry(owner, &entry, &s).await?;
             }
             for url in &o.webhooks {
                 self.enqueue_webhook(url, &entry, &s).await?;
             }
             if o.summarize && !o.effects.hide {
-                summarize.push((entry.id, String::new()));
+                ai.entry(owner)
+                    .or_default()
+                    .0
+                    .push((entry.id, String::new()));
             }
             if let Some(l) = o.translate.filter(|_| !o.effects.hide) {
-                translate.push((entry.id, l));
+                ai.entry(owner).or_default().1.push((entry.id, l));
             }
         }
         self.db().apply_rule_effects(&effects).await?;
-        self.enqueue_ai(crate::ai::reading::SUMMARY_JOB, &summarize)
-            .await?;
-        self.enqueue_ai(crate::ai::reading::TRANSLATE_JOB, &translate)
-            .await?;
-        if effects.iter().any(|(_, e)| e.mark_read || e.hide) {
-            self.emit(Event::UnreadChanged);
+        for (owner, (summarize, translate)) in ai {
+            self.enqueue_ai(Some(owner), crate::ai::reading::SUMMARY_JOB, &summarize)
+                .await?;
+            self.enqueue_ai(Some(owner), crate::ai::reading::TRANSLATE_JOB, &translate)
+                .await?;
+        }
+        for owner in changed {
+            self.emit_to(Some(owner), Event::UnreadChanged);
         }
         let hidden = effects
             .iter()
@@ -621,26 +658,31 @@ impl Engine {
 
     /// Rules with the "when starred" trigger.
     pub async fn on_starred(&self, entry_ids: &[i64]) -> EngineResult<()> {
+        // Callers pass entries of the signed-in user; owners are looked up
+        // per entry.
         let applied = self
             .apply_rules(RuleTrigger::Starred, entry_ids, None)
             .await?;
         self.enqueue_full_text(&applied.full_text).await
     }
 
-    async fn notify_entry(&self, e: &Entry, s: &SourceCtx) -> EngineResult<()> {
+    async fn notify_entry(&self, uid: i64, e: &Entry, s: &SourceCtx) -> EngineResult<()> {
         let title = e.title.clone().unwrap_or_else(|| "New entry".into());
         let body = (!s.title.is_empty()).then(|| s.title.clone());
         let n = self
             .db()
-            .add_notification(Some(e.id), &title, body.as_deref())
+            .add_notification(Some(uid), Some(e.id), &title, body.as_deref())
             .await?;
-        self.emit(Event::Notification {
-            id: n.id,
-            entry_id: n.entry_id,
-            title: n.title.clone(),
-            body: n.body.clone(),
-        });
-        self.dispatch_notification(&n).await;
+        self.emit_to(
+            Some(uid),
+            Event::Notification {
+                id: n.id,
+                entry_id: n.entry_id,
+                title: n.title.clone(),
+                body: n.body.clone(),
+            },
+        );
+        self.dispatch_notification(Some(uid), &n).await;
         Ok(())
     }
 
@@ -693,10 +735,10 @@ impl Engine {
     }
 
     /// Which recent entries a (possibly unsaved) rule would match.
-    pub async fn test_rule(&self, r: &RuleInput) -> EngineResult<RuleTestResult> {
+    pub async fn test_rule(&self, uid: i64, r: &RuleInput) -> EngineResult<RuleTestResult> {
         validate(r).map_err(EngineError::Invalid)?;
         let rule = CompiledRule::compile(rule_from_input(r)).map_err(EngineError::Invalid)?;
-        let entries = self.db().latest_entries(TEST_LIMIT).await?;
+        let entries = self.db().latest_entries(uid, TEST_LIMIT).await?;
         let mut cache = HashMap::new();
         let (mut matched, mut samples) = (0, vec![]);
         for e in &entries {
@@ -718,10 +760,11 @@ impl Engine {
     /// Apply a saved rule's state changes (read, star, read later, hide,
     /// open mode, full text) to existing entries. Notifications, webhooks and
     /// rewrites only happen for new entries.
-    pub async fn run_rule(&self, id: i64) -> EngineResult<RuleRunResult> {
+    pub async fn run_rule(&self, uid: i64, id: i64) -> EngineResult<RuleRunResult> {
+        self.db().owns("actions", id, uid).await?;
         let rule =
             CompiledRule::compile(self.db().rule(id).await?).map_err(EngineError::Invalid)?;
-        let entries = self.db().latest_entries(RUN_LIMIT).await?;
+        let entries = self.db().latest_entries(uid, RUN_LIMIT).await?;
         let mut cache = HashMap::new();
         let (mut effects, mut full_text) = (vec![], vec![]);
         for e in &entries {
@@ -739,7 +782,7 @@ impl Engine {
         self.db().apply_rule_effects(&effects).await?;
         full_text.truncate(200);
         self.enqueue_full_text(&full_text).await?;
-        self.emit(Event::UnreadChanged);
+        self.emit_to(Some(uid), Event::UnreadChanged);
         Ok(RuleRunResult {
             checked: entries.len(),
             matched,
@@ -788,6 +831,7 @@ mod tests {
 
     fn src() -> SourceCtx {
         SourceCtx {
+            user_id: Some(1),
             feed_id: Some(1),
             title: "Rust Blog".into(),
             feed_url: "https://blog.rust-lang.org/feed.xml".into(),

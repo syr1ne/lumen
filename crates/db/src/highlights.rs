@@ -73,8 +73,8 @@ impl Db {
         }
         let now = now_ms();
         let id: i64 = sqlx::query_scalar(
-            "INSERT INTO highlights (entry_id, text, prefix, suffix, note, color, created_at, updated_at)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?) RETURNING id",
+            "INSERT INTO highlights (user_id, entry_id, text, prefix, suffix, note, color, created_at, updated_at)
+             VALUES ((SELECT user_id FROM entries WHERE id = ?1), ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8) RETURNING id",
         )
         .bind(entry_id)
         .bind(text)
