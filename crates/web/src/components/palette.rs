@@ -53,7 +53,7 @@ fn command_icon(id: &str) -> I {
 }
 
 /// Palette items from the command registry, the views and the settings index.
-fn commands() -> Vec<Item> {
+fn commands(app: App) -> Vec<Item> {
     let mut v: Vec<Item> = crate::commands::COMMANDS
         .iter()
         .filter(|c| c.palette)
@@ -71,6 +71,77 @@ fn commands() -> Vec<Item> {
             view_icon(view),
             keys,
             move |a| a.set_view(view),
+        ));
+    }
+    // Integrations and lists, from the current data.
+    for (label, run) in crate::components::integrations::targets(app) {
+        v.push(item(
+            format!("Save to {label}"),
+            "Entry",
+            I::Upload,
+            "",
+            move |a| match a.selected.get_untracked() {
+                Some(id) => run(id),
+                None => a.toast("Select an entry first"),
+            },
+        ));
+    }
+    for l in app.collections.with_untracked(|c| c.lists.clone()) {
+        let id = l.id;
+        v.push(item(
+            format!("Go to list: {}", l.title),
+            "Lists",
+            I::Layers,
+            "",
+            move |a| a.select_source(crate::state::Source::List(id)),
+        ));
+        v.push(item(
+            format!("Edit list: {}", l.title),
+            "Lists",
+            I::Edit,
+            "",
+            move |a| a.modal.set(crate::state::Modal::EditList(Some(id))),
+        ));
+        v.push(item(
+            format!("Copy list ID: {}", l.title),
+            "Lists",
+            I::Link,
+            "",
+            move |a| {
+                crate::util::copy_to_clipboard(&id.to_string());
+                a.toast("List ID copied");
+            },
+        ));
+        if let (true, Some(slug)) = (l.is_public, l.slug.clone()) {
+            let url = crate::components::collections::public_url(&slug);
+            let url2 = url.clone();
+            v.push(item(
+                format!("Copy list URL: {}", l.title),
+                "Lists",
+                I::Link,
+                "",
+                move |a| {
+                    crate::util::copy_to_clipboard(&url);
+                    a.toast("List link copied");
+                },
+            ));
+            v.push(item(
+                format!("Open list page: {}", l.title),
+                "Lists",
+                I::External,
+                "",
+                move |_| crate::util::open_in_new_tab(&url2),
+            ));
+        }
+    }
+    for i in app.collections.with_untracked(|c| c.inboxes.clone()) {
+        let id = i.id;
+        v.push(item(
+            format!("Go to inbox: {}", i.title),
+            "Inboxes",
+            I::Inbox,
+            "",
+            move |a| a.select_source(crate::state::Source::Inbox(id)),
         ));
     }
     for (label, tab) in crate::components::settings::SETTINGS_INDEX {
@@ -200,7 +271,7 @@ pub fn Palette() -> impl IntoView {
 }
 
 fn all_items(app: App) -> Vec<Item> {
-    let mut all = commands();
+    let mut all = commands(app);
     let (folders, feeds) = app.tree.with(|t| {
         let folders = folder_options(t);
         let mut feeds = vec![];

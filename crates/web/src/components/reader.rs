@@ -278,6 +278,11 @@ pub fn Reader(#[prop(optional)] peek: bool) -> impl IntoView {
                                         <Icon i=I::Link />
                                     </button>
                                 })}
+                                <button class="icon-btn" title="Save to… (Shift+S)" aria-label="Save to" on:click=move |ev: web_sys::MouseEvent| {
+                                    app.save_menu.set(Some((id, ev.client_x() as f64 - 200.0, ev.client_y() as f64 + 16.0)));
+                                }>
+                                    <Icon i=I::Bookmark />
+                                </button>
                                 <button class="icon-btn" title="Share (⌥⌘S)" aria-label="Share" on:click=move |_| commands::run(app, "entry.share")>
                                     <Icon i=I::Upload />
                                 </button>

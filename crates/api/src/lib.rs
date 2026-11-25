@@ -5,6 +5,7 @@
 
 mod collections;
 pub mod error;
+mod integrations;
 mod routes;
 mod rules;
 
@@ -94,6 +95,41 @@ pub fn router(engine: Engine) -> Router {
         .route("/api/settings/{group}/reset", post(routes::reset_settings))
         .route("/api/maintenance/vacuum", post(routes::vacuum))
         .route("/api/maintenance/reindex", post(routes::reindex))
+        .route("/api/integrations", get(integrations::list))
+        .route("/api/integrations/export", get(integrations::export))
+        .route("/api/integrations/import", post(integrations::import))
+        .route(
+            "/api/integrations/custom",
+            get(integrations::list_custom).post(integrations::create_custom),
+        )
+        .route(
+            "/api/integrations/custom/preview",
+            post(integrations::preview_custom),
+        )
+        .route(
+            "/api/integrations/custom/{id}",
+            axum::routing::put(integrations::update_custom).delete(integrations::delete_custom),
+        )
+        .route(
+            "/api/integrations/notion/databases",
+            post(integrations::notion_databases),
+        )
+        .route(
+            "/api/integrations/notion/databases/{id}/properties",
+            get(integrations::notion_properties),
+        )
+        .route(
+            "/api/integrations/{kind}",
+            axum::routing::put(integrations::save),
+        )
+        .route(
+            "/api/entries/{id}/save/{kind}",
+            post(integrations::save_entry),
+        )
+        .route(
+            "/api/entries/{id}/custom/{cid}",
+            post(integrations::run_custom),
+        )
         .route(
             "/api/inboxes",
             get(collections::list_inboxes).post(collections::create_inbox),

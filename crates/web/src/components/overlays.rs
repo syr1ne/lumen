@@ -212,6 +212,11 @@ pub fn EntryMenu() -> impl IntoView {
                         <MenuItem icon=if starred { I::StarFilled } else { I::Star } label=if starred { "Unstar".into() } else { "Star".into() } keys="S" on=run(|a, id| a.toggle_star(id)) />
                         <MenuItem icon=I::Bookmark label=if later { "Remove from Read later".into() } else { "Read later".into() } keys="B" on=run(|a, id| a.toggle_read_later(id)) />
                         <MenuItem icon=if read { I::Circle } else { I::Check } label=if read { "Mark unread".into() } else { "Mark read".into() } keys="M" on=run(|a, id| a.toggle_read(id)) />
+                        <MenuItem icon=I::Upload label="Save to…".into() keys="⇧S" on=Callback::new(move |_| {
+                            let (mx, my) = (m.x, m.y);
+                            app.entry_menu.set(None);
+                            app.save_menu.set(Some((id, mx, my)));
+                        }) />
                         <div class="menu-sep"></div>
                         <MenuItem icon=I::CheckAll label="Mark above as read".into() on=run(|a, id| a.mark_relative(id, true)) />
                         <MenuItem icon=I::CheckAll label="Mark below as read".into() on=run(|a, id| a.mark_relative(id, false)) />

@@ -874,3 +874,149 @@ async fn lists_smart_folders_and_public_pages() {
     }
     assert_eq!(call(&app, "POST", "/api/smart-folders", Some(json!({"name": "Bad", "query": {"conditions": {"any": [[{"field": "entry_title", "op": "regex", "value": "("}]]}}}))).await.0, StatusCode::UNPROCESSABLE_ENTITY);
 }
+
+#[tokio::test]
+async fn integrations_save_entries_and_keep_secrets_private() {
+    use wiremock::matchers::{body_partial_json, header as h, method};
+    let server = MockServer::start().await;
+    Mock::given(path("/f.xml"))
+        .respond_with(ResponseTemplate::new(200).set_body_string(rss(1)))
+        .mount(&server)
+        .await;
+    Mock::given(method("POST"))
+        .and(path("/api/bookmarks/"))
+        .and(h("authorization", "Token ld-secret"))
+        .and(body_partial_json(
+            json!({"url": "https://s.test/0", "tag_names": ["lumen", "rss"]}),
+        ))
+        .respond_with(ResponseTemplate::new(201).set_body_json(json!({"id": 1})))
+        .expect(1)
+        .mount(&server)
+        .await;
+    Mock::given(method("PUT"))
+        .and(path("/custom"))
+        .and(h("x-key", "k1"))
+        .and(body_partial_json(json!({"t": "Post 0 about ferris"})))
+        .respond_with(ResponseTemplate::new(200))
+        .expect(1)
+        .mount(&server)
+        .await;
+    let (app, _) = app().await;
+    let (_, feed) = call(
+        &app,
+        "POST",
+        "/api/feeds",
+        Some(json!({"url": format!("{}/f.xml", server.uri())})),
+    )
+    .await;
+    let (_, page) = call(
+        &app,
+        "GET",
+        &format!("/api/entries?feed_id={}", feed["id"]),
+        None,
+    )
+    .await;
+    let eid = page["entries"][0]["id"].as_i64().unwrap();
+
+    // Turning on without the required token is refused; with it, the token isn't echoed.
+    let (st, _) = call(
+        &app,
+        "PUT",
+        "/api/integrations/linkding",
+        Some(json!({"enabled": true, "config": {"url": server.uri()}})),
+    )
+    .await;
+    assert_eq!(st, StatusCode::UNPROCESSABLE_ENTITY);
+    let (st, state) = call(&app, "PUT", "/api/integrations/linkding",
+        Some(json!({"enabled": true, "config": {"url": server.uri(), "tags": "lumen rss"}, "secrets": {"token": "ld-secret"}}))).await;
+    assert_eq!(st, StatusCode::OK, "{state}");
+    assert_eq!(state["configured"], true);
+    assert_eq!(state["secrets_set"], json!(["token"]));
+    let (_, all) = call(&app, "GET", "/api/integrations", None).await;
+    assert!(!all.to_string().contains("ld-secret"));
+    // Saving keeps the token when it's omitted.
+    call(
+        &app,
+        "PUT",
+        "/api/integrations/linkding",
+        Some(json!({"enabled": true, "config": {"url": server.uri(), "tags": "lumen rss"}})),
+    )
+    .await;
+
+    let (st, r) = call(
+        &app,
+        "POST",
+        &format!("/api/entries/{eid}/save/linkding"),
+        None,
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK, "{r}");
+    assert_eq!(r["message"], "Saved to linkding");
+    let (st, _) = call(
+        &app,
+        "POST",
+        &format!("/api/entries/{eid}/save/readwise"),
+        None,
+    )
+    .await;
+    assert_eq!(
+        st,
+        StatusCode::UNPROCESSABLE_ENTITY,
+        "off integrations refuse"
+    );
+
+    // Custom HTTP integration, previewed then run.
+    let custom = json!({"name": "My API", "kind": "http", "template": {"method": "PUT", "url": format!("{}/custom?u=[url]", server.uri()),
+        "headers": [["X-Key", "k1"]], "body": "{\"t\": \"[title]\", \"md\": \"[content_markdown]\"}"}});
+    let (_, preview) = call(
+        &app,
+        "POST",
+        "/api/integrations/custom/preview",
+        Some(json!({"integration": custom, "entry_id": eid})),
+    )
+    .await;
+    assert!(
+        preview["url"]
+            .as_str()
+            .unwrap()
+            .ends_with("u=https%3A%2F%2Fs.test%2F0"),
+        "{preview}"
+    );
+    let (st, c) = call(&app, "POST", "/api/integrations/custom", Some(custom)).await;
+    assert_eq!(st, StatusCode::CREATED);
+    let (st, r) = call(
+        &app,
+        "POST",
+        &format!("/api/entries/{eid}/custom/{}", c["id"]),
+        None,
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK, "{r}");
+    // URL-scheme integrations hand the URL back to the browser.
+    let (_, scheme) = call(&app, "POST", "/api/integrations/custom", Some(json!({"name": "Things", "kind": "url_scheme", "template": {"url": "things:///add?title=[title]"}}))).await;
+    let (_, r) = call(
+        &app,
+        "POST",
+        &format!("/api/entries/{eid}/custom/{}", scheme["id"]),
+        None,
+    )
+    .await;
+    assert_eq!(
+        r["open_url"],
+        "things:///add?title=Post%200%20about%20ferris"
+    );
+    assert_eq!(call(&app, "POST", "/api/integrations/custom", Some(json!({"name": "x", "kind": "url_scheme", "template": {"url": "javascript:alert(1)"}}))).await.0, StatusCode::UNPROCESSABLE_ENTITY);
+
+    // Export without secrets, then with.
+    let (_, x) = call(&app, "GET", "/api/integrations/export", None).await;
+    assert!(!x.to_string().contains("ld-secret"));
+    assert_eq!(x["custom"].as_array().unwrap().len(), 2);
+    let (_, x2) = call(&app, "GET", "/api/integrations/export?secrets=true", None).await;
+    assert_eq!(
+        x2["integrations"]["linkding"]["secrets"]["token"],
+        "ld-secret"
+    );
+    let (st, imported) = call(&app, "POST", "/api/integrations/import", Some(x)).await;
+    assert_eq!(st, StatusCode::OK, "{imported}");
+    assert_eq!(imported["custom"], 2);
+}

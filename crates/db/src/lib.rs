@@ -5,6 +5,7 @@ pub mod collections;
 pub mod entries;
 pub mod feeds;
 pub mod folders;
+pub mod integrations;
 pub mod jobs;
 pub mod models;
 pub mod playback;

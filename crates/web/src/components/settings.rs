@@ -63,6 +63,18 @@ pub const SETTINGS_INDEX: &[(&str, SettingsTab)] = &[
         "Push notifications on this device",
         SettingsTab::Notifications,
     ),
+    (
+        "Integrations (Readwise, Instapaper, Notion, Obsidian…)",
+        SettingsTab::Integrations,
+    ),
+    (
+        "Custom integrations (HTTP, URL schemes)",
+        SettingsTab::Integrations,
+    ),
+    (
+        "Export or import integration settings",
+        SettingsTab::Integrations,
+    ),
     ("Keyboard shortcuts", SettingsTab::Shortcuts),
     ("Import OPML", SettingsTab::Data),
     ("Export OPML", SettingsTab::Data),
@@ -90,6 +102,7 @@ pub fn SettingsDialog(tab: SettingsTab) -> impl IntoView {
                         SettingsTab::Feeds => view! { <FeedsTab /> }.into_any(),
                         SettingsTab::Media => view! { <MediaTab /> }.into_any(),
                         SettingsTab::Notifications => view! { <crate::components::channels::NotificationsTab /> }.into_any(),
+                        SettingsTab::Integrations => view! { <crate::components::integrations::IntegrationsTab /> }.into_any(),
                         SettingsTab::Shortcuts => view! { <ShortcutsTab /> }.into_any(),
                         SettingsTab::Data => view! { <DataTab /> }.into_any(),
                     }}

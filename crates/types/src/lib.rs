@@ -11,9 +11,11 @@
 
 mod channels;
 mod collections;
+mod integrations;
 mod rules;
 pub use channels::*;
 pub use collections::*;
+pub use integrations::*;
 pub use rules::*;
 
 use serde::{Deserialize, Serialize};

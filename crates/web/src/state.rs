@@ -84,17 +84,19 @@ pub enum SettingsTab {
     Feeds,
     Media,
     Notifications,
+    Integrations,
     Shortcuts,
     Data,
 }
 
 impl SettingsTab {
-    pub const ALL: [SettingsTab; 7] = [
+    pub const ALL: [SettingsTab; 8] = [
         SettingsTab::General,
         SettingsTab::Appearance,
         SettingsTab::Feeds,
         SettingsTab::Media,
         SettingsTab::Notifications,
+        SettingsTab::Integrations,
         SettingsTab::Shortcuts,
         SettingsTab::Data,
     ];
@@ -105,6 +107,7 @@ impl SettingsTab {
             SettingsTab::Feeds => "Feeds",
             SettingsTab::Media => "Images & media",
             SettingsTab::Notifications => "Notifications",
+            SettingsTab::Integrations => "Integrations",
             SettingsTab::Shortcuts => "Shortcuts",
             SettingsTab::Data => "Data",
         }
@@ -238,6 +241,9 @@ pub struct App {
     pub player: Player,
     pub lightbox: RwSignal<Option<Lightbox>>,
     pub collections: RwSignal<Collections>,
+    pub integrations: RwSignal<crate::components::integrations::Integrations>,
+    /// "Save to…" menu: (entry id, x, y).
+    pub save_menu: RwSignal<Option<(i64, f64, f64)>>,
     /// Width of the entry list in px (grid and masonry layouts).
     pub list_width: RwSignal<f64>,
     next_toast: StoredValue<u64>,
@@ -293,6 +299,8 @@ impl App {
             player: Player::new(),
             lightbox: RwSignal::new(None),
             collections: RwSignal::new(Collections::default()),
+            integrations: RwSignal::new(Default::default()),
+            save_menu: RwSignal::new(None),
             list_width: RwSignal::new(400.0),
             next_toast: StoredValue::new(0),
             tree_refresh_queued: StoredValue::new(false),

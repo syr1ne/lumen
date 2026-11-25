@@ -63,6 +63,7 @@ fn Root() -> impl IntoView {
     sse::connect(app);
     keys::install(app);
     player::Player::install(app);
+    components::integrations::reload(app);
     // Don't lose a settings change made just before closing or reloading.
     let _ = window_event_listener(leptos::ev::pagehide, move |_| app.flush_ui_save());
 
@@ -113,6 +114,7 @@ fn Root() -> impl IntoView {
             Modal::EditInbox(id) => view! { <components::collections::InboxDialog id=id /> }.into_any(),
             Modal::EditSmart(id) => view! { <components::collections::SmartDialog id=id /> }.into_any(),
         }}
+        <components::integrations::SaveMenu />
         <CornerPlayer />
         <ExpandedPlayer />
         <Lightbox />

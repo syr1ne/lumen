@@ -236,6 +236,7 @@ pub fn install(app: App) {
             (_, "/") => Some("timeline.search"),
             (_, "?") => Some("app.help"),
             (_, "i") => Some("entry.gallery"),
+            (_, "S") => Some("entry.save_to"),
             (_, "p") => Some("entry.peek"),
             (_, k @ ("1" | "2" | "3" | "4" | "5" | "6")) => {
                 // Numbers follow the (customisable) tab order.

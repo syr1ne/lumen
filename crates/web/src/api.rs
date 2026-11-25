@@ -361,3 +361,89 @@ pub async fn vapid_key() -> ApiResult<serde_json::Value> {
 pub async fn notifications_list() -> ApiResult<Vec<Notification>> {
     get("/api/notifications?limit=20").await
 }
+
+pub async fn integrations() -> ApiResult<Vec<IntegrationState>> {
+    get("/api/integrations").await
+}
+
+pub async fn save_integration(kind: &str, i: &IntegrationInput) -> ApiResult<IntegrationState> {
+    with_body(Method::PUT, &format!("/api/integrations/{kind}"), i).await
+}
+
+pub async fn save_entry(id: i64, kind: &str, r: &SaveRequest) -> ApiResult<SaveResult> {
+    with_body(Method::POST, &format!("/api/entries/{id}/save/{kind}"), r).await
+}
+
+pub async fn custom_integrations() -> ApiResult<Vec<CustomIntegration>> {
+    get("/api/integrations/custom").await
+}
+
+pub async fn create_custom(c: &CustomIntegrationInput) -> ApiResult<CustomIntegration> {
+    with_body(Method::POST, "/api/integrations/custom", c).await
+}
+
+pub async fn update_custom(id: i64, c: &CustomIntegrationInput) -> ApiResult<CustomIntegration> {
+    with_body(Method::PUT, &format!("/api/integrations/custom/{id}"), c).await
+}
+
+pub async fn delete_custom(id: i64) -> ApiResult<()> {
+    delete(&format!("/api/integrations/custom/{id}")).await
+}
+
+pub async fn preview_custom(
+    c: &CustomIntegrationInput,
+    entry_id: i64,
+) -> ApiResult<RenderedRequest> {
+    with_body(
+        Method::POST,
+        "/api/integrations/custom/preview",
+        &serde_json::json!({ "integration": c, "entry_id": entry_id }),
+    )
+    .await
+}
+
+pub async fn run_custom(entry_id: i64, cid: i64, r: &SaveRequest) -> ApiResult<SaveResult> {
+    with_body(
+        Method::POST,
+        &format!("/api/entries/{entry_id}/custom/{cid}"),
+        r,
+    )
+    .await
+}
+
+pub async fn import_integrations(x: &IntegrationsExport) -> ApiResult<serde_json::Value> {
+    with_body(Method::POST, "/api/integrations/import", x).await
+}
+
+pub async fn notion_databases(token: Option<String>) -> ApiResult<Vec<(String, String)>> {
+    let v: Vec<serde_json::Value> = with_body(
+        Method::POST,
+        "/api/integrations/notion/databases",
+        &serde_json::json!({ "token": token }),
+    )
+    .await?;
+    Ok(v.into_iter()
+        .filter_map(|d| {
+            Some((
+                d["id"].as_str()?.to_string(),
+                d["name"].as_str()?.to_string(),
+            ))
+        })
+        .collect())
+}
+
+pub async fn notion_properties(db: &str) -> ApiResult<Vec<(String, String)>> {
+    let v: Vec<serde_json::Value> = get(&format!(
+        "/api/integrations/notion/databases/{}/properties",
+        encode_component(db)
+    ))
+    .await?;
+    Ok(v.into_iter()
+        .filter_map(|d| {
+            Some((
+                d["name"].as_str()?.to_string(),
+                d["id"].as_str()?.to_string(),
+            ))
+        })
+        .collect())
+}

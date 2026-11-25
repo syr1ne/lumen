@@ -492,6 +492,12 @@ pub static COMMANDS: &[Command] = &[
             });
         })
     }),
+    cmd!("entry.save_to", "Save to…", Entry, "Shift+S", true, |a| {
+        with_selected(a, |a, id| {
+            let (vw, _) = crate::util::viewport();
+            a.save_menu.set(Some((id, vw - 280.0, 60.0)));
+        })
+    }),
     cmd!("entry.gallery", "Image gallery", Entry, "i", true, |a| {
         match a.selected.get_untracked() {
             Some(id) if a.cache.with_untracked(|c| c.contains_key(&id)) => {

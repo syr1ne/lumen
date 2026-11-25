@@ -36,6 +36,11 @@ use crate::{
         crate::rules::update_rule, crate::rules::delete_rule, crate::rules::test_rule,
         crate::rules::run_rule, crate::rules::export_rules, crate::rules::import_rules,
         crate::rules::notifications, crate::rules::read_notifications,
+        crate::integrations::list, crate::integrations::save, crate::integrations::save_entry,
+        crate::integrations::notion_databases, crate::integrations::notion_properties,
+        crate::integrations::list_custom, crate::integrations::create_custom, crate::integrations::update_custom,
+        crate::integrations::delete_custom, crate::integrations::preview_custom, crate::integrations::run_custom,
+        crate::integrations::export, crate::integrations::import,
         crate::rules::list_channels, crate::rules::create_channel, crate::rules::update_channel,
         crate::rules::delete_channel, crate::rules::test_channel, crate::rules::vapid_key,
         crate::collections::list_inboxes, crate::collections::create_inbox, crate::collections::update_inbox,
@@ -53,6 +58,7 @@ use crate::{
         (name = "entries", description = "Timeline, reading state and search"),
         (name = "rules", description = "Automation rules and notifications"),
         (name = "collections", description = "Inboxes, lists and smart folders"),
+        (name = "integrations", description = "Send entries to other services"),
         (name = "settings"), (name = "data"), (name = "events")
     )
 )]
