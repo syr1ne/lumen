@@ -256,6 +256,25 @@ pub static COMMANDS: &[Command] = &[
         }
     ),
     cmd!("entry.share", "Share", Entry, "Alt+⌘S", true, share),
+    cmd!(
+        "entry.print",
+        "Print or save as PDF",
+        Entry,
+        "⌘P",
+        true,
+        |_| { crate::reader_extras::print() }
+    ),
+    cmd!("app.find", "Find in page", App, "", true, |a| a
+        .find_open
+        .set(true)),
+    cmd!(
+        "app.customize_toolbar",
+        "Customise the reader toolbar…",
+        App,
+        "",
+        true,
+        |a| a.modal.set(Modal::Settings(SettingsTab::Appearance))
+    ),
     cmd!("ai.toggle_chat", "AI chat", App, "⌘I", true, |a| {
         crate::components::chat::toggle(a)
     }),

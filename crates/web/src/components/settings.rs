@@ -16,6 +16,7 @@ use crate::{
 
 /// Every setting by name, so the palette can jump to it.
 pub const SETTINGS_INDEX: &[(&str, SettingsTab)] = &[
+    ("Language", SettingsTab::General),
     ("Show unread only", SettingsTab::General),
     ("Group timeline by date", SettingsTab::General),
     ("Sort order (newest / oldest first)", SettingsTab::General),
@@ -107,6 +108,28 @@ pub const SETTINGS_INDEX: &[(&str, SettingsTab)] = &[
     ("Delete account", SettingsTab::Account),
     ("Users (add, disable, reset passwords)", SettingsTab::Users),
     ("Allow sign-up", SettingsTab::Users),
+    ("About Lumen, version and diagnostics", SettingsTab::About),
+    ("What's new", SettingsTab::About),
+    ("Welcome tour", SettingsTab::About),
+    ("Accent colour", SettingsTab::Appearance),
+    ("Interface size and font", SettingsTab::Appearance),
+    (
+        "Article font, size, line height and colour",
+        SettingsTab::Appearance,
+    ),
+    ("Date format", SettingsTab::Appearance),
+    ("Code colouring", SettingsTab::Appearance),
+    ("Reduce motion", SettingsTab::Appearance),
+    ("Custom CSS", SettingsTab::Appearance),
+    ("Reader toolbar buttons", SettingsTab::Appearance),
+    (
+        "Warn before opening links to other sites",
+        SettingsTab::General,
+    ),
+    ("Rebind shortcuts", SettingsTab::Shortcuts),
+    ("Download a backup", SettingsTab::Data),
+    ("Empty the image cache", SettingsTab::Data),
+    ("Reset this device", SettingsTab::Data),
 ];
 
 #[component]
@@ -136,6 +159,7 @@ pub fn SettingsDialog(tab: SettingsTab) -> impl IntoView {
                         SettingsTab::Account => view! { <crate::auth::AccountTab /> }.into_any(),
                         SettingsTab::Users if crate::auth::is_admin() => view! { <crate::auth::UsersTab /> }.into_any(),
                         SettingsTab::Users => view! { <p class="muted">"Only an admin can manage users."</p> }.into_any(),
+                        SettingsTab::About => view! { <crate::about::AboutTab /> }.into_any(),
                     }}
                 </div>
             </div>
@@ -176,6 +200,147 @@ fn Choice(
                 {options.into_iter().map(|(v, l)| view! { <option value=v selected=move || get.get() == v>{l}</option> }).collect_view()}
             </select>
         </label>
+    }
+}
+
+/// Settings › Appearance: accent, scale, fonts, article typography, motion
+/// and custom CSS.
+#[component]
+fn TypeAndColour() -> impl IntoView {
+    let app = app();
+    let text = move |f: fn(&UiSettings) -> String| Signal::derive(move || app.ui.with(f));
+    let (rm_g, rm_s) = ui_toggle(app, |u| u.reduce_motion, |u, v| u.reduce_motion = v);
+    let (pc_g, pc_s) = ui_toggle(app, |u| u.pointer_cursor, |u, v| u.pointer_cursor = v);
+    let (mo_g, mo_s) = ui_toggle(app, |u| u.modal_overlay, |u, v| u.modal_overlay = v);
+    let (ch_g, ch_s) = ui_toggle(app, |u| u.code_highlight, |u, v| u.code_highlight = v);
+    let (ah_g, ah_s) = ui_toggle(
+        app,
+        |u| u.auto_hide_reader_header,
+        |u, v| u.auto_hide_reader_header = v,
+    );
+    let css = RwSignal::new(app.ui.with_untracked(|u| u.custom_css.clone()));
+    let font_options = |default: &'static str| {
+        vec![
+            ("", default),
+            ("sans", "Sans-serif"),
+            ("serif", "Serif"),
+            ("mono", "Monospace"),
+            ("custom", "Another font…"),
+        ]
+    };
+    let font_choice = move |f: fn(&UiSettings) -> String| {
+        Signal::derive(move || {
+            let v = app.ui.with(f);
+            if ["", "sans", "serif", "mono"].contains(&v.as_str()) {
+                v
+            } else {
+                "custom".into()
+            }
+        })
+    };
+    view! {
+        <section class="settings-section">
+            <h3>"Colour and type"</h3>
+            <div class="setting">
+                <span class="setting-text"><span>"Accent colour"</span></span>
+                <div class="accent-swatches" role="radiogroup" aria-label="Accent colour">
+                    <button class="accent-swatch" style="background:#0b7560" aria-label="Lumen green (default)" role="radio"
+                        aria-checked=move || app.ui.with(|u| u.accent_color.is_empty()).to_string()
+                        on:click=move |_| app.update_ui(|u| u.accent_color.clear())></button>
+                    {crate::appearance::ACCENTS.iter().map(|(name, light, _)| {
+                        let name = name.to_string();
+                        let n2 = name.clone();
+                        view! {
+                            <button class="accent-swatch" style=format!("background:{light}") aria-label=name.clone() role="radio"
+                                aria-checked=move || app.ui.with(|u| u.accent_color == n2).to_string()
+                                on:click=move |_| { let n = name.clone(); app.update_ui(move |u| u.accent_color = n) }></button>
+                        }
+                    }).collect_view()}
+                    <input type="color" aria-label="Custom accent colour"
+                        prop:value=move || app.ui.with(|u| if u.accent_color.starts_with('#') { u.accent_color.clone() } else { "#0b7560".into() })
+                        on:change=move |ev| { let v = event_target_value(&ev); app.update_ui(move |u| u.accent_color = v) } />
+                </div>
+            </div>
+            <label class="setting">
+                <span class="setting-text"><span>"Interface size"</span></span>
+                <select on:change=move |ev| { let v: f64 = event_target_value(&ev).parse().unwrap_or(1.0); app.update_ui(move |u| u.ui_scale = v) }>
+                    {[(0.9, "Smaller"), (1.0, "Default"), (1.1, "Larger"), (1.2, "Largest")].into_iter().map(|(v, l)| view! {
+                        <option value=v.to_string() selected=move || (app.ui.with(|u| u.ui_scale) - v).abs() < 0.01>{l}</option>
+                    }).collect_view()}
+                </select>
+            </label>
+            <Choice label="Interface font" options=font_options("System font") get=font_choice(|u| u.ui_font.clone())
+                set=Callback::new(move |v: String| if v != "custom" { app.update_ui(move |u| u.ui_font = v) } else { app.update_ui(|u| u.ui_font = "Helvetica Neue".into()) }) />
+            <Show when=move || font_choice(|u| u.ui_font.clone()).get() == "custom">
+                <TextField label="Interface font name" placeholder="e.g. IBM Plex Sans" get=text(|u| u.ui_font.clone())
+                    set=Callback::new(move |v: String| app.update_ui(move |u| u.ui_font = v.trim().to_string())) />
+            </Show>
+        </section>
+        <section class="settings-section">
+            <h3>"Articles"</h3>
+            <Choice label="Article font" options=font_options("Reading serif (default)") get=font_choice(|u| u.reader_font.clone())
+                set=Callback::new(move |v: String| if v != "custom" { app.update_ui(move |u| u.reader_font = v) } else { app.update_ui(|u| u.reader_font = "Charter".into()) }) />
+            <Show when=move || font_choice(|u| u.reader_font.clone()).get() == "custom">
+                <TextField label="Article font name" placeholder="e.g. Literata" get=text(|u| u.reader_font.clone())
+                    set=Callback::new(move |v: String| app.update_ui(move |u| u.reader_font = v.trim().to_string())) />
+            </Show>
+            <label class="setting">
+                <span class="setting-text"><span>"Text size"</span><small>{move || format!("{} px", app.ui.with(|u| u.reader_font_size))}</small></span>
+                <input type="range" min="14" max="26" step="1" prop:value=move || app.ui.with(|u| u.reader_font_size).to_string()
+                    on:input=move |ev| { if let Ok(v) = event_target_value(&ev).parse::<u32>() { app.update_ui(move |u| u.reader_font_size = v) } } />
+            </label>
+            <Choice label="Line height"
+                options=vec![("1.25", "Tight"), ("1.4", "Snug"), ("1.55", "Normal"), ("1.68", "Relaxed (default)"), ("2", "Loose")]
+                get=Signal::derive(move || { let v = app.ui.with(|u| u.reader_line_height); [1.25, 1.4, 1.55, 1.68, 2.0].into_iter().min_by(|a, b| (a - v).abs().total_cmp(&(b - v).abs())).map(|x| if x == 2.0 { "2".to_string() } else { x.to_string() }).unwrap_or_default() })
+                set=Callback::new(move |v: String| { let v: f64 = v.parse().unwrap_or(1.68); app.update_ui(move |u| u.reader_line_height = v) }) />
+            <Choice label="Text colour"
+                options=vec![("default", "Default"), ("high_contrast", "High contrast"), ("soft", "Soft"), ("warm", "Warm")]
+                get=text(|u| u.reader_text_color.clone())
+                set=Callback::new(move |v: String| app.update_ui(move |u| u.reader_text_color = v)) />
+            <Choice label="Dates"
+                options=vec![("", "Relative and local (default)"), ("ymd", "2026-11-25 14:30"), ("dmy", "25/11/2026 14:30"), ("mdy", "11/25/2026 14:30")]
+                get=text(|u| u.date_format.clone())
+                set=Callback::new(move |v: String| app.update_ui(move |u| u.date_format = v)) />
+            <Toggle label="Colour code blocks" get=ch_g set=ch_s />
+            <Toggle label="Hide the article header while scrolling" get=ah_g set=ah_s />
+        </section>
+        <section class="settings-section">
+            <h3>"Interface"</h3>
+            <Toggle label="Reduce motion" hint="Turns off animations; your system's setting is always honoured." get=rm_g set=rm_s />
+            <Toggle label="Hand cursor on clickable things" get=pc_g set=pc_s />
+            <Toggle label="Dim the page behind dialogs" get=mo_g set=mo_s />
+        </section>
+        <section class="settings-section">
+            <h3>"Reader toolbar"</h3>
+            <p class="muted small">"Hidden buttons stay available in the command palette (⌘K) and through their shortcuts."</p>
+            <div class="toolbar-choices">
+                {crate::appearance::TOOLBAR.iter().map(|(id, label)| {
+                    let id = id.to_string();
+                    let i2 = id.clone();
+                    view! {
+                        <label class="check">
+                            <input type="checkbox" prop:checked=move || app.ui.with(|u| !u.toolbar_hidden.contains(&i2))
+                                on:change=move |ev| {
+                                    let show = event_target_checked(&ev);
+                                    let id = id.clone();
+                                    app.update_ui(move |u| { u.toolbar_hidden.retain(|x| *x != id); if !show { u.toolbar_hidden.push(id) } });
+                                } />
+                            {*label}
+                        </label>
+                    }
+                }).collect_view()}
+            </div>
+        </section>
+        <section class="settings-section">
+            <h3>"Custom CSS"</h3>
+            <p class="muted small">"Applied to the whole app as you type. Articles are inside .prose, e.g. .prose p { text-align: justify }."</p>
+            <textarea class="css-editor" spellcheck="false" aria-label="Custom CSS" prop:value=move || css.get()
+                on:input=move |ev| {
+                    let v = event_target_value(&ev);
+                    css.set(v.clone());
+                    app.update_ui(move |u| u.custom_css = v);
+                }></textarea>
+        </section>
     }
 }
 
@@ -248,6 +413,25 @@ fn GeneralTab() -> impl IntoView {
     );
     view! {
         <section class="settings-section">
+            <h3>"Language"</h3>
+            <label class="setting">
+                <span class="setting-text"><span>"Language"</span><small>"Translations of the interface; articles stay as they are."</small></span>
+                <select on:change=move |ev| {
+                    let code = event_target_value(&ev);
+                    let mut ui = app.ui.get_untracked();
+                    ui.language = code.clone();
+                    spawn_local(async move {
+                        let _ = api::save_ui_settings(&ui).await;
+                        crate::i18n::switch(&code);
+                    });
+                }>
+                    {crate::i18n::LANGUAGES.into_iter().map(|(code, name)| view! {
+                        <option value=code selected=move || crate::i18n::lang() == code>{name}</option>
+                    }).collect_view()}
+                </select>
+            </label>
+        </section>
+        <section class="settings-section">
             <h3>"Timeline"</h3>
             <Toggle label="Show unread only" hint="Also the All / Unread switch above the list (U)."
                 get=unread_get set=Callback::new(move |v| app.set_unread_only(v)) />
@@ -260,6 +444,20 @@ fn GeneralTab() -> impl IntoView {
                     app.reload_entries();
                 }) />
             <Toggle label="Expand long social posts" hint="Otherwise long posts are clamped with “Show more”." get=exp_g set=exp_s />
+            <Toggle label="Warn before opening links to other sites" hint="With an “Always trust” choice per site."
+                get=Signal::derive(move || app.ui.with(|u| u.external_link_warning))
+                set=Callback::new(move |v| app.update_ui(move |u| u.external_link_warning = v)) />
+            <Show when=move || app.ui.with(|u| u.external_link_warning && !u.trusted_domains.is_empty())>
+                <div class="setting stacked">
+                    <span class="setting-text"><span>"Trusted sites"</span></span>
+                    <div class="row-buttons">
+                        {move || app.ui.with(|u| u.trusted_domains.clone()).into_iter().map(|d| {
+                            let d2 = d.clone();
+                            view! { <button class="pill" title="Remove" on:click=move |_| { let d = d2.clone(); app.update_ui(move |u| u.trusted_domains.retain(|x| *x != d)) }>{d}" ×"</button> }
+                        }).collect_view()}
+                    </div>
+                </div>
+            </Show>
             <Toggle label="Autoplay videos" hint="Hover previews in Videos, and players start on open." get=ap_g set=ap_s />
         </section>
         <section class="settings-section">
@@ -332,6 +530,7 @@ fn AppearanceTab() -> impl IntoView {
             <Toggle label="Keep inline styles from feeds" hint="Colours and alignment from the source, filtered for safety." get=st_g set=st_s />
             <Toggle label="Hide the subscriptions column" hint="⌘B" get=sb_g set=sb_s />
         </section>
+        <TypeAndColour />
         <section class="settings-section">
             <h3>"Views"</h3>
             <Toggle label="Wide mode" hint="The list uses the reader's space in every view and entries open in quick look. Pictures and Videos always work this way."
@@ -706,8 +905,8 @@ fn MediaTab() -> impl IntoView {
 #[component]
 fn ShortcutsTab() -> impl IntoView {
     view! {
-        <p class="muted small">"Every action is also in the command palette (⌘K). Custom key bindings arrive with the remaining settings work."</p>
-        <ShortcutList />
+        <p class="muted small">"Every action is also in the command palette (⌘K)."</p>
+        <crate::shortcuts::ShortcutEditor />
     }
 }
 
@@ -720,9 +919,9 @@ pub fn ShortcutList() -> impl IntoView {
                 <section>
                     <h3>{cat.label()}</h3>
                     <dl>
-                        {COMMANDS.iter().filter(|c| c.category == cat && !c.keys.is_empty()).map(|c| view! {
+                        {COMMANDS.iter().filter(|c| c.category == cat && !crate::shortcuts::keys_for(c).is_empty()).map(|c| view! {
                             <div class="shortcut">
-                                <dt>{c.keys.split(' ').map(|alt| view! {
+                                <dt>{crate::shortcuts::keys_for(c).split(' ').map(|alt| alt.to_string()).collect::<Vec<_>>().into_iter().map(|alt| view! {
                                     <span class="keyset">{alt.split('·').map(|k| view! { <kbd>{k.to_string()}</kbd> }).collect_view()}</span>
                                 }).collect_view()}</dt>
                                 <dd>{c.title}</dd>
@@ -765,7 +964,32 @@ fn DataTab() -> impl IntoView {
             <div class="row-buttons">
                 <button class="button" disabled=move || busy.get() on:click=move |_| maintenance("vacuum")>"Compact database"</button>
                 <button class="button" disabled=move || busy.get() on:click=move |_| maintenance("reindex")>"Rebuild search index"</button>
+                <button class="button" disabled=move || busy.get() on:click=move |_| {
+                    busy.set(true);
+                    spawn_local(async move {
+                        let r = api::clear_cache().await;
+                        busy.set(false);
+                        match r {
+                            Ok(v) => app.toast(format!("Image cache emptied ({} MB freed)", v["bytes"].as_u64().unwrap_or(0) / 1_048_576)),
+                            Err(e) => app.error(e.message),
+                        }
+                    });
+                }>"Empty the image cache"</button>
             </div>
+        </section>
+        <section class="settings-section" class:hidden=!crate::auth::is_admin()>
+            <h3>"Backup"</h3>
+            <p class="muted small">"A copy of the whole database, every account included. Keep it together with secret.key from the server's data folder: saved tokens and passwords for integrations need both. To restore, stop Lumen and put the file in place of lumen.db."</p>
+            <a class="button" href="/api/admin/backup" download>"Download a backup"</a>
+        </section>
+        <section class="settings-section">
+            <h3>"This device"</h3>
+            <p class="muted small">"Forget what this browser remembers (theme, pane sizes, custom shortcuts, cached app files) and reload. Your library and settings on the server stay."</p>
+            <button class="button" on:click=move |_| {
+                if window().confirm_with_message("Reset Lumen on this device and reload?").unwrap_or(false) {
+                    crate::util::reset_device();
+                }
+            }>"Reset this device"</button>
         </section>
     }
 }

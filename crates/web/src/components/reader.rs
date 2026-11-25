@@ -115,6 +115,9 @@ pub fn Reader(#[prop(optional)] peek: bool) -> impl IntoView {
             .and_then(|id| app.cache.with(|c| c.get(&id).cloned()))
     });
     let body = NodeRef::<html::Div>::new();
+    let toc: RwSignal<Vec<crate::reader_extras::Heading>> = RwSignal::new(vec![]);
+    let header_hidden = RwSignal::new(false);
+    let last_scroll = StoredValue::new(0);
     let scroller = NodeRef::<html::Div>::new();
     let tab = RwSignal::new(0u8); // podcasts: 0 = notes, 1 = transcript
 
@@ -125,6 +128,7 @@ pub fn Reader(#[prop(optional)] peek: bool) -> impl IntoView {
         let proxy = app.proxy_images.get();
         let keep_styles = app.ui.with(|u| u.render_inline_styles);
         let spotlights = app.ui.with(|u| u.spotlights.clone());
+        let code_hl = app.ui.with(|u| u.code_highlight);
         app.show_full_text.track();
         tab.track();
         // The translated body replaces the original: process it too.
@@ -181,6 +185,10 @@ pub fn Reader(#[prop(optional)] peek: bool) -> impl IntoView {
                 }
             }
             crate::spotlight::highlight_dom(&spotlights, &root);
+            if code_hl {
+                crate::reader_extras::highlight_code(&root);
+            }
+            toc.set(crate::reader_extras::headings(&root));
             if !keep_styles && let Ok(styled) = root.query_selector_all("[style]") {
                 for i in 0..styled.length() {
                     if let Some(el) = styled
@@ -228,6 +236,19 @@ pub fn Reader(#[prop(optional)] peek: bool) -> impl IntoView {
 
     // Click an image in the article to open it in the gallery.
     let on_prose_click = move |ev: web_sys::MouseEvent| {
+        // Links to other sites: ask first when the warning is on.
+        if let Some(href) = ev
+            .target()
+            .and_then(|t| t.dyn_into::<web_sys::Element>().ok())
+            .and_then(|t| t.closest("a[href]").ok().flatten())
+            .and_then(|a| a.dyn_into::<web_sys::HtmlAnchorElement>().ok())
+            .map(|a| a.href())
+            && crate::reader_extras::needs_confirmation(app, &href)
+        {
+            ev.prevent_default();
+            crate::reader_extras::confirm_open(app, href);
+            return;
+        }
         // A highlight: go to its note.
         if let Some(id) = ev
             .target()
@@ -291,7 +312,7 @@ pub fn Reader(#[prop(optional)] peek: bool) -> impl IntoView {
                         || original.as_deref().is_some_and(|h| h.contains("<img"));
                     let description = e.description.clone().unwrap_or_default();
                     view! {
-                        <header class="reader-bar">
+                        <header class="reader-bar" class:bar-hidden=move || header_hidden.get() && app.ui.with(|u| u.auto_hide_reader_header)>
                             {if peek {
                                 view! {
                                     <button class="icon-btn" aria-label="Close (Esc)" title="Close (Esc)" on:click=move |ev| { ev.stop_propagation(); app.modal.set(Modal::None); }>
@@ -306,43 +327,43 @@ pub fn Reader(#[prop(optional)] peek: bool) -> impl IntoView {
                                 }.into_any()
                             }}
                             <div class="bar-group">
-                                <button class="icon-btn" class:on=starred title="Star (S)" aria-pressed=starred.to_string() on:click=move |_| app.toggle_star(id)>
+                                <button data-action="star" class="icon-btn" class:on=starred title="Star (S)" aria-pressed=starred.to_string() on:click=move |_| app.toggle_star(id)>
                                     <Icon i=if starred { I::StarFilled } else { I::Star } />
                                 </button>
-                                <button class="icon-btn" class:on=later title="Read later (B)" aria-pressed=later.to_string() on:click=move |_| app.toggle_read_later(id)>
+                                <button data-action="later" class="icon-btn" class:on=later title="Read later (B)" aria-pressed=later.to_string() on:click=move |_| app.toggle_read_later(id)>
                                     <Icon i=if later { I::BookmarkFilled } else { I::Bookmark } />
                                 </button>
-                                <button class="icon-btn" title=if read { "Mark unread (M)" } else { "Mark read (M)" } on:click=move |_| app.toggle_read(id)>
+                                <button data-action="read" class="icon-btn" title=if read { "Mark unread (M)" } else { "Mark read (M)" } on:click=move |_| app.toggle_read(id)>
                                     <Icon i=if read { I::Circle } else { I::Check } />
                                 </button>
                                 <span class="bar-sep"></span>
-                                <button class="icon-btn text-btn" class:on=full title="Full text from the website (F)" aria-pressed=move || full().to_string()
+                                <button data-action="full_text" class="icon-btn text-btn" class:on=full title="Full text from the website (F)" aria-pressed=move || full().to_string()
                                     on:click=move |_| toggle_full_text(app, id)>
                                     <Icon i=I::Article size=16 /><span>"Full text"</span>
                                 </button>
                                 {url_frame.is_some().then(|| view! {
-                                    <button class="icon-btn" class:on=website title="View website here (W)" aria-pressed=move || website().to_string()
+                                    <button data-action="website" class="icon-btn" class:on=website title="View website here (W)" aria-pressed=move || website().to_string()
                                         on:click=move |_| commands::run(app, "entry.website")>
                                         <Icon i=I::Layers />
                                     </button>
                                 })}
                                 {has_images.then(|| view! {
-                                    <button class="icon-btn" title="Image gallery (I)" aria-label="Image gallery" on:click=move |_| open_gallery(app, None)>
+                                    <button data-action="gallery" class="icon-btn" title="Image gallery (I)" aria-label="Image gallery" on:click=move |_| open_gallery(app, None)>
                                         <Icon i=I::Gallery />
                                     </button>
                                 })}
                                 <Show when=move || app.ai.ready(AiTask::Chat)>
                                     <span class="bar-sep"></span>
-                                    <button class="icon-btn" title="Summarize with AI" aria-label="Summarize with AI"
+                                    <button data-action="summary" class="icon-btn" title="Summarize with AI" aria-label="Summarize with AI"
                                         on:click=move |_| app.ai.summarize(app, id, app.ai.summaries.with_untracked(|s| matches!(s.get(&id), Some(Pending::Ready(_)))), false)>
                                         <Icon i=I::Sparkle />
                                     </button>
                                 </Show>
-                                <button class="icon-btn" title="Read aloud (⇧⌘V)" aria-label="Read aloud" on:click=move |_| app.ai.read_aloud(app, id)>
+                                <button data-action="read_aloud" class="icon-btn" title="Read aloud (⇧⌘V)" aria-label="Read aloud" on:click=move |_| app.ai.read_aloud(app, id)>
                                     <Icon i=I::Speak />
                                 </button>
                                 <Show when=move || app.ai.ready(AiTask::Chat)>
-                                    <button class="icon-btn" class:on=move || app.ai.translated.with(|t| t.contains(&id)) title="Translate (Shift+T)" aria-label="Translate"
+                                    <button data-action="translate" class="icon-btn" class:on=move || app.ai.translated.with(|t| t.contains(&id)) title="Translate (Shift+T)" aria-label="Translate"
                                         aria-pressed=move || app.ai.translated.with(|t| t.contains(&id)).to_string()
                                         on:click=move |_| app.ai.toggle_translation(app, id)>
                                         <Icon i=I::Translate />
@@ -350,24 +371,24 @@ pub fn Reader(#[prop(optional)] peek: bool) -> impl IntoView {
                                 </Show>
                             </div>
                             <div class="bar-group">
-                                <button class="icon-btn" title="Previous entry (←)" aria-label="Previous entry" on:click=move |_| app.step_entry(-1)><Icon i=I::Back /></button>
-                                <button class="icon-btn" title="Next entry (→)" aria-label="Next entry" on:click=move |_| app.step_entry(1)><span class="flip-x"><Icon i=I::Back /></span></button>
+                                <button data-action="prev" class="icon-btn" title="Previous entry (←)" aria-label="Previous entry" on:click=move |_| app.step_entry(-1)><Icon i=I::Back /></button>
+                                <button data-action="next" class="icon-btn" title="Next entry (→)" aria-label="Next entry" on:click=move |_| app.step_entry(1)><span class="flip-x"><Icon i=I::Back /></span></button>
                                 <span class="bar-sep"></span>
                                 {url_copy.map(|u| view! {
-                                    <button class="icon-btn" title="Copy link (C)" aria-label="Copy link" on:click=move |_| { copy_to_clipboard(&u); app.toast("Link copied"); }>
+                                    <button data-action="copy_link" class="icon-btn" title="Copy link (C)" aria-label="Copy link" on:click=move |_| { copy_to_clipboard(&u); app.toast("Link copied"); }>
                                         <Icon i=I::Link />
                                     </button>
                                 })}
-                                <button class="icon-btn" title="Save to… (Shift+S)" aria-label="Save to" on:click=move |ev: web_sys::MouseEvent| {
+                                <button data-action="save" class="icon-btn" title="Save to… (Shift+S)" aria-label="Save to" on:click=move |ev: web_sys::MouseEvent| {
                                     app.save_menu.set(Some((id, ev.client_x() as f64 - 200.0, ev.client_y() as f64 + 16.0)));
                                 }>
                                     <Icon i=I::Bookmark />
                                 </button>
-                                <button class="icon-btn" title="Share (⌥⌘S)" aria-label="Share" on:click=move |_| commands::run(app, "entry.share")>
+                                <button data-action="share" class="icon-btn" title="Share (⌥⌘S)" aria-label="Share" on:click=move |_| commands::run(app, "entry.share")>
                                     <Icon i=I::Upload />
                                 </button>
                                 {url_open.map(|u| view! {
-                                    <button class="icon-btn" title="Open in browser (V)" aria-label="Open in browser" on:click=move |_| open_in_new_tab(&u)>
+                                    <button data-action="open" class="icon-btn" title="Open in browser (V)" aria-label="Open in browser" on:click=move |_| open_in_new_tab(&u)>
                                         <Icon i=I::External />
                                     </button>
                                 })}
@@ -462,7 +483,16 @@ pub fn Reader(#[prop(optional)] peek: bool) -> impl IntoView {
                                 view! { {status}{content} }
                             };
                             view! {
-                                <div class="reader-scroll" node_ref=scroller>
+                                <div class="reader-scroll" node_ref=scroller on:scroll=move |_| {
+                                    if let Some(el) = scroller.get_untracked() {
+                                        let top = el.scroll_top();
+                                        let prev = last_scroll.get_value();
+                                        if (top - prev).abs() > 8 {
+                                            header_hidden.set(top > prev && top > 80);
+                                            last_scroll.set_value(top);
+                                        }
+                                    }
+                                }>
                                     <article class="article" class:social-layout=social class:wide-media=wide_media lang=lang>
                                         <nav class="article-source" aria-label="Breadcrumb">
                                             {path.into_iter().map(|(fid, name)| view! {
@@ -538,6 +568,7 @@ pub fn Reader(#[prop(optional)] peek: bool) -> impl IntoView {
                                             ().into_any()
                                         }}
                                         <div class:hidden=move || audio_view && has_transcript() && tab.get() == 1>
+                                            <crate::reader_extras::Toc headings=toc />
                                             {body_view}
                                             {(social && !gallery.is_empty()).then(|| view! { <MediaGrid slides=gallery /> })}
                                         </div>
@@ -844,6 +875,16 @@ pub fn SelectionBar() -> impl IntoView {
             view! {
                 <div class="selection-bar" role="toolbar" aria-label="Selection" style:left=format!("{x}px") style:top=format!("{top}px")>
                     <button on:click=move |_| { copy_to_clipboard(&t1); app.toast("Copied"); pos.set(None); }><Icon i=I::Link size=14 />"Copy"</button>
+                    <button on:mousedown=|ev| ev.prevent_default() on:click={
+                        let quote = text.clone();
+                        move |_| {
+                            let source = app.selected.get_untracked()
+                                .and_then(|id| app.cache.with_untracked(|c| c.get(&id).and_then(|e| e.title.clone())))
+                                .unwrap_or_else(|| "Lumen".into());
+                            crate::reader_extras::quote_card(app, quote.clone(), source);
+                            pos.set(None);
+                        }
+                    }><Icon i=I::Upload size=14 />"Quote card"</button>
                     {app.selected.get_untracked().map(|id| view! {
                         <button on:mousedown=|ev| ev.prevent_default() on:click=move |_| {
                             let sel = window().get_selection().ok().flatten();

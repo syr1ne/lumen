@@ -153,6 +153,28 @@ These work without signing in, each with its own protection:
 - **Public list pages**, `GET /public/lists/{slug}` (plus `.rss`, `.json` and `.opml`). These are off unless you switch on "Public page" for a list. They are read-only and show only that list's recent entries and its feed URLs.
 - **Sign-in**, `/api/auth/*` (throttled, and refused from other sites), `/api/health`, and the MCP OAuth callback (protected by its one-time state).
 
+## CLI
+
+`lumen` is a small command-line client (`crates/cli`). Install it with `cargo install --path crates/cli`.
+
+```bash
+lumen login --server https://rss.example.com --email you@example.com   # asks for the password
+lumen status                          # server version, who you are, unread count
+lumen feeds                           # subscriptions with unread counts and folder IDs
+lumen subscribe blog.rust-lang.org --folder 1 --view articles
+lumen refresh --feed 3                # or no flag to queue every feed
+lumen entries --unread --folder 1 --limit 20
+lumen read 42 --full                  # the article as text; --full fetches the original page
+lumen mark read 42 43                 # read | unread | star | unstar | later | unlater
+lumen search "async rust"
+lumen lists
+lumen opml export subs.opml           # or no file for stdout
+lumen opml import subs.opml
+lumen logout                          # revokes the token and deletes the config
+```
+
+Add `--json` to any command for the API's JSON instead of tables. The token is stored in `lumen/cli.json` under your config directory (`~/.config`, `~/Library/Application Support` or `%APPDATA%`), readable only by you. `LUMEN_SERVER` and `LUMEN_TOKEN` override it (handy with a token from **Settings › Account**), `LUMEN_PASSWORD` skips the password prompt, and `LUMEN_CONFIG` moves the file.
+
 ## API
 
 - OpenAPI spec: `GET /api/openapi.json` (generated from the code with `utoipa`).

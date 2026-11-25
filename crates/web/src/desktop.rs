@@ -154,7 +154,12 @@ pub fn install(app: App) {
     });
     // Unread count on the dock badge and in the tray.
     Effect::new(move |_| {
-        let n = app.tree.with(|t| t.total_unread).max(0);
+        let show = app.ui.with(|u| u.dock_badge);
+        let n = if show {
+            app.tree.with(|t| t.total_unread).max(0)
+        } else {
+            0
+        };
         fire("set_unread", serde_json::json!({ "count": n }));
     });
 }
@@ -207,6 +212,11 @@ pub fn DesktopSection() -> impl IntoView {
                         <span class="setting-text"><span>"Keep running in the tray when the window is closed"</span></span>
                         <input type="checkbox" class="switch" role="switch" prop:checked=i.close_to_tray
                             on:change=move |ev| set("close_to_tray", event_target_checked(&ev)) />
+                    </label>
+                    <label class="setting">
+                        <span class="setting-text"><span>"Unread count on the app icon"</span></span>
+                        <input type="checkbox" class="switch" role="switch" prop:checked=move || app.ui.with(|u| u.dock_badge)
+                            on:change=move |ev| { let v = event_target_checked(&ev); app.update_ui(move |u| u.dock_badge = v) } />
                     </label>
                     <div class="setting">
                         <span class="setting-text"><span>"Server"</span><small>{server}</small></span>

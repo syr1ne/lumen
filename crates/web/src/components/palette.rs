@@ -59,7 +59,7 @@ fn commands(app: App) -> Vec<Item> {
         .filter(|c| c.palette)
         .map(|c| {
             let run = c.run;
-            let keys: &'static str = c.keys.split(' ').next().unwrap_or("");
+            let keys = crate::shortcuts::palette_keys(c);
             item(c.title, c.category.label(), command_icon(c.id), keys, run)
         })
         .collect();

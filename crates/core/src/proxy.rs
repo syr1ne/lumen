@@ -119,6 +119,20 @@ impl Engine {
     }
 
     /// Total bytes in the image cache.
+    /// Delete every cached image. Returns the bytes freed.
+    pub async fn clear_image_cache(&self) -> EngineResult<u64> {
+        let Some(dir) = self.image_cache_dir() else {
+            return Ok(0);
+        };
+        let freed = self.image_cache_size().await;
+        match tokio::fs::remove_dir_all(&dir).await {
+            Ok(()) => {}
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(e) => return Err(EngineError::Other(e.into())),
+        }
+        Ok(freed)
+    }
+
     pub async fn image_cache_size(&self) -> u64 {
         let Some(dir) = self.image_cache_dir() else {
             return 0;

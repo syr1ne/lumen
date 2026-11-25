@@ -55,7 +55,7 @@ use crate::{
         crate::collections::get_list, crate::collections::update_list, crate::collections::patch_list_feeds,
         crate::collections::delete_list, crate::collections::list_smart, crate::collections::create_smart,
         crate::collections::update_smart, crate::collections::delete_smart,
-        import_opml_selected, export_opml, import_opml, vacuum, reindex,
+        import_opml_selected, export_opml, import_opml, vacuum, reindex, backup, clear_cache,
         crate::ai::get_settings, crate::ai::put_settings, crate::ai::list_providers,
         crate::ai::create_provider, crate::ai::update_provider, crate::ai::delete_provider,
         crate::ai::test_provider, crate::ai::usage, crate::ai::summarize, crate::ai::translate,
@@ -885,6 +885,7 @@ pub async fn put_ui_settings(
     u: CurrentUser,
     Json(v): Json<UiSettings>,
 ) -> ApiResult<Json<UiSettings>> {
+    validate_ui(&v)?;
     if v.hover_delay_ms > 10_000 {
         return Err(ApiError::bad_request(
             "hover_delay_ms must be at most 10000",
@@ -892,6 +893,50 @@ pub async fn put_ui_settings(
     }
     s.engine.db().save_user_settings(u.id, &v).await?;
     Ok(Json(v))
+}
+
+fn validate_ui(v: &UiSettings) -> ApiResult<()> {
+    const PRESETS: [&str; 9] = [
+        "", "orange", "blue", "green", "purple", "pink", "red", "yellow", "gray",
+    ];
+    let hex = |s: &str| {
+        s.len() == 7 && s.starts_with('#') && s[1..].chars().all(|c| c.is_ascii_hexdigit())
+    };
+    let bad = |m: &str| Err(ApiError::bad_request(m.to_string()));
+    if !PRESETS.contains(&v.accent_color.as_str()) && !hex(&v.accent_color) {
+        return bad("accent_color must be a preset name or #rrggbb");
+    }
+    if !(0.85..=1.3).contains(&v.ui_scale) {
+        return bad("ui_scale must be between 0.85 and 1.3");
+    }
+    if !(12..=32).contains(&v.reader_font_size) {
+        return bad("reader_font_size must be between 12 and 32");
+    }
+    if !(1.1..=2.2).contains(&v.reader_line_height) {
+        return bad("reader_line_height must be between 1.1 and 2.2");
+    }
+    if !["default", "high_contrast", "soft", "warm"].contains(&v.reader_text_color.as_str()) {
+        return bad("unknown reader_text_color");
+    }
+    if !["", "ymd", "dmy", "mdy"].contains(&v.date_format.as_str()) {
+        return bad("unknown date_format");
+    }
+    if !["", "en", "zh-CN", "ja"].contains(&v.language.as_str()) {
+        return bad("unknown language");
+    }
+    // Font names end up in CSS: letters, digits, spaces and a few marks only.
+    for f in [&v.ui_font, &v.reader_font] {
+        if f.len() > 100 || !f.chars().all(|c| c.is_alphanumeric() || " -_.".contains(c)) {
+            return bad("font names may only contain letters, digits, spaces, - _ .");
+        }
+    }
+    if v.custom_css.len() > 64 * 1024 {
+        return bad("custom CSS is limited to 64 KB");
+    }
+    if v.trusted_domains.len() > 500 || v.toolbar_hidden.len() > 50 {
+        return bad("too many items");
+    }
+    Ok(())
 }
 
 /// Reset a settings group (`fetch`, `media` or `ui`) to its defaults.
@@ -939,6 +984,52 @@ fn require_admin(u: &CurrentUser) -> ApiResult<()> {
 pub async fn vacuum(State(s): State<AppState>, _: Admin) -> ApiResult<StatusCode> {
     s.engine.db().vacuum().await?;
     Ok(StatusCode::NO_CONTENT)
+}
+
+/// Download a consistent copy of the whole database (every account). Keep
+/// it with `secret.key` from the data folder: stored tokens need both.
+#[utoipa::path(get, path = "/api/admin/backup", tag = "data",
+    responses((status = 200, description = "SQLite database file", content_type = "application/vnd.sqlite3"), (status = 403, body = ErrorBody)))]
+pub async fn backup(State(s): State<AppState>, _: Admin) -> ApiResult<impl IntoResponse> {
+    let dir = std::env::temp_dir().join(format!("lumen-backup-{}", lumen_db::now_ms()));
+    tokio::fs::create_dir_all(&dir)
+        .await
+        .map_err(|e| ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, "internal", e.to_string()))?;
+    let path = dir.join("lumen.db");
+    let result = s.engine.db().backup_to(&path).await;
+    let bytes = match result {
+        Ok(()) => tokio::fs::read(&path).await.map_err(|e| {
+            ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, "internal", e.to_string())
+        }),
+        Err(e) => Err(e.into()),
+    };
+    let _ = tokio::fs::remove_dir_all(&dir).await;
+    let name = format!("lumen-backup-{}.db", chrono::Utc::now().format("%Y-%m-%d"));
+    Ok((
+        [
+            (header::CONTENT_TYPE, "application/vnd.sqlite3".to_string()),
+            (
+                header::CONTENT_DISPOSITION,
+                format!("attachment; filename=\"{name}\""),
+            ),
+            (header::CACHE_CONTROL, "no-store".to_string()),
+        ],
+        bytes?,
+    ))
+}
+
+#[derive(Serialize, ToSchema)]
+pub struct Freed {
+    bytes: u64,
+}
+
+/// Empty the image cache (it refills as images are viewed).
+#[utoipa::path(post, path = "/api/maintenance/clear-cache", tag = "data",
+    responses((status = 200, body = Freed), (status = 403, body = ErrorBody)))]
+pub async fn clear_cache(State(s): State<AppState>, _: Admin) -> ApiResult<Json<Freed>> {
+    Ok(Json(Freed {
+        bytes: s.engine.clear_image_cache().await?,
+    }))
 }
 
 #[utoipa::path(post, path = "/api/maintenance/reindex", tag = "data", responses((status = 204)))]

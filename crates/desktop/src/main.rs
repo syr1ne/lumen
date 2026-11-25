@@ -358,6 +358,47 @@ fn build_window(app: &AppHandle, url: url::Url) -> tauri::Result<WebviewWindow> 
             }
             ok
         })
+        // Downloads (backups, images, attachments) go to the Downloads
+        // folder under a safe, unique name.
+        .on_download(|webview, event| {
+            if let tauri::webview::DownloadEvent::Requested { url, destination } = event {
+                let dir = webview.app_handle().path().download_dir().ok();
+                let name = destination
+                    .file_name()
+                    .map(|n| n.to_string_lossy().to_string())
+                    .filter(|n| !n.is_empty())
+                    .or_else(|| {
+                        url.path_segments()
+                            .and_then(|mut s| s.next_back().map(String::from))
+                    })
+                    .unwrap_or_else(|| "download".into());
+                let safe: String = name
+                    .chars()
+                    .map(|c| {
+                        if c.is_alphanumeric() || "._- ".contains(c) {
+                            c
+                        } else {
+                            '_'
+                        }
+                    })
+                    .collect();
+                let safe = safe.trim_start_matches('.').to_string();
+                if let Some(dir) = dir {
+                    let mut path = dir.join(if safe.is_empty() {
+                        "download".into()
+                    } else {
+                        safe.clone()
+                    });
+                    let mut n = 1;
+                    while path.exists() {
+                        path = dir.join(format!("{n}-{safe}"));
+                        n += 1;
+                    }
+                    *destination = path;
+                }
+            }
+            true
+        })
         // Links with target=_blank: the default browser.
         .on_new_window(move |u, _| {
             let _ = open_external_url(&popup_app, u.as_str());

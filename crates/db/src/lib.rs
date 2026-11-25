@@ -95,6 +95,16 @@ impl Db {
         Ok(())
     }
 
+    /// A consistent copy of the whole database at `path` (`VACUUM INTO`),
+    /// safe while the server keeps running.
+    pub async fn backup_to(&self, path: &std::path::Path) -> DbResult<()> {
+        sqlx::query("VACUUM INTO ?")
+            .bind(path.to_string_lossy().to_string())
+            .execute(&self.pool)
+            .await?;
+        Ok(())
+    }
+
     /// Rebuild the FTS index from the entries table.
     pub async fn rebuild_search_index(&self) -> DbResult<()> {
         sqlx::query("INSERT INTO entries_fts(entries_fts) VALUES('rebuild')")

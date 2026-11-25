@@ -77,6 +77,9 @@ pub fn install(app: App) {
         if typing || modal_open || app.renaming.get_untracked().is_some() {
             return;
         }
+        if crate::shortcuts::dispatch(app, &ev) {
+            return;
+        }
 
         // AI shortcut hotkeys (user-defined, e.g. Alt+K).
         if let Some(sc) = app.ai.settings.with_untracked(|s| {

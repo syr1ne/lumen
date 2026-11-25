@@ -202,6 +202,8 @@ pub fn router(engine: Engine) -> Router {
         )
         .route("/api/maintenance/vacuum", post(routes::vacuum))
         .route("/api/maintenance/reindex", post(routes::reindex))
+        .route("/api/maintenance/clear-cache", post(routes::clear_cache))
+        .route("/api/admin/backup", get(routes::backup))
         .route("/api/integrations", get(integrations::list))
         .route("/api/integrations/export", get(integrations::export))
         .route("/api/integrations/import", post(integrations::import))

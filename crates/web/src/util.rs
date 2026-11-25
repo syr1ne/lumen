@@ -29,6 +29,7 @@ pub fn relative_time(ts_ms: i64) -> String {
         60..=3599 => format!("{}m", diff / 60),
         3600..=86_399 => format!("{}h", diff / 3600),
         86_400..=604_799 => format!("{}d", diff / 86_400),
+        _ if !crate::appearance::date_format().is_empty() => numeric_date(ts_ms, false),
         _ => {
             let d = js_sys::Date::new(&wasm_bindgen::JsValue::from_f64(ts_ms as f64));
             let months = [
@@ -45,8 +46,28 @@ pub fn relative_time(ts_ms: i64) -> String {
     }
 }
 
+/// A date as YYYY-MM-DD, DD/MM/YYYY or MM/DD/YYYY (the date format
+/// preference), optionally with the time.
+fn numeric_date(ts_ms: i64, with_time: bool) -> String {
+    let d = js_sys::Date::new(&wasm_bindgen::JsValue::from_f64(ts_ms as f64));
+    let (y, m, day) = (d.get_full_year(), d.get_month() + 1, d.get_date());
+    let date = match crate::appearance::date_format().as_str() {
+        "dmy" => format!("{day:02}/{m:02}/{y}"),
+        "mdy" => format!("{m:02}/{day:02}/{y}"),
+        _ => format!("{y}-{m:02}-{day:02}"),
+    };
+    if with_time {
+        format!("{date} {:02}:{:02}", d.get_hours(), d.get_minutes())
+    } else {
+        date
+    }
+}
+
 /// Full local date and time, for tooltips and the reader header.
 pub fn full_date(ts_ms: i64) -> String {
+    if !crate::appearance::date_format().is_empty() {
+        return numeric_date(ts_ms, true);
+    }
     let d = js_sys::Date::new(&wasm_bindgen::JsValue::from_f64(ts_ms as f64));
     d.to_locale_string("default", &js_sys::Object::new())
         .as_string()
@@ -161,4 +182,29 @@ mod tests {
         assert_eq!(host("https://www.example.com/a/b"), "example.com");
         assert_eq!(host("http://blog.test"), "blog.test");
     }
+}
+
+/// Clear this browser's Lumen data (local storage, service worker caches)
+/// and reload.
+pub fn reset_device() {
+    use leptos::prelude::window;
+    if let Ok(Some(s)) = window().local_storage() {
+        let _ = s.clear();
+    }
+    if let Ok(Some(s)) = window().session_storage() {
+        let _ = s.clear();
+    }
+    leptos::task::spawn_local(async move {
+        if let Ok(caches) = window().caches()
+            && let Ok(keys) = wasm_bindgen_futures::JsFuture::from(caches.keys()).await
+        {
+            let keys: js_sys::Array = keys.into();
+            for k in keys.iter() {
+                if let Some(k) = k.as_string() {
+                    let _ = wasm_bindgen_futures::JsFuture::from(caches.delete(&k)).await;
+                }
+            }
+        }
+        let _ = window().location().reload();
+    });
 }

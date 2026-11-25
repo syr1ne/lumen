@@ -1,18 +1,24 @@
 //! Lumen web UI: Leptos (client-side rendered) compiled to WASM.
 
+mod about;
 mod ai;
 mod api;
+mod appearance;
 mod auth;
 mod commands;
 mod components;
 mod desktop;
 mod highlights;
+pub mod i18n;
 mod icons;
 mod keys;
 mod media;
 mod notifications;
+mod offline;
 mod player;
+mod reader_extras;
 mod router;
+mod shortcuts;
 mod spotlight;
 mod sse;
 mod state;
@@ -37,7 +43,8 @@ use crate::{
 };
 
 fn main() {
-    console_error_panic_hook::set_once();
+    about::install_panic_screen();
+    offline::install();
     leptos::mount::mount_to_body(Root);
 }
 
@@ -46,9 +53,11 @@ fn main() {
 fn Root() -> impl IntoView {
     let status = RwSignal::new(None::<Result<lumen_types::AuthStatus, String>>);
     spawn_local(async move {
+        i18n::load(i18n::device_language()).await;
         status.set(Some(api::auth_status().await.map_err(|e| e.message)));
     });
     let signed_in = Callback::new(move |user: lumen_types::User| {
+        offline::clear_account_data();
         status.update(|s| {
             if let Some(Ok(s)) = s {
                 s.setup_needed = false;
@@ -104,6 +113,8 @@ fn MainApp() -> impl IntoView {
     });
     sse::connect(app);
     desktop::install(app);
+    appearance::install(app);
+    reader_extras::install(app);
     keys::install(app);
     player::Player::install(app);
     components::integrations::reload(app);
@@ -160,6 +171,8 @@ fn MainApp() -> impl IntoView {
             Modal::EditSmart(id) => view! { <components::collections::SmartDialog id=id /> }.into_any(),
             Modal::FeedManager => view! { <components::feed_manager::FeedManager /> }.into_any(),
             Modal::Discover => view! { <components::discover::DiscoverDialog /> }.into_any(),
+            Modal::Welcome => view! { <about::Welcome /> }.into_any(),
+            Modal::ExternalLink => view! { <reader_extras::ExternalLinkDialog url=reader_extras::pending_url() /> }.into_any(),
         }}
         <components::chat::ChatPanel />
         <components::reader::SelectionBar />
@@ -170,6 +183,7 @@ fn MainApp() -> impl IntoView {
         <ContextMenu />
         <EntryMenu />
         <Toasts />
+        <reader_extras::FindBar open=app.find_open />
         <ThemeToggle />
     }
 }

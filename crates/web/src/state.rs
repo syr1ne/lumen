@@ -77,6 +77,10 @@ pub enum Modal {
     EditSmart(Option<i64>),
     FeedManager,
     Discover,
+    /// Confirm leaving for another site (the URL is in `reader_extras`).
+    ExternalLink,
+    /// The first-run tour.
+    Welcome,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -92,10 +96,11 @@ pub enum SettingsTab {
     Data,
     Account,
     Users,
+    About,
 }
 
 impl SettingsTab {
-    pub const ALL: [SettingsTab; 11] = [
+    pub const ALL: [SettingsTab; 12] = [
         SettingsTab::General,
         SettingsTab::Appearance,
         SettingsTab::Feeds,
@@ -107,6 +112,7 @@ impl SettingsTab {
         SettingsTab::Data,
         SettingsTab::Account,
         SettingsTab::Users,
+        SettingsTab::About,
     ];
     pub fn label(self) -> &'static str {
         match self {
@@ -121,6 +127,7 @@ impl SettingsTab {
             SettingsTab::Data => "Data",
             SettingsTab::Account => "Account",
             SettingsTab::Users => "Users",
+            SettingsTab::About => "About",
         }
     }
 }
@@ -257,6 +264,8 @@ pub struct App {
     pub save_menu: RwSignal<Option<(i64, f64, f64)>>,
     /// Address to look up when the add-feed dialog opens (from Discover).
     pub add_feed_prefill: RwSignal<Option<String>>,
+    /// The find bar (desktop app).
+    pub find_open: RwSignal<bool>,
     /// Search words to start Discover with.
     pub discover_query: RwSignal<String>,
     /// Width of the entry list in px (grid and masonry layouts).
@@ -321,6 +330,7 @@ impl App {
             integrations: RwSignal::new(Default::default()),
             save_menu: RwSignal::new(None),
             add_feed_prefill: RwSignal::new(None),
+            find_open: RwSignal::new(false),
             discover_query: RwSignal::new(String::new()),
             list_width: RwSignal::new(400.0),
             ai: crate::ai::AiState::new(),
@@ -456,6 +466,7 @@ impl App {
                     || ui.sort != this.ui.with_untracked(|u| u.sort);
                 this.unread_only.set(ui.unread_only);
                 this.ui.set(ui);
+                crate::about::after_ui_loaded(this);
                 if changed_filter {
                     this.reload_entries();
                 }

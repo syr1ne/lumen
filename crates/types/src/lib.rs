@@ -1280,6 +1280,51 @@ pub struct UiSettings {
     pub spotlights: Vec<Spotlight>,
     /// Discover: language filter for the RSSHub catalogue (`all`, `en`, `zh`…).
     pub discover_language: String,
+
+    // Appearance (M7)
+    /// Accent colour: empty for Lumen's own, a preset name (`orange`, `blue`,
+    /// `green`, `purple`, `pink`, `red`, `yellow`, `gray`) or `#rrggbb`.
+    pub accent_color: String,
+    /// Interface scale (0.85–1.3).
+    pub ui_scale: f64,
+    /// Interface font: empty for the system font, `serif`, `mono`, or a font name.
+    pub ui_font: String,
+    /// Article font: empty for Lumen's reading serif, `sans`, `mono`, or a font name.
+    pub reader_font: String,
+    /// Article text size in pixels.
+    pub reader_font_size: u32,
+    /// Article line height.
+    pub reader_line_height: f64,
+    /// Article text colour: `default`, `high_contrast`, `soft` or `warm`.
+    pub reader_text_color: String,
+    /// Dates: empty for relative and local formats, or `ymd`, `dmy`, `mdy`.
+    pub date_format: String,
+    /// Turn off animations and smooth scrolling (the system setting is
+    /// always honoured too).
+    pub reduce_motion: bool,
+    /// Hand cursor on everything clickable.
+    pub pointer_cursor: bool,
+    /// Dim the page behind dialogs.
+    pub modal_overlay: bool,
+    /// Your own CSS, applied to the whole app (articles are `.prose`).
+    pub custom_css: String,
+    /// Colour code blocks in articles.
+    pub code_highlight: bool,
+    /// Reader toolbar buttons to hide (still in the palette and shortcuts).
+    pub toolbar_hidden: Vec<String>,
+    /// Hide the reader's header while scrolling down.
+    pub auto_hide_reader_header: bool,
+    /// Ask before opening links to other sites, except trusted ones.
+    pub external_link_warning: bool,
+    pub trusted_domains: Vec<String>,
+    /// Desktop app: unread count on the dock icon.
+    pub dock_badge: bool,
+    /// UI language (`en`, `zh-CN`, `ja`); empty follows the browser.
+    pub language: String,
+    /// The first-run tour has been shown.
+    pub onboarded: bool,
+    /// The last version whose “What's new” was shown.
+    pub seen_version: String,
 }
 
 /// One Spotlight highlight rule.
@@ -1362,6 +1407,27 @@ impl Default for UiSettings {
             player_rate: 1.0,
             spotlights: vec![],
             discover_language: "all".into(),
+            accent_color: String::new(),
+            ui_scale: 1.0,
+            ui_font: String::new(),
+            reader_font: String::new(),
+            reader_font_size: 18,
+            reader_line_height: 1.68,
+            reader_text_color: "default".into(),
+            date_format: String::new(),
+            reduce_motion: false,
+            pointer_cursor: false,
+            modal_overlay: true,
+            custom_css: String::new(),
+            code_highlight: true,
+            toolbar_hidden: vec![],
+            auto_hide_reader_header: false,
+            external_link_warning: false,
+            trusted_domains: vec![],
+            dock_badge: true,
+            language: String::new(),
+            onboarded: false,
+            seen_version: String::new(),
         }
     }
 }

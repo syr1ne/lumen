@@ -315,6 +315,14 @@ pub async fn vacuum() -> ApiResult<()> {
         .map(|_| ())
 }
 
+pub async fn clear_cache() -> ApiResult<serde_json::Value> {
+    send(Request::post("/api/maintenance/clear-cache"), None).await
+}
+
+pub async fn health() -> ApiResult<serde_json::Value> {
+    get("/api/health").await
+}
+
 pub async fn reindex() -> ApiResult<()> {
     send::<serde_json::Value>(Request::post("/api/maintenance/reindex"), None)
         .await

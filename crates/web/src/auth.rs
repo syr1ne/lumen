@@ -22,6 +22,7 @@ pub fn is_admin() -> bool {
 
 /// Sign out here and go back to the sign-in screen.
 pub fn sign_out() {
+    crate::offline::clear_account_data();
     spawn_local(async move {
         let _ = api::logout().await;
         let _ = window().location().reload();
