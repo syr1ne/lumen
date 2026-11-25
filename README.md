@@ -14,6 +14,8 @@ docker compose up -d
 
 Then open http://localhost:8420. Data lives in the `lumen-data` volume.
 
+The image is a static binary on an empty distroless base: about 29 MB unpacked, 8 MB to download, around 20 MiB of RAM at idle. It runs as a non-root user and has a built-in healthcheck.
+
 To run your own RSSHub instance next to it:
 
 ```bash

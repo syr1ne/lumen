@@ -26,6 +26,10 @@ use tower_http::{
 };
 use tracing_subscriber::EnvFilter;
 
+#[cfg(target_env = "musl")]
+#[global_allocator]
+static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
+
 /// Strict CSP: no third-party scripts; media and images may come from feeds.
 /// `wasm-unsafe-eval` is required to instantiate the Leptos WASM bundle.
 const CSP: &str = "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; \
@@ -70,6 +74,8 @@ impl Config {
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
     tracing_subscriber::fmt()
+        // No colour codes when logs go to a file or `docker logs`.
+        .with_ansi(std::io::IsTerminal::is_terminal(&std::io::stdout()))
         .with_env_filter(
             EnvFilter::try_from_default_env()
                 .unwrap_or_else(|_| "info,sqlx=warn,tower_http=info".into()),
@@ -109,7 +115,9 @@ async fn main() -> anyhow::Result<()> {
         tracing::warn!(
             %addr,
             "Lumen has no built-in authentication and is listening on a non-loopback address. \
-             Only do this on a trusted network or behind a reverse proxy with auth."
+             Only expose it on a trusted network or behind a reverse proxy with auth. \
+             (Inside Docker this is expected: the host port mapping decides who can reach it; \
+             the bundled compose file publishes on 127.0.0.1 only.)"
         );
     }
     tracing::info!("Lumen listening on http://{addr}");

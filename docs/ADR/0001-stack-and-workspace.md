@@ -24,9 +24,13 @@ The brief sets the stack: Rust, Axum, SQLite via sqlx with FTS5, feed-rs, reqwes
 - **No compile-time-checked `query!` macros.** Runtime `query_as` with `FromRow` keeps the build free of `DATABASE_URL`/offline metadata. Integration tests run every query against a real SQLite.
 - **Timestamps** are stored as unix milliseconds (`INTEGER`). JSON columns map to typed serde structs (`#[sqlx(json)]`). Settings structs use `deny_unknown_fields`.
 - **Release profile:** `lto = "thin"`, `strip = true`. Build scripts and proc-macros are exempt from stripping (`[profile.release.build-override]`), because stripping them breaks `dlopen` on macOS.
-- **Docker** uses `distroless/cc` (glibc) rather than Alpine/musl. aws-lc-rs and the bundled SQLite build cleanly against glibc on both target architectures, and the base image is ~25 MB. The 50 MB budget is enforced in CI.
+- **Docker** builds a fully static musl binary on `rust:alpine` and ships it on `gcr.io/distroless/static-debian12:nonroot`, which has no libc, no shell and a non-root user. The first attempt used `distroless/cc` (glibc): it was 70.4 MB unpacked, mostly libc6, libssl and libstdc++ that Lumen doesn't use, so it broke the 50 MB budget. The static image measured on arm64, 2026-11-25:
+  - 28.6 MB unpacked, 7.8 MB compressed
+  - 19.8 MiB RAM at idle
+- **musl's allocator** is slow under concurrent load, so musl builds use `mimalloc` as the global allocator (`cfg(target_env = "musl")` only; native desktop and dev builds keep the system allocator). CI enforces the size budget on the unpacked image.
 
 ## Consequences
 
 - Upgrading any major version above may need code changes. Each one is isolated to one crate.
-- Moving to musl/static later would need `cmake` in the builder for aws-lc-rs, or switching reqwest to the `ring` provider.
+- The Alpine builder installs `cmake` and `perl` for aws-lc (TLS). Switching reqwest to the `ring` provider would drop that requirement if build time becomes a problem.
+- The linux/amd64 image is only built in CI (QEMU). The arm64 image was verified locally.

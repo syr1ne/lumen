@@ -52,7 +52,7 @@ Last updated: 2026-11-25 (after the M1 backend work), against a local clone of t
 
 | Status | Rows |
 |---|---|
-| ⬜ todo (M1) Foundation | 10 |
+| ⬜ todo (M1) Foundation | 9 |
 | ⬜ todo (M2) Core reader UI | 100 |
 | ⬜ todo (M3) All views & media | 26 |
 | ⬜ todo (M4) Power features | 102 |
@@ -60,7 +60,7 @@ Last updated: 2026-11-25 (after the M1 backend work), against a local clone of t
 | ⬜ todo (M6) Desktop/Tauri | 27 |
 | ⬜ todo (M7) Polish & settings | 57 |
 | 🔁 intentionally replaced | 79 |
-| ✅ done | 4 |
+| ✅ done | 5 |
 
 **Lumen additions: 25 rows** (M1: 1, M2: 3, M4: 16, M5: 3, M6: 1, M7: 1)
 
@@ -767,7 +767,7 @@ Lumen-only features. They are not counted in the parity summary above.
 | **Local Ollama** as a first-class AI provider (summaries, translation, chat, embeddings) with no cloud | BYOK providers (no Ollama) | `ai.providers[]` type `ollama` | ⬜ todo (M5) |
 | **Local Piper TTS** (offline voices) | Folo cloud TTS voices | Piper sidecar or binary; voice download manager | ⬜ todo (M5) |
 | **Semantic search via embeddings** ("find similar", natural-language search, related entries) | Keyword quick search | `entry_embeddings` (sqlite-vec), hybrid FTS5 plus vector ranking | ⬜ todo (M5) |
-| **Docker server** (single container: Axum API, WASM UI, SQLite, scheduler; optional RSSHub sidecar in Compose) | Folo cloud backend | `Dockerfile` and `docker-compose.yml` | ⬜ todo (M1) |
+| **Docker server** (single container: Axum API, WASM UI, SQLite, scheduler; optional RSSHub sidecar in Compose) | Folo cloud backend | `Dockerfile` (static musl on distroless, 28.6 MB) and `docker-compose.yml` (127.0.0.1-only, optional RSSHub profile); arm64 verified locally, amd64 built in CI | ✅ done (M1) |
 | **Desktop "Local" vs "Remote" mode**: embedded server, or connect to a self-hosted server with URL plus token | Folo account sync | Tauri app connection settings | ⬜ todo (M6) |
 | **Public read-only list pages** (opt-in per list, with RSS/JSON Feed/OPML output and OG meta) | Folo public list/profile pages (apps/ssr) | `/public/lists/:slug` | ⬜ todo (M4) |
 | **Rules "run on existing entries"** (backfill) | Folo rules apply to new entries | Batch apply endpoint | ⬜ todo (M4) |
