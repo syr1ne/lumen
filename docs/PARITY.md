@@ -46,7 +46,7 @@ Paths in the second column are relative to the root of the Folo repository (the 
 ## Summary counts
 
 <!-- SUMMARY-START -->
-Last updated: 2026-11-25 (M1, M2 and M3 complete), against a local clone of the Folo repository.
+Last updated: 2026-11-25 (M1–M3 complete; M4 in progress: rules, inboxes, lists, smart folders done), against a local clone of the Folo repository.
 
 **Folo parity rows: 475** (every row above "Lumen additions beyond Folo"; 464 originally, plus 11 rows split out of M2 rows whose later-milestone parts moved to M3/M4/M5/M7)
 
@@ -55,14 +55,14 @@ Last updated: 2026-11-25 (M1, M2 and M3 complete), against a local clone of the 
 | ⬜ todo (M1) Foundation | 0 |
 | ⬜ todo (M2) Core reader UI | 0 |
 | ⬜ todo (M3) All views & media | 0 |
-| ⬜ todo (M4) Power features | 106 |
+| ⬜ todo (M4) Power features | 50 |
 | ⬜ todo (M5) AI | 62 |
 | ⬜ todo (M6) Desktop/Tauri | 28 |
 | ⬜ todo (M7) Polish & settings | 59 |
 | 🔁 intentionally replaced | 79 |
-| ✅ done | 141 |
+| ✅ done | 197 |
 
-**Lumen additions: 26 rows** (done: 5, the Docker server, nested folders, roll-up counts, read-later and privacy-friendly video embeds; todo: M4: 16, M5: 3, M6: 1, M7: 1)
+**Lumen additions: 26 rows** (done: 7, the Docker server, nested folders, roll-up counts, read-later, privacy-friendly video embeds, smart folders and running rules on existing entries; todo: M4: 14, M5: 3, M6: 1, M7: 1)
 
 Settings tabs covered: General, Appearance, AI, Plan, Integration (+ custom integrations), Spotlight, CLI, Data Control, Shortcuts, Notifications, Lists, Feeds, Account (profile), About. Also covered: the Actions page, the RSSHub page, and the mobile-only settings screens (Appearance, Reading, General, Data, Privacy, Discover settings, Achievement).
 <!-- SUMMARY-END -->
@@ -237,7 +237,7 @@ Folo stores integration secrets locally and never uploads them. The tab has sear
 | Explainer: notifications are driven by Actions ("Notification of new entry") | apps/desktop/layer/renderer/src/modules/settings/tabs/notifications.tsx | The same model: rules trigger notifications | ⬜ todo (M4) |
 | Registered notification channels list (one per device/browser, marking the current client) | apps/desktop/layer/renderer/src/modules/settings/tabs/notifications.tsx | Channel list: desktop (Tauri), Web Push, ntfy, Gotify, Telegram, email | ⬜ todo (M4) |
 | Test notification button per channel | apps/desktop/layer/renderer/src/modules/settings/tabs/notifications.tsx | "Send test" per channel | ⬜ todo (M4) |
-| Web: browser permission prompt flow | apps/desktop/layer/renderer/src/modules/settings/tabs/notifications.tsx (`notifications.empty.description_web`) | Web Push / Notification API permission flow | ⬜ todo (M4) |
+| Web: browser permission prompt flow | apps/desktop/layer/renderer/src/modules/settings/tabs/notifications.tsx (`notifications.empty.description_web`) | “Allow” prompt in the rules editor when a rule notifies; shows blocked/unsupported states | ✅ done (M4) |
 
 ## Settings › Shortcuts tab
 
@@ -254,11 +254,11 @@ Folo stores integration secrets locally and never uploads them. The tab has sear
 
 | Folo feature / setting | Where in Folo (file path, relative to repo root) | Lumen equivalent | Status |
 |---|---|---|---|
-| List of owned lists (title, view, subscriber count, edit, delete) | apps/desktop/layer/renderer/src/modules/settings/tabs/lists/index.tsx | Lists management page | ⬜ todo (M4) |
-| Create / edit list: title (required), description, image, view | apps/desktop/layer/renderer/src/modules/settings/tabs/lists/modals.tsx | `lists`: title, description, image, default view | ⬜ todo (M4) |
+| List of owned lists (title, view, subscriber count, edit, delete) | apps/desktop/layer/renderer/src/modules/settings/tabs/lists/index.tsx | Lists section in the sidebar with edit and delete; no subscriber counts (single user) | ✅ done (M4) |
+| Create / edit list: title (required), description, image, view | apps/desktop/layer/renderer/src/modules/settings/tabs/lists/modals.tsx | List dialog: title, description, image URL, layout, public page and address | ✅ done (M4) |
 | List fee (Power tokens to subscribe) | locales/app/en.json (`feed_form.fee`); apps/desktop/layer/renderer/src/modules/settings/tabs/lists/modals.tsx | No paid lists | 🔁 intentionally replaced — no crypto or payments |
-| Manage feeds in a list: add from subscriptions, remove, owner column | apps/desktop/layer/renderer/src/modules/settings/tabs/lists/modals.tsx | Add/remove feeds (and whole folders) | ⬜ todo (M4) |
-| Delete list (permanent, with warning) | apps/desktop/layer/renderer/src/modules/settings/tabs/lists/index.tsx | Delete list | ⬜ todo (M4) |
+| Manage feeds in a list: add from subscriptions, remove, owner column | apps/desktop/layer/renderer/src/modules/settings/tabs/lists/modals.tsx | Feed picker with filter and “Add a whole folder” | ✅ done (M4) |
+| Delete list (permanent, with warning) | apps/desktop/layer/renderer/src/modules/settings/tabs/lists/index.tsx | Delete list | ✅ done (M4) |
 
 ## Settings › Feeds tab
 
@@ -398,7 +398,7 @@ Folo stores integration secrets locally and never uploads them. The tab has sear
 | Ungroup category (feeds go back to their default grouping) | apps/desktop/layer/renderer/src/modules/subscription-column/CategoryRemoveDialogContent.tsx | Delete folder → move children to the parent folder | ✅ done (M2) |
 | Unsubscribe all in category (with count confirmation) | apps/desktop/layer/renderer/src/modules/subscription-column/CategoryUnsubscribeDialogContent.tsx | Unsubscribe the folder recursively (confirm with count) | ✅ done (M2) |
 | Feed context menu: Mark as read, Edit (E), Unfollow (⌘⌫), Add to list, Move to category, Switch to another view, Claim, Open feed in browser (O), Open site in browser (⌘O), Copy feed ID (⌘⇧C) | apps/desktop/layer/renderer/src/hooks/biz/useFeedActions.tsx | Context menu: mark read, refresh, re-fetch, edit (E), rename, move to…, open website / feed, copy feed URL / ID, unsubscribe (with undo); view switching in the edit dialog. "Add to list" is split out to M4 | ✅ done (M2) |
-| Feed context menu: Add to list | apps/desktop/layer/renderer/src/modules/command/commands/list.tsx | "Add to list…" in the feed context menu | ⬜ todo (M4) |
+| Feed context menu: Add to list | apps/desktop/layer/renderer/src/modules/command/commands/list.tsx | "Add to list…" in the feed context menu | ✅ done (M4) |
 | Multi-select feeds (unfollow selected, move selected) | locales/app/en.json (`sidebar.feed_actions.unfollow_feed_many*`) | Multi-select with Shift/Cmd-click | ✅ done (M2) |
 | Undo unsubscribe (⌘Z) | apps/desktop/layer/renderer/src/hooks/biz/useSubscriptionActions.tsx | Undo toast | ✅ done (M2) |
 | Switch subscription to another view | locales/app/en.json (`sidebar.feed_column.context_menu.change_to_other_view`) | Change a feed's view (also per folder: the folder's default view) | ✅ done (M2) |
@@ -407,9 +407,9 @@ Folo stores integration secrets locally and never uploads them. The tab has sear
 | Unread count per feed and category | apps/desktop/layer/renderer/src/modules/subscription-column/UnreadNumber.tsx | Per-feed counts plus folder roll-up counts | ✅ done (M2) |
 | Sort subscriptions (alphabetical / unread count, asc/desc) | apps/desktop/layer/renderer/src/modules/subscription-column/sort-by | Same, plus manual drag order | ✅ done (M2) |
 | Starred / collections entry point in the sidebar | locales/app/en.json (`words.starred`) | Smart entries: Starred, Read later, All unread | ✅ done (M2) |
-| Lists and inboxes shown in the sidebar | apps/desktop/layer/renderer/src/modules/subscription-column/subscription-list | Sidebar sections for Lists and Inboxes | ⬜ todo (M4) |
+| Lists and inboxes shown in the sidebar | apps/desktop/layer/renderer/src/modules/subscription-column/subscription-list | Sections for Lists, Inboxes and Smart folders (collapsible) | ✅ done (M4) |
 | Feed badges: Boost, Claimed, private, onboarding feed | locales/app/en.json (`feed_item.*`) | — | 🔁 intentionally replaced — social/paid badges not applicable |
-| Copy list URL / copy list ID / copy inbox email address | apps/desktop/layer/renderer/src/hooks/biz/useFeedActions.tsx | Copy list public URL / inbox address | ⬜ todo (M4) |
+| Copy list URL / copy list ID / copy inbox email address | apps/desktop/layer/renderer/src/hooks/biz/useFeedActions.tsx | Copy list ID, copy public link, copy inbox webhook address | ✅ done (M4) |
 
 ## Views
 
@@ -431,7 +431,7 @@ Folo stores integration secrets locally and never uploads them. The tab has sear
 | Folo feature / setting | Where in Folo (file path, relative to repo root) | Lumen equivalent | Status |
 |---|---|---|---|
 | Timeline routes: by view, by feed, by folder, by list, by inbox (`view-`, `folder-`, `list-`, `inbox-` prefixes) | apps/desktop/layer/renderer/src/constants (ROUTE_* constants); apps/desktop/layer/renderer/src/pages/(main)/(layer)/timeline/* | History-API routes `/{view}`, `/{view}/feed/:id`, `/{view}/folder/:id` (recursive), `/starred`, `/later`, `/history`, `/everything`, `/search/:q`, each with optional `/entry/:id`. List, inbox and smart-folder routes are split out to M4 | ✅ done (M2) |
-| Timeline routes for lists, inboxes and smart folders | apps/desktop/layer/renderer/src/router.tsx | `/list/:id`, `/inbox/:id`, `/smart/:id` | ⬜ todo (M4) |
+| Timeline routes for lists, inboxes and smart folders | apps/desktop/layer/renderer/src/router.tsx | `/list/:id`, `/inbox/:id`, `/smart/:id` | ✅ done (M4) |
 | Infinite scroll with pagination, skeletons, scroll reset on refresh | apps/desktop/layer/renderer/src/modules/entry-column/list.tsx; apps/desktop/layer/renderer/src/modules/entry-column/next-page.ts | Virtualised infinite list | ✅ done (M2) |
 | Header: Refresh / Refetch (R), unread-only toggle (U), sort newest / oldest-unread first | apps/desktop/layer/renderer/src/modules/entry-column/layouts/EntryListHeader.tsx | List header controls | ✅ done (M2) |
 | Mark all as read button (⇧⌘A) with confirmation, auto-confirm countdown, and Undo (⌘Z) | apps/desktop/layer/renderer/src/modules/entry-column/components/mark-all-button.tsx | Mark-all-read (folder-recursive) with undo | ✅ done (M2) |
@@ -445,7 +445,7 @@ Folo stores integration secrets locally and never uploads them. The tab has sear
 | Bilingual translation rendering in the list | apps/desktop/layer/renderer/src/modules/entry-column/translation.tsx | Same | ⬜ todo (M5) |
 | AI timeline: reorder the timeline by importance | locales/app/en.json (`entry_list_header.ai_timeline*`) | "Sort by AI relevance" | ⬜ todo (M5) |
 | Summarize timeline (opens an AI chat with a timeline summary) | locales/app/en.json (`entry_list_header.timeline_summary`) | "Summarize this folder/timeline" | ⬜ todo (M5) |
-| Delete entry (inbox entries only) | apps/desktop/layer/renderer/src/modules/command/commands/entry.tsx (`entry:delete`) | Delete entry (inbox / scraped sources) | ⬜ todo (M4) |
+| Delete entry (inbox entries only) | apps/desktop/layer/renderer/src/modules/command/commands/entry.tsx (`entry:delete`) | Delete entry (inbox entries; feed entries would return, hide them with a rule) | ✅ done (M4) |
 
 ## Reader (entry content)
 
@@ -465,7 +465,7 @@ Folo stores integration secrets locally and never uploads them. The tab has sear
 | Export as PDF / print (with source header) | apps/desktop/layer/renderer/src/modules/entry-content/components/EntryPrintHeader.tsx | Print stylesheet; desktop "Save as PDF" | ⬜ todo (M7) |
 | Text selection toolbar: Copy, Ask AI, Share, Share Poster | apps/desktop/layer/renderer/src/modules/entry-content/components/selection/TextSelectionToolbar.tsx | Selection toolbar: Copy, Ask AI, Highlight/annotate, send to integration | ⬜ todo (M5) |
 | Share poster (generate an image card of a quote, toggle light/dark, copy, share to X) | apps/desktop/layer/renderer/src/modules/entry-content/components/selection/SharePosterModal.tsx | Quote-card image export | ⬜ todo (M7) |
-| Share entry (copy link, system share, social networks) | locales/app/en.json (`share.*`) | Share menu: copy link, Web Share / OS share | ⬜ todo (M4) |
+| Share entry (copy link, system share, social networks) | locales/app/en.json (`share.*`) | Copy link and Web Share / OS share sheet (which offers the social apps) | ✅ done (M4) |
 | Attachments list (enclosures) | apps/desktop/layer/renderer/src/modules/entry-content/components/EntryAttachments.tsx | Attachments section in the reader: name, type, size, duration; play audio in the player, play video in the lightbox, download | ✅ done (M3) |
 | Audio/video transcript tab with jump-to-time | locales/app/en.json (`entry_content.transcript.*`) | Transcript tab from `<podcast:transcript>` (WebVTT, SRT, Podcasting 2.0 JSON, HTML/text), fetched and cached server-side (`GET /api/entries/{id}/transcript`); click a line to play from there, current line highlighted and followed. Whisper transcripts stay in M5 | ✅ done (M3) |
 | Recent readers / read history avatars on the entry | apps/desktop/layer/renderer/src/modules/entry-content/components/entry-read-history | — | 🔁 intentionally replaced — no other users |
@@ -474,7 +474,7 @@ Folo stores integration secrets locally and never uploads them. The tab has sear
 | Next/previous entry (L/→, H/←), scroll (J/K, ↑/↓), "keep pressing to jump to next" at the bottom, "already at first/last" toasts | apps/desktop/layer/renderer/src/modules/entry-content/components/entry-content/EntryScrollingAndNavigationHandler.tsx | Same navigation | ✅ done (M2) |
 | External link warning with "trust this domain" | apps/desktop/layer/renderer/src/modules/entry-content/components/WarnGoToExternalLink.tsx | Optional warning | ⬜ todo (M7) |
 | Entry timeline sidebar (mini list beside the reader in wide layouts) | apps/desktop/layer/renderer/src/modules/entry-content/components/EntryTimelineSidebar.tsx | Collapsible mini-list | ⬜ todo (M7) |
-| Apply action results in the reader (auto readability / source content / translation from rules) | apps/desktop/layer/renderer/src/modules/entry-content/components/ApplyEntryActions.tsx | Rule effects applied when opening | ⬜ todo (M4) |
+| Apply action results in the reader (auto readability / source content / translation from rules) | apps/desktop/layer/renderer/src/modules/entry-content/components/ApplyEntryActions.tsx | Rule-set open mode (full text / website) applied once when the entry opens | ✅ done (M4) |
 | Placeholder screen with AI prompts when no entry is selected (summarize timeline, sort by importance, suggest feeds, personalise AI) | locales/app/en.json (`entry_content.placeholder.*`) | Empty-reader screen with quick actions | ⬜ todo (M5) |
 
 ## Media: audio player, video, TTS
@@ -520,62 +520,62 @@ Folo calls a rule an "action". Each rule has a name, an enabled flag, a conditio
 
 | Folo feature / setting | Where in Folo (file path, relative to repo root) | Lumen equivalent | Status |
 |---|---|---|---|
-| Rules list: create ("New Rule"), name, enable/disable, delete (confirm), unsaved-changes guard, save | apps/desktop/layer/renderer/src/modules/action/action-setting.tsx; apps/desktop/layer/renderer/src/modules/action/rule-card.tsx | `rules` table plus a Rules page | ⬜ todo (M4) |
-| Rule summary ("n actions enabled") | apps/desktop/layer/renderer/src/modules/action/rule-summary.ts | Summary line per rule | ⬜ todo (M4) |
-| Conflict detection when rules changed on another device (Load latest / Save mine anyway) | locales/settings/en.json (`actions.conflict.*`) | Optimistic concurrency via a rule version or ETag | ⬜ todo (M4) |
-| Import/export rules (JSON file, clipboard), share, validation messages | locales/settings/en.json (`actions.share.*`, `actions.import_result.*`) | Rules JSON import/export | ⬜ todo (M4) |
-| Rule scope: All feeds, or "When feeds match…" with conditions (Or groups of And items) | apps/desktop/layer/renderer/src/modules/action/when-section.tsx | Same boolean structure. Scope can also be a folder subtree. | ⬜ todo (M4) |
-| **Condition field: Status** (Read / Collected = starred). Operators: equal. | packages/internal/store/src/modules/action/constant.ts | `status` field | ⬜ todo (M4) |
-| **Condition field: Subscription View**. Operators: equal, not equal. | packages/internal/store/src/modules/action/constant.ts | `view` field | ⬜ todo (M4) |
-| **Condition field: Feed Title** (text) | packages/internal/store/src/modules/action/constant.ts | `feed_title` | ⬜ todo (M4) |
-| **Condition field: Feed Category** (text) | packages/internal/store/src/modules/action/constant.ts | `folder` (matches any ancestor folder) | ⬜ todo (M4) |
-| **Condition field: Site URL** (text) | packages/internal/store/src/modules/action/constant.ts | `site_url` | ⬜ todo (M4) |
-| **Condition field: Feed URL** (text) | packages/internal/store/src/modules/action/constant.ts | `feed_url` | ⬜ todo (M4) |
-| **Condition field: Entry Title** (text) | packages/internal/store/src/modules/action/constant.ts | `entry_title` | ⬜ todo (M4) |
-| **Condition field: Entry Content** (text) | packages/internal/store/src/modules/action/constant.ts | `entry_content` | ⬜ todo (M4) |
-| **Condition field: Entry URL** (text) | packages/internal/store/src/modules/action/constant.ts | `entry_url` | ⬜ todo (M4) |
-| **Condition field: Entry Author** (text) | packages/internal/store/src/modules/action/constant.ts | `entry_author` | ⬜ todo (M4) |
-| **Condition field: Entry Media Length** (number: count of media items) | packages/internal/store/src/modules/action/constant.ts | `media_count` | ⬜ todo (M4) |
-| **Condition field: Entry Video Length** (number: attachment duration) | packages/internal/store/src/modules/action/constant.ts (`entry_attachments_duration`) | `attachment_duration_secs` | ⬜ todo (M4) |
-| **Operator: Contains / Does not contain** (text) | packages/internal/store/src/modules/action/constant.ts (`contains`, `not_contains`) | Same | ⬜ todo (M4) |
-| **Operator: Is equal to / Is not equal to** (text, number, view; equal also for status) | packages/internal/store/src/modules/action/constant.ts (`eq`, `not_eq`) | Same | ⬜ todo (M4) |
-| **Operator: Is greater than / Is less than** (number) | packages/internal/store/src/modules/action/constant.ts (`gt`, `lt`) | Same | ⬜ todo (M4) |
-| **Operator: Matches regex** (validated; invalid regex blocks saving) | packages/internal/store/src/modules/action/constant.ts (`regex`); locales/settings/en.json (`actions.save_invalid_regex`) | Rust `regex` (validated on save) | ⬜ todo (M4) |
+| Rules list: create ("New Rule"), name, enable/disable, delete (confirm), unsaved-changes guard, save | apps/desktop/layer/renderer/src/modules/action/action-setting.tsx; apps/desktop/layer/renderer/src/modules/action/rule-card.tsx | Rules editor (bolt button or ⌘K › Rules…): list, New rule, name, on/off, delete with confirm, unsaved-changes guard, Save | ✅ done (M4) |
+| Rule summary ("n actions enabled") | apps/desktop/layer/renderer/src/modules/action/rule-summary.ts | Summary line per rule | ✅ done (M4) |
+| Conflict detection when rules changed on another device (Load latest / Save mine anyway) | locales/settings/en.json (`actions.conflict.*`) | `updated_at` version on every save; a stale save gets 409 and the editor offers “Load the latest” / “Save mine anyway” | ✅ done (M4) |
+| Import/export rules (JSON file, clipboard), share, validation messages | locales/settings/en.json (`actions.share.*`, `actions.import_result.*`) | Import a JSON file, Paste from the clipboard, Export all (`/api/rules/export`), Copy one rule as JSON; every rule is validated before anything is saved | ✅ done (M4) |
+| Rule scope: All feeds, or "When feeds match…" with conditions (Or groups of And items) | apps/desktop/layer/renderer/src/modules/action/when-section.tsx | All subscriptions or a folder subtree, plus OR-of-AND condition groups | ✅ done (M4) |
+| **Condition field: Status** (Read / Collected = starred). Operators: equal. | packages/internal/store/src/modules/action/constant.ts | `status`: unread, read, starred, not starred | ✅ done (M4) |
+| **Condition field: Subscription View**. Operators: equal, not equal. | packages/internal/store/src/modules/action/constant.ts | `view` field | ✅ done (M4) |
+| **Condition field: Feed Title** (text) | packages/internal/store/src/modules/action/constant.ts | `feed_title` | ✅ done (M4) |
+| **Condition field: Feed Category** (text) | packages/internal/store/src/modules/action/constant.ts | `folder` (matches any ancestor folder) | ✅ done (M4) |
+| **Condition field: Site URL** (text) | packages/internal/store/src/modules/action/constant.ts | `site_url` | ✅ done (M4) |
+| **Condition field: Feed URL** (text) | packages/internal/store/src/modules/action/constant.ts | `feed_url` | ✅ done (M4) |
+| **Condition field: Entry Title** (text) | packages/internal/store/src/modules/action/constant.ts | `entry_title` | ✅ done (M4) |
+| **Condition field: Entry Content** (text) | packages/internal/store/src/modules/action/constant.ts | `entry_content` | ✅ done (M4) |
+| **Condition field: Entry URL** (text) | packages/internal/store/src/modules/action/constant.ts | `entry_url` | ✅ done (M4) |
+| **Condition field: Entry Author** (text) | packages/internal/store/src/modules/action/constant.ts | `entry_author` | ✅ done (M4) |
+| **Condition field: Entry Media Length** (number: count of media items) | packages/internal/store/src/modules/action/constant.ts | `media_count` | ✅ done (M4) |
+| **Condition field: Entry Video Length** (number: attachment duration) | packages/internal/store/src/modules/action/constant.ts (`entry_attachments_duration`) | `attachment_duration_secs` | ✅ done (M4) |
+| **Operator: Contains / Does not contain** (text) | packages/internal/store/src/modules/action/constant.ts (`contains`, `not_contains`) | Same | ✅ done (M4) |
+| **Operator: Is equal to / Is not equal to** (text, number, view; equal also for status) | packages/internal/store/src/modules/action/constant.ts (`eq`, `not_eq`) | Same | ✅ done (M4) |
+| **Operator: Is greater than / Is less than** (number) | packages/internal/store/src/modules/action/constant.ts (`gt`, `lt`) | Same | ✅ done (M4) |
+| **Operator: Matches regex** (validated; invalid regex blocks saving) | packages/internal/store/src/modules/action/constant.ts (`regex`); locales/settings/en.json (`actions.save_invalid_regex`) | Rust `regex` (validated on save) | ✅ done (M4) |
 | **Operation: Generate summary using AI** | packages/internal/store/src/modules/action/constant.ts (`summary`); wiki/Actions.md | Auto-summary action | ⬜ todo (M5) |
 | **Operation: Translate** into a chosen language (en, ja, zh-CN, zh-TW) | packages/internal/store/src/modules/action/constant.ts (`translation`, `translationOptions`) | Auto-translate to any language | ⬜ todo (M5) |
-| **Operation: Enable Readability** | packages/internal/store/src/modules/action/constant.ts (`readability`) | Auto full-text | ⬜ todo (M4) |
-| **Operation: View Source Content** | packages/internal/store/src/modules/action/constant.ts (`sourceContent`) | Open in webview by default | ⬜ todo (M4) |
-| **Operation: Notification of New Entry** (links to Notifications settings) | packages/internal/store/src/modules/action/constant.ts (`newEntryNotification`) | Notify via the chosen channels | ⬜ todo (M4) |
-| **Operation: Silence** (mark as read automatically) | packages/internal/store/src/modules/action/constant.ts (`silence`) | Auto mark read | ⬜ todo (M4) |
-| **Operation: Block** (hide from the timeline) | packages/internal/store/src/modules/action/constant.ts (`block`) | Hide/drop entry | ⬜ todo (M4) |
-| **Operation: Star** | packages/internal/store/src/modules/action/constant.ts (`star`) | Auto star | ⬜ todo (M4) |
-| **Operation: Rewrite Rules** (from → to replacements in title, description and body) | packages/internal/store/src/modules/action/constant.ts (`rewriteRules`); apps/desktop/layer/renderer/src/modules/action/then-section.tsx | Text/regex rewrite | ⬜ todo (M4) |
-| **Operation: Webhooks** (POST JSON payload `{entry, feed, view}` to URLs) | packages/internal/store/src/modules/action/constant.ts (`webhooks`); wiki/Actions.md (WebhookPayload) | Outgoing webhooks with a compatible payload | ⬜ todo (M4) |
-| Rules apply server-side to new entries (and client-side to display effects) | locales/settings/en.json (`actions.info`) | Applied at ingest by the Lumen server, plus "run on existing entries" | ⬜ todo (M4) |
+| **Operation: Enable Readability** | packages/internal/store/src/modules/action/constant.ts (`readability`) | Fetch full text at arrival; the reader opens it in full-text mode | ✅ done (M4) |
+| **Operation: View Source Content** | packages/internal/store/src/modules/action/constant.ts (`sourceContent`) | The reader opens the website view for that entry | ✅ done (M4) |
+| **Operation: Notification of New Entry** (links to Notifications settings) | packages/internal/store/src/modules/action/constant.ts (`newEntryNotification`) | In-app notification (stored, SSE toast) and a system notification when Lumen is in the background; ntfy/Gotify/Telegram/Web Push channels are separate rows | ✅ done (M4) |
+| **Operation: Silence** (mark as read automatically) | packages/internal/store/src/modules/action/constant.ts (`silence`) | Auto mark read | ✅ done (M4) |
+| **Operation: Block** (hide from the timeline) | packages/internal/store/src/modules/action/constant.ts (`block`) | Hidden (kept, searchable, never shown in lists or counted as new) | ✅ done (M4) |
+| **Operation: Star** | packages/internal/store/src/modules/action/constant.ts (`star`) | Auto star | ✅ done (M4) |
+| **Operation: Rewrite Rules** (from → to replacements in title, description and body) | packages/internal/store/src/modules/action/constant.ts (`rewriteRules`); apps/desktop/layer/renderer/src/modules/action/then-section.tsx | Literal (case-insensitive) or regex replacements in title, body or both, applied before the entry is stored | ✅ done (M4) |
+| **Operation: Webhooks** (POST JSON payload `{entry, feed, view}` to URLs) | packages/internal/store/src/modules/action/constant.ts (`webhooks`); wiki/Actions.md (WebhookPayload) | POST `{entry, feed, view}` JSON to each URL from the job queue, with retries | ✅ done (M4) |
+| Rules apply server-side to new entries (and client-side to display effects) | locales/settings/en.json (`actions.info`) | At ingest (feeds and inboxes), when starring, and “Run on existing” (latest 5,000 entries); “Test on recent entries” previews matches | ✅ done (M4) |
 | Action count quota (1 / 5 / 10 / 100 by plan) | locales/settings/en.json (`plan.features.MAX_ACTIONS`) | Unlimited | 🔁 intentionally replaced — no quotas |
-| Mobile rule editors (edit rule, condition, rewrite rules, webhooks) | apps/mobile/src/modules/settings/routes/EditRule.tsx; apps/mobile/src/modules/settings/routes/EditCondition.tsx; apps/mobile/src/modules/settings/routes/EditRewriteRules.tsx; apps/mobile/src/modules/settings/routes/EditWebhooks.tsx | Responsive rule editor | ⬜ todo (M4) |
+| Mobile rule editors (edit rule, condition, rewrite rules, webhooks) | apps/mobile/src/modules/settings/routes/EditRule.tsx; apps/mobile/src/modules/settings/routes/EditCondition.tsx; apps/mobile/src/modules/settings/routes/EditRewriteRules.tsx; apps/mobile/src/modules/settings/routes/EditWebhooks.tsx | The rules editor stacks into one column on phones | ✅ done (M4) |
 
 ## Inbox
 
 | Folo feature / setting | Where in Folo (file path, relative to repo root) | Lumen equivalent | Status |
 |---|---|---|---|
-| Create inbox: handle (3–32 chars: lowercase letters, digits, `-`, `_`) and title | apps/desktop/layer/renderer/src/modules/discover/InboxForm.tsx; locales/app/en.json (`discover.inbox.*`) | Inbox: name, slug | ⬜ todo (M4) |
+| Create inbox: handle (3–32 chars: lowercase letters, digits, `-`, `_`) and title | apps/desktop/layer/renderer/src/modules/discover/InboxForm.tsx; locales/app/en.json (`discover.inbox.*`) | Inbox dialog: handle (validated), title, layout | ✅ done (M4) |
 | Inbox email address (`handle@…` on Folo's mail domain), receives newsletters as entries | locales/app/en.json (`discover.inbox.email`); wiki/Folo-Flavored-Feed-Spec.md (Convert from Email) | IMAP polling or SMTP receiver on the self-hosted server (see additions) | 🔁 intentionally replaced — no Folo mail domain; Lumen uses the user's own IMAP mailbox or SMTP ingest |
-| Inbox webhook: POST to the inbox endpoint with secret and handle headers; payload with guid, publishedAt, title, url, content, author, media, categories, attachments, extra links, authorUrl, authorAvatar | wiki/Inbox.md | `POST /api/inboxes/:slug/webhook` with an `X-Lumen-Secret` header and a compatible payload | ⬜ todo (M4) |
-| Copy secret, edit inbox, destroy inbox (permanent) | locales/app/en.json (`discover.inbox_*`) | Same | ⬜ todo (M4) |
-| Inbox in the sidebar, "Copy email address", delete inbox entries | apps/desktop/layer/renderer/src/hooks/biz/useFeedActions.tsx | Same | ⬜ todo (M4) |
+| Inbox webhook: POST to the inbox endpoint with secret and handle headers; payload with guid, publishedAt, title, url, content, author, media, categories, attachments, extra links, authorUrl, authorAvatar | wiki/Inbox.md | `POST /api/inboxes/{handle}/webhook` with `X-Lumen-Secret` (or Bearer), one item or up to 100, guid/title/url/content/author/publishedAt/media; sanitised; rules applied | ✅ done (M4) |
+| Copy secret, edit inbox, destroy inbox (permanent) | locales/app/en.json (`discover.inbox_*`) | Copy / show / rotate secret, edit title and layout, delete with warning | ✅ done (M4) |
+| Inbox in the sidebar, "Copy email address", delete inbox entries | apps/desktop/layer/renderer/src/hooks/biz/useFeedActions.tsx | Inboxes section in the sidebar, Copy webhook address, Delete entry; the email address comes with the IMAP inbox (Lumen addition) | ✅ done (M4) |
 | Inbox quota (1 / 10 / 20 / 200) | locales/settings/en.json (`plan.features.MAX_INBOXES`) | Unlimited | 🔁 intentionally replaced — no quotas |
 
 ## Lists
 
 | Folo feature / setting | Where in Folo (file path, relative to repo root) | Lumen equivalent | Status |
 |---|---|---|---|
-| Lists: curated collections of feeds that others can subscribe to; subscribers get every feed in the list | locales/settings/en.json (`lists.info`) | Lists (a cross-folder collection of feeds) with their own timeline, optional public read-only page and OPML/feed export | ⬜ todo (M4) |
-| Add feeds to a list from the feed context menu, or create a list inline | apps/desktop/layer/renderer/src/hooks/biz/useFeedActions.tsx | Same | ⬜ todo (M4) |
-| Subscribe to someone else's list (list appears in the sidebar; edit / unfollow / navigate / open in browser / copy URL / copy ID) | apps/desktop/layer/renderer/src/modules/command/commands/id.ts (`list:*`) | Subscribe to a remote Lumen public list URL | ⬜ todo (M4) |
+| Lists: curated collections of feeds that others can subscribe to; subscribers get every feed in the list | locales/settings/en.json (`lists.info`) | Lists: cross-folder feed groups with their own timeline and unread count, optional public page | ✅ done (M4) |
+| Add feeds to a list from the feed context menu, or create a list inline | apps/desktop/layer/renderer/src/hooks/biz/useFeedActions.tsx | Feed menu › Lists (tick to add/remove) and “New list with this feed…” | ✅ done (M4) |
+| Subscribe to someone else's list (list appears in the sidebar; edit / unfollow / navigate / open in browser / copy URL / copy ID) | apps/desktop/layer/renderer/src/modules/command/commands/id.ts (`list:*`) | A public Lumen list offers RSS / JSON Feed (follow as one feed) and OPML (import its feeds, keeping them together) | ✅ done (M4) |
 | Sell lists (fee in Power) | locales/app/en.json (`feed_form.fee`) | — | 🔁 intentionally replaced — no payments |
 | List quota (1 / 5 / 15 / 100) | locales/settings/en.json (`plan.features.MAX_LISTS`) | Unlimited | 🔁 intentionally replaced — no quotas |
-| Public list share page / OG image | apps/ssr/src/router/og/list.tsx | Public read-only list page (opt-in) | ⬜ todo (M4) |
+| Public list share page / OG image | apps/ssr/src/router/og/list.tsx | Opt-in `/public/lists/{slug}` page with OG title/description/image (the list image), plus `.rss`, `.json`, `.opml` | ✅ done (M4) |
 
 ## Collections (starred)
 
@@ -583,14 +583,14 @@ Folo calls a rule an "action". Each rule has a name, an enabled flag, a conditio
 |---|---|---|---|
 | Star / unstar entries (S), "Starred" timeline per view | apps/desktop/layer/renderer/src/modules/command/commands/entry.tsx; apps/cli/src/commands/collection.ts | Star plus a Starred smart view | ✅ done (M2) |
 | Starred entries kept even if the feed is unsubscribed | — (Folo backend behaviour) | Unsubscribing hides the feed but keeps starred and read-later entries (and the feed's title); re-subscribing revives it; retention never purges them | ✅ done (M1) |
-| Action condition on "Collected" status (e.g. forward starred entries to a webhook) | wiki/Actions.md | Rule trigger "on star" | ⬜ todo (M4) |
+| Action condition on "Collected" status (e.g. forward starred entries to a webhook) | wiki/Actions.md | Rule trigger “When I star an entry” (e.g. forward starred entries to a webhook) | ✅ done (M4) |
 
 ## Search
 
 | Folo feature / setting | Where in Folo (file path, relative to repo root) | Lumen equivalent | Status |
 |---|---|---|---|
 | Quick search panel (⌘K) over entries and feeds; search type All / Entry / Feed | apps/desktop/layer/renderer/src/modules/command/commands/global.tsx; locales/app/en.json (`search.*`) | Command palette plus search (SQLite FTS5) | ⬜ todo (M4) |
-| Local-mode search notice (searches locally cached data) | locales/app/en.json (`search.result_count_local_mode`, `search.tooltip.local_search`) | Server-side full-text search over the whole archive | ⬜ todo (M4) |
+| Local-mode search notice (searches locally cached data) | locales/app/en.json (`search.result_count_local_mode`, `search.tooltip.local_search`) | Not needed: search always runs server-side over the whole archive (SQLite FTS5) | ✅ done (M4) |
 | Discover search for feeds and lists | apps/desktop/layer/renderer/src/modules/discover | RSSHub catalogue search | ⬜ todo (M4) |
 | Find in page (Electron find bar: next/previous match) | apps/desktop/layer/main/src/manager/find-bar.ts; locales/native/en.json (`findBar.*`) | Find in reader (⌘F) | ⬜ todo (M6) |
 | CLI search (feeds, lists, trending) | apps/cli/src/commands/search.ts | `lumen search` | ⬜ todo (M7) |
@@ -599,7 +599,7 @@ Folo calls a rule an "action". Each rule has a name, an enabled flag, a conditio
 
 | Folo feature / setting | Where in Folo (file path, relative to repo root) | Lumen equivalent | Status |
 |---|---|---|---|
-| New-entry notifications via the Action operation | packages/internal/store/src/modules/action/constant.ts | Rule → notify | ⬜ todo (M4) |
+| New-entry notifications via the Action operation | packages/internal/store/src/modules/action/constant.ts | Rule → notify | ✅ done (M4) |
 | Desktop OS notifications (Electron) | apps/desktop/layer/main | Tauri notification plugin | ⬜ todo (M6) |
 | Web push notifications (browser) | apps/desktop/layer/renderer/src/modules/settings/tabs/notifications.tsx | Web Push (VAPID) from the server | ⬜ todo (M4) |
 | Mobile push notifications (FCM/APNs) | apps/mobile; locales/mobile/default/en.json (`permission.notification_denied`) | ntfy / Gotify / Telegram push instead (see additions) | 🔁 intentionally replaced — no native mobile app; self-hosted push channels |
@@ -632,7 +632,7 @@ Source of the defaults: `apps/desktop/layer/renderer/src/modules/command/hooks/u
 | Copy title: `Shift+$mod+B` | apps/desktop/layer/renderer/src/modules/command/hooks/use-command-binding.ts | `entry.copy_title` | ✅ done (M2) |
 | Open entry in browser: `B` | apps/desktop/layer/renderer/src/modules/command/hooks/use-command-binding.ts | `entry.open_in_browser` | ✅ done (M2) |
 | Toggle read: `M` | apps/desktop/layer/renderer/src/modules/command/hooks/use-command-binding.ts | `entry.toggle_read` | ✅ done (M2) |
-| Share: `$mod+Alt+S` | apps/desktop/layer/renderer/src/modules/command/hooks/use-command-binding.ts | `entry.share` | ⬜ todo (M4) |
+| Share: `$mod+Alt+S` | apps/desktop/layer/renderer/src/modules/command/hooks/use-command-binding.ts | `entry.share` (⌥⌘S): Web Share, or copy the link | ✅ done (M4) |
 | Star: `S` | apps/desktop/layer/renderer/src/modules/command/hooks/use-command-binding.ts | `entry.toggle_star` | ✅ done (M2) |
 | TTS: `Shift+$mod+V` | apps/desktop/layer/renderer/src/modules/command/hooks/use-command-binding.ts | `entry.tts` | ⬜ todo (M5) |
 | Reader next entry: `L` / `→` | apps/desktop/layer/renderer/src/modules/command/hooks/use-command-binding.ts | `→` in the reader (`h`/`l` move between panes, per the Lumen brief) | ✅ done (M2) |
@@ -647,7 +647,7 @@ Source of the defaults: `apps/desktop/layer/renderer/src/modules/command/hooks/u
 | Edit feed/list/inbox: `E` (context menu) | apps/desktop/layer/renderer/src/hooks/biz/useFeedActions.tsx | `subscription.edit` | ✅ done (M2) |
 | Unfollow: `$mod+Backspace` (context menu) | apps/desktop/layer/renderer/src/hooks/biz/useFeedActions.tsx | `subscription.unsubscribe` | ✅ done (M2) |
 | Copy feed ID / list ID / inbox email: `$mod+Shift+C`; copy list URL: `$mod+C` (context menu) | apps/desktop/layer/renderer/src/hooks/biz/useFeedActions.tsx | Copy feed ID and feed URL from the context menu. List ID/URL is split out to M4 | ✅ done (M2) |
-| Copy list ID / list URL (context menu) | apps/desktop/layer/renderer/src/modules/command/commands/list.tsx | Copy list ID / URL | ⬜ todo (M4) |
+| Copy list ID / list URL (context menu) | apps/desktop/layer/renderer/src/modules/command/commands/list.tsx | Copy list ID / URL | ✅ done (M4) |
 | Claim feed: `C` (context menu) | apps/desktop/layer/renderer/src/hooks/biz/useFeedActions.tsx | — | 🔁 intentionally replaced — no feed claiming |
 | Undo (unsubscribe / mark all read): `$mod+Z` | apps/desktop/layer/renderer/src/hooks/biz/useSubscriptionActions.tsx; apps/desktop/layer/renderer/src/modules/entry-column/components/mark-all-button.tsx | `global.undo` | ✅ done (M2) |
 | Close subview: `Esc` | apps/desktop/layer/renderer/src/modules/app-layout/subview/SubviewLayout.tsx | `global.back` | ✅ done (M2) |
@@ -761,7 +761,7 @@ Lumen-only features. They are not counted in the parity summary above.
 | **Nested folders of any depth**: drag-and-drop tree, collapse state, move feeds and folders, recursive mark-read and unsubscribe | Flat categories (apps/desktop/layer/renderer/src/modules/subscription-column/FeedCategory.tsx) | `folders(id, parent_id, position)`; feeds reference a folder | ✅ done (M2) |
 | **Folder roll-up unread counts** (sum of all descendants) | Category unread count | Recursive CTE or maintained counters | ✅ done (M2) |
 | **Folder-level inherited defaults**: view, refresh interval, readability, auto-summary/translate, sort order, hide-from-timeline, notification rule. Children inherit unless they override. | — | `folder_settings` with nearest-ancestor resolution | ⬜ todo (M4) |
-| **Smart folders**: saved searches or rule-based virtual folders (e.g. "unread in Tech from the last 3 days containing 'Rust'") | — | `smart_folders(query_json)`, using the same condition model as rules | ⬜ todo (M4) |
+| **Smart folders**: saved searches or rule-based virtual folders (e.g. "unread in Tech from the last 3 days containing 'Rust'") | — | Smart folders: unread, age, view, folder, search words and rule conditions (`/api/smart-folders`, `smart_id` on `/api/entries`) | ✅ done (M4) |
 | **Read-later queue** (separate from star) | — (Folo has only starred) | `entries.read_later_at` plus a smart view | ✅ done (M2) |
 | **IMAP/SMTP inbox**: poll a user-owned IMAP mailbox or receive via a built-in SMTP listener; newsletters become inbox entries | Folo inbox email on its own domain (wiki/Folo-Flavored-Feed-Spec.md, Convert from Email) | `inbox_sources(imap…)`; email → entry modeliser | ⬜ todo (M4) |
 | **ntfy notifications** | Folo push channels | Notification channel: ntfy topic URL plus token | ⬜ todo (M4) |
@@ -781,6 +781,6 @@ Lumen-only features. They are not counted in the parity summary above.
 | **Docker server** (single container: Axum API, WASM UI, SQLite, scheduler; optional RSSHub sidecar in Compose) | Folo cloud backend | `Dockerfile` (static musl on distroless, 30.2 MB) and `docker-compose.yml` (127.0.0.1-only, optional RSSHub profile); arm64 verified locally, amd64 built in CI | ✅ done (M1) |
 | **Desktop "Local" vs "Remote" mode**: embedded server, or connect to a self-hosted server with URL plus token | Folo account sync | Tauri app connection settings | ⬜ todo (M6) |
 | **Public read-only list pages** (opt-in per list, with RSS/JSON Feed/OPML output and OG meta) | Folo public list/profile pages (apps/ssr) | `/public/lists/:slug` | ⬜ todo (M4) |
-| **Rules "run on existing entries"** (backfill) | Folo rules apply to new entries | Batch apply endpoint | ⬜ todo (M4) |
+| **Rules "run on existing entries"** (backfill) | Folo rules apply to new entries | “Run on existing” in the rules editor (`POST /api/rules/{id}/run`) | ✅ done (M4) |
 | **Lumen CLI** (Rust) against the local or remote API | Folo CLI (apps/cli, npx-based, needs a Folo login) | `lumen` binary | ⬜ todo (M7) |
 | **Privacy-friendly video embeds**: YouTube through `youtube-nocookie.com`, Vimeo with `dnt=1`, all in sandboxed iframes; nothing loads until you press play | Folo embeds the regular players | `media::embed_url` in the web UI | ✅ done (M3) |
