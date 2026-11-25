@@ -120,6 +120,9 @@ pub struct FolderSettings {
     pub full_text: Option<bool>,
     pub notifications: Option<bool>,
     pub hide_all_read: Option<bool>,
+    /// Keep this subtree's entries out of the "All" timeline (they still show
+    /// when the folder or feed is opened directly).
+    pub hide_from_timeline: Option<bool>,
 }
 
 impl FolderSettings {
@@ -131,6 +134,7 @@ impl FolderSettings {
         self.full_text = self.full_text.or(parent.full_text);
         self.notifications = self.notifications.or(parent.notifications);
         self.hide_all_read = self.hide_all_read.or(parent.hide_all_read);
+        self.hide_from_timeline = self.hide_from_timeline.or(parent.hide_from_timeline);
     }
 }
 
@@ -186,6 +190,8 @@ pub struct Feed {
     pub next_check_at: i64,
     pub error_count: i64,
     pub last_error: Option<String>,
+    /// When the current run of failures started.
+    pub error_since: Option<i64>,
     pub last_checked_at: Option<i64>,
     pub last_success_at: Option<i64>,
     pub is_rsshub: bool,
@@ -523,7 +529,11 @@ pub struct MarkReadRequest {
     #[serde(default)]
     pub scope: Scope,
     /// Only entries published before this unix-ms timestamp.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub older_than: Option<i64>,
+    /// Only entries published after this unix-ms timestamp.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub newer_than: Option<i64>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -667,6 +677,8 @@ pub struct SubscribeRequest {
     pub title: Option<String>,
     #[serde(default)]
     pub view_type: Option<ViewType>,
+    #[serde(default)]
+    pub hide_from_timeline: bool,
 }
 
 /// A feed found on a page by auto-discovery.
@@ -690,6 +702,8 @@ pub struct FeedPreview {
     pub recent: Vec<PreviewEntry>,
     pub suggested_view: ViewType,
     pub already_subscribed: Option<i64>,
+    /// Average posts per week over the entries in the feed, when dated.
+    pub updates_per_week: Option<f64>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -715,6 +729,62 @@ pub struct ImportReport {
     pub folders_created: usize,
     pub feeds_added: usize,
     pub feeds_skipped: usize,
+}
+
+// ── OPML ────────────────────────────────────────────────────────────────────
+
+/// One node of an OPML file, as previewed before importing.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum OpmlPreviewNode {
+    Folder {
+        name: String,
+        #[cfg_attr(feature = "openapi", schema(no_recursion))]
+        children: Vec<OpmlPreviewNode>,
+    },
+    Feed {
+        url: String,
+        title: Option<String>,
+        site_url: Option<String>,
+        /// Already followed (it will be skipped).
+        subscribed: bool,
+    },
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct OpmlPreview {
+    pub title: Option<String>,
+    pub nodes: Vec<OpmlPreviewNode>,
+    pub feed_count: usize,
+}
+
+/// Import an OPML document, optionally only some of its feeds.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct OpmlImportRequest {
+    pub xml: String,
+    /// Feed URLs to import; `None` imports everything.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub include: Option<Vec<String>>,
+    /// Import under this folder instead of the top level.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub folder_id: Option<i64>,
+}
+
+/// How exported OPML is structured.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum OpmlLayout {
+    /// Nested folders, as in Lumen.
+    #[default]
+    Folders,
+    /// One top-level outline per view (Articles, Social, …).
+    Views,
+    /// No folders at all.
+    Flat,
 }
 
 // ── Real-time events ────────────────────────────────────────────────────────
@@ -819,6 +889,82 @@ impl Default for MediaSettings {
             blurhash: true,
             proxy_images: true,
             image_cache_mb: 256,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum ThumbnailRatio {
+    #[default]
+    Square,
+    Original,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum SubscriptionSort {
+    /// Your own drag-and-drop order.
+    #[default]
+    Manual,
+    NameAsc,
+    NameDesc,
+    UnreadDesc,
+    UnreadAsc,
+}
+
+/// Reader UI preferences, stored server-side so every device shares them.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(default, deny_unknown_fields)]
+pub struct UiSettings {
+    // Timeline
+    /// Remember the All / Unread toggle.
+    pub unread_only: bool,
+    pub group_by_date: bool,
+    pub dim_read: bool,
+    pub sort: SortOrder,
+    pub show_thumbnails: bool,
+    pub thumbnail_ratio: ThumbnailRatio,
+    // Reading
+    pub mark_read_on_open: bool,
+    pub mark_read_on_scroll: bool,
+    pub mark_read_on_hover: bool,
+    /// Hover time before an entry counts as read, in ms.
+    pub hover_delay_ms: u32,
+    /// Keep (safely filtered) inline styles from feed HTML.
+    pub render_inline_styles: bool,
+    // Sidebar
+    pub show_unread_counts: bool,
+    /// With "Unread" on, hide subscriptions and folders that have nothing unread.
+    pub hide_read_subscriptions: bool,
+    pub subscription_sort: SubscriptionSort,
+    /// Group feeds from the same website inside a folder.
+    pub group_by_site: bool,
+    pub sidebar_collapsed: bool,
+}
+
+impl Default for UiSettings {
+    fn default() -> Self {
+        Self {
+            unread_only: false,
+            group_by_date: false,
+            dim_read: true,
+            sort: SortOrder::Newest,
+            show_thumbnails: true,
+            thumbnail_ratio: ThumbnailRatio::Square,
+            mark_read_on_open: true,
+            mark_read_on_scroll: false,
+            mark_read_on_hover: false,
+            hover_delay_ms: 600,
+            render_inline_styles: true,
+            show_unread_counts: true,
+            hide_read_subscriptions: false,
+            subscription_sort: SubscriptionSort::Manual,
+            group_by_site: false,
+            sidebar_collapsed: false,
         }
     }
 }

@@ -27,6 +27,7 @@ quick-xml.workspace = true
 encoding_rs.workspace = true
 lumen-db.workspace = true
 imagesize.workspace = true
+dom_smoothie.workspace = true
 image.workspace = true
 blurhash.workspace = true
 utoipa.workspace = true

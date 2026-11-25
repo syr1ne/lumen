@@ -45,13 +45,14 @@ mod tests {
 static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
 
 /// Strict CSP: no third-party scripts; media and images may come from feeds.
+/// Frames may load any https page: the reader's "View website" mode embeds the
+/// original article (sandboxed, cross-origin, so it can't touch Lumen).
 /// `wasm-unsafe-eval` is required to instantiate the Leptos WASM bundle.
 /// `{SCRIPTS}` is replaced with the hashes of index.html's inline scripts (the
 /// WASM loader trunk generates), so no `'unsafe-inline'` is ever needed.
 const CSP: &str = "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'{SCRIPTS}; \
     style-src 'self' 'unsafe-inline'; img-src * data: blob:; media-src * blob:; \
-    frame-src https://www.youtube.com https://www.youtube-nocookie.com https://player.vimeo.com \
-    https://player.bilibili.com https://w.soundcloud.com https://open.spotify.com; \
+    frame-src https:; \
     connect-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'self'; form-action 'self'";
 
 struct Config {

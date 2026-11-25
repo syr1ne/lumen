@@ -223,20 +223,25 @@ impl Db {
                 .push_bind(v.as_i64());
         }
         match q.filter {
-            Filter::All => {
-                // Feeds flagged "hide from timeline" only appear when browsed directly.
-                if !matches!(q.scope(), Scope::Feed(_)) {
-                    qb.push(
-                        " AND (f.id IS NULL OR (f.unsubscribed_at IS NULL AND json_extract(f.settings_json, '$.hide_from_timeline') IS NOT 1))",
-                    );
+            Filter::All | Filter::Unread => {
+                if q.filter == Filter::Unread {
+                    qb.push(" AND e.read_at IS NULL");
                 }
-            }
-            Filter::Unread => {
-                qb.push(" AND e.read_at IS NULL");
                 if !matches!(q.scope(), Scope::Feed(_)) {
-                    qb.push(
-                        " AND (f.id IS NULL OR (f.unsubscribed_at IS NULL AND json_extract(f.settings_json, '$.hide_from_timeline') IS NOT 1))",
-                    );
+                    qb.push(" AND (f.id IS NULL OR f.unsubscribed_at IS NULL)");
+                }
+                // "Hide from timeline" (feed or inherited from a folder) applies to
+                // the All timeline; opening the feed or folder still shows them.
+                if matches!(q.scope(), Scope::All | Scope::View(_)) {
+                    let hidden = self.timeline_hidden_feed_ids().await?;
+                    if !hidden.is_empty() {
+                        qb.push(" AND (e.feed_id IS NULL OR e.feed_id NOT IN (");
+                        let mut sep = qb.separated(", ");
+                        for id in hidden {
+                            sep.push_bind(id);
+                        }
+                        qb.push("))");
+                    }
                 }
             }
             Filter::Starred => {
@@ -327,6 +332,10 @@ impl Db {
         push_scope(&mut qb, req.scope);
         if let Some(t) = req.older_than {
             qb.push(" AND COALESCE(e.published_at, e.inserted_at) < ")
+                .push_bind(t);
+        }
+        if let Some(t) = req.newer_than {
+            qb.push(" AND COALESCE(e.published_at, e.inserted_at) > ")
                 .push_bind(t);
         }
         let ids: Vec<i64> = qb.build_query_scalar().fetch_all(&self.pool).await?;

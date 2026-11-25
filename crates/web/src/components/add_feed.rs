@@ -93,6 +93,7 @@ pub fn AddFeed() -> impl IntoView {
             folder_id: folder.get_untracked(),
             title: Some(title.get_untracked()).filter(|t| !t.trim().is_empty()),
             view_type: Some(view_type.get_untracked()),
+            hide_from_timeline: false,
         };
         spawn_local(async move {
             match api::subscribe(&req).await {

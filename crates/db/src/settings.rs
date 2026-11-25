@@ -6,7 +6,7 @@
 
 use serde::{Serialize, de::DeserializeOwned};
 
-pub use lumen_types::{FetchSettings, MediaSettings};
+pub use lumen_types::{FetchSettings, MediaSettings, UiSettings};
 
 use crate::{Db, DbResult, now_ms};
 
@@ -17,6 +17,10 @@ impl SettingsGroup for MediaSettings {
 /// A settings group with a fixed storage key.
 pub trait SettingsGroup: Serialize + DeserializeOwned + Default {
     const KEY: &'static str;
+}
+
+impl SettingsGroup for UiSettings {
+    const KEY: &'static str = "ui";
 }
 
 impl SettingsGroup for FetchSettings {

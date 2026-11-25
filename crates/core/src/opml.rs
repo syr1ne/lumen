@@ -187,6 +187,104 @@ pub fn export(tree: &Tree, title: &str) -> String {
     export_nodes(&tree.folders, &tree.feeds, title)
 }
 
+/// Export with a layout and, optionally, `rsshub://` routes resolved against
+/// an RSSHub instance (for readers that don't understand the shorthand).
+pub fn export_with(
+    tree: &Tree,
+    title: &str,
+    layout: lumen_types::OpmlLayout,
+    rsshub: Option<&str>,
+) -> String {
+    use lumen_types::OpmlLayout;
+    let resolve = |f: &lumen_db::FeedWithCount| {
+        let mut f = f.clone();
+        if let (Some(base), Some(route), true) =
+            (rsshub, f.feed.rsshub_route.clone(), f.feed.is_rsshub)
+        {
+            f.feed.url = crate::rsshub::route_url(base, &route);
+        }
+        f
+    };
+    fn all_feeds(nodes: &[FolderNode], out: &mut Vec<lumen_db::FeedWithCount>) {
+        for n in nodes {
+            out.extend(n.feeds.iter().cloned());
+            all_feeds(&n.children, out);
+        }
+    }
+    fn map_tree(
+        nodes: &[FolderNode],
+        r: &dyn Fn(&lumen_db::FeedWithCount) -> lumen_db::FeedWithCount,
+    ) -> Vec<FolderNode> {
+        nodes
+            .iter()
+            .map(|n| FolderNode {
+                folder: n.folder.clone(),
+                unread: n.unread,
+                children: map_tree(&n.children, r),
+                feeds: n.feeds.iter().map(r).collect(),
+            })
+            .collect()
+    }
+    match layout {
+        OpmlLayout::Folders => {
+            let feeds: Vec<_> = tree.feeds.iter().map(resolve).collect();
+            export_nodes(&map_tree(&tree.folders, &resolve), &feeds, title)
+        }
+        OpmlLayout::Flat | OpmlLayout::Views => {
+            let mut feeds = tree.feeds.clone();
+            all_feeds(&tree.folders, &mut feeds);
+            let feeds: Vec<_> = feeds.iter().map(resolve).collect();
+            if layout == OpmlLayout::Flat {
+                return export_nodes(&[], &feeds, title);
+            }
+            let groups: Vec<FolderNode> = ViewType::ALL
+                .iter()
+                .enumerate()
+                .filter_map(|(i, v)| {
+                    let fs: Vec<_> = feeds
+                        .iter()
+                        .filter(|f| f.feed.view_type == *v)
+                        .cloned()
+                        .collect();
+                    (!fs.is_empty()).then(|| FolderNode {
+                        folder: lumen_db::Folder {
+                            id: -(i as i64) - 1,
+                            parent_id: None,
+                            name: v.label().to_string(),
+                            icon: None,
+                            color: None,
+                            sort_order: i as f64,
+                            collapsed: false,
+                            default_view: Some(*v),
+                            settings: Default::default(),
+                            created_at: 0,
+                        },
+                        unread: 0,
+                        children: vec![],
+                        feeds: fs,
+                    })
+                })
+                .collect();
+            export_nodes(&groups, &[], title)
+        }
+    }
+}
+
+/// Keep only feeds for which `keep(url)` is true; drop folders left empty by
+/// the filter (folders that were empty to begin with are dropped too).
+pub fn retain_feeds(nodes: Vec<OpmlNode>, keep: &dyn Fn(&str) -> bool) -> Vec<OpmlNode> {
+    nodes
+        .into_iter()
+        .filter_map(|n| match n {
+            OpmlNode::Feed(f) => keep(&f.xml_url).then_some(OpmlNode::Feed(f)),
+            OpmlNode::Folder { name, children } => {
+                let children = retain_feeds(children, keep);
+                (!children.is_empty()).then_some(OpmlNode::Folder { name, children })
+            }
+        })
+        .collect()
+}
+
 /// Serialise a single folder subtree.
 pub fn export_folder(node: &FolderNode) -> String {
     export_nodes(std::slice::from_ref(node), &[], &node.folder.name)

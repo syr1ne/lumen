@@ -5,6 +5,7 @@
 
 pub mod discover;
 pub mod fetch;
+pub mod fulltext;
 mod jobs;
 pub mod media;
 pub mod opml;
@@ -203,6 +204,7 @@ impl Engine {
             .filter(|f| f.unsubscribed_at.is_none())
             .map(|f| f.id);
         Ok(FeedPreview {
+            updates_per_week: updates_per_week(&parsed),
             suggested_view: suggest_view(&parsed),
             url: stored_url,
             title: parsed.title,
@@ -261,6 +263,20 @@ impl Engine {
                 rsshub_route: route,
             })
             .await?;
+        if req.hide_from_timeline {
+            let mut settings = feed.settings.clone();
+            settings.hide_from_timeline = true;
+            self.0
+                .db
+                .update_feed(
+                    feed.id,
+                    lumen_db::feeds::FeedPatch {
+                        settings: Some(settings),
+                        ..Default::default()
+                    },
+                )
+                .await?;
+        }
         self.store_fetch(&feed, parsed, fetched).await?;
         self.emit(Event::TreeChanged);
         Ok(self.0.db.feed(feed.id).await?)
@@ -278,6 +294,9 @@ impl Engine {
             .insert_feed_entries(feed.id, &parsed.entries)
             .await?;
         self.enqueue_media_probes(&out.inserted).await?;
+        if !out.inserted.is_empty() && self.full_text_enabled(feed).await? {
+            self.enqueue_full_text(&out.inserted).await?;
+        }
         let (settings, _) = self.client().await?;
         let recent = self.0.db.recent_publish_times(feed.id, 10).await?;
         let override_secs = self.interval_override(feed).await?;
@@ -556,7 +575,22 @@ impl Engine {
         xml: &str,
         into_folder: Option<i64>,
     ) -> EngineResult<ImportReport> {
-        let doc: OpmlDoc = opml::parse(xml)?;
+        self.import_opml_selected(xml, into_folder, None).await
+    }
+
+    /// Import only the feeds whose URLs are in `include` (all when `None`).
+    /// Folders that would end up empty because of the selection are skipped.
+    pub async fn import_opml_selected(
+        &self,
+        xml: &str,
+        into_folder: Option<i64>,
+        include: Option<&[String]>,
+    ) -> EngineResult<ImportReport> {
+        let mut doc: OpmlDoc = opml::parse(xml)?;
+        if let Some(inc) = include {
+            let set: HashSet<&str> = inc.iter().map(String::as_str).collect();
+            doc.root = opml::retain_feeds(doc.root, &|url| set.contains(url));
+        }
         let mut report = ImportReport::default();
         let before = self.0.db.folders().await?.len();
         let mut stack: Vec<(Option<i64>, &[OpmlNode])> = vec![(into_folder, &doc.root)];
@@ -604,11 +638,87 @@ impl Engine {
     }
 
     pub async fn export_opml(&self) -> EngineResult<String> {
-        Ok(opml::export(
-            &self.0.db.tree().await?,
+        self.export_opml_with(lumen_types::OpmlLayout::Folders, false)
+            .await
+    }
+
+    /// Export with a layout (nested folders, by view, flat) and optionally
+    /// with `rsshub://` routes resolved to full URLs on the configured instance.
+    pub async fn export_opml_with(
+        &self,
+        layout: lumen_types::OpmlLayout,
+        resolve_rsshub: bool,
+    ) -> EngineResult<String> {
+        let tree = self.0.db.tree().await?;
+        let rsshub = if resolve_rsshub {
+            Some(self.client().await?.0.rsshub_url)
+        } else {
+            None
+        };
+        Ok(opml::export_with(
+            &tree,
             "Lumen subscriptions",
+            layout,
+            rsshub.as_deref(),
         ))
     }
+
+    /// Parse an OPML file and report what an import would do.
+    pub async fn preview_opml(&self, xml: &str) -> EngineResult<lumen_types::OpmlPreview> {
+        use lumen_types::OpmlPreviewNode as P;
+        let doc = opml::parse(xml)?;
+        let subscribed: HashSet<String> = self
+            .0
+            .db
+            .feeds()
+            .await?
+            .into_iter()
+            .map(|f| f.url)
+            .collect();
+        fn conv(nodes: &[OpmlNode], subscribed: &HashSet<String>) -> Vec<P> {
+            nodes
+                .iter()
+                .map(|n| match n {
+                    OpmlNode::Folder { name, children } => P::Folder {
+                        name: name.clone(),
+                        children: conv(children, subscribed),
+                    },
+                    OpmlNode::Feed(f) => P::Feed {
+                        url: f.xml_url.clone(),
+                        title: f.title.clone(),
+                        site_url: f.html_url.clone(),
+                        subscribed: subscribed.contains(&f.xml_url),
+                    },
+                })
+                .collect()
+        }
+        Ok(lumen_types::OpmlPreview {
+            title: doc.title.clone(),
+            feed_count: doc.feed_count(),
+            nodes: conv(&doc.root, &subscribed),
+        })
+    }
+
+    /// "Re-fetch feed": forget cache validators and refresh right away.
+    pub async fn refetch_feed(&self, id: i64) -> EngineResult<RefreshReport> {
+        self.0.db.reset_feed_cache(id).await?;
+        let feed = self.0.db.feed(id).await?;
+        self.refresh_feed(&feed).await
+    }
+}
+
+/// Average posts per week across the feed's dated entries.
+pub fn updates_per_week(p: &ParsedFeed) -> Option<f64> {
+    let mut ts: Vec<i64> = p.entries.iter().filter_map(|e| e.published_at).collect();
+    if ts.len() < 2 {
+        return None;
+    }
+    ts.sort_unstable();
+    let span_weeks = (ts[ts.len() - 1] - ts[0]) as f64 / (7.0 * 86_400_000.0);
+    if span_weeks <= 0.0 {
+        return None;
+    }
+    Some(((ts.len() - 1) as f64 / span_weeks * 10.0).round() / 10.0)
 }
 
 /// Guess the best view from feed contents.

@@ -673,7 +673,7 @@ impl App {
         spawn_local(async move {
             match api::mark_read(&MarkReadRequest {
                 scope,
-                older_than: None,
+                ..Default::default()
             })
             .await
             {
@@ -719,7 +719,7 @@ impl App {
         spawn_local(async move {
             match api::mark_read(&MarkReadRequest {
                 scope,
-                older_than: None,
+                ..Default::default()
             })
             .await
             {

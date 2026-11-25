@@ -139,6 +139,16 @@ impl Engine {
                     .map_err(|e| crate::EngineError::Invalid(e.to_string()))?;
                 self.probe_entry_media(p.entry_id).await
             }
+            crate::fulltext::FULL_TEXT => {
+                let p: crate::fulltext::FullTextJob = job
+                    .payload()
+                    .map_err(|e| crate::EngineError::Invalid(e.to_string()))?;
+                // Pages that can't be extracted aren't retried; the entry keeps its feed content.
+                if let Err(e) = self.extract_full_text(p.entry_id).await {
+                    tracing::debug!(entry = p.entry_id, error = %e, "full-text extraction failed");
+                }
+                Ok(())
+            }
             other => Err(crate::EngineError::Invalid(format!(
                 "unknown job kind {other}"
             ))),

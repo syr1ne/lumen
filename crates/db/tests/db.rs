@@ -70,7 +70,7 @@ async fn nested_folders_roll_up_unread_counts() {
     let ids = db
         .mark_scope_read(&MarkReadRequest {
             scope: Scope::Folder(tech),
-            older_than: None,
+            ..Default::default()
         })
         .await
         .unwrap();
@@ -454,5 +454,37 @@ async fn view_narrows_folder_scope() {
             .entries
             .len(),
         3
+    );
+}
+
+#[tokio::test]
+async fn mark_above_and_below_as_read() {
+    let db = db().await;
+    let f = feed(&db, "https://ab.test/feed", None).await;
+    db.insert_feed_entries(f, &entries(10, "ab")).await.unwrap();
+    // entries(): published_at = base + i * 1000, so i = 5 is the middle.
+    let mid = 1_700_000_000_000 + 5 * 1000;
+    let below = db
+        .mark_scope_read(&MarkReadRequest {
+            scope: Scope::Feed(f),
+            older_than: Some(mid),
+            ..Default::default()
+        })
+        .await
+        .unwrap();
+    assert_eq!(below.len(), 5);
+    let above = db
+        .mark_scope_read(&MarkReadRequest {
+            scope: Scope::Feed(f),
+            newer_than: Some(mid),
+            ..Default::default()
+        })
+        .await
+        .unwrap();
+    assert_eq!(above.len(), 4);
+    assert_eq!(
+        db.tree().await.unwrap().total_unread,
+        1,
+        "only the middle entry stays unread"
     );
 }

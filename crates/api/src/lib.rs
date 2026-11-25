@@ -73,6 +73,15 @@ pub fn router(engine: Engine) -> Router {
             "/api/opml",
             get(routes::export_opml).post(routes::import_opml),
         )
+        .route("/api/opml/preview", post(routes::preview_opml))
+        .route("/api/opml/import", post(routes::import_opml_selected))
+        .route("/api/entries/{id}/full-text", post(routes::full_text))
+        .route("/api/feeds/{id}/refetch", post(routes::refetch_feed))
+        .route(
+            "/api/settings/ui",
+            get(routes::get_ui_settings).put(routes::put_ui_settings),
+        )
+        .route("/api/settings/{group}/reset", post(routes::reset_settings))
         .route("/api/maintenance/vacuum", post(routes::vacuum))
         .route("/api/maintenance/reindex", post(routes::reindex))
         .route("/api/events", get(events))

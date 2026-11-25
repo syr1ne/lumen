@@ -122,7 +122,15 @@ async fn refresh_errors_back_off_and_recover() {
         let f = e.db().feed(feed.id).await.unwrap();
         assert_eq!(f.error_count, expected);
     }
-    assert_eq!(e.db().broken_feeds().await.unwrap().len(), 1);
+    let broken = e.db().broken_feeds().await.unwrap();
+    assert_eq!(broken.len(), 1);
+    let since = broken[0]
+        .error_since
+        .expect("error_since is set on the first failure");
+    assert!(
+        broken[0].last_checked_at.unwrap() >= since,
+        "and kept across later failures"
+    );
 
     server.reset().await;
     Mock::given(path("/f"))
@@ -137,7 +145,10 @@ async fn refresh_errors_back_off_and_recover() {
         .unwrap();
     assert_eq!((r.new_entries, r.error), (1, None));
     let f = e.db().feed(feed.id).await.unwrap();
-    assert_eq!((f.error_count, f.last_error), (0, None));
+    assert_eq!(
+        (f.error_count, f.last_error, f.error_since),
+        (0, None, None)
+    );
 }
 
 #[tokio::test]

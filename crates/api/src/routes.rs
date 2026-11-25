@@ -12,7 +12,7 @@ use lumen_db::{
     entries::{EntryPage, EntryQuery, EntryStatePatch, MarkReadRequest, Scope, SearchHit},
     feeds::FeedPatch,
     folders::{DeleteMode, FolderPatch, NewFolder},
-    settings::{FetchSettings, MediaSettings},
+    settings::{FetchSettings, MediaSettings, UiSettings},
 };
 use serde::{Deserialize, Serialize};
 use utoipa::{IntoParams, OpenApi, ToSchema};
@@ -30,7 +30,8 @@ use crate::{
         list_feeds, subscribe, feed_health, preview_feed, bulk_feeds, get_feed, update_feed, delete_feed,
         discover, refresh, list_entries, set_entry_state, mark_read, get_entry, search,
         get_fetch_settings, put_fetch_settings, get_media_settings, put_media_settings, proxy_image,
-        export_opml, import_opml, vacuum, reindex,
+        get_ui_settings, put_ui_settings, reset_settings, full_text, refetch_feed, preview_opml,
+        import_opml_selected, export_opml, import_opml, vacuum, reindex,
         crate::events,
     ),
     components(schemas(ErrorBody, Scope, ViewType)),
@@ -547,12 +548,51 @@ fn opml_response(body: String, name: &str) -> impl IntoResponse + use<> {
     )
 }
 
-#[utoipa::path(get, path = "/api/opml", tag = "data",
+#[derive(Deserialize, IntoParams)]
+pub struct ExportParams {
+    #[serde(default)]
+    layout: lumen_types::OpmlLayout,
+    /// Write `rsshub://` routes as full URLs on the configured instance.
+    #[serde(default)]
+    resolve_rsshub: bool,
+}
+
+#[utoipa::path(get, path = "/api/opml", tag = "data", params(ExportParams),
     responses((status = 200, content_type = "text/x-opml", body = String)))]
-pub async fn export_opml(State(s): State<AppState>) -> ApiResult<impl IntoResponse> {
+pub async fn export_opml(
+    State(s): State<AppState>,
+    Query(p): Query<ExportParams>,
+) -> ApiResult<impl IntoResponse> {
     Ok(opml_response(
-        s.engine.export_opml().await?,
+        s.engine
+            .export_opml_with(p.layout, p.resolve_rsshub)
+            .await?,
         "lumen-subscriptions",
+    ))
+}
+
+/// Parse an OPML file (raw XML body) and show what an import would add.
+#[utoipa::path(post, path = "/api/opml/preview", tag = "data",
+    request_body(content = String, content_type = "text/x-opml"),
+    responses((status = 200, body = lumen_types::OpmlPreview), (status = 422, body = ErrorBody)))]
+pub async fn preview_opml(
+    State(s): State<AppState>,
+    body: String,
+) -> ApiResult<Json<lumen_types::OpmlPreview>> {
+    Ok(Json(s.engine.preview_opml(&body).await?))
+}
+
+/// Import selected feeds from an OPML document.
+#[utoipa::path(post, path = "/api/opml/import", tag = "data", request_body = lumen_types::OpmlImportRequest,
+    responses((status = 200, body = ImportReport), (status = 422, body = ErrorBody)))]
+pub async fn import_opml_selected(
+    State(s): State<AppState>,
+    Json(r): Json<lumen_types::OpmlImportRequest>,
+) -> ApiResult<Json<ImportReport>> {
+    Ok(Json(
+        s.engine
+            .import_opml_selected(&r.xml, r.folder_id, r.include.as_deref())
+            .await?,
     ))
 }
 
@@ -572,6 +612,69 @@ pub async fn import_opml(
     body: String,
 ) -> ApiResult<Json<ImportReport>> {
     Ok(Json(s.engine.import_opml(&body, p.folder_id).await?))
+}
+
+/// Fetch the original page and extract the article text (cached on the entry).
+#[utoipa::path(post, path = "/api/entries/{id}/full-text", tag = "entries", params(("id" = i64, Path)),
+    responses((status = 200, body = Entry), (status = 404, body = ErrorBody), (status = 422, body = ErrorBody), (status = 502, body = ErrorBody)))]
+pub async fn full_text(State(s): State<AppState>, Path(id): Path<i64>) -> ApiResult<Json<Entry>> {
+    Ok(Json(s.engine.extract_full_text(id).await?))
+}
+
+/// Re-fetch a feed from scratch, ignoring HTTP caching.
+#[utoipa::path(post, path = "/api/feeds/{id}/refetch", tag = "subscriptions", params(("id" = i64, Path)),
+    responses((status = 200, body = RefreshReport), (status = 404, body = ErrorBody)))]
+pub async fn refetch_feed(
+    State(s): State<AppState>,
+    Path(id): Path<i64>,
+) -> ApiResult<Json<RefreshReport>> {
+    Ok(Json(s.engine.refetch_feed(id).await?))
+}
+
+#[utoipa::path(get, path = "/api/settings/ui", tag = "settings", responses((status = 200, body = UiSettings)))]
+pub async fn get_ui_settings(State(s): State<AppState>) -> ApiResult<Json<UiSettings>> {
+    Ok(Json(s.engine.db().settings().await?))
+}
+
+#[utoipa::path(put, path = "/api/settings/ui", tag = "settings", request_body = UiSettings,
+    responses((status = 200, body = UiSettings), (status = 422, body = ErrorBody)))]
+pub async fn put_ui_settings(
+    State(s): State<AppState>,
+    Json(v): Json<UiSettings>,
+) -> ApiResult<Json<UiSettings>> {
+    if v.hover_delay_ms > 10_000 {
+        return Err(ApiError::bad_request(
+            "hover_delay_ms must be at most 10000",
+        ));
+    }
+    s.engine.db().save_settings(&v).await?;
+    Ok(Json(v))
+}
+
+/// Reset a settings group (`fetch`, `media` or `ui`) to its defaults.
+#[utoipa::path(post, path = "/api/settings/{group}/reset", tag = "settings", params(("group" = String, Path)),
+    responses((status = 200, description = "The group's default values"), (status = 404, body = ErrorBody)))]
+pub async fn reset_settings(
+    State(s): State<AppState>,
+    Path(group): Path<String>,
+) -> ApiResult<Json<serde_json::Value>> {
+    let db = s.engine.db();
+    let v = match group.as_str() {
+        "fetch" => {
+            db.reset_settings::<FetchSettings>().await?;
+            serde_json::to_value(FetchSettings::default())
+        }
+        "media" => {
+            db.reset_settings::<MediaSettings>().await?;
+            serde_json::to_value(MediaSettings::default())
+        }
+        "ui" => {
+            db.reset_settings::<UiSettings>().await?;
+            serde_json::to_value(UiSettings::default())
+        }
+        _ => return Err(ApiError::not_found()),
+    };
+    Ok(Json(v.unwrap_or_default()))
 }
 
 #[utoipa::path(post, path = "/api/maintenance/vacuum", tag = "data", responses((status = 204)))]

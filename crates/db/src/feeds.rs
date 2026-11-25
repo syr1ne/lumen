@@ -7,7 +7,7 @@ use crate::{Db, DbError, DbResult, Feed, ViewType, now_ms};
 
 const FEED_COLS: &str = "id, url, site_url, title, custom_title, description, image, language,
     folder_id, sort_order, view_type, etag, last_modified, ttl, refresh_interval_override,
-    next_check_at, error_count, last_error, last_checked_at, last_success_at, is_rsshub,
+    next_check_at, error_count, last_error, error_since, last_checked_at, last_success_at, is_rsshub,
     rsshub_route, websub_hub, paused, settings_json AS settings, created_at, unsubscribed_at,
     previous_url";
 
@@ -245,7 +245,7 @@ impl Db {
                  description = COALESCE(?, description), image = COALESCE(?, image),
                  language = COALESCE(?, language), ttl = ?, websub_hub = COALESCE(?, websub_hub),
                  websub_topic = COALESCE(?, websub_topic),
-                 etag = ?, last_modified = ?, error_count = 0, last_error = NULL,
+                 etag = ?, last_modified = ?, error_count = 0, last_error = NULL, error_since = NULL,
                  last_checked_at = ?, last_success_at = ?, next_check_at = ?
              WHERE id = ?",
         )
@@ -272,7 +272,7 @@ impl Db {
     pub async fn record_not_modified(&self, id: i64, next_check_at: i64) -> DbResult<()> {
         let now = now_ms();
         sqlx::query(
-            "UPDATE feeds SET error_count = 0, last_error = NULL, last_checked_at = ?,
+            "UPDATE feeds SET error_count = 0, last_error = NULL, error_since = NULL, last_checked_at = ?,
                  last_success_at = ?, next_check_at = ? WHERE id = ?",
         )
         .bind(now)
@@ -292,8 +292,9 @@ impl Db {
         next_check_at: i64,
     ) -> DbResult<i64> {
         Ok(sqlx::query_scalar(
-            "UPDATE feeds SET error_count = error_count + 1, last_error = ?, last_checked_at = ?,
-                 next_check_at = ? WHERE id = ? RETURNING error_count",
+            "UPDATE feeds SET error_count = error_count + 1, last_error = ?1, last_checked_at = ?2,
+                 error_since = COALESCE(error_since, ?2), next_check_at = ?3 WHERE id = ?4
+             RETURNING error_count",
         )
         .bind(error)
         .bind(now_ms())
@@ -318,6 +319,54 @@ impl Db {
         .execute(&self.pool)
         .await?;
         Ok(true)
+    }
+
+    /// Forget HTTP validators (ETag / Last-Modified) so the next fetch is a
+    /// full download, and make the feed due now. Used by "Re-fetch feed".
+    pub async fn reset_feed_cache(&self, id: i64) -> DbResult<()> {
+        let n = sqlx::query(
+            "UPDATE feeds SET etag = NULL, last_modified = NULL, next_check_at = 0 WHERE id = ?",
+        )
+        .bind(id)
+        .execute(&self.pool)
+        .await?;
+        if n.rows_affected() == 0 {
+            return Err(DbError::NotFound);
+        }
+        Ok(())
+    }
+
+    /// Feeds hidden from the "All" timeline, by their own setting or one
+    /// inherited from a folder.
+    pub async fn timeline_hidden_feed_ids(&self) -> DbResult<Vec<i64>> {
+        let feeds = self.feeds().await?;
+        let mut hidden = vec![];
+        let mut folder_cache: std::collections::HashMap<i64, bool> =
+            std::collections::HashMap::new();
+        for f in feeds {
+            if f.settings.hide_from_timeline {
+                hidden.push(f.id);
+                continue;
+            }
+            if let Some(fid) = f.folder_id {
+                let h = match folder_cache.get(&fid) {
+                    Some(h) => *h,
+                    None => {
+                        let h = self
+                            .effective_folder_settings(fid)
+                            .await?
+                            .hide_from_timeline
+                            .unwrap_or(false);
+                        folder_cache.insert(fid, h);
+                        h
+                    }
+                };
+                if h {
+                    hidden.push(f.id);
+                }
+            }
+        }
+        Ok(hidden)
     }
 
     /// Make feeds due immediately (manual refresh).

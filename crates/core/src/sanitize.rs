@@ -25,7 +25,7 @@ fn builder(base: Option<&Url>) -> Builder<'static> {
         "time",
         "iframe",
     ])
-    .add_generic_attributes(["dir", "lang", "title"])
+    .add_generic_attributes(["dir", "lang", "title", "style"])
     .add_tag_attributes(
         "img",
         [
@@ -63,6 +63,9 @@ fn builder(base: Option<&Url>) -> Builder<'static> {
         if attribute == "src" && value.starts_with("data:") && element != "img" {
             return None;
         }
+        if attribute == "style" {
+            return filter_style(value).map(Cow::Owned);
+        }
         if attribute == "class" {
             // Keep only syntax-highlighting hints like `language-rust`.
             let kept: Vec<&str> = value
@@ -83,6 +86,101 @@ fn builder(base: Option<&Url>) -> Builder<'static> {
         b.url_relative(UrlRelative::PassThrough);
     }
     b
+}
+
+/// CSS properties feed HTML may set inline. Anything that can position,
+/// load resources (`url()`), or run expressions is dropped.
+const STYLE_PROPS: &[&str] = &[
+    "color",
+    "background-color",
+    "font-weight",
+    "font-style",
+    "font-variant",
+    "text-align",
+    "text-decoration",
+    "text-transform",
+    "text-indent",
+    "letter-spacing",
+    "word-spacing",
+    "line-height",
+    "white-space",
+    "vertical-align",
+    "width",
+    "max-width",
+    "min-width",
+    "height",
+    "max-height",
+    "min-height",
+    "margin",
+    "margin-top",
+    "margin-right",
+    "margin-bottom",
+    "margin-left",
+    "padding",
+    "padding-top",
+    "padding-right",
+    "padding-bottom",
+    "padding-left",
+    "border",
+    "border-top",
+    "border-right",
+    "border-bottom",
+    "border-left",
+    "border-color",
+    "border-style",
+    "border-width",
+    "border-radius",
+    "border-collapse",
+    "border-spacing",
+    "display",
+    "float",
+    "clear",
+    "list-style-type",
+    "aspect-ratio",
+    "object-fit",
+    "table-layout",
+];
+
+/// Keep only safe declarations from an inline `style` attribute.
+pub fn filter_style(style: &str) -> Option<String> {
+    let kept: Vec<String> = style
+        .split(';')
+        .filter_map(|decl| {
+            let (prop, value) = decl.split_once(':')?;
+            let prop = prop.trim().to_ascii_lowercase();
+            let value = value.trim();
+            let lower = value.to_ascii_lowercase();
+            let unsafe_value = [
+                "url(",
+                "expression",
+                "javascript:",
+                "@import",
+                "\\",
+                "<",
+                "var(",
+            ]
+            .iter()
+            .any(|bad| lower.contains(bad));
+            let display_ok = prop != "display"
+                || matches!(
+                    lower.as_str(),
+                    "block"
+                        | "inline"
+                        | "inline-block"
+                        | "none"
+                        | "table"
+                        | "table-row"
+                        | "table-cell"
+                        | "list-item"
+                );
+            (STYLE_PROPS.contains(&prop.as_str())
+                && !value.is_empty()
+                && !unsafe_value
+                && display_ok)
+                .then(|| format!("{prop}: {value}"))
+        })
+        .collect();
+    (!kept.is_empty()).then(|| kept.join("; "))
 }
 
 /// Hosts whose `<iframe>` embeds are kept.
@@ -178,6 +276,23 @@ mod tests {
         assert!(out.contains(r#"href="https://blog.example/about""#));
         assert!(out.contains(r#"src="https://blog.example/posts/pic.png""#));
         assert!(out.contains("noopener"));
+    }
+
+    #[test]
+    fn inline_styles_are_filtered() {
+        assert_eq!(
+            filter_style("color: red; position: fixed; top:0").as_deref(),
+            Some("color: red")
+        );
+        assert_eq!(filter_style("background-color: url(x)"), None);
+        assert_eq!(
+            filter_style("background: url(https://t.example/p.gif)"),
+            None
+        );
+        assert_eq!(filter_style("width: expression(alert(1))"), None);
+        assert_eq!(filter_style("display: flex"), None);
+        let out = sanitize_html(r#"<p style="text-align:center;z-index:9999">x</p>"#, None);
+        assert!(out.contains(r#"style="text-align: center""#), "{out}");
     }
 
     #[test]

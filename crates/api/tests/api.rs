@@ -492,3 +492,139 @@ async fn image_proxy_caches_on_disk_and_rejects_non_images() {
         (StatusCode::OK, Some(true))
     );
 }
+
+#[tokio::test]
+async fn ui_settings_reset_full_text_and_opml_options() {
+    let upstream = MockServer::start().await;
+    let para = "Readable article body that is long enough to keep. ".repeat(10);
+    Mock::given(path("/post"))
+        .respond_with(ResponseTemplate::new(200).set_body_string(format!(
+            "<html><body><nav>Menu Login</nav><article><h1>Post</h1><p>{para}</p><p>{para}</p></article></body></html>"
+        )))
+        .mount(&upstream)
+        .await;
+    let feed_xml = format!(
+        r#"<?xml version="1.0"?><rss version="2.0"><channel><title>U</title><link>{0}/</link><description>d</description>
+        <item><guid>1</guid><title>Post</title><link>{0}/post</link><description>short</description></item></channel></rss>"#,
+        upstream.uri()
+    );
+    Mock::given(path("/rss"))
+        .respond_with(ResponseTemplate::new(200).set_body_string(feed_xml))
+        .mount(&upstream)
+        .await;
+    let (app, _) = app().await;
+
+    // UI settings: defaults, save, reset.
+    let (_, mut ui) = call(&app, "GET", "/api/settings/ui", None).await;
+    assert_eq!(ui["dim_read"], true);
+    ui["group_by_date"] = json!(true);
+    let (s, saved) = call(&app, "PUT", "/api/settings/ui", Some(ui)).await;
+    assert_eq!(
+        (s, saved["group_by_date"].as_bool()),
+        (StatusCode::OK, Some(true))
+    );
+    let (s, reset) = call(&app, "POST", "/api/settings/ui/reset", None).await;
+    assert_eq!(
+        (s, reset["group_by_date"].as_bool()),
+        (StatusCode::OK, Some(false))
+    );
+    let (s, _) = call(&app, "POST", "/api/settings/nope/reset", None).await;
+    assert_eq!(s, StatusCode::NOT_FOUND);
+
+    // Full text on demand, then re-fetch.
+    let (_, feed) = call(
+        &app,
+        "POST",
+        "/api/feeds",
+        Some(json!({"url": format!("{}/rss", upstream.uri()), "hide_from_timeline": true})),
+    )
+    .await;
+    assert_eq!(feed["settings"]["hide_from_timeline"], true);
+    let (_, page) = call(
+        &app,
+        "GET",
+        &format!("/api/entries?feed_id={}", feed["id"]),
+        None,
+    )
+    .await;
+    let id = page["entries"][0]["id"].as_i64().unwrap();
+    let (s, entry) = call(&app, "POST", &format!("/api/entries/{id}/full-text"), None).await;
+    assert_eq!(s, StatusCode::OK, "{entry}");
+    let readable = entry["content_readable"].as_str().unwrap();
+    assert!(readable.contains("Readable article body") && !readable.contains("Login"));
+    // Hidden from the All timeline, visible in the feed itself.
+    let (_, all) = call(&app, "GET", "/api/entries", None).await;
+    assert!(all["entries"].as_array().unwrap().is_empty());
+    let (s, rep) = call(
+        &app,
+        "POST",
+        &format!("/api/feeds/{}/refetch", feed["id"]),
+        None,
+    )
+    .await;
+    assert_eq!((s, rep["error"].clone()), (StatusCode::OK, Value::Null));
+
+    // OPML preview, selective import, export layouts.
+    let opml = r#"<opml version="2.0"><body><outline text="A"><outline xmlUrl="https://a.test/1" text="One"/><outline xmlUrl="https://a.test/2" text="Two"/></outline><outline text="B"><outline xmlUrl="https://b.test/3" text="Three"/></outline></body></opml>"#;
+    let req = Request::post("/api/opml/preview")
+        .body(Body::from(opml))
+        .unwrap();
+    let resp = app.clone().oneshot(req).await.unwrap();
+    let preview: Value =
+        serde_json::from_slice(&resp.into_body().collect().await.unwrap().to_bytes()).unwrap();
+    assert_eq!(preview["feed_count"], 3);
+    assert_eq!(preview["nodes"][0]["kind"], "folder");
+    let (_, rep) = call(
+        &app,
+        "POST",
+        "/api/opml/import",
+        Some(json!({"xml": opml, "include": ["https://a.test/2"]})),
+    )
+    .await;
+    assert_eq!(
+        (rep["feeds_added"].as_i64(), rep["folders_created"].as_i64()),
+        (Some(1), Some(1)),
+        "folder B is skipped"
+    );
+    let resp = app
+        .clone()
+        .oneshot(
+            Request::get("/api/opml?layout=views")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    let xml = String::from_utf8(
+        resp.into_body()
+            .collect()
+            .await
+            .unwrap()
+            .to_bytes()
+            .to_vec(),
+    )
+    .unwrap();
+    assert!(
+        xml.contains(r#"<outline text="Articles" title="Articles">"#),
+        "{xml}"
+    );
+    let resp = app
+        .clone()
+        .oneshot(
+            Request::get("/api/opml?layout=flat")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    let xml = String::from_utf8(
+        resp.into_body()
+            .collect()
+            .await
+            .unwrap()
+            .to_bytes()
+            .to_vec(),
+    )
+    .unwrap();
+    assert!(!xml.contains(r#"text="A""#));
+}
