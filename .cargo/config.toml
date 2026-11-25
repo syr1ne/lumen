@@ -4,3 +4,5 @@
 # See docs/ADR/0004-web-frontend.md.
 [target.wasm32-unknown-unknown]
 rustflags = ["--cfg", "erase_components"]
+# Note: a RUSTFLAGS environment variable replaces this setting entirely, so
+# CI repeats `--cfg erase_components` next to `-D warnings`.

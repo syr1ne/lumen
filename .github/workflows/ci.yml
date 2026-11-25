@@ -31,6 +31,10 @@ jobs:
   web:
     name: Web UI (WASM) build and size budget
     runs-on: ubuntu-latest
+    env:
+      # RUSTFLAGS replaces .cargo/config.toml's target rustflags, so repeat
+      # erase_components here (see ADR 0005).
+      RUSTFLAGS: -D warnings --cfg erase_components
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
@@ -59,10 +63,50 @@ jobs:
           done
           echo "total: $total bytes"
           test "$total" -lt 614400
+      - uses: actions/upload-artifact@v4
+        with:
+          name: web-dist
+          path: crates/web/dist
+          retention-days: 3
+
+  e2e:
+    name: End-to-end tests (Playwright)
+    needs: [web]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - uses: actions/download-artifact@v4
+        with:
+          name: web-dist
+          path: crates/web/dist
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: e2e/package-lock.json
+      - run: cargo build --release -p lumen-server
+      - run: npm ci --no-audit --no-fund
+        working-directory: e2e
+      - run: npx playwright install --with-deps chromium
+        working-directory: e2e
+      - run: npx playwright test
+        working-directory: e2e
+        env:
+          LUMEN_BIN: ${{ github.workspace }}/target/release/lumen-server
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: playwright-report
+          path: |
+            e2e/playwright-report
+            e2e/test-results
+          retention-days: 7
 
   docker:
     name: Docker image (amd64 + arm64)
-    needs: [check, web]
+    needs: [check, web, e2e]
     runs-on: ubuntu-latest
     permissions:
       contents: read

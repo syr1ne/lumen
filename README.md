@@ -134,6 +134,20 @@ cargo clippy --workspace --all-targets -- -D warnings
 
 The tests need no network: upstream feeds are mocked with `wiremock`, and SQLite runs in memory.
 
+### End-to-end tests
+
+Playwright drives the real UI in Chromium against a fresh `lumen-server` and a local fixture server that generates feeds, podcast audio, transcripts and images (no internet needed):
+
+```bash
+(cd crates/web && trunk build --release)   # the UI under test
+cd e2e
+npm ci
+npx playwright install chromium            # once
+npx playwright test
+```
+
+The tests cover subscribing, reading, starring, search, nested folders by drag and drop, undo, OPML import, settings, and the Pictures, Social, Audio (playback, resume, transcript) and quick-look flows. Each run starts with an empty data folder (`e2e/.data`). Set `LUMEN_BIN` to test an already-built server binary.
+
 Workspace layout (see [docs/ADR](docs/ADR)):
 
 ```
@@ -145,6 +159,7 @@ crates/
   types/   shared serde types (also compiled to WASM)
   web/     Leptos UI (WASM): trunk + Tailwind
   desktop/ Tauri 2 shell            (milestone 6)
+e2e/       Playwright end-to-end tests and the feed/media fixture server
 ```
 
 ## Licence
