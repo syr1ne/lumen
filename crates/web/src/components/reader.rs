@@ -7,6 +7,8 @@ use leptos::{html, prelude::*};
 use lumen_types::*;
 use wasm_bindgen::JsCast;
 
+use crate::tf;
+
 use crate::{
     ai::Pending,
     commands::{self, toggle_full_text},
@@ -14,6 +16,7 @@ use crate::{
         media::{Attachments, MediaGrid, PlayCover, TranscriptView, cover_image},
         views::avatar_for,
     },
+    i18n::t,
     icons::{I, Icon},
     media::{
         Slide, SlideKind, VideoSrc, clock, duration_of, human_duration, image_slides, video_source,
@@ -95,7 +98,7 @@ pub fn gallery_slides(app: App) -> Vec<Slide> {
 pub fn open_gallery(app: App, at_original: Option<String>) {
     let slides = gallery_slides(app);
     if slides.is_empty() {
-        app.toast("No images in this entry");
+        app.toast(t("No images in this entry"));
         return;
     }
     let i = at_original
@@ -283,7 +286,7 @@ pub fn Reader(#[prop(optional)] peek: bool) -> impl IntoView {
     };
 
     view! {
-        <section class="reader" class:in-peek=peek aria-label="Article" on:click=move |_| if !peek { app.focus.set(Pane::Reader) }>
+        <section class="reader" class:in-peek=peek aria-label=t("Article") on:click=move |_| if !peek { app.focus.set(Pane::Reader) }>
             {move || match (app.selected.get(), entry.get()) {
                 (None, _) => view! { <ReaderEmpty /> }.into_any(),
                 (Some(_), None) => view! {
@@ -315,55 +318,55 @@ pub fn Reader(#[prop(optional)] peek: bool) -> impl IntoView {
                         <header class="reader-bar" class:bar-hidden=move || header_hidden.get() && app.ui.with(|u| u.auto_hide_reader_header)>
                             {if peek {
                                 view! {
-                                    <button class="icon-btn" aria-label="Close (Esc)" title="Close (Esc)" on:click=move |ev| { ev.stop_propagation(); app.modal.set(Modal::None); }>
+                                    <button class="icon-btn" aria-label=t("Close (Esc)") title=t("Close (Esc)") on:click=move |ev| { ev.stop_propagation(); app.modal.set(Modal::None); }>
                                         <Icon i=I::X />
                                     </button>
                                 }.into_any()
                             } else {
                                 view! {
-                                    <button class="icon-btn mobile-back" aria-label="Back to list" on:click=move |ev| { ev.stop_propagation(); app.focus.set(Pane::List); }>
+                                    <button class="icon-btn mobile-back" aria-label=t("Back to list") on:click=move |ev| { ev.stop_propagation(); app.focus.set(Pane::List); }>
                                         <Icon i=I::Back />
                                     </button>
                                 }.into_any()
                             }}
                             <div class="bar-group">
-                                <button data-action="star" class="icon-btn" class:on=starred title="Star (S)" aria-pressed=starred.to_string() on:click=move |_| app.toggle_star(id)>
+                                <button data-action="star" class="icon-btn" class:on=starred title=t("Star (S)") aria-pressed=starred.to_string() on:click=move |_| app.toggle_star(id)>
                                     <Icon i=if starred { I::StarFilled } else { I::Star } />
                                 </button>
-                                <button data-action="later" class="icon-btn" class:on=later title="Read later (B)" aria-pressed=later.to_string() on:click=move |_| app.toggle_read_later(id)>
+                                <button data-action="later" class="icon-btn" class:on=later title=t("Read later (B)") aria-pressed=later.to_string() on:click=move |_| app.toggle_read_later(id)>
                                     <Icon i=if later { I::BookmarkFilled } else { I::Bookmark } />
                                 </button>
-                                <button data-action="read" class="icon-btn" title=if read { "Mark unread (M)" } else { "Mark read (M)" } on:click=move |_| app.toggle_read(id)>
+                                <button data-action="read" class="icon-btn" title=if read { t("Mark unread (M)") } else { t("Mark read (M)") } on:click=move |_| app.toggle_read(id)>
                                     <Icon i=if read { I::Circle } else { I::Check } />
                                 </button>
                                 <span class="bar-sep"></span>
-                                <button data-action="full_text" class="icon-btn text-btn" class:on=full title="Full text from the website (F)" aria-pressed=move || full().to_string()
+                                <button data-action="full_text" class="icon-btn text-btn" class:on=full title=t("Full text from the website (F)") aria-pressed=move || full().to_string()
                                     on:click=move |_| toggle_full_text(app, id)>
-                                    <Icon i=I::Article size=16 /><span>"Full text"</span>
+                                    <Icon i=I::Article size=16 /><span>{t("Full text")}</span>
                                 </button>
                                 {url_frame.is_some().then(|| view! {
-                                    <button data-action="website" class="icon-btn" class:on=website title="View website here (W)" aria-pressed=move || website().to_string()
+                                    <button data-action="website" class="icon-btn" class:on=website title=t("View website here (W)") aria-pressed=move || website().to_string()
                                         on:click=move |_| commands::run(app, "entry.website")>
                                         <Icon i=I::Layers />
                                     </button>
                                 })}
                                 {has_images.then(|| view! {
-                                    <button data-action="gallery" class="icon-btn" title="Image gallery (I)" aria-label="Image gallery" on:click=move |_| open_gallery(app, None)>
+                                    <button data-action="gallery" class="icon-btn" title=t("Image gallery (I)") aria-label=t("Image gallery") on:click=move |_| open_gallery(app, None)>
                                         <Icon i=I::Gallery />
                                     </button>
                                 })}
                                 <Show when=move || app.ai.ready(AiTask::Chat)>
                                     <span class="bar-sep"></span>
-                                    <button data-action="summary" class="icon-btn" title="Summarize with AI" aria-label="Summarize with AI"
+                                    <button data-action="summary" class="icon-btn" title=t("Summarize with AI") aria-label=t("Summarize with AI")
                                         on:click=move |_| app.ai.summarize(app, id, app.ai.summaries.with_untracked(|s| matches!(s.get(&id), Some(Pending::Ready(_)))), false)>
                                         <Icon i=I::Sparkle />
                                     </button>
                                 </Show>
-                                <button data-action="read_aloud" class="icon-btn" title="Read aloud (⇧⌘V)" aria-label="Read aloud" on:click=move |_| app.ai.read_aloud(app, id)>
+                                <button data-action="read_aloud" class="icon-btn" title=t("Read aloud (⇧⌘V)") aria-label=t("Read aloud") on:click=move |_| app.ai.read_aloud(app, id)>
                                     <Icon i=I::Speak />
                                 </button>
                                 <Show when=move || app.ai.ready(AiTask::Chat)>
-                                    <button data-action="translate" class="icon-btn" class:on=move || app.ai.translated.with(|t| t.contains(&id)) title="Translate (Shift+T)" aria-label="Translate"
+                                    <button data-action="translate" class="icon-btn" class:on=move || app.ai.translated.with(|t| t.contains(&id)) title=t("Translate (Shift+T)") aria-label=t("Translate")
                                         aria-pressed=move || app.ai.translated.with(|t| t.contains(&id)).to_string()
                                         on:click=move |_| app.ai.toggle_translation(app, id)>
                                         <Icon i=I::Translate />
@@ -371,24 +374,24 @@ pub fn Reader(#[prop(optional)] peek: bool) -> impl IntoView {
                                 </Show>
                             </div>
                             <div class="bar-group">
-                                <button data-action="prev" class="icon-btn" title="Previous entry (←)" aria-label="Previous entry" on:click=move |_| app.step_entry(-1)><Icon i=I::Back /></button>
-                                <button data-action="next" class="icon-btn" title="Next entry (→)" aria-label="Next entry" on:click=move |_| app.step_entry(1)><span class="flip-x"><Icon i=I::Back /></span></button>
+                                <button data-action="prev" class="icon-btn" title=t("Previous entry (←)") aria-label=t("Previous entry") on:click=move |_| app.step_entry(-1)><Icon i=I::Back /></button>
+                                <button data-action="next" class="icon-btn" title=t("Next entry (→)") aria-label=t("Next entry") on:click=move |_| app.step_entry(1)><span class="flip-x"><Icon i=I::Back /></span></button>
                                 <span class="bar-sep"></span>
                                 {url_copy.map(|u| view! {
-                                    <button data-action="copy_link" class="icon-btn" title="Copy link (C)" aria-label="Copy link" on:click=move |_| { copy_to_clipboard(&u); app.toast("Link copied"); }>
+                                    <button data-action="copy_link" class="icon-btn" title=t("Copy link (C)") aria-label=t("Copy link") on:click=move |_| { copy_to_clipboard(&u); app.toast(t("Link copied")); }>
                                         <Icon i=I::Link />
                                     </button>
                                 })}
-                                <button data-action="save" class="icon-btn" title="Save to… (Shift+S)" aria-label="Save to" on:click=move |ev: web_sys::MouseEvent| {
+                                <button data-action="save" class="icon-btn" title=t("Save to… (Shift+S)") aria-label=t("Save to") on:click=move |ev: web_sys::MouseEvent| {
                                     app.save_menu.set(Some((id, ev.client_x() as f64 - 200.0, ev.client_y() as f64 + 16.0)));
                                 }>
                                     <Icon i=I::Bookmark />
                                 </button>
-                                <button data-action="share" class="icon-btn" title="Share (⌥⌘S)" aria-label="Share" on:click=move |_| commands::run(app, "entry.share")>
+                                <button data-action="share" class="icon-btn" title=t("Share (⌥⌘S)") aria-label=t("Share") on:click=move |_| commands::run(app, "entry.share")>
                                     <Icon i=I::Upload />
                                 </button>
                                 {url_open.map(|u| view! {
-                                    <button data-action="open" class="icon-btn" title="Open in browser (V)" aria-label="Open in browser" on:click=move |_| open_in_new_tab(&u)>
+                                    <button data-action="open" class="icon-btn" title=t("Open in browser (V)") aria-label=t("Open in browser") on:click=move |_| open_in_new_tab(&u)>
                                         <Icon i=I::External />
                                     </button>
                                 })}
@@ -396,10 +399,13 @@ pub fn Reader(#[prop(optional)] peek: bool) -> impl IntoView {
                         </header>
                         {move || if website() {
                             let u = url.clone().unwrap_or_default();
+                            // One sentence with the button in the middle.
+                            let note = t("Some sites refuse to be shown inside other pages. If this stays blank, use {link}.");
+                            let (before, after) = note.split_once("{link}").map(|(b, a)| (b.to_string(), a.to_string())).unwrap_or((note.clone(), String::new()));
                             view! {
                                 <div class="website">
-                                    <p class="website-note">"Some sites refuse to be shown inside other pages. If this stays blank, use "<button class="link" on:click={ let u = u.clone(); move |_| open_in_new_tab(&u) }>"Open in browser"</button>"."</p>
-                                    <iframe src=u title="Original website" sandbox="allow-scripts allow-same-origin allow-popups allow-forms" referrerpolicy="no-referrer"></iframe>
+                                    <p class="website-note">{before}<button class="link" on:click={ let u = u.clone(); move |_| open_in_new_tab(&u) }>{t("Open in browser")}</button>{after}</p>
+                                    <iframe src=u title=t("Original website") sandbox="allow-scripts allow-same-origin allow-popups allow-forms" referrerpolicy="no-referrer"></iframe>
                                 </div>
                             }.into_any()
                         } else {
@@ -407,7 +413,7 @@ pub fn Reader(#[prop(optional)] peek: bool) -> impl IntoView {
                             let e = e.clone();
                             let author = e.author.clone();
                             let author_url = e.author_url.clone();
-                            let title_text = e.title.clone().unwrap_or_else(|| "Untitled".into());
+                            let title_text = e.title.clone().unwrap_or_else(|| t("Untitled"));
                             let title_url = e.url.clone();
                             let categories = e.categories.clone();
                             let lang = e.language.clone();
@@ -451,7 +457,7 @@ pub fn Reader(#[prop(optional)] peek: bool) -> impl IntoView {
                                 leptos::task::spawn_local(async move {
                                     match crate::api::transcribe(id).await {
                                         Ok(_) => { ai_transcript.try_set(true); tab.set(1); }
-                                        Err(e) => app.error(format!("Couldn't transcribe: {}", e.message)),
+                                        Err(e) => app.error(tf!("Couldn't transcribe: {error}", error = e.message)),
                                     }
                                     transcribing.try_set(false);
                                 });
@@ -472,8 +478,8 @@ pub fn Reader(#[prop(optional)] peek: bool) -> impl IntoView {
                                     _ => None,
                                 };
                                 let status = match translation() {
-                                    Some(Pending::Loading) => Some(view! { <p class="ai-status" aria-live="polite"><Icon i=I::Translate size=14 />"Translating…"</p> }.into_any()),
-                                    Some(Pending::Failed(e)) => Some(view! { <p class="ai-status error" role="alert">"Translation failed: "{e}</p> }.into_any()),
+                                    Some(Pending::Loading) => Some(view! { <p class="ai-status" aria-live="polite"><Icon i=I::Translate size=14 />{t("Translating…")}</p> }.into_any()),
+                                    Some(Pending::Failed(e)) => Some(view! { <p class="ai-status error" role="alert">{tf!("Translation failed: {error}", error = e)}</p> }.into_any()),
                                     _ => None,
                                 };
                                 let content = match translated.or(html.clone()) {
@@ -494,7 +500,7 @@ pub fn Reader(#[prop(optional)] peek: bool) -> impl IntoView {
                                     }
                                 }>
                                     <article class="article" class:social-layout=social class:wide-media=wide_media lang=lang>
-                                        <nav class="article-source" aria-label="Breadcrumb">
+                                        <nav class="article-source" aria-label=t("Breadcrumb")>
                                             {path.into_iter().map(|(fid, name)| view! {
                                                 <button class="crumb" on:click=move |_| { app.modal.set(Modal::None); app.select_source(Source::Folder(fid)); }>{name}</button>
                                                 <span class="crumb-sep" aria-hidden="true">"›"</span>
@@ -503,7 +509,7 @@ pub fn Reader(#[prop(optional)] peek: bool) -> impl IntoView {
                                                 <button class="crumb feed" on:click=move |_| if let Some(f) = feed_id { app.modal.set(Modal::None); app.select_source(Source::Feed(f)); }>{n}</button>
                                             })}
                                             {url_host.as_deref().map(|u| view! { <span class="host">{host(u)}</span> })}
-                                            {feed.as_ref().is_some_and(|f| f.is_rsshub).then(|| view! { <span class="chip rsshub" title="This feed is generated by RSSHub">"via RSSHub"</span> })}
+                                            {feed.as_ref().is_some_and(|f| f.is_rsshub).then(|| view! { <span class="chip rsshub" title=t("This feed is generated by RSSHub")>{t("via RSSHub")}</span> })}
                                         </nav>
                                         {video.map(|v| view! { <VideoHero src=v /> })}
                                         {(pictures && !gallery.is_empty()).then(|| view! { <div class="hero-gallery"><MediaGrid slides=gallery.clone() /></div> })}
@@ -524,7 +530,7 @@ pub fn Reader(#[prop(optional)] peek: bool) -> impl IntoView {
                                                             None => view! { <strong class="sc-author">{who}</strong> }.into_any(),
                                                         }}
                                                         <div class="article-meta meta-inline"><time>{full_date(ts)}</time>
-                                                            {title_url.clone().map(|u| view! { <a href=u target="_blank" rel="noopener noreferrer">"Original post"</a> })}
+                                                            {title_url.clone().map(|u| view! { <a href=u target="_blank" rel="noopener noreferrer">{t("Original post")}</a> })}
                                                         </div>
                                                     </div>
                                                 </header>
@@ -544,21 +550,21 @@ pub fn Reader(#[prop(optional)] peek: bool) -> impl IntoView {
                                                         None => view! { <span>{a}</span> }.into_any(),
                                                     })}
                                                     <time>{full_date(ts)}</time>
-                                                    {full().then(|| view! { <span class="badge">"Full text"</span> })}
+                                                    {full().then(|| view! { <span class="badge">{t("Full text")}</span> })}
                                                 </div>
                                             }.into_any()
                                         }}
                                         <AiSummaryCard id=id />
                                         {move || (audio_view && has_transcript()).then(|| view! {
-                                            <div class="tabs" role="tablist" aria-label="Episode">
-                                                <button role="tab" class:on=move || tab.get() == 0 aria-selected=move || (tab.get() == 0).to_string() on:click=move |_| tab.set(0)>"Show notes"</button>
-                                                <button role="tab" class:on=move || tab.get() == 1 aria-selected=move || (tab.get() == 1).to_string() on:click=move |_| tab.set(1)>"Transcript"</button>
+                                            <div class="tabs" role="tablist" aria-label=t("Episode")>
+                                                <button role="tab" class:on=move || tab.get() == 0 aria-selected=move || (tab.get() == 0).to_string() on:click=move |_| tab.set(0)>{t("Show notes")}</button>
+                                                <button role="tab" class:on=move || tab.get() == 1 aria-selected=move || (tab.get() == 1).to_string() on:click=move |_| tab.set(1)>{t("Transcript")}</button>
                                             </div>
                                         })}
                                         {move || (audio_view && !has_transcript() && app.ai.ready(AiTask::Transcription)).then(|| view! {
                                             <p class="transcribe-row">
                                                 <button class="button" disabled=move || transcribing.get() on:click=transcribe>
-                                                    <Icon i=I::Sparkle size=15 />{move || if transcribing.get() { "Transcribing… (this can take a few minutes)" } else { "Transcribe with AI" }}
+                                                    <Icon i=I::Sparkle size=15 />{move || if transcribing.get() { t("Transcribing… (this can take a few minutes)") } else { t("Transcribe with AI") }}
                                                 </button>
                                             </p>
                                         })}
@@ -579,7 +585,7 @@ pub fn Reader(#[prop(optional)] peek: bool) -> impl IntoView {
                                         <HighlightList />
                                         <RelatedEntries id=id />
                                         <div class="article-end">
-                                            <button class="button" on:click=move |_| app.step_entry(1)>"Next entry"<kbd>"→"</kbd></button>
+                                            <button class="button" on:click=move |_| app.step_entry(1)>{t("Next entry")}<kbd>"→"</kbd></button>
                                         </div>
                                     </article>
                                 </div>
@@ -589,6 +595,18 @@ pub fn Reader(#[prop(optional)] peek: bool) -> impl IntoView {
                 }
             }}
         </section>
+    }
+}
+
+/// Name and label of a highlight colour (`HIGHLIGHT_COLORS` ids).
+fn color_label(c: &str) -> (String, String) {
+    match c {
+        "yellow" => (t("Yellow"), t("Yellow highlight")),
+        "green" => (t("Green"), t("Green highlight")),
+        "blue" => (t("Blue"), t("Blue highlight")),
+        "pink" => (t("Pink"), t("Pink highlight")),
+        "purple" => (t("Purple"), t("Purple highlight")),
+        other => (other.to_string(), tf!("{color} highlight", color = other)),
     }
 }
 
@@ -629,27 +647,27 @@ fn HighlightList() -> impl IntoView {
     };
     move || {
         (!app.highlights.with(|h| h.is_empty())).then(|| view! {
-            <aside class="highlights" aria-label="Highlights">
-                <h3>"Highlights"</h3>
+            <aside class="highlights" aria-label=t("Highlights")>
+                <h3>{t("Highlights")}</h3>
                 <ul role="list">
                     {app.highlights.get().into_iter().map(|h| {
                         let id = h.id;
                         view! {
                             <li class=format!("hl-item hl-{}", h.color)>
-                                <button class="hl-quote" title="Show in the article" on:click=move |_| {
+                                <button class="hl-quote" title=t("Show in the article") on:click=move |_| {
                                     if let Some(m) = document().query_selector(&format!("mark[data-hl=\"{id}\"]")).ok().flatten() {
                                         m.scroll_into_view();
                                     }
                                 }>{h.text.clone()}</button>
-                                <textarea id=format!("hl-note-{id}") rows="1" placeholder="Add a note…" aria-label="Note"
+                                <textarea id=format!("hl-note-{id}") rows="1" placeholder=t("Add a note…") aria-label=t("Note")
                                     prop:value=h.note.clone() on:change=move |ev| set_note(id, event_target_value(&ev))></textarea>
                                 <div class="hl-actions">
                                     {HIGHLIGHT_COLORS.iter().map(|c| {
                                         let c = *c;
-                                        view! { <button class=format!("hl-dot hl-{c}") class:on=h.color == c aria-label=format!("{c} highlight") title=c
+                                        view! { <button class=format!("hl-dot hl-{c}") class:on=h.color == c aria-label=color_label(c).1 title=color_label(c).0
                                             on:click=move |_| set_color(id, c)></button> }
                                     }).collect_view()}
-                                    <button class="icon-btn small" aria-label="Delete highlight" title="Delete" on:click=move |_| {
+                                    <button class="icon-btn small" aria-label=t("Delete highlight") title=t("Delete") on:click=move |_| {
                                         leptos::task::spawn_local(async move {
                                             if crate::api::delete_highlight(id).await.is_ok() {
                                                 app.highlights.update(|l| l.retain(|x| x.id != id));
@@ -680,15 +698,15 @@ fn RelatedEntries(id: i64) -> impl IntoView {
     }
     move || {
         (!items.with(|i| i.is_empty())).then(|| view! {
-            <aside class="related" aria-label="Related entries">
-                <h3>"Related"</h3>
+            <aside class="related" aria-label=t("Related entries")>
+                <h3>{t("Related")}</h3>
                 <ul role="list">
                     {items.get().into_iter().map(|h| {
                         let eid = h.entry.id;
                         let feed = h.entry.feed_id.and_then(|f| app.feed(f)).map(|f| f.display_title().to_string()).unwrap_or_default();
                         view! {
                             <li><button class="link" on:click=move |_| { app.ensure_cached(eid); app.activate_entry(eid); }>
-                                {h.entry.title.clone().unwrap_or_else(|| "Untitled".into())}</button>
+                                {h.entry.title.clone().unwrap_or_else(|| t("Untitled"))}</button>
                                 <small class="muted">{feed}</small></li>
                         }
                     }).collect_view()}
@@ -713,19 +731,19 @@ fn AiSummaryCard(id: i64) -> impl IntoView {
                 Pending::Ready(s) => view! {
                     <div class="ai-summary-body prose" inner_html=s.html></div>
                     <footer class="ai-summary-foot"><span>{s.model}</span>
-                        <button class="link" on:click=move |_| app.ai.summarize(app, id, true, false)>"Regenerate"</button></footer>
+                        <button class="link" on:click=move |_| app.ai.summarize(app, id, true, false)>{t("Regenerate")}</button></footer>
                 }
                 .into_any(),
                 Pending::Failed(e) => view! {
                     <p class="error" role="alert">{e}</p>
-                    <footer class="ai-summary-foot"><button class="link" on:click=move |_| app.ai.summarize(app, id, false, false)>"Try again"</button></footer>
+                    <footer class="ai-summary-foot"><button class="link" on:click=move |_| app.ai.summarize(app, id, false, false)>{t("Try again")}</button></footer>
                 }
                 .into_any(),
             };
             view! {
-                <aside class="ai-summary" aria-label="AI summary">
-                    <header><Icon i=I::Sparkle size=14 /><span>"AI summary"</span>
-                        <button class="icon-btn small" aria-label="Hide summary" title="Hide" on:click=move |_| app.ai.summaries.update(|s| { s.remove(&id); })><Icon i=I::X size=13 /></button>
+                <aside class="ai-summary" aria-label=t("AI summary")>
+                    <header><Icon i=I::Sparkle size=14 /><span>{t("AI summary")}</span>
+                        <button class="icon-btn small" aria-label=t("Hide summary") title=t("Hide") on:click=move |_| app.ai.summaries.update(|s| { s.remove(&id); })><Icon i=I::X size=13 /></button>
                     </header>
                     {body}
                 </aside>
@@ -742,7 +760,7 @@ fn VideoHero(src: VideoSrc) -> impl IntoView {
         <div class="video-hero">
             {match src {
                 VideoSrc::Embed { url, .. } => view! {
-                    <iframe src=url title="Video player"
+                    <iframe src=url title=t("Video player")
                         allow="autoplay; fullscreen; picture-in-picture; encrypted-media"
                         sandbox="allow-scripts allow-same-origin allow-presentation allow-popups"
                         referrerpolicy="strict-origin-when-cross-origin" allowfullscreen=true></iframe>
@@ -776,25 +794,25 @@ fn EpisodeCard(entry: Entry) -> impl IntoView {
         <header class="episode">
             <PlayCover entry_id=id image=image large=true />
             <div class="episode-text">
-                <h1 class="article-title small">{entry.title.clone().unwrap_or_else(|| "Untitled episode".into())}</h1>
+                <h1 class="article-title small">{entry.title.clone().unwrap_or_else(|| t("Untitled episode"))}</h1>
                 <div class="article-meta meta-inline">
                     {feed.map(|f| view! { <span>{f}</span> })}
                     <time>{full_date(ts)}</time>
                     {duration.map(|d| view! { <span>{human_duration(d)}</span> })}
-                    {played.then(|| view! { <span class="badge">"Played"</span> })}
+                    {played.then(|| view! { <span class="badge">{t("Played")}</span> })}
                 </div>
                 <button class="button primary" on:click=move |_| p.play(app, id, None)>
                     {move || {
                         let current = p.is_current(id);
                         let playing = current && p.playing.get();
                         let label = if playing {
-                            "Pause".to_string()
+                            t("Pause")
                         } else if current {
-                            "Resume".to_string()
+                            t("Resume")
                         } else {
                             match resume {
-                                Some(r) if r > 1.0 => format!("Resume from {}", clock(r)),
-                                _ => "Play episode".to_string(),
+                                Some(r) if r > 1.0 => tf!("Resume from {time}", time = clock(r)),
+                                _ => t("Play episode"),
                             }
                         };
                         view! { <Icon i=if playing { I::Pause } else { I::Play } size=15 /><span>{label}</span> }
@@ -812,16 +830,16 @@ fn ReaderEmpty() -> impl IntoView {
     view! {
         <div class="reader-empty">
             <div class="mark" aria-hidden="true"></div>
-            <p>"Pick something to read."</p>
-            <p class="hint"><kbd>"j"</kbd>" / "<kbd>"k"</kbd>" move · "<kbd>"s"</kbd>" star · "<kbd>"⌘K"</kbd>" commands · "<kbd>"?"</kbd>" shortcuts"</p>
+            <p>{t("Pick something to read.")}</p>
+            <p class="hint"><kbd>"j"</kbd>" / "<kbd>"k"</kbd>" "{t("move")}" · "<kbd>"s"</kbd>" "{t("star")}" · "<kbd>"⌘K"</kbd>" "{t("commands")}" · "<kbd>"?"</kbd>" "{t("shortcuts")}</p>
             <div class="ai-actions">
                 <Show when=ready fallback=move || view! {
-                    <button class="starter" on:click=move |_| app.modal.set(Modal::Settings(crate::state::SettingsTab::Ai))><Icon i=I::Sparkle size=15 />"Set up AI (your own key or a local model)"</button>
+                    <button class="starter" on:click=move |_| app.modal.set(Modal::Settings(crate::state::SettingsTab::Ai))><Icon i=I::Sparkle size=15 />{t("Set up AI (your own key or a local model)")}</button>
                 }>
-                    <button class="starter" on:click=move |_| commands::run(app, "ai.summarize_timeline")><Icon i=I::Sparkle size=15 />"Summarize this timeline"</button>
-                    <button class="starter" on:click=move |_| commands::run(app, "timeline.ai_rank")><Icon i=I::Sparkle size=15 />"Sort by importance"</button>
-                    <button class="starter" on:click=move |_| crate::components::chat::ask(app, "Look at what I follow and recommend a few new feeds I'd likely enjoy. Explain each pick in one line and offer to subscribe.".into(), None, true)><Icon i=I::Plus size=15 />"Suggest feeds"</button>
-                    <button class="starter" on:click=move |_| app.modal.set(Modal::Settings(crate::state::SettingsTab::Ai))><Icon i=I::Edit size=15 />"Personalize AI"</button>
+                    <button class="starter" on:click=move |_| commands::run(app, "ai.summarize_timeline")><Icon i=I::Sparkle size=15 />{t("Summarize this timeline")}</button>
+                    <button class="starter" on:click=move |_| commands::run(app, "timeline.ai_rank")><Icon i=I::Sparkle size=15 />{t("Sort by importance")}</button>
+                    <button class="starter" on:click=move |_| crate::components::chat::ask(app, "Look at what I follow and recommend a few new feeds I'd likely enjoy. Explain each pick in one line and offer to subscribe.".into(), None, true)><Icon i=I::Plus size=15 />{t("Suggest feeds")}</button>
+                    <button class="starter" on:click=move |_| app.modal.set(Modal::Settings(crate::state::SettingsTab::Ai))><Icon i=I::Edit size=15 />{t("Personalize AI")}</button>
                 </Show>
             </div>
         </div>
@@ -873,8 +891,8 @@ pub fn SelectionBar() -> impl IntoView {
             let t2 = text.clone();
             let top = (y - 44.0).max(8.0);
             view! {
-                <div class="selection-bar" role="toolbar" aria-label="Selection" style:left=format!("{x}px") style:top=format!("{top}px")>
-                    <button on:click=move |_| { copy_to_clipboard(&t1); app.toast("Copied"); pos.set(None); }><Icon i=I::Link size=14 />"Copy"</button>
+                <div class="selection-bar" role="toolbar" aria-label=t("Selection") style:left=format!("{x}px") style:top=format!("{top}px")>
+                    <button on:click=move |_| { copy_to_clipboard(&t1); app.toast(t("Copied")); pos.set(None); }><Icon i=I::Link size=14 />{t("Copy")}</button>
                     <button on:mousedown=|ev| ev.prevent_default() on:click={
                         let quote = text.clone();
                         move |_| {
@@ -884,7 +902,7 @@ pub fn SelectionBar() -> impl IntoView {
                             crate::reader_extras::quote_card(app, quote.clone(), source);
                             pos.set(None);
                         }
-                    }><Icon i=I::Upload size=14 />"Quote card"</button>
+                    }><Icon i=I::Upload size=14 />{t("Quote card")}</button>
                     {app.selected.get_untracked().map(|id| view! {
                         <button on:mousedown=|ev| ev.prevent_default() on:click=move |_| {
                             let sel = window().get_selection().ok().flatten();
@@ -903,19 +921,19 @@ pub fn SelectionBar() -> impl IntoView {
                                     Err(e) => app.error(e.message),
                                 }
                             });
-                        }><Icon i=I::Edit size=14 />"Highlight"</button>
+                        }><Icon i=I::Edit size=14 />{t("Highlight")}</button>
                     })}
                     <button on:click=move |_| {
                         let quoted: String = t2.lines().map(|l| format!("> {l}\n")).collect();
                         let ctx = app.selected.get_untracked().map(|id| ChatContext { entry_id: Some(id), ..Default::default() });
                         crate::components::chat::ask(app, format!("{quoted}\n"), ctx, false);
                         pos.set(None);
-                    }><Icon i=I::Sparkle size=14 />"Ask AI"</button>
+                    }><Icon i=I::Sparkle size=14 />{t("Ask AI")}</button>
                     {app.selected.get_untracked().map(|id| view! {
                         <button on:mousedown=|ev| ev.prevent_default() on:click=move |_| {
                             app.save_menu.set(Some((id, (x - 100.0).max(8.0), top + 40.0)));
                             pos.set(None);
-                        }><Icon i=I::Bookmark size=14 />"Save to…"</button>
+                        }><Icon i=I::Bookmark size=14 />{t("Save to…")}</button>
                     })}
                     {app.selected.get_untracked().map(|id| {
                         let t3 = text.clone();
@@ -924,10 +942,10 @@ pub fn SelectionBar() -> impl IntoView {
                                 if let Some(u) = app.cache.with_untracked(|c| c.get(&id).and_then(|e| e.url.clone())) {
                                     let link = format!("{u}#:~:text={}", js_sys::encode_uri_component(&t3.chars().take(80).collect::<String>()));
                                     copy_to_clipboard(&link);
-                                    app.toast("Link to this passage copied");
+                                    app.toast(t("Link to this passage copied"));
                                 }
                                 pos.set(None);
-                            }><Icon i=I::Upload size=14 />"Share"</button>
+                            }><Icon i=I::Upload size=14 />{t("Share")}</button>
                         }
                     })}
                 </div>

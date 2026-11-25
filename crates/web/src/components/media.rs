@@ -5,8 +5,11 @@ use leptos::{html, prelude::*, task::spawn_local};
 use lumen_types::*;
 use wasm_bindgen::JsCast;
 
+use crate::tf;
+
 use crate::{
     api,
+    i18n::t,
     icons::{I, Icon},
     media::{
         Slide, SlideKind, VideoSrc, clock, human_duration, image_slides, placeholder_style,
@@ -76,7 +79,7 @@ pub fn Lightbox() -> impl IntoView {
                 let o_copy = original.clone();
                 let o_share = original.clone();
                 view! {
-                    <div class="lightbox" role="dialog" aria-modal="true" aria-label="Media viewer"
+                    <div class="lightbox" role="dialog" aria-modal="true" aria-label=t("Media viewer")
                         on:click=move |ev| { if ev.target() == ev.current_target() { app.lightbox.set(None); } }
                         on:pointerdown=move |ev| touch_x.set_value(Some(ev.client_x() as f64))
                         on:pointerup=move |ev| {
@@ -93,36 +96,36 @@ pub fn Lightbox() -> impl IntoView {
                             <span class="lb-caption">{caption.unwrap_or_default()}</span>
                             <div class="lb-actions">
                                 {entry_id.map(|id| view! {
-                                    <button class="icon-btn" title="Open entry" aria-label="Open entry"
+                                    <button class="icon-btn" title=t("Open entry") aria-label=t("Open entry")
                                         on:click=move |_| { app.lightbox.set(None); app.selected.set(Some(id)); app.ensure_cached(id); app.modal.set(Modal::Peek); }>
                                         <Icon i=I::Article />
                                     </button>
                                 })}
-                                <button class="icon-btn" title="Open original" aria-label="Open original" on:click=move |_| open_in_new_tab(&o_open)>
+                                <button class="icon-btn" title=t("Open original") aria-label=t("Open original") on:click=move |_| open_in_new_tab(&o_open)>
                                     <Icon i=I::External />
                                 </button>
                                 {is_image.then(|| view! {
-                                    <a class="icon-btn" title="Download image" aria-label="Download image" href=download_url(&original) download="">
+                                    <a class="icon-btn" title=t("Download image") aria-label=t("Download image") href=download_url(&original) download="">
                                         <Icon i=I::Download />
                                     </a>
                                 })}
-                                <button class="icon-btn" title="Copy link" aria-label="Copy link"
-                                    on:click=move |_| { copy_to_clipboard(&o_copy); app.toast("Link copied"); }>
+                                <button class="icon-btn" title=t("Copy link") aria-label=t("Copy link")
+                                    on:click=move |_| { copy_to_clipboard(&o_copy); app.toast(t("Link copied")); }>
                                     <Icon i=I::Link />
                                 </button>
-                                <button class="icon-btn" title="Share" aria-label="Share" on:click=move |_| share_url(app, &o_share, None)>
+                                <button class="icon-btn" title=t("Share") aria-label=t("Share") on:click=move |_| share_url(app, &o_share, None)>
                                     <Icon i=I::Upload />
                                 </button>
-                                <button class="icon-btn" title="Close (Esc)" aria-label="Close" on:click=move |_| app.lightbox.set(None)>
+                                <button class="icon-btn" title=t("Close (Esc)") aria-label=t("Close") on:click=move |_| app.lightbox.set(None)>
                                     <Icon i=I::X />
                                 </button>
                             </div>
                         </header>
                         {(i > 0).then(|| view! {
-                            <button class="lb-nav prev" aria-label="Previous (←)" on:click=move |_| app.step_lightbox(-1)><Icon i=I::Back size=22 /></button>
+                            <button class="lb-nav prev" aria-label=t("Previous (←)") on:click=move |_| app.step_lightbox(-1)><Icon i=I::Back size=22 /></button>
                         })}
                         {(i + 1 < n).then(|| view! {
-                            <button class="lb-nav next" aria-label="Next (→)" on:click=move |_| app.step_lightbox(1)><span class="flip-x"><Icon i=I::Back size=22 /></span></button>
+                            <button class="lb-nav next" aria-label=t("Next (→)") on:click=move |_| app.step_lightbox(1)><span class="flip-x"><Icon i=I::Back size=22 /></span></button>
                         })}
                         <SlideView slide=slide />
                     </div>
@@ -166,8 +169,8 @@ fn SlideView(slide: Slide) -> impl IntoView {
                     </div>
                     <Show when=move || failed.get()>
                         <div class="lb-error">
-                            <p>{if preview.is_some() { "Couldn't load the full image; showing a smaller version." } else { "Couldn't load this image." }}</p>
-                            <button class="button" on:click=move |_| { failed.set(false); loaded.set(false); attempt.update(|n| *n += 1); }>"Retry"</button>
+                            <p>{if preview.is_some() { t("Couldn't load the full image; showing a smaller version.") } else { t("Couldn't load this image.") }}</p>
+                            <button class="button" on:click=move |_| { failed.set(false); loaded.set(false); attempt.update(|n| *n += 1); }>{t("Retry")}</button>
                         </div>
                     </Show>
                 </figure>
@@ -181,7 +184,7 @@ fn SlideView(slide: Slide) -> impl IntoView {
         }.into_any(),
         SlideKind::Embed => view! {
             <figure class="lb-stage">
-                <iframe class="lb-embed" src=slide.src title="Video player"
+                <iframe class="lb-embed" src=slide.src title=t("Video player")
                     allow="autoplay; fullscreen; picture-in-picture; encrypted-media"
                     sandbox="allow-scripts allow-same-origin allow-presentation allow-popups"
                     referrerpolicy="strict-origin-when-cross-origin" allowfullscreen=true></iframe>
@@ -201,7 +204,7 @@ pub fn share_url(app: App, url: &str, title: Option<&str>) {
         let _ = nav.share_with_data(&data);
     } else {
         copy_to_clipboard(url);
-        app.toast("Link copied (sharing isn't available in this browser)");
+        app.toast(t("Link copied (sharing isn't available in this browser)"));
     }
 }
 
@@ -249,7 +252,7 @@ pub fn MediaGrid(slides: Vec<Slide>) -> impl IntoView {
             {slides.into_iter().take(shown).enumerate().map(|(i, s)| {
                 let more = (i == shown - 1 && n > shown).then(|| n - shown);
                 view! {
-                    <button class="media-tile" aria-label=format!("Image {} of {n}", i + 1)
+                    <button class="media-tile" aria-label=tf!("Image {index} of {count}", index = i + 1, count = n)
                         on:click=move |_| app.open_lightbox(all.get_value(), i)>
                         <Pic src=s.preview.clone().filter(|_| shown > 1).unwrap_or(s.src.clone()) blurhash=s.blurhash.clone().unwrap_or_default() />
                         {more.map(|m| view! { <span class="more">{format!("+{m}")}</span> })}
@@ -267,7 +270,7 @@ pub fn VideoPoster(src: VideoSrc, caption: Option<String>, entry_id: i64) -> imp
     let poster = src.poster().map(String::from);
     let slide = StoredValue::new(video_slide(&src, caption, Some(entry_id)));
     view! {
-        <button class="video-poster" aria-label="Play video" on:click=move |ev| { ev.stop_propagation(); app.open_lightbox(vec![slide.get_value()], 0); }>
+        <button class="video-poster" aria-label=t("Play video") on:click=move |ev| { ev.stop_propagation(); app.open_lightbox(vec![slide.get_value()], 0); }>
             {poster.map(|p| view! { <Pic src=p /> })}
             <span class="play-badge"><Icon i=I::Play size=22 /></span>
         </button>
@@ -283,7 +286,7 @@ fn file_name(url: &str) -> String {
         .ok()
         .and_then(|v| v.as_string())
         .filter(|n| !n.is_empty())
-        .unwrap_or_else(|| "file".into())
+        .unwrap_or_else(|| t("file"))
 }
 
 fn human_size(b: u64) -> String {
@@ -310,8 +313,8 @@ pub fn Attachments(entry: Entry) -> impl IntoView {
         return ().into_any();
     }
     view! {
-        <section class="attach-list" aria-label="Attachments">
-            <h2 class="subhead"><Icon i=I::Paperclip size=14 />" Attachments"</h2>
+        <section class="attach-list" aria-label=t("Attachments")>
+            <h2 class="subhead"><Icon i=I::Paperclip size=14 />" "{t("Attachments")}</h2>
             <ul role="list">
                 {list.into_iter().map(|a| {
                     let name = a.title.clone().filter(|t| t != "Transcript").unwrap_or_else(|| file_name(&a.url));
@@ -331,7 +334,7 @@ pub fn Attachments(entry: Entry) -> impl IntoView {
                                 <small>{facts.join(" · ")}</small>
                             </div>
                             {audio.then(|| view! {
-                                <button class="icon-btn" title="Play in the player" aria-label="Play"
+                                <button class="icon-btn" title=t("Play in the player") aria-label=t("Play")
                                     on:click=move |_| app.player.play(app, id, None)>
                                     {move || view! { <Icon i=if app.player.is_current(id) && app.player.playing.get() { I::Pause } else { I::Play } /> }}
                                 </button>
@@ -339,13 +342,13 @@ pub fn Attachments(entry: Entry) -> impl IntoView {
                             {video.then(|| {
                                 let u = url.clone();
                                 view! {
-                                    <button class="icon-btn" title="Play video" aria-label="Play video"
+                                    <button class="icon-btn" title=t("Play video") aria-label=t("Play video")
                                         on:click=move |_| app.open_lightbox(vec![video_slide(&VideoSrc::Direct { url: u.clone(), poster: None }, None, Some(id))], 0)>
                                         <Icon i=I::Play />
                                     </button>
                                 }
                             })}
-                            <a class="icon-btn" href=url2 target="_blank" rel="noopener noreferrer" download="" title="Download" aria-label="Download">
+                            <a class="icon-btn" href=url2 target="_blank" rel="noopener noreferrer" download="" title=t("Download") aria-label=t("Download")>
                                 <Icon i=I::Download />
                             </a>
                         </li>
@@ -398,19 +401,19 @@ pub fn TranscriptView(entry_id: i64) -> impl IntoView {
     view! {
         <div class="transcript">
             {move || match data.get() {
-                None => view! { <p class="muted">"Loading transcript…"</p> }.into_any(),
-                Some(Err(e)) => view! { <p class="error">{format!("Transcript unavailable: {e}")}</p> }.into_any(),
-                Some(Ok(t)) if !t.cues.is_empty() => {
+                None => view! { <p class="muted">{t("Loading transcript…")}</p> }.into_any(),
+                Some(Err(e)) => view! { <p class="error">{tf!("Transcript unavailable: {error}", error = e)}</p> }.into_any(),
+                Some(Ok(tr)) if !tr.cues.is_empty() => {
                     let mut last_speaker: Option<String> = None;
                     view! {
                         <ol class="cues" node_ref=list role="list">
-                            {t.cues.into_iter().enumerate().map(|(i, c)| {
+                            {tr.cues.into_iter().enumerate().map(|(i, c)| {
                                 let speaker = (c.speaker.is_some() && c.speaker != last_speaker).then(|| c.speaker.clone()).flatten();
                                 if c.speaker.is_some() { last_speaker = c.speaker.clone(); }
                                 let start = c.start;
                                 view! {
                                     <li class="cue" class:now=move || current.get() == Some(i)>
-                                        <button class="cue-time" title="Play from here" on:click=move |_| app.player.play(app, entry_id, Some(start))>{clock(start)}</button>
+                                        <button class="cue-time" title=t("Play from here") on:click=move |_| app.player.play(app, entry_id, Some(start))>{clock(start)}</button>
                                         <p>
                                             {speaker.map(|s| view! { <strong class="speaker">{s}</strong> })}
                                             {c.text}
@@ -421,8 +424,8 @@ pub fn TranscriptView(entry_id: i64) -> impl IntoView {
                         </ol>
                     }.into_any()
                 }
-                Some(Ok(t)) => view! {
-                    <div class="prose small">{t.paragraphs.into_iter().map(|p| view! { <p>{p}</p> }).collect_view()}</div>
+                Some(Ok(tr)) => view! {
+                    <div class="prose small">{tr.paragraphs.into_iter().map(|p| view! { <p>{p}</p> }).collect_view()}</div>
                 }.into_any(),
             }}
         </div>
@@ -448,7 +451,7 @@ fn Scrubber() -> impl IntoView {
     view! {
         <div class="scrub">
             <span class="time">{move || clock(p.position.get())}</span>
-            <input type="range" min="0" step="1" aria-label="Seek"
+            <input type="range" min="0" step="1" aria-label=t("Seek")
                 max=move || p.duration.get().max(1.0)
                 prop:value=move || p.position.get()
                 style=move || {
@@ -471,13 +474,13 @@ fn Transport(#[prop(optional)] big: bool) -> impl IntoView {
     let size = if big { 26 } else { 18 };
     view! {
         <div class="transport" class:big=big>
-            <button class="icon-btn" title="Back 10 seconds" aria-label="Back 10 seconds" on:click=move |_| p.skip(-10.0)><Icon i=I::Rewind size=size /></button>
-            <button class="icon-btn play" title="Play / pause (Space)" aria-label=move || if p.playing.get() { "Pause" } else { "Play" }
+            <button class="icon-btn" title=t("Back 10 seconds") aria-label=t("Back 10 seconds") on:click=move |_| p.skip(-10.0)><Icon i=I::Rewind size=size /></button>
+            <button class="icon-btn play" title=t("Play / pause (Space)") aria-label=move || if p.playing.get() { t("Pause") } else { t("Play") }
                 class:busy=move || p.buffering.get() && p.playing.get()
                 on:click=move |_| p.toggle()>
                 {move || view! { <Icon i=if p.playing.get() { I::Pause } else { I::Play } size=size + 2 /> }}
             </button>
-            <button class="icon-btn" title="Forward 30 seconds" aria-label="Forward 30 seconds" on:click=move |_| p.skip(30.0)><Icon i=I::Forward size=size /></button>
+            <button class="icon-btn" title=t("Forward 30 seconds") aria-label=t("Forward 30 seconds") on:click=move |_| p.skip(30.0)><Icon i=I::Forward size=size /></button>
         </div>
     }
 }
@@ -488,21 +491,21 @@ fn PlayerExtras() -> impl IntoView {
     let p = app.player;
     view! {
         <div class="player-extras">
-            <button class="icon-btn small" title="Mute" aria-label="Mute" aria-pressed=move || p.muted.get().to_string() on:click=move |_| p.toggle_mute()>
+            <button class="icon-btn small" title=t("Mute") aria-label=t("Mute") aria-pressed=move || p.muted.get().to_string() on:click=move |_| p.toggle_mute()>
                 {move || view! { <Icon i=if p.muted.get() { I::VolumeOff } else { I::Volume } size=15 /> }}
             </button>
-            <input class="volume" type="range" min="0" max="1" step="0.05" aria-label="Volume"
+            <input class="volume" type="range" min="0" max="1" step="0.05" aria-label=t("Volume")
                 prop:value=move || app.ui.with(|u| u.player_volume)
                 style=move || format!("--pct:{:.0}%", app.ui.with(|u| u.player_volume) * 100.0)
                 on:input=move |ev| {
                     if let Ok(v) = event_target_value(&ev).parse::<f64>() { app.update_ui(|u| u.player_volume = v.clamp(0.0, 1.0)); }
                 } />
-            <button class="icon-btn small rate" title="Playback speed" aria-label="Playback speed"
+            <button class="icon-btn small rate" title=t("Playback speed") aria-label=t("Playback speed")
                 on:click=move |_| app.update_ui(|u| u.player_rate = next_rate(u.player_rate))>
                 {move || rate_label(app.ui.with(|u| u.player_rate))}
             </button>
-            {move || p.track.get().map(|t| view! {
-                <a class="icon-btn small" href=t.url target="_blank" rel="noopener noreferrer" download="" title="Download episode" aria-label="Download episode">
+            {move || p.track.get().map(|track| view! {
+                <a class="icon-btn small" href=track.url target="_blank" rel="noopener noreferrer" download="" title=t("Download episode") aria-label=t("Download episode")>
                     <Icon i=I::Download size=15 />
                 </a>
             })}
@@ -539,18 +542,18 @@ pub fn CornerPlayer() -> impl IntoView {
     let p = app.player;
     view! {
         <Show when=move || p.track.with(|t| t.is_some()) && !p.expanded.get()>
-            {move || p.track.get().map(|t| view! {
-                <section class="corner-player" aria-label="Audio player">
+            {move || p.track.get().map(|track| view! {
+                <section class="corner-player" aria-label=t("Audio player")>
                     <div class="cp-head">
-                        <button class="cp-art" title="Open episode" aria-label="Open episode" on:click=move |_| open_track_entry(app)>
-                            {t.image.clone().map(|i| view! { <Pic src=i /> })}
+                        <button class="cp-art" title=t("Open episode") aria-label=t("Open episode") on:click=move |_| open_track_entry(app)>
+                            {track.image.clone().map(|i| view! { <Pic src=i /> })}
                         </button>
                         <div class="cp-text">
-                            <button class="cp-title" title=t.title.clone() on:click=move |_| open_track_entry(app)>{t.title.clone()}</button>
-                            <span class="cp-feed">{t.feed.clone().unwrap_or_default()}</span>
+                            <button class="cp-title" title=track.title.clone() on:click=move |_| open_track_entry(app)>{track.title.clone()}</button>
+                            <span class="cp-feed">{track.feed.clone().unwrap_or_default()}</span>
                         </div>
-                        <button class="icon-btn small" title="Full screen" aria-label="Full screen player" on:click=move |_| p.expanded.set(true)><Icon i=I::Expand size=15 /></button>
-                        <button class="icon-btn small" title="Close player" aria-label="Close player" on:click=move |_| p.close(app)><Icon i=I::X size=15 /></button>
+                        <button class="icon-btn small" title=t("Full screen") aria-label=t("Full screen player") on:click=move |_| p.expanded.set(true)><Icon i=I::Expand size=15 /></button>
+                        <button class="icon-btn small" title=t("Close player") aria-label=t("Close player") on:click=move |_| p.close(app)><Icon i=I::X size=15 /></button>
                     </div>
                     <Scrubber />
                     <div class="cp-controls">
@@ -570,27 +573,27 @@ pub fn ExpandedPlayer() -> impl IntoView {
     let p = app.player;
     view! {
         <Show when=move || p.expanded.get() && p.track.with(|t| t.is_some())>
-            {move || p.track.get().map(|t| {
-                let id = t.entry_id;
+            {move || p.track.get().map(|track| {
+                let id = track.entry_id;
                 let has_transcript = app.cache.with(|c| c.get(&id).is_some_and(|e| e.transcript().is_some()));
                 app.ensure_cached(id);
                 view! {
-                    <div class="xp" role="dialog" aria-modal="true" aria-label="Player">
+                    <div class="xp" role="dialog" aria-modal="true" aria-label=t("Player")>
                         <header class="xp-bar">
-                            <button class="icon-btn" title="Exit full screen" aria-label="Exit full screen" on:click=move |_| p.expanded.set(false)><Icon i=I::Collapse /></button>
-                            <button class="button" on:click=move |_| open_track_entry(app)>"Show notes"</button>
+                            <button class="icon-btn" title=t("Exit full screen") aria-label=t("Exit full screen") on:click=move |_| p.expanded.set(false)><Icon i=I::Collapse /></button>
+                            <button class="button" on:click=move |_| open_track_entry(app)>{t("Show notes")}</button>
                         </header>
                         <div class="xp-body" class:with-transcript=has_transcript>
                             <div class="xp-main">
-                                <div class="xp-art">{t.image.clone().map(|i| view! { <Pic src=i /> })}</div>
-                                <h2 class="xp-title">{t.title.clone()}</h2>
-                                <p class="xp-feed">{t.feed.clone().unwrap_or_default()}</p>
+                                <div class="xp-art">{track.image.clone().map(|i| view! { <Pic src=i /> })}</div>
+                                <h2 class="xp-title">{track.title.clone()}</h2>
+                                <p class="xp-feed">{track.feed.clone().unwrap_or_default()}</p>
                                 <Scrubber />
                                 <Transport big=true />
                                 <PlayerExtras />
                             </div>
                             {has_transcript.then(|| view! {
-                                <aside class="xp-transcript" aria-label="Transcript"><TranscriptView entry_id=id /></aside>
+                                <aside class="xp-transcript" aria-label=t("Transcript")><TranscriptView entry_id=id /></aside>
                             })}
                         </div>
                     </div>
@@ -611,7 +614,7 @@ pub fn PlayCover(
     let p = app.player;
     view! {
         <button class="play-cover" class:large=large
-            aria-label=move || if p.is_current(entry_id) && p.playing.get() { "Pause" } else { "Play" }
+            aria-label=move || if p.is_current(entry_id) && p.playing.get() { t("Pause") } else { t("Play") }
             on:click=move |ev| { ev.stop_propagation(); p.play(app, entry_id, None); }>
             {image.map(|i| view! { <Pic src=i /> })}
             <span class="play-badge">{move || view! { <Icon i=if p.is_current(entry_id) && p.playing.get() { I::Pause } else { I::Play } size=if large { 22 } else { 16 } /> }}</span>

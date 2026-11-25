@@ -5,9 +5,12 @@ use leptos::{html, prelude::*, task::spawn_local};
 use lumen_types::*;
 use wasm_bindgen::JsCast;
 
+use crate::tf;
+
 use crate::{
     ai::ChatView,
     api,
+    i18n::t,
     icons::{I, Icon},
     state::{App, Source, app},
     util::{copy_to_clipboard, open_in_new_tab, relative_time},
@@ -43,7 +46,7 @@ fn require_ai(app: App) -> bool {
     if app.ai.ready(AiTask::Chat) {
         return true;
     }
-    app.error("Add an AI provider in Settings → AI first");
+    app.error(t("Add an AI provider in Settings → AI first"));
     app.modal
         .set(crate::state::Modal::Settings(crate::state::SettingsTab::Ai));
     false
@@ -155,13 +158,13 @@ fn ranges() -> Vec<Mention> {
     ]
 }
 
-fn mention_hint(m: &Mention) -> &'static str {
+fn mention_hint(m: &Mention) -> String {
     match m {
-        Mention::Entry { .. } => "entry",
-        Mention::Feed { .. } => "feed",
-        Mention::Folder { .. } => "folder",
-        Mention::View { .. } => "view",
-        Mention::Range { .. } => "dates",
+        Mention::Entry { .. } => t("entry"),
+        Mention::Feed { .. } => t("feed"),
+        Mention::Folder { .. } => t("folder"),
+        Mention::View { .. } => t("view"),
+        Mention::Range { .. } => t("dates"),
     }
 }
 
@@ -223,33 +226,33 @@ pub fn ChatPanel() -> impl IntoView {
                     .map(|x| x.title.clone())
                     .filter(|t| !t.is_empty())
             })
-            .unwrap_or_else(|| "New chat".into())
+            .unwrap_or_else(|| t("New chat"))
     };
     view! {
         <Show when=open>
-            <aside class="chat" aria-label="AI chat"
+            <aside class="chat" aria-label=t("AI chat")
                 class:floating=move || ai.chat.get() == ChatView::Panel && ai.settings.with(|s| s.panel_style == PanelStyle::Floating)
                 class:fixed=move || ai.chat.get() == ChatView::Panel && ai.settings.with(|s| s.panel_style == PanelStyle::Fixed)
                 class:full=move || ai.chat.get() == ChatView::Full
                 style:--chat-w=move || format!("{}px", ai.settings.with(|s| s.panel_width))
                 on:dragover=|ev: web_sys::DragEvent| ev.prevent_default()>
                 <header class="chat-head">
-                    <button class="icon-btn" class:on=move || history.get() title="Chats" aria-label="Chat history" aria-pressed=move || history.get().to_string()
+                    <button class="icon-btn" class:on=move || history.get() title=t("Chats") aria-label=t("Chat history") aria-pressed=move || history.get().to_string()
                         on:click=move |_| { if !history.get_untracked() { ai.reload_sessions(); } history.update(|h| *h = !*h); }>
                         <Icon i=I::History />
-                        <Show when=move || ai.has_unread()><span class="dot" aria-label="Unread replies"></span></Show>
+                        <Show when=move || ai.has_unread()><span class="dot" aria-label=t("Unread replies")></span></Show>
                     </button>
                     <h2 class="chat-title" title=title>{title}</h2>
-                    <button class="icon-btn" title="New chat" aria-label="New chat" on:click=move |_| { history.set(false); ai.new_session(); focus_composer(); }><Icon i=I::Plus /></button>
+                    <button class="icon-btn" title=t("New chat") aria-label=t("New chat") on:click=move |_| { history.set(false); ai.new_session(); focus_composer(); }><Icon i=I::Plus /></button>
                     {move || ai.session.get().map(|id| view! {
-                        <a class="icon-btn" href=format!("/api/ai/chats/{id}/export") download="" title="Export as Markdown" aria-label="Export as Markdown"><Icon i=I::Download /></a>
+                        <a class="icon-btn" href=format!("/api/ai/chats/{id}/export") download="" title=t("Export as Markdown") aria-label=t("Export as Markdown")><Icon i=I::Download /></a>
                     })}
-                    <button class="icon-btn" title=move || if ai.chat.get() == ChatView::Full { "Back to the panel" } else { "Full page" }
-                        aria-label="Toggle full page"
+                    <button class="icon-btn" title=move || if ai.chat.get() == ChatView::Full { t("Back to the panel") } else { t("Full page") }
+                        aria-label=t("Toggle full page")
                         on:click=move |_| ai.chat.update(|c| *c = if *c == ChatView::Full { ChatView::Panel } else { ChatView::Full })>
                         {move || view! { <Icon i=if ai.chat.get() == ChatView::Full { I::Collapse } else { I::Expand } /> }}
                     </button>
-                    <button class="icon-btn" title="Close (⌘I)" aria-label="Close chat" on:click=move |_| ai.chat.set(ChatView::Closed)><Icon i=I::X /></button>
+                    <button class="icon-btn" title=t("Close (⌘I)") aria-label=t("Close chat") on:click=move |_| ai.chat.set(ChatView::Closed)><Icon i=I::X /></button>
                 </header>
                 {move || if history.get() {
                     view! { <History on_pick=Callback::new(move |_| history.set(false)) /> }.into_any()
@@ -260,7 +263,7 @@ pub fn ChatPanel() -> impl IntoView {
             </aside>
         </Show>
         <Show when=launcher>
-            <button class="ai-launcher" title="Ask AI (⌘I)" aria-label="Open AI chat" on:click=move |_| toggle(app)>
+            <button class="ai-launcher" title=t("Ask AI (⌘I)") aria-label=t("Open AI chat") on:click=move |_| toggle(app)>
                 <Icon i=I::Sparkle size=22 />
                 <Show when=move || ai.has_unread()><span class="dot"></span></Show>
             </button>
@@ -279,12 +282,12 @@ fn History(on_pick: Callback<()>) -> impl IntoView {
                 view! {
                     <div class="chat-session" role="listitem" class:current=move || ai.session.get() == Some(id)>
                         <button class="chat-session-open" on:click=move |_| { ai.open_session(id); on_pick.run(()); }>
-                            {s.unread.then(|| view! { <span class="dot" aria-label="Unread"></span> })}
-                            <span class="chat-session-title">{if s.title.is_empty() { "New chat".to_string() } else { s.title.clone() }}</span>
-                            {(s.kind == SessionKind::Task).then(|| view! { <span class="chip">"report"</span> })}
+                            {s.unread.then(|| view! { <span class="dot" aria-label=t("Unread")></span> })}
+                            <span class="chat-session-title">{if s.title.is_empty() { t("New chat") } else { s.title.clone() }}</span>
+                            {(s.kind == SessionKind::Task).then(|| view! { <span class="chip">{t("report")}</span> })}
                             <small>{relative_time(s.updated_at)}</small>
                         </button>
-                        <button class="icon-btn small" aria-label="Delete chat" title="Delete" on:click=move |_| {
+                        <button class="icon-btn small" aria-label=t("Delete chat") title=t("Delete") on:click=move |_| {
                             spawn_local(async move {
                                 if api::delete_chat(id).await.is_ok() && ai.session.get_untracked() == Some(id) {
                                     ai.new_session();
@@ -296,7 +299,7 @@ fn History(on_pick: Callback<()>) -> impl IntoView {
                 }
             }).collect_view()}
             <Show when=move || ai.sessions.with(|s| s.is_empty())>
-                <p class="muted chat-empty-note">"No chats yet."</p>
+                <p class="muted chat-empty-note">{t("No chats yet.")}</p>
             </Show>
         </div>
     }
@@ -372,12 +375,12 @@ fn Starters() -> impl IntoView {
     };
     view! {
         <div class="chat-starters">
-            <p class="chat-hello"><Icon i=I::Sparkle size=18 />"Ask about your feeds, an article, or what's new."</p>
+            <p class="chat-hello"><Icon i=I::Sparkle size=18 />{t("Ask about your feeds, an article, or what's new.")}</p>
             <div class="starter-grid">
-                <button class="starter" on:click=move |_| ask(app, "Summarize what's new in my unread entries today, grouped by topic.".into(), Some(screen_context(app)), true)>"What's new today?"</button>
-                <button class="starter" on:click=move |_| ask(app, "I'd like to find new feeds. Ask me what I'm interested in, then suggest feeds to follow.".into(), None, true)>"Find feeds for my interests"</button>
+                <button class="starter" on:click=move |_| ask(app, "Summarize what's new in my unread entries today, grouped by topic.".into(), Some(screen_context(app)), true)>{t("What's new today?")}</button>
+                <button class="starter" on:click=move |_| ask(app, "I'd like to find new feeds. Ask me what I'm interested in, then suggest feeds to follow.".into(), None, true)>{t("Find feeds for my interests")}</button>
                 {move || app.selected.get().map(|id| view! {
-                    <button class="starter" on:click=move |_| ask(app, "Give me the key points of this article and anything worth questioning.".into(), Some(ChatContext { entry_id: Some(id), ..Default::default() }), true)>"Explain this article"</button>
+                    <button class="starter" on:click=move |_| ask(app, "Give me the key points of this article and anything worth questioning.".into(), Some(ChatContext { entry_id: Some(id), ..Default::default() }), true)>{t("Explain this article")}</button>
                 })}
                 {move || shortcuts().into_iter().take(4).map(|sc| {
                     let sc2 = sc.clone();
@@ -395,21 +398,21 @@ fn Starters() -> impl IntoView {
 fn context_label(app: App, c: &ChatContext) -> Vec<String> {
     let mut out = vec![];
     if let Some(id) = c.entry_id {
-        let t = app
+        let title = app
             .cache
             .with_untracked(|m| m.get(&id).and_then(|e| e.title.clone()))
-            .unwrap_or_else(|| "Entry".into());
-        out.push(format!("📄 {t}"));
+            .unwrap_or_else(|| t("Entry"));
+        out.push(format!("📄 {title}"));
     }
     if !c.entry_ids.is_empty() {
-        out.push(format!("{} entries", c.entry_ids.len()));
+        out.push(tf!("{n} entries", n = c.entry_ids.len()));
     } else if let Some(f) = c.feed_id.and_then(|f| app.feed(f)) {
         out.push(f.display_title().to_string());
     } else if let Some(f) = c.folder_id.and_then(|f| app.folder(f)) {
         out.push(f.name);
     }
     if c.unread_only {
-        out.push("unread".into());
+        out.push(t("unread"));
     }
     out.extend(c.mentions.iter().map(|m| format!("@{}", m.label())));
     out
@@ -452,8 +455,8 @@ fn MessageView(m: ChatMessage) -> impl IntoView {
                 })}
                 <div class="msg-text">{text}</div>
                 <div class="msg-actions">
-                    <button class="icon-btn small" title="Copy" aria-label="Copy message" on:click=move |_| { copy_to_clipboard(&copy_text); app.toast("Copied"); }><Icon i=I::Link size=13 /></button>
-                    <button class="icon-btn small" title="Edit and resend" aria-label="Edit message" on:click=move |_| {
+                    <button class="icon-btn small" title=t("Copy") aria-label=t("Copy message") on:click=move |_| { copy_to_clipboard(&copy_text); app.toast(t("Copied")); }><Icon i=I::Link size=13 /></button>
+                    <button class="icon-btn small" title=t("Edit and resend") aria-label=t("Edit message") on:click=move |_| {
                         ai.composer.set(edit_text.clone());
                         ai.forced_context.set(None);
                         ai.editing.set(Some(id));
@@ -477,10 +480,17 @@ fn MessageView(m: ChatMessage) -> impl IntoView {
             bits.push(model.clone());
         }
         if let Some(u) = m.usage.filter(|u| u.input_tokens + u.output_tokens > 0) {
-            bits.push(format!("{} in · {} out", u.input_tokens, u.output_tokens));
+            bits.push(tf!(
+                "{input} in · {output} out",
+                input = u.input_tokens,
+                output = u.output_tokens
+            ));
         }
         if let Some(d) = m.duration_ms.filter(|_| !streaming) {
-            bits.push(format!("{:.1} s", d as f64 / 1000.0));
+            bits.push(tf!(
+                "{seconds} s",
+                seconds = format!("{:.1}", d as f64 / 1000.0)
+            ));
         }
         bits.join(" · ")
     };
@@ -491,14 +501,14 @@ fn MessageView(m: ChatMessage) -> impl IntoView {
         <div class="msg assistant" class:streaming=streaming>
             {(!tools.is_empty()).then(|| view! {
                 <div class="msg-tools">
-                    {tools.into_iter().map(|t| {
-                        let ChatPart::Tool { name, input, output, is_error, .. } = t else { unreachable!() };
+                    {tools.into_iter().map(|part| {
+                        let ChatPart::Tool { name, input, output, is_error, .. } = part else { unreachable!() };
                         let running = output.is_none();
                         let label = tool_label(&name);
                         view! {
                             <details class="tool-call" class:error=is_error>
                                 <summary><Icon i=I::Bolt size=13 /><span>{label}</span>
-                                    <small>{if running { "running…" } else if is_error { "failed" } else { "done" }}</small></summary>
+                                    <small>{if running { t("running…") } else if is_error { t("failed") } else { t("done") }}</small></summary>
                                 <pre class="tool-io">{serde_json::to_string_pretty(&input).unwrap_or_default()}</pre>
                                 {output.map(|o| view! { <pre class="tool-io out">{o}</pre> })}
                             </details>
@@ -507,18 +517,18 @@ fn MessageView(m: ChatMessage) -> impl IntoView {
                 </div>
             })}
             <div class="msg-body prose" inner_html=m.html></div>
-            {(streaming && text.is_empty()).then(|| view! { <div class="typing" aria-label="Writing"><span></span><span></span><span></span></div> })}
+            {(streaming && text.is_empty()).then(|| view! { <div class="typing" aria-label=t("Writing")><span></span><span></span><span></span></div> })}
             {error.map(|e| view! {
-                <p class="error msg-error" role="alert">{if e == "interrupted" { "This answer was interrupted.".to_string() } else { e }}
-                    <Show when=is_last><button class="link" on:click=move |_| retry(app)>"Try again"</button></Show></p>
+                <p class="error msg-error" role="alert">{if e == "interrupted" { t("This answer was interrupted.") } else { e }}
+                    <Show when=is_last><button class="link" on:click=move |_| retry(app)>{t("Try again")}</button></Show></p>
             })}
-            {(status == MessageStatus::Stopped).then(|| view! { <p class="muted msg-error">"Stopped." <Show when=is_last><button class="link" on:click=move |_| retry(app)>"Regenerate"</button></Show></p> })}
+            {(status == MessageStatus::Stopped).then(|| view! { <p class="muted msg-error">{t("Stopped.")} <Show when=is_last><button class="link" on:click=move |_| retry(app)>{t("Regenerate")}</button></Show></p> })}
             {(!streaming).then(|| view! {
                 <div class="msg-foot">
                     <span>{footer}</span>
-                    <button class="icon-btn small" title="Copy" aria-label="Copy answer" on:click=move |_| { copy_to_clipboard(&copy_text); app.toast("Copied"); }><Icon i=I::Link size=13 /></button>
+                    <button class="icon-btn small" title=t("Copy") aria-label=t("Copy answer") on:click=move |_| { copy_to_clipboard(&copy_text); app.toast(t("Copied")); }><Icon i=I::Link size=13 /></button>
                     <Show when=move || is_last() && status == MessageStatus::Done>
-                        <button class="icon-btn small" title="Regenerate" aria-label="Regenerate answer" on:click=move |_| retry(app)><Icon i=I::Refresh size=13 /></button>
+                        <button class="icon-btn small" title=t("Regenerate") aria-label=t("Regenerate answer") on:click=move |_| retry(app)><Icon i=I::Refresh size=13 /></button>
                     </Show>
                 </div>
             })}
@@ -529,19 +539,19 @@ fn MessageView(m: ChatMessage) -> impl IntoView {
 
 fn tool_label(name: &str) -> String {
     match name {
-        "search_entries" => "Searched your entries".into(),
-        "get_entry" => "Read an entry".into(),
-        "list_entries" => "Listed entries".into(),
-        "list_subscriptions" => "Looked at your subscriptions".into(),
-        "find_feeds" => "Looked for feeds".into(),
-        "subscribe" => "Subscribed".into(),
-        "mark_read" => "Changed read state".into(),
-        "star" => "Changed stars".into(),
+        "search_entries" => t("Searched your entries"),
+        "get_entry" => t("Read an entry"),
+        "list_entries" => t("Listed entries"),
+        "list_subscriptions" => t("Looked at your subscriptions"),
+        "find_feeds" => t("Looked for feeds"),
+        "subscribe" => t("Subscribed"),
+        "mark_read" => t("Changed read state"),
+        "star" => t("Changed stars"),
         other if other.starts_with("mcp_") => {
             let tool = other.splitn(3, '_').nth(2).unwrap_or(other);
-            format!("Used {tool}")
+            tf!("Used {tool}", tool = tool)
         }
-        other => format!("Used {other}"),
+        other => tf!("Used {tool}", tool = other),
     }
 }
 
@@ -657,10 +667,7 @@ fn Composer() -> impl IntoView {
                                         .take(6)
                                         .map(|h| Mention::Entry {
                                             id: h.entry.id,
-                                            label: h
-                                                .entry
-                                                .title
-                                                .unwrap_or_else(|| "Untitled".into()),
+                                            label: h.entry.title.unwrap_or_else(|| t("Untitled")),
                                         })
                                         .collect(),
                                 );
@@ -830,13 +837,20 @@ fn Composer() -> impl IntoView {
         app.selected.get().map(|id| {
             app.cache
                 .with(|m| m.get(&id).and_then(|e| e.title.clone()))
-                .unwrap_or_else(|| "This entry".into())
+                .unwrap_or_else(|| t("This entry"))
         })
     };
     let source_chip = move || match app.source.get() {
         Source::Feed(id) => app.feed(id).map(|f| f.display_title().to_string()),
         Source::Folder(id) => app.folder(id).map(|f| f.name),
-        Source::All => Some(format!("{} view", app.view.get().label())),
+        Source::All => Some(match app.view.get() {
+            ViewType::Articles => t("Articles view"),
+            ViewType::Social => t("Social view"),
+            ViewType::Pictures => t("Pictures view"),
+            ViewType::Videos => t("Videos view"),
+            ViewType::Audio => t("Audio view"),
+            ViewType::Notifications => t("Notifications view"),
+        }),
         _ => None,
     };
 
@@ -850,40 +864,40 @@ fn Composer() -> impl IntoView {
                 {move || match ai.forced_context.get() {
                     Some(c) => view! {
                         <span class="chip on">{context_label(app, &c).join(" · ")}
-                            <button type="button" class="chip-x" aria-label="Remove context" on:click=move |_| ai.forced_context.set(None)>"×"</button></span>
+                            <button type="button" class="chip-x" aria-label=t("Remove context") on:click=move |_| ai.forced_context.set(None)>"×"</button></span>
                     }.into_any(),
                     None => view! {
-                        {move || entry_chip().map(|t| view! {
+                        {move || entry_chip().map(|label| view! {
                             <button type="button" class="chip" class:on=move || with_entry.get() aria-pressed=move || with_entry.get().to_string()
-                                title="Include the open entry" on:click=move |_| with_entry.update(|v| *v = !*v)>"📄 "{t}</button>
+                                title=t("Include the open entry") on:click=move |_| with_entry.update(|v| *v = !*v)>"📄 "{label}</button>
                         })}
-                        {move || source_chip().map(|t| view! {
+                        {move || source_chip().map(|label| view! {
                             <button type="button" class="chip" class:on=move || with_source.get() aria-pressed=move || with_source.get().to_string()
-                                title="Include what you're looking at" on:click=move |_| with_source.update(|v| *v = !*v)>{t}
-                                {move || app.unread_only.get().then_some(" · unread")}</button>
+                                title=t("Include what you're looking at") on:click=move |_| with_source.update(|v| *v = !*v)>{label}
+                                {move || app.unread_only.get().then(|| format!(" · {}", t("unread")))}</button>
                         })}
                     }.into_any(),
                 }}
                 {move || mentions.get().into_iter().map(|m| {
                     let m2 = m.clone();
                     view! { <span class="chip on" title=mention_hint(&m)>"@"{m.label()}
-                        <button type="button" class="chip-x" aria-label="Remove mention" on:click=move |_| mentions.update(|l| l.retain(|x| *x != m2))>"×"</button></span> }
+                        <button type="button" class="chip-x" aria-label=t("Remove mention") on:click=move |_| mentions.update(|l| l.retain(|x| *x != m2))>"×"</button></span> }
                 }).collect_view()}
                 {move || files.get().into_iter().map(|f| {
                     let fid = f.id.clone();
                     view! { <span class="chip on"><Icon i=I::Paperclip size=12 />{f.name.clone()}
-                        <button type="button" class="chip-x" aria-label="Remove file" on:click=move |_| files.update(|l| l.retain(|x| x.id != fid))>"×"</button></span> }
+                        <button type="button" class="chip-x" aria-label=t("Remove file") on:click=move |_| files.update(|l| l.retain(|x| x.id != fid))>"×"</button></span> }
                 }).collect_view()}
-                <Show when=move || { uploading.get() > 0 }><span class="chip">"Uploading…"</span></Show>
+                <Show when=move || { uploading.get() > 0 }><span class="chip">{t("Uploading…")}</span></Show>
                 <Show when=move || editing.get().is_some()>
-                    <span class="chip warn">"Editing a message"<button type="button" class="chip-x" aria-label="Cancel editing" on:click=move |_| { editing.set(None); ai.composer.set(String::new()); }>"×"</button></span>
+                    <span class="chip warn">{t("Editing a message")}<button type="button" class="chip-x" aria-label=t("Cancel editing") on:click=move |_| { editing.set(None); ai.composer.set(String::new()); }>"×"</button></span>
                 </Show>
             </div>
             <Show when=move || !suggestions.with(|s| s.is_empty())>
-                <ul class="typeahead" role="listbox" aria-label="Suggestions">
+                <ul class="typeahead" role="listbox" aria-label=t("Suggestions")>
                     {move || suggestions.get().into_iter().enumerate().map(|(i, s)| {
                         let (label, hint) = match &s {
-                            Suggestion::Shortcut(sc) => (format!("{} {}", sc.icon, sc.name), "shortcut"),
+                            Suggestion::Shortcut(sc) => (format!("{} {}", sc.icon, sc.name), t("shortcut")),
                             Suggestion::Mention(m) => (m.label(), mention_hint(m)),
                         };
                         let s2 = s.clone();
@@ -897,15 +911,15 @@ fn Composer() -> impl IntoView {
                 </ul>
             </Show>
             <div class="composer-row">
-                <button type="button" class="icon-btn" title="Attach images, PDFs or text" aria-label="Attach files"
+                <button type="button" class="icon-btn" title=t("Attach images, PDFs or text") aria-label=t("Attach files")
                     on:click=move |_| if let Some(i) = file_input.get_untracked() { i.click(); }><Icon i=I::Paperclip /></button>
                 <input type="file" node_ref=file_input multiple accept="image/*,application/pdf,text/*,.md,.json,.csv" hidden
                     on:change=move |ev| {
                         if let Some(list) = event_target::<web_sys::HtmlInputElement>(&ev).files() { upload(list); }
                         if let Some(i) = file_input.get_untracked() { i.set_value(""); }
                     } />
-                <textarea id="chat-input" node_ref=input rows="1" placeholder="Ask anything · @ to mention · / for shortcuts"
-                    aria-label="Message" on:input=on_input on:keydown=on_key
+                <textarea id="chat-input" node_ref=input rows="1" placeholder=t("Ask anything · @ to mention · / for shortcuts")
+                    aria-label=t("Message") on:input=on_input on:keydown=on_key
                     on:blur=move |_| set_timeout(move || {
                         // Keep the list if the box has focus again by now.
                         let focused = input.get_untracked().is_some_and(|el| {
@@ -915,13 +929,13 @@ fn Composer() -> impl IntoView {
                     }, std::time::Duration::from_millis(150))></textarea>
                 {move || if ai.streaming() {
                     view! {
-                        <button type="button" class="icon-btn send" title="Stop" aria-label="Stop the answer"
+                        <button type="button" class="icon-btn send" title=t("Stop") aria-label=t("Stop the answer")
                             on:click=move |_| if let Some(id) = ai.session.get_untracked() { spawn_local(async move { let _ = api::stop_chat(id).await; }); }>
                             <Icon i=I::Stop />
                         </button>
                     }.into_any()
                 } else {
-                    view! { <button type="submit" class="icon-btn send" title="Send (Enter)" aria-label="Send"><Icon i=I::Send /></button> }.into_any()
+                    view! { <button type="submit" class="icon-btn send" title=t("Send (Enter)") aria-label=t("Send")><Icon i=I::Send /></button> }.into_any()
                 }}
             </div>
         </form>

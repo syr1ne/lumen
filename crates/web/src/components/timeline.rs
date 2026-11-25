@@ -17,11 +17,14 @@ use leptos::{html, prelude::*};
 use lumen_types::*;
 use wasm_bindgen::{JsCast, prelude::Closure};
 
+use crate::tf;
+
 use crate::{
     components::views::{
         AudioRow, NotificationRow, PICTURE_CAPTION_H, PictureTile, Rect, RowActions, SocialCard,
         VIDEO_CAPTION_H, VideoCard, feed_name, open_menu,
     },
+    i18n::t,
     icons::{I, Icon},
     state::{App, Source, app},
     util::{full_date, proxied, relative_time, safe_snippet},
@@ -41,24 +44,31 @@ const GAP: f64 = 12.0;
 
 fn source_title(app: App) -> String {
     match app.source.get() {
-        Source::All => format!("All {}", app.view.get().label().to_lowercase()),
+        Source::All => match app.view.get() {
+            ViewType::Articles => t("All articles"),
+            ViewType::Social => t("All social"),
+            ViewType::Pictures => t("All pictures"),
+            ViewType::Videos => t("All videos"),
+            ViewType::Audio => t("All audio"),
+            ViewType::Notifications => t("All notifications"),
+        },
         Source::Feed(id) => app
             .feed(id)
             .map(|f| f.display_title().to_string())
-            .unwrap_or_else(|| "Feed".into()),
+            .unwrap_or_else(|| t("Feed")),
         Source::Folder(id) => app
             .folder(id)
             .map(|f| f.name)
-            .unwrap_or_else(|| "Folder".into()),
-        Source::Starred => "Starred".into(),
-        Source::ReadLater => "Read later".into(),
-        Source::History => "History".into(),
-        Source::Everything => "Everything".into(),
-        Source::Search(q) => format!("“{q}”"),
+            .unwrap_or_else(|| t("Folder")),
+        Source::Starred => t("Starred"),
+        Source::ReadLater => t("Read later"),
+        Source::History => t("History"),
+        Source::Everything => t("Everything"),
+        Source::Search(q) => tf!("“{query}”", query = q),
         Source::List(id) => app
             .collections
             .with(|c| c.lists.iter().find(|l| l.id == id).map(|l| l.title.clone()))
-            .unwrap_or_else(|| "List".into()),
+            .unwrap_or_else(|| t("List")),
         Source::Inbox(id) => app
             .collections
             .with(|c| {
@@ -67,11 +77,11 @@ fn source_title(app: App) -> String {
                     .find(|l| l.id == id)
                     .map(|l| l.title.clone())
             })
-            .unwrap_or_else(|| "Inbox".into()),
+            .unwrap_or_else(|| t("Inbox")),
         Source::Smart(id) => app
             .collections
             .with(|c| c.smart.iter().find(|l| l.id == id).map(|l| l.name.clone()))
-            .unwrap_or_else(|| "Smart folder".into()),
+            .unwrap_or_else(|| t("Smart folder")),
     }
 }
 
@@ -249,27 +259,27 @@ fn day_label(ts: i64) -> (i64, String) {
         "Friday",
         "Saturday",
     ];
+    let short_weekdays = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
     let months = [
         "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
     ];
-    let wd = weekdays[d.get_day() as usize % 7];
+    let wd = d.get_day() as usize % 7;
+    let month = t(months[d.get_month() as usize % 12]);
     let label = match days {
-        i64::MIN..=0 => "Today".to_string(),
-        1 => "Yesterday".to_string(),
-        2..=6 => wd.to_string(),
-        _ if d.get_full_year() == now.get_full_year() => {
-            format!(
-                "{}, {} {}",
-                &wd[..3],
-                months[d.get_month() as usize % 12],
-                d.get_date()
-            )
-        }
-        _ => format!(
-            "{} {}, {}",
-            months[d.get_month() as usize % 12],
-            d.get_date(),
-            d.get_full_year()
+        i64::MIN..=0 => t("Today"),
+        1 => t("Yesterday"),
+        2..=6 => t(weekdays[wd]),
+        _ if d.get_full_year() == now.get_full_year() => tf!(
+            "{weekday}, {month} {day}",
+            weekday = t(short_weekdays[wd]),
+            month = month,
+            day = d.get_date()
+        ),
+        _ => tf!(
+            "{month} {day}, {year}",
+            month = month,
+            day = d.get_date(),
+            year = d.get_full_year()
         ),
     };
     (day.get_time() as i64, label)
@@ -313,7 +323,7 @@ pub fn rank_by_ai(app: App) {
     if ids.len() < 2 {
         return;
     }
-    app.toast("Ranking with AI…");
+    app.toast(t("Ranking with AI…"));
     leptos::task::spawn_local(async move {
         match crate::api::rank(&ids).await {
             Ok(order) => {
@@ -324,7 +334,7 @@ pub fn rank_by_ai(app: App) {
                 });
                 app.ai.ranking.set(true);
             }
-            Err(e) => app.error(format!("Couldn't rank: {e}")),
+            Err(e) => app.error(tf!("Couldn't rank: {error}", error = e)),
         }
     });
 }
@@ -582,15 +592,15 @@ pub fn Timeline() -> impl IntoView {
     let pictures = move || app.list_view() == ViewType::Pictures;
 
     view! {
-        <section class="timeline" aria-label="Entries"
+        <section class="timeline" aria-label=t("Entries")
             class:wide=move || app.is_wide()
             on:click=move |_| app.focus.set(crate::state::Pane::List)>
             <header class="pane-head">
-                <button class="icon-btn mobile-only" aria-label="Subscriptions" on:click=move |ev| { ev.stop_propagation(); app.focus.set(crate::state::Pane::Sidebar); }>
+                <button class="icon-btn mobile-only" aria-label=t("Subscriptions") on:click=move |ev| { ev.stop_propagation(); app.focus.set(crate::state::Pane::Sidebar); }>
                     <Icon i=I::Back />
                 </button>
                 <Show when=move || app.ui.with(|u| u.sidebar_collapsed)>
-                    <button class="icon-btn desktop-only" title="Show subscriptions (⌘B)" aria-label="Show subscriptions"
+                    <button class="icon-btn desktop-only" title=t("Show subscriptions (⌘B)") aria-label=t("Show subscriptions")
                         on:click=move |_| app.update_ui(|u| u.sidebar_collapsed = false)>
                         <Icon i=I::Layers />
                     </button>
@@ -598,40 +608,40 @@ pub fn Timeline() -> impl IntoView {
                 <h1 class="pane-title" title=move || source_title(app)>{move || source_title(app)}</h1>
                 <div class="head-actions">
                     <Show when=pictures>
-                        <button class="icon-btn" title=move || if app.pictures_masonry() { "Masonry layout (click for grid)" } else { "Grid layout (click for masonry)" }
-                            aria-label="Picture layout" on:click=move |_| crate::commands::run(app, "timeline.masonry")>
+                        <button class="icon-btn" title=move || if app.pictures_masonry() { t("Masonry layout (click for grid)") } else { t("Grid layout (click for masonry)") }
+                            aria-label=t("Picture layout") on:click=move |_| crate::commands::run(app, "timeline.masonry")>
                             {move || view! { <Icon i=if app.pictures_masonry() { I::Masonry } else { I::Grid } /> }}
                         </button>
                         <button class="icon-btn" class:on=move || app.ui.with(|u| u.pictures_image_only)
-                            title="Images only (hide captions)" aria-label="Images only"
+                            title=t("Images only (hide captions)") aria-label=t("Images only")
                             aria-pressed=move || app.ui.with(|u| u.pictures_image_only).to_string()
                             on:click=move |_| crate::commands::run(app, "timeline.image_only")>
                             <Icon i=I::Picture />
                         </button>
                     </Show>
                     <Show when=move || !is_collection()>
-                        <div class="segmented" role="group" aria-label="Filter">
-                            <button class:on=move || !app.unread_only.get() on:click=move |_| app.set_unread_only(false)>"All"</button>
-                            <button class:on=move || app.unread_only.get() on:click=move |_| app.set_unread_only(true)>"Unread"</button>
+                        <div class="segmented" role="group" aria-label=t("Filter")>
+                            <button class:on=move || !app.unread_only.get() on:click=move |_| app.set_unread_only(false)>{t("All")}</button>
+                            <button class:on=move || app.unread_only.get() on:click=move |_| app.set_unread_only(true)>{t("Unread")}</button>
                         </div>
                         <button class="icon-btn"
-                            title=move || if oldest_first() { "Oldest first (click for newest)" } else { "Newest first (click for oldest)" }
-                            aria-label="Sort order"
+                            title=move || if oldest_first() { t("Oldest first (click for newest)") } else { t("Newest first (click for oldest)") }
+                            aria-label=t("Sort order")
                             on:click=move |_| crate::commands::run(app, "timeline.sort")>
                             <span class="sort-glyph" class:flip=oldest_first><Icon i=I::Download size=16 /></span>
                         </button>
                         <Show when=move || app.ai.ready(lumen_types::AiTask::Chat)>
                             <button class="icon-btn" class:on=move || app.ai.ranking.get()
-                                title=move || if app.ai.ranking.get() { "Sorted by AI relevance (click to undo)" } else { "Sort by AI relevance" }
-                                aria-label="Sort by AI relevance" aria-pressed=move || app.ai.ranking.get().to_string()
+                                title=move || if app.ai.ranking.get() { t("Sorted by AI relevance (click to undo)") } else { t("Sort by AI relevance") }
+                                aria-label=t("Sort by AI relevance") aria-pressed=move || app.ai.ranking.get().to_string()
                                 on:click=rank>
                                 <Icon i=I::Sparkle />
                             </button>
                         </Show>
-                        <button class="icon-btn" title="Mark all as read (Shift+A)" aria-label="Mark all as read" on:click=move |_| app.mark_all_read()>
+                        <button class="icon-btn" title=t("Mark all as read (Shift+A)") aria-label=t("Mark all as read") on:click=move |_| app.mark_all_read()>
                             <Icon i=I::CheckAll />
                         </button>
-                        <button class="icon-btn" title="Refresh (R)" aria-label="Refresh" on:click=move |_| app.refresh_current()>
+                        <button class="icon-btn" title=t("Refresh (R)") aria-label=t("Refresh") on:click=move |_| app.refresh_current()>
                             <Icon i=I::Refresh />
                         </button>
                     </Show>
@@ -644,7 +654,7 @@ pub fn Timeline() -> impl IntoView {
                 if q.is_empty() { app.select_source(Source::All) } else { app.select_source(Source::Search(q)) }
             }>
                 <Icon i=I::Search size=16 />
-                <input id="search" node_ref=search_input type="search" placeholder="Search everything" aria-label="Search entries"
+                <input id="search" node_ref=search_input type="search" placeholder=t("Search everything") aria-label=t("Search entries")
                     autocomplete="off"
                     on:keydown=move |ev| {
                         if ev.key() == "Escape" {
@@ -657,7 +667,7 @@ pub fn Timeline() -> impl IntoView {
 
             <Show when=move || { app.pending_new.get() > 0 }>
                 <button class="new-pill" on:click=move |_| app.show_new()>
-                    {move || { let n = app.pending_new.get(); if n == 1 { "1 new entry".to_string() } else { format!("{n} new entries") } }}
+                    {move || { let n = app.pending_new.get(); if n == 1 { t("1 new entry") } else { tf!("{n} new entries", n = n) } }}
                 </button>
             </Show>
 
@@ -768,12 +778,10 @@ fn EntryRow(top: f64, entry: EntrySummary) -> impl IntoView {
     let read = entry.read_at.is_some();
     let starred = entry.starred_at.is_some();
     let later = entry.read_later_at.is_some();
-    let title = entry.title.clone().unwrap_or_else(|| {
-        entry
-            .description
-            .clone()
-            .unwrap_or_else(|| "Untitled".into())
-    });
+    let title = entry
+        .title
+        .clone()
+        .unwrap_or_else(|| entry.description.clone().unwrap_or_else(|| t("Untitled")));
     let excerpt = if entry.title.is_some() {
         entry.description.clone().unwrap_or_default()
     } else {
@@ -816,14 +824,14 @@ fn EntryRow(top: f64, entry: EntrySummary) -> impl IntoView {
                 ev.stop_propagation();
                 app.activate_entry(id);
             }>
-            <span class="unread-mark" aria-label=if read { "" } else { "Unread" }></span>
+            <span class="unread-mark" aria-label=if read { String::new() } else { t("Unread") }></span>
             <div class="entry-text">
                 <div class="entry-meta">
                     <span class="feed-name">{feed_name(app, entry.feed_id)}</span>
                     <span class="sep">"·"</span>
                     <time title=full_date(ts)>{relative_time(ts)}</time>
-                    {starred.then(|| view! { <span class="flag star" title="Starred"><Icon i=I::StarFilled size=12 /></span> })}
-                    {later.then(|| view! { <span class="flag later" title="Read later"><Icon i=I::BookmarkFilled size=12 /></span> })}
+                    {starred.then(|| view! { <span class="flag star" title=t("Starred")><Icon i=I::StarFilled size=12 /></span> })}
+                    {later.then(|| view! { <span class="flag later" title=t("Read later")><Icon i=I::BookmarkFilled size=12 /></span> })}
                 </div>
                 {move || {
                     let tr = app.ai.list.with(|m| m.get(&id).cloned());
@@ -862,20 +870,18 @@ fn EntryRow(top: f64, entry: EntrySummary) -> impl IntoView {
 fn EmptyList() -> impl IntoView {
     let app = app();
     let message = move || match app.source.get() {
-        Source::Starred => "Nothing starred yet. Press S on an entry to keep it here.".to_string(),
-        Source::ReadLater => {
-            "Nothing saved for later. Press B on an entry to queue it.".to_string()
-        }
-        Source::History => "Entries you read show up here.".to_string(),
-        Source::Search(_) => "No matches.".to_string(),
-        _ if app.unread_only.get() => "All caught up.".to_string(),
+        Source::Starred => t("Nothing starred yet. Press S on an entry to keep it here."),
+        Source::ReadLater => t("Nothing saved for later. Press B on an entry to queue it."),
+        Source::History => t("Entries you read show up here."),
+        Source::Search(_) => t("No matches."),
+        _ if app.unread_only.get() => t("All caught up."),
         _ if app
             .tree
             .with(|t| t.feeds.is_empty() && t.folders.is_empty()) =>
         {
-            "Press ⌘K to add your first feed, or import an OPML file.".to_string()
+            t("Press ⌘K to add your first feed, or import an OPML file.")
         }
-        _ => "No entries here yet.".to_string(),
+        _ => t("No entries here yet."),
     };
     view! { <div class="empty"><p>{message}</p></div> }
 }

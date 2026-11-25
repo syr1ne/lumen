@@ -6,8 +6,11 @@ use leptos::prelude::*;
 use lumen_types::*;
 use wasm_bindgen::JsCast;
 
+use crate::tf;
+
 use crate::{
     components::media::{MediaGrid, Pic, PlayCover, VideoPoster, cover_image, stream_slides},
+    i18n::t,
     icons::{I, Icon},
     media::{clock, duration_of, human_duration, image_slides, video_source},
     state::{App, EntryMenu, app},
@@ -54,13 +57,13 @@ pub fn RowActions(id: i64, read: bool, starred: bool, later: bool) -> impl IntoV
     let app = app();
     view! {
         <div class="row-actions" on:click=|ev| ev.stop_propagation()>
-            <button class="icon-btn small" title="Star (S)" aria-label="Star" on:click=move |_| app.toggle_star(id)>
+            <button class="icon-btn small" title=t("Star (S)") aria-label=t("Star") on:click=move |_| app.toggle_star(id)>
                 <Icon i=if starred { I::StarFilled } else { I::Star } size=15 />
             </button>
-            <button class="icon-btn small" title="Read later (B)" aria-label="Read later" on:click=move |_| app.toggle_read_later(id)>
+            <button class="icon-btn small" title=t("Read later (B)") aria-label=t("Read later") on:click=move |_| app.toggle_read_later(id)>
                 <Icon i=if later { I::BookmarkFilled } else { I::Bookmark } size=15 />
             </button>
-            <button class="icon-btn small" title=if read { "Mark unread (M)" } else { "Mark read (M)" } aria-label="Toggle read" on:click=move |_| app.toggle_read(id)>
+            <button class="icon-btn small" title=if read { t("Mark unread (M)") } else { t("Mark read (M)") } aria-label=t("Toggle read") on:click=move |_| app.toggle_read(id)>
                 <Icon i=if read { I::Circle } else { I::Check } size=15 />
             </button>
         </div>
@@ -71,7 +74,7 @@ fn title_of(e: &EntrySummary) -> String {
     e.title
         .clone()
         .or_else(|| e.description.clone())
-        .unwrap_or_else(|| "Untitled".into())
+        .unwrap_or_else(|| t("Untitled"))
 }
 
 // ── Audio ───────────────────────────────────────────────────────────────────
@@ -116,15 +119,15 @@ pub fn AudioRow(rect: Rect, entry: EntrySummary) -> impl IntoView {
                     <span class="sep">"·"</span>
                     <time title=full_date(ts)>{relative_time(ts)}</time>
                     {duration.map(|d| view! { <span class="sep">"·"</span><span>{human_duration(d)}</span> })}
-                    {starred.then(|| view! { <span class="flag star" title="Starred"><Icon i=I::StarFilled size=12 /></span> })}
+                    {starred.then(|| view! { <span class="flag star" title=t("Starred")><Icon i=I::StarFilled size=12 /></span> })}
                 </div>
                 <h2 class="entry-title two-line"><crate::spotlight::Spot text=title_of(&entry) /></h2>
                 <div class="episode-state">
-                    {played.then(|| view! { <span class="played"><Icon i=I::Check size=12 />" Played"</span> })}
+                    {played.then(|| view! { <span class="played"><Icon i=I::Check size=12 />" "{t("Played")}</span> })}
                     {progress.map(|p| view! {
-                        <span class="progress" aria-label=format!("{:.0}% played", p * 100.0)><span style=format!("width:{:.1}%", p * 100.0)></span></span>
+                        <span class="progress" aria-label=tf!("{percent}% played", percent = format!("{:.0}", p * 100.0))><span style=format!("width:{:.1}%", p * 100.0)></span></span>
                     })}
-                    {left.map(|l| view! { <span class="left">{format!("{} left", clock(l))}</span> })}
+                    {left.map(|l| view! { <span class="left">{tf!("{time} left", time = clock(l))}</span> })}
                 </div>
             </div>
             <RowActions id=id read=read starred=starred later=later />
@@ -222,7 +225,7 @@ pub fn PictureTile(rect: Rect, entry: EntrySummary, image_only: bool) -> impl In
                     None => view! { <p class="tile-text">{title.clone()}</p> }.into_any(),
                 }}
                 {(count > 1).then(|| view! { <span class="count-badge"><Icon i=I::Gallery size=12 />{count}</span> })}
-                {(!read).then(|| view! { <span class="tile-unread" aria-label="Unread"></span> })}
+                {(!read).then(|| view! { <span class="tile-unread" aria-label=t("Unread")></span> })}
             </div>
             {(!image_only).then(|| view! {
                 <div class="tile-caption">
@@ -231,10 +234,10 @@ pub fn PictureTile(rect: Rect, entry: EntrySummary, image_only: bool) -> impl In
                 </div>
             })}
             <div class="tile-actions" on:click=|ev| ev.stop_propagation()>
-                <button class="icon-btn small" title="Star (S)" aria-label="Star" on:click=move |_| app.toggle_star(id)>
+                <button class="icon-btn small" title=t("Star (S)") aria-label=t("Star") on:click=move |_| app.toggle_star(id)>
                     <Icon i=if starred { I::StarFilled } else { I::Star } size=15 />
                 </button>
-                <button class="icon-btn small" title="Quick look (P)" aria-label="Open entry" on:click=move |_| app.activate_entry(id)>
+                <button class="icon-btn small" title=t("Quick look (P)") aria-label=t("Open entry") on:click=move |_| app.activate_entry(id)>
                     <Icon i=I::Article size=15 />
                 </button>
             </div>
@@ -305,7 +308,7 @@ pub fn VideoCard(rect: Rect, entry: EntrySummary) -> impl IntoView {
                 })}
                 <span class="play-badge"><Icon i=I::Play size=20 /></span>
                 {duration.map(|d| view! { <span class="duration">{clock(d as f64)}</span> })}
-                {(!read).then(|| view! { <span class="tile-unread" aria-label="Unread"></span> })}
+                {(!read).then(|| view! { <span class="tile-unread" aria-label=t("Unread")></span> })}
             </div>
             <div class="tile-caption">
                 <span class="tile-title two-line" title=title.clone()><crate::spotlight::Spot text=title.clone() /></span>
@@ -433,7 +436,7 @@ pub fn SocialCard(entry: EntrySummary) -> impl IntoView {
                     {(author != feed && !feed.is_empty()).then(|| view! { <span class="sc-feed">{feed.clone()}</span> })}
                     <span class="sep">"·"</span>
                     <time title=full_date(ts)>{relative_time(ts)}</time>
-                    {(!read).then(|| view! { <span class="sc-unread" aria-label="Unread"></span> })}
+                    {(!read).then(|| view! { <span class="sc-unread" aria-label=t("Unread")></span> })}
                 </header>
                 <div class="sc-content" node_ref=body class:clamped=move || long && !expanded.get() class:hide-media=has_media
                     class:hidden=move || !app.ai.bilingual() && app.ai.list.with(|m| m.get(&id).is_some_and(|t| t.description.is_some()))
@@ -443,7 +446,7 @@ pub fn SocialCard(entry: EntrySummary) -> impl IntoView {
                 })}
                 {long.then(|| view! {
                     <button class="link sc-more" on:click=move |ev| { ev.stop_propagation(); expanded.update(|e| *e = !*e); }>
-                        {move || if expanded.get() { "Show less" } else { "Show more" }}
+                        {move || if expanded.get() { t("Show less") } else { t("Show more") }}
                     </button>
                 })}
                 {match video {
@@ -451,17 +454,17 @@ pub fn SocialCard(entry: EntrySummary) -> impl IntoView {
                     _ => view! { <MediaGrid slides=slides /> }.into_any(),
                 }}
                 <footer class="sc-actions" on:click=|ev| ev.stop_propagation()>
-                    <button class="icon-btn small" class:on=starred title="Star (S)" aria-label="Star" on:click=move |_| app.toggle_star(id)>
+                    <button class="icon-btn small" class:on=starred title=t("Star (S)") aria-label=t("Star") on:click=move |_| app.toggle_star(id)>
                         <Icon i=if starred { I::StarFilled } else { I::Star } size=15 />
                     </button>
-                    <button class="icon-btn small" class:on=later title="Read later (B)" aria-label="Read later" on:click=move |_| app.toggle_read_later(id)>
+                    <button class="icon-btn small" class:on=later title=t("Read later (B)") aria-label=t("Read later") on:click=move |_| app.toggle_read_later(id)>
                         <Icon i=if later { I::BookmarkFilled } else { I::Bookmark } size=15 />
                     </button>
-                    <button class="icon-btn small" title=if read { "Mark unread (M)" } else { "Mark read (M)" } aria-label="Toggle read" on:click=move |_| app.toggle_read(id)>
+                    <button class="icon-btn small" title=if read { t("Mark unread (M)") } else { t("Mark read (M)") } aria-label=t("Toggle read") on:click=move |_| app.toggle_read(id)>
                         <Icon i=if read { I::Circle } else { I::Check } size=15 />
                     </button>
                     {url.map(|u| view! {
-                        <button class="icon-btn small" title="Open in browser (V)" aria-label="Open in browser" on:click=move |_| open_in_new_tab(&u)>
+                        <button class="icon-btn small" title=t("Open in browser (V)") aria-label=t("Open in browser") on:click=move |_| open_in_new_tab(&u)>
                             <Icon i=I::External size=15 />
                         </button>
                     })}
