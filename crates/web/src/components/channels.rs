@@ -4,8 +4,10 @@
 use leptos::{prelude::*, task::spawn_local};
 use lumen_types::*;
 
+use crate::tf;
 use crate::{
     api,
+    i18n::t,
     icons::{I, Icon},
     notifications::{self, device_name, push_supported},
     state::{Modal, app},
@@ -72,10 +74,10 @@ pub fn NotificationsTab() -> impl IntoView {
                 Ok(c) => {
                     save_pref(PUSH_PREF, &c.id.to_string());
                     this_device.set(Some(c.id));
-                    app.toast("Push notifications are on for this browser");
+                    app.toast(t("Push notifications are on for this browser"));
                     reload();
                 }
-                Err(e) => app.error(format!("Couldn't turn on push: {e}")),
+                Err(e) => app.error(tf!("Couldn't turn on push: {error}", error = e)),
             }
         });
     };
@@ -94,43 +96,43 @@ pub fn NotificationsTab() -> impl IntoView {
 
     view! {
         <section class="settings-section">
-            <h3>"How notifications work"</h3>
-            <p class="muted">"Lumen notifies you when a rule with “Notify me” matches a new entry. Every notification shows in the app; the channels below also receive it."</p>
-            <button class="button" on:click=move |_| app.modal.set(Modal::Rules)><Icon i=I::Bolt size=15 />"Open rules"</button>
+            <h3>{t("How notifications work")}</h3>
+            <p class="muted">{t("Lumen notifies you when a rule with “Notify me” matches a new entry. Every notification shows in the app; the channels below also receive it.")}</p>
+            <button class="button" on:click=move |_| app.modal.set(Modal::Rules)><Icon i=I::Bolt size=15 />{t("Open rules")}</button>
         </section>
         <section class="settings-section">
-            <h3>"This browser"</h3>
+            <h3>{t("This browser")}</h3>
             <div class="setting">
-                <span class="setting-text"><span>"System notifications while Lumen is open in the background"</span>
+                <span class="setting-text"><span>{t("System notifications while Lumen is open in the background")}</span>
                     <small>{move || match perm.get().as_str() {
-                        "granted" => "Allowed.",
-                        "denied" => "Blocked in the browser's site settings.",
-                        "unsupported" => "Not supported by this browser.",
-                        _ => "Not asked yet.",
+                        "granted" => t("Allowed."),
+                        "denied" => t("Blocked in the browser's site settings."),
+                        "unsupported" => t("Not supported by this browser."),
+                        _ => t("Not asked yet."),
                     }}</small></span>
                 <Show when=move || perm.get() == "default">
-                    <button class="button" on:click=move |_| notifications::request_permission(move |p| perm.set(p))>"Allow"</button>
+                    <button class="button" on:click=move |_| notifications::request_permission(move |p| perm.set(p))>{t("Allow")}</button>
                 </Show>
             </div>
             <div class="setting">
-                <span class="setting-text"><span>"Push notifications, even when Lumen is closed"</span>
+                <span class="setting-text"><span>{t("Push notifications, even when Lumen is closed")}</span>
                     <small>{move || if !push_supported() {
-                        "This browser doesn't support Web Push (on iPhone, add Lumen to the Home Screen first).".to_string()
+                        t("This browser doesn't support Web Push (on iPhone, add Lumen to the Home Screen first).")
                     } else if push_on() {
-                        format!("On for {}.", device_name())
+                        tf!("On for {device}.", device = device_name())
                     } else {
-                        "Delivered by your browser's push service; Lumen must be reachable over HTTPS (or localhost).".to_string()
+                        t("Delivered by your browser's push service; Lumen must be reachable over HTTPS (or localhost).")
                     }}</small></span>
                 {move || if push_on() {
-                    view! { <button class="button" on:click=disable_push>"Turn off"</button> }.into_any()
+                    view! { <button class="button" on:click=disable_push>{t("Turn off")}</button> }.into_any()
                 } else {
-                    view! { <button class="button primary" disabled=move || busy.get() || !push_supported() on:click=enable_push>"Turn on"</button> }.into_any()
+                    view! { <button class="button primary" disabled=move || busy.get() || !push_supported() on:click=enable_push>{t("Turn on")}</button> }.into_any()
                 }}
             </div>
         </section>
         <section class="settings-section">
-            <h3>"Channels"
-                <button class="link" on:click=move |_| editing.set(Some(None))>"+ Add"</button></h3>
+            <h3>{t("Channels")}
+                <button class="link" on:click=move |_| editing.set(Some(None))>{t("+ Add")}</button></h3>
             <ul class="channel-list" role="list">
                 {move || channels.get().into_iter().map(|c| {
                     let id = c.id;
@@ -139,7 +141,7 @@ pub fn NotificationsTab() -> impl IntoView {
                     let toggle_c = c.clone();
                     view! {
                         <li class="channel">
-                            <input type="checkbox" class="switch" role="switch" aria-label=format!("Enable {}", c.name) prop:checked=c.enabled
+                            <input type="checkbox" class="switch" role="switch" aria-label=tf!("Enable {name}", name = c.name) prop:checked=c.enabled
                                 on:change=move |ev| {
                                     let on = event_target_checked(&ev);
                                     let c = toggle_c.clone();
@@ -149,27 +151,27 @@ pub fn NotificationsTab() -> impl IntoView {
                                     });
                                 } />
                             <div class="channel-text">
-                                <span>{c.name.clone()}{mine.then(|| view! { <span class="badge">"this browser"</span> })}</span>
-                                <small>{c.kind.label()}
+                                <span>{c.name.clone()}{mine.then(|| view! { <span class="badge">{t("this browser")}</span> })}</span>
+                                <small>{t(c.kind.label())}
                                     {c.last_error.clone().map(|e| view! { " · " <span class="error">{e}</span> })}
-                                    {(c.last_error.is_none()).then(|| c.last_sent_at.map(|t| format!(" · last sent {}", relative_time(t))))}
+                                    {(c.last_error.is_none()).then(|| c.last_sent_at.map(|ts| format!(" · {}", tf!("last sent {time}", time = relative_time(ts)))))}
                                 </small>
                             </div>
                             <button class="button" disabled=move || busy.get() on:click=move |_| {
                                 busy.set(true);
                                 spawn_local(async move {
                                     match api::test_channel(id).await {
-                                        Ok(()) => app.toast("Test sent"),
-                                        Err(e) => app.error(format!("Test failed: {}", e.message)),
+                                        Ok(()) => app.toast(t("Test sent")),
+                                        Err(e) => app.error(tf!("Test failed: {error}", error = e.message)),
                                     }
                                     busy.set(false);
                                     reload();
                                 });
-                            }>"Send test"</button>
+                            }>{t("Send test")}</button>
                             {(c.kind != ChannelKind::WebPush).then(|| view! {
-                                <button class="icon-btn small" title="Edit" aria-label="Edit channel" on:click=move |_| editing.set(Some(Some(c2.clone())))><Icon i=I::Edit size=15 /></button>
+                                <button class="icon-btn small" title=t("Edit") aria-label=t("Edit channel") on:click=move |_| editing.set(Some(Some(c2.clone())))><Icon i=I::Edit size=15 /></button>
                             })}
-                            <button class="icon-btn small" title="Delete" aria-label="Delete channel" on:click=move |_| {
+                            <button class="icon-btn small" title=t("Delete") aria-label=t("Delete channel") on:click=move |_| {
                                 spawn_local(async move {
                                     let _ = api::delete_channel(id).await;
                                     if this_device.get_untracked() == Some(id) { save_pref(PUSH_PREF, ""); this_device.set(None); }
@@ -181,12 +183,12 @@ pub fn NotificationsTab() -> impl IntoView {
                 }).collect_view()}
             </ul>
             <Show when=move || channels.with(|c| c.is_empty())>
-                <p class="muted">"No channels yet. Add ntfy, Gotify or Telegram to get notifications on your phone."</p>
+                <p class="muted">{t("No channels yet. Add ntfy, Gotify or Telegram to get notifications on your phone.")}</p>
             </Show>
             {move || editing.get().map(|c| view! { <ChannelForm existing=c on_done=Callback::new(move |_| { editing.set(None); reload(); }) /> })}
         </section>
         <section class="settings-section">
-            <h3>"Recent"</h3>
+            <h3>{t("Recent")}</h3>
             <ul class="recent-notifications" role="list">
                 {move || recent.get().into_iter().map(|n| {
                     let eid = n.entry_id;
@@ -196,7 +198,7 @@ pub fn NotificationsTab() -> impl IntoView {
                     }
                 }).collect_view()}
             </ul>
-            <Show when=move || recent.with(|r| r.is_empty())><p class="muted">"Nothing yet."</p></Show>
+            <Show when=move || recent.with(|r| r.is_empty())><p class="muted">{t("Nothing yet.")}</p></Show>
         </section>
     }
 }
@@ -226,8 +228,8 @@ fn ChannelForm(existing: Option<Channel>, on_done: Callback<()>) -> impl IntoVie
     );
     let secret = RwSignal::new(String::new());
     let error = RwSignal::new(None::<String>);
-    let field = move |label: &'static str,
-                      placeholder: &'static str,
+    let field = move |label: String,
+                      placeholder: String,
                       get: fn(&ChannelConfig) -> Option<String>,
                       set: fn(&mut ChannelConfig, Option<String>)| {
         view! {
@@ -257,7 +259,7 @@ fn ChannelForm(existing: Option<Channel>, on_done: Callback<()>) -> impl IntoVie
             };
             match r {
                 Ok(_) => {
-                    app.toast("Channel saved");
+                    app.toast(t("Channel saved"));
                     on_done.run(());
                 }
                 Err(e) => error.set(Some(e.message)),
@@ -267,44 +269,44 @@ fn ChannelForm(existing: Option<Channel>, on_done: Callback<()>) -> impl IntoVie
     view! {
         <div class="channel-form">
             <div class="form-grid">
-                <label>"Type"<select disabled=id.is_some() on:change=move |ev| {
+                <label>{t("Type")}<select disabled=id.is_some() on:change=move |ev| {
                     let k = ChannelKind::ALL.into_iter().find(|k| k.as_str() == event_target_value(&ev)).unwrap_or(ChannelKind::Ntfy);
                     kind.set(k);
                     if name.get_untracked().is_empty() { name.set(k.label().to_string()); }
                 }>
-                    {ChannelKind::ALL.into_iter().filter(|k| *k != ChannelKind::WebPush).map(|k| view! { <option value=k.as_str() selected=move || kind.get() == k>{k.label()}</option> }).collect_view()}
+                    {ChannelKind::ALL.into_iter().filter(|k| *k != ChannelKind::WebPush).map(|k| view! { <option value=k.as_str() selected=move || kind.get() == k>{t(k.label())}</option> }).collect_view()}
                 </select></label>
-                <label>"Name"<input type="text" placeholder="My phone" prop:value=move || name.get() on:input=move |ev| name.set(event_target_value(&ev)) /></label>
+                <label>{t("Name")}<input type="text" placeholder=t("My phone") prop:value=move || name.get() on:input=move |ev| name.set(event_target_value(&ev)) /></label>
                 {move || match kind.get() {
                     ChannelKind::Ntfy => view! {
-                        {field("Server", "https://ntfy.sh", |c| c.url.clone(), |c, v| c.url = v)}
-                        {field("Topic", "lumen-a1b2c3 (pick something hard to guess)", |c| c.topic.clone(), |c, v| c.topic = v)}
+                        {field(t("Server"), "https://ntfy.sh".into(), |c| c.url.clone(), |c, v| c.url = v)}
+                        {field(t("Topic"), t("lumen-a1b2c3 (pick something hard to guess)"), |c| c.topic.clone(), |c, v| c.topic = v)}
                     }.into_any(),
-                    ChannelKind::Gotify => field("Server", "https://gotify.example.com", |c| c.url.clone(), |c, v| c.url = v).into_any(),
+                    ChannelKind::Gotify => field(t("Server"), "https://gotify.example.com".into(), |c| c.url.clone(), |c, v| c.url = v).into_any(),
                     ChannelKind::Telegram => view! {
-                        {field("Chat id", "123456789", |c| c.chat_id.clone(), |c, v| c.chat_id = v)}
-                        {field("API server (optional)", "https://api.telegram.org", |c| c.url.clone(), |c, v| c.url = v)}
+                        {field(t("Chat id"), "123456789".into(), |c| c.chat_id.clone(), |c, v| c.chat_id = v)}
+                        {field(t("API server (optional)"), "https://api.telegram.org".into(), |c| c.url.clone(), |c, v| c.url = v)}
                     }.into_any(),
-                    ChannelKind::Webhook | ChannelKind::WebPush => field("URL", "https://example.com/hook", |c| c.url.clone(), |c, v| c.url = v).into_any(),
+                    ChannelKind::Webhook | ChannelKind::WebPush => field(t("URL"), "https://example.com/hook".into(), |c| c.url.clone(), |c, v| c.url = v).into_any(),
                     ChannelKind::Email => view! {
-                        {field("SMTP server", "smtp.example.com", |c| c.smtp_host.clone(), |c, v| c.smtp_host = v)}
-                        {field("Port (465 TLS, 587 STARTTLS)", "587", |c| c.smtp_port.map(|p| p.to_string()), |c, v| c.smtp_port = v.and_then(|p| p.parse().ok()))}
-                        {field("User name", "you@example.com", |c| c.username.clone(), |c, v| c.username = v)}
-                        {field("From", "lumen@example.com", |c| c.from.clone(), |c, v| c.from = v)}
-                        {field("To", "you@example.com", |c| c.to.clone(), |c, v| c.to = v)}
+                        {field(t("SMTP server"), "smtp.example.com".into(), |c| c.smtp_host.clone(), |c, v| c.smtp_host = v)}
+                        {field(t("Port (465 TLS, 587 STARTTLS)"), "587".into(), |c| c.smtp_port.map(|p| p.to_string()), |c, v| c.smtp_port = v.and_then(|p| p.parse().ok()))}
+                        {field(t("User name"), "you@example.com".into(), |c| c.username.clone(), |c, v| c.username = v)}
+                        {field(t("From"), "lumen@example.com".into(), |c| c.from.clone(), |c, v| c.from = v)}
+                        {field(t("To"), "you@example.com".into(), |c| c.to.clone(), |c, v| c.to = v)}
                     }.into_any(),
                 }}
                 {move || kind.get().secret_label().map(|label| view! {
-                    <label>{label}<input type="password" autocomplete="off"
-                        placeholder=if has_secret { "unchanged (type to replace)" } else { "" }
+                    <label>{t(label)}<input type="password" autocomplete="off"
+                        placeholder=if has_secret { t("unchanged (type to replace)") } else { String::new() }
                         prop:value=move || secret.get() on:input=move |ev| secret.set(event_target_value(&ev)) /></label>
                 })}
             </div>
-            <p class="muted small-print">"Tokens are encrypted on the server and never shown again."</p>
+            <p class="muted small-print">{t("Tokens are encrypted on the server and never shown again.")}</p>
             {move || error.get().map(|e| view! { <p class="error" role="alert">{e}</p> })}
             <div class="form-actions">
-                <button class="button" on:click=move |_| on_done.run(())>"Cancel"</button>
-                <button class="button primary" on:click=save>"Save channel"</button>
+                <button class="button" on:click=move |_| on_done.run(())>{t("Cancel")}</button>
+                <button class="button primary" on:click=save>{t("Save channel")}</button>
             </div>
         </div>
     }

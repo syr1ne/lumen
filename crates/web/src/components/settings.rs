@@ -5,10 +5,12 @@
 use leptos::{prelude::*, task::spawn_local};
 use lumen_types::*;
 
+use crate::tf;
 use crate::{
     api,
     commands::{COMMANDS, Category},
     components::overlays::{DataPanel, ModalShell},
+    i18n::t,
     icons::{I, Icon},
     state::{App, Modal, SettingsTab, Theme, app},
     util::relative_time,
@@ -138,11 +140,11 @@ pub fn SettingsDialog(tab: SettingsTab) -> impl IntoView {
     view! {
         <ModalShell title="Settings" wide=true>
             <div class="settings">
-                <nav class="settings-tabs" role="tablist" aria-label="Settings sections">
-                    {SettingsTab::ALL.into_iter().filter(|t| *t != SettingsTab::Users || crate::auth::is_admin()).map(|t| view! {
-                        <button role="tab" class="settings-tab" class:active=move || matches!(app.modal.get(), Modal::Settings(x) if x == t)
-                            aria-selected=move || matches!(app.modal.get(), Modal::Settings(x) if x == t).to_string()
-                            on:click=move |_| app.modal.set(Modal::Settings(t))>{t.label()}</button>
+                <nav class="settings-tabs" role="tablist" aria-label=t("Settings sections")>
+                    {SettingsTab::ALL.into_iter().filter(|tb| *tb != SettingsTab::Users || crate::auth::is_admin()).map(|tb| view! {
+                        <button role="tab" class="settings-tab" class:active=move || matches!(app.modal.get(), Modal::Settings(x) if x == tb)
+                            aria-selected=move || matches!(app.modal.get(), Modal::Settings(x) if x == tb).to_string()
+                            on:click=move |_| app.modal.set(Modal::Settings(tb))>{t(tb.label())}</button>
                     }).collect_view()}
                 </nav>
                 <div class="settings-body" role="tabpanel">
@@ -158,7 +160,7 @@ pub fn SettingsDialog(tab: SettingsTab) -> impl IntoView {
                         SettingsTab::Data => view! { <DataTab /> }.into_any(),
                         SettingsTab::Account => view! { <crate::auth::AccountTab /> }.into_any(),
                         SettingsTab::Users if crate::auth::is_admin() => view! { <crate::auth::UsersTab /> }.into_any(),
-                        SettingsTab::Users => view! { <p class="muted">"Only an admin can manage users."</p> }.into_any(),
+                        SettingsTab::Users => view! { <p class="muted">{t("Only an admin can manage users.")}</p> }.into_any(),
                         SettingsTab::About => view! { <crate::about::AboutTab /> }.into_any(),
                     }}
                 </div>
@@ -171,8 +173,8 @@ pub fn SettingsDialog(tab: SettingsTab) -> impl IntoView {
 
 #[component]
 fn Toggle(
-    label: &'static str,
-    #[prop(optional)] hint: &'static str,
+    label: String,
+    #[prop(optional)] hint: String,
     get: Signal<bool>,
     set: Callback<bool>,
 ) -> impl IntoView {
@@ -187,8 +189,8 @@ fn Toggle(
 
 #[component]
 fn Choice(
-    label: &'static str,
-    #[prop(optional)] hint: &'static str,
+    label: String,
+    #[prop(optional)] hint: String,
     options: Vec<(&'static str, &'static str)>,
     get: Signal<String>,
     set: Callback<String>,
@@ -197,7 +199,7 @@ fn Choice(
         <label class="setting">
             <span class="setting-text"><span>{label}</span>{(!hint.is_empty()).then(|| view! { <small>{hint}</small> })}</span>
             <select on:change=move |ev| set.run(event_target_value(&ev))>
-                {options.into_iter().map(|(v, l)| view! { <option value=v selected=move || get.get() == v>{l}</option> }).collect_view()}
+                {options.into_iter().map(|(v, l)| view! { <option value=v selected=move || get.get() == v>{t(l)}</option> }).collect_view()}
             </select>
         </label>
     }
@@ -240,79 +242,79 @@ fn TypeAndColour() -> impl IntoView {
     };
     view! {
         <section class="settings-section">
-            <h3>"Colour and type"</h3>
+            <h3>{t("Colour and type")}</h3>
             <div class="setting">
-                <span class="setting-text"><span>"Accent colour"</span></span>
-                <div class="accent-swatches" role="radiogroup" aria-label="Accent colour">
-                    <button class="accent-swatch" style="background:#0b7560" aria-label="Lumen green (default)" role="radio"
+                <span class="setting-text"><span>{t("Accent colour")}</span></span>
+                <div class="accent-swatches" role="radiogroup" aria-label=t("Accent colour")>
+                    <button class="accent-swatch" style="background:#0b7560" aria-label=t("Lumen green (default)") role="radio"
                         aria-checked=move || app.ui.with(|u| u.accent_color.is_empty()).to_string()
                         on:click=move |_| app.update_ui(|u| u.accent_color.clear())></button>
                     {crate::appearance::ACCENTS.iter().map(|(name, light, _)| {
                         let name = name.to_string();
                         let n2 = name.clone();
                         view! {
-                            <button class="accent-swatch" style=format!("background:{light}") aria-label=name.clone() role="radio"
+                            <button class="accent-swatch" style=format!("background:{light}") aria-label=t(&name) role="radio"
                                 aria-checked=move || app.ui.with(|u| u.accent_color == n2).to_string()
                                 on:click=move |_| { let n = name.clone(); app.update_ui(move |u| u.accent_color = n) }></button>
                         }
                     }).collect_view()}
-                    <input type="color" aria-label="Custom accent colour"
+                    <input type="color" aria-label=t("Custom accent colour")
                         prop:value=move || app.ui.with(|u| if u.accent_color.starts_with('#') { u.accent_color.clone() } else { "#0b7560".into() })
                         on:change=move |ev| { let v = event_target_value(&ev); app.update_ui(move |u| u.accent_color = v) } />
                 </div>
             </div>
             <label class="setting">
-                <span class="setting-text"><span>"Interface size"</span></span>
+                <span class="setting-text"><span>{t("Interface size")}</span></span>
                 <select on:change=move |ev| { let v: f64 = event_target_value(&ev).parse().unwrap_or(1.0); app.update_ui(move |u| u.ui_scale = v) }>
                     {[(0.9, "Smaller"), (1.0, "Default"), (1.1, "Larger"), (1.2, "Largest")].into_iter().map(|(v, l)| view! {
-                        <option value=v.to_string() selected=move || (app.ui.with(|u| u.ui_scale) - v).abs() < 0.01>{l}</option>
+                        <option value=v.to_string() selected=move || (app.ui.with(|u| u.ui_scale) - v).abs() < 0.01>{t(l)}</option>
                     }).collect_view()}
                 </select>
             </label>
-            <Choice label="Interface font" options=font_options("System font") get=font_choice(|u| u.ui_font.clone())
+            <Choice label=t("Interface font") options=font_options("System font") get=font_choice(|u| u.ui_font.clone())
                 set=Callback::new(move |v: String| if v != "custom" { app.update_ui(move |u| u.ui_font = v) } else { app.update_ui(|u| u.ui_font = "Helvetica Neue".into()) }) />
             <Show when=move || font_choice(|u| u.ui_font.clone()).get() == "custom">
-                <TextField label="Interface font name" placeholder="e.g. IBM Plex Sans" get=text(|u| u.ui_font.clone())
+                <TextField label=t("Interface font name") placeholder=t("e.g. IBM Plex Sans") get=text(|u| u.ui_font.clone())
                     set=Callback::new(move |v: String| app.update_ui(move |u| u.ui_font = v.trim().to_string())) />
             </Show>
         </section>
         <section class="settings-section">
-            <h3>"Articles"</h3>
-            <Choice label="Article font" options=font_options("Reading serif (default)") get=font_choice(|u| u.reader_font.clone())
+            <h3>{t("Articles")}</h3>
+            <Choice label=t("Article font") options=font_options("Reading serif (default)") get=font_choice(|u| u.reader_font.clone())
                 set=Callback::new(move |v: String| if v != "custom" { app.update_ui(move |u| u.reader_font = v) } else { app.update_ui(|u| u.reader_font = "Charter".into()) }) />
             <Show when=move || font_choice(|u| u.reader_font.clone()).get() == "custom">
-                <TextField label="Article font name" placeholder="e.g. Literata" get=text(|u| u.reader_font.clone())
+                <TextField label=t("Article font name") placeholder=t("e.g. Literata") get=text(|u| u.reader_font.clone())
                     set=Callback::new(move |v: String| app.update_ui(move |u| u.reader_font = v.trim().to_string())) />
             </Show>
             <label class="setting">
-                <span class="setting-text"><span>"Text size"</span><small>{move || format!("{} px", app.ui.with(|u| u.reader_font_size))}</small></span>
+                <span class="setting-text"><span>{t("Text size")}</span><small>{move || tf!("{size} px", size = app.ui.with(|u| u.reader_font_size))}</small></span>
                 <input type="range" min="14" max="26" step="1" prop:value=move || app.ui.with(|u| u.reader_font_size).to_string()
                     on:input=move |ev| { if let Ok(v) = event_target_value(&ev).parse::<u32>() { app.update_ui(move |u| u.reader_font_size = v) } } />
             </label>
-            <Choice label="Line height"
+            <Choice label=t("Line height")
                 options=vec![("1.25", "Tight"), ("1.4", "Snug"), ("1.55", "Normal"), ("1.68", "Relaxed (default)"), ("2", "Loose")]
                 get=Signal::derive(move || { let v = app.ui.with(|u| u.reader_line_height); [1.25, 1.4, 1.55, 1.68, 2.0].into_iter().min_by(|a, b| (a - v).abs().total_cmp(&(b - v).abs())).map(|x| if x == 2.0 { "2".to_string() } else { x.to_string() }).unwrap_or_default() })
                 set=Callback::new(move |v: String| { let v: f64 = v.parse().unwrap_or(1.68); app.update_ui(move |u| u.reader_line_height = v) }) />
-            <Choice label="Text colour"
+            <Choice label=t("Text colour")
                 options=vec![("default", "Default"), ("high_contrast", "High contrast"), ("soft", "Soft"), ("warm", "Warm")]
                 get=text(|u| u.reader_text_color.clone())
                 set=Callback::new(move |v: String| app.update_ui(move |u| u.reader_text_color = v)) />
-            <Choice label="Dates"
+            <Choice label=t("Dates")
                 options=vec![("", "Relative and local (default)"), ("ymd", "2026-11-25 14:30"), ("dmy", "25/11/2026 14:30"), ("mdy", "11/25/2026 14:30")]
                 get=text(|u| u.date_format.clone())
                 set=Callback::new(move |v: String| app.update_ui(move |u| u.date_format = v)) />
-            <Toggle label="Colour code blocks" get=ch_g set=ch_s />
-            <Toggle label="Hide the article header while scrolling" get=ah_g set=ah_s />
+            <Toggle label=t("Colour code blocks") get=ch_g set=ch_s />
+            <Toggle label=t("Hide the article header while scrolling") get=ah_g set=ah_s />
         </section>
         <section class="settings-section">
-            <h3>"Interface"</h3>
-            <Toggle label="Reduce motion" hint="Turns off animations; your system's setting is always honoured." get=rm_g set=rm_s />
-            <Toggle label="Hand cursor on clickable things" get=pc_g set=pc_s />
-            <Toggle label="Dim the page behind dialogs" get=mo_g set=mo_s />
+            <h3>{t("Interface")}</h3>
+            <Toggle label=t("Reduce motion") hint=t("Turns off animations; your system's setting is always honoured.") get=rm_g set=rm_s />
+            <Toggle label=t("Hand cursor on clickable things") get=pc_g set=pc_s />
+            <Toggle label=t("Dim the page behind dialogs") get=mo_g set=mo_s />
         </section>
         <section class="settings-section">
-            <h3>"Reader toolbar"</h3>
-            <p class="muted small">"Hidden buttons stay available in the command palette (⌘K) and through their shortcuts."</p>
+            <h3>{t("Reader toolbar")}</h3>
+            <p class="muted small">{t("Hidden buttons stay available in the command palette (⌘K) and through their shortcuts.")}</p>
             <div class="toolbar-choices">
                 {crate::appearance::TOOLBAR.iter().map(|(id, label)| {
                     let id = id.to_string();
@@ -325,16 +327,16 @@ fn TypeAndColour() -> impl IntoView {
                                     let id = id.clone();
                                     app.update_ui(move |u| { u.toolbar_hidden.retain(|x| *x != id); if !show { u.toolbar_hidden.push(id) } });
                                 } />
-                            {*label}
+                            {t(label)}
                         </label>
                     }
                 }).collect_view()}
             </div>
         </section>
         <section class="settings-section">
-            <h3>"Custom CSS"</h3>
-            <p class="muted small">"Applied to the whole app as you type. Articles are inside .prose, e.g. .prose p { text-align: justify }."</p>
-            <textarea class="css-editor" spellcheck="false" aria-label="Custom CSS" prop:value=move || css.get()
+            <h3>{t("Custom CSS")}</h3>
+            <p class="muted small">{t("Applied to the whole app as you type. Articles are inside .prose, e.g. .prose p { text-align: justify }.")}</p>
+            <textarea class="css-editor" spellcheck="false" aria-label=t("Custom CSS") prop:value=move || css.get()
                 on:input=move |ev| {
                     let v = event_target_value(&ev);
                     css.set(v.clone());
@@ -353,9 +355,9 @@ fn section_reset(
         match api::reset_settings(group).await {
             Ok(v) => {
                 after(v);
-                app.toast("Restored the defaults");
+                app.toast(t("Restored the defaults"));
             }
-            Err(e) => app.error(format!("Couldn't reset: {e}")),
+            Err(e) => app.error(tf!("Couldn't reset: {error}", error = e)),
         }
     });
 }
@@ -413,9 +415,9 @@ fn GeneralTab() -> impl IntoView {
     );
     view! {
         <section class="settings-section">
-            <h3>"Language"</h3>
+            <h3>{t("Language")}</h3>
             <label class="setting">
-                <span class="setting-text"><span>"Language"</span><small>"Translations of the interface; articles stay as they are."</small></span>
+                <span class="setting-text"><span>{t("Language")}</span><small>{t("Translations of the interface; articles stay as they are.")}</small></span>
                 <select on:change=move |ev| {
                     let code = event_target_value(&ev);
                     let mut ui = app.ui.get_untracked();
@@ -432,54 +434,54 @@ fn GeneralTab() -> impl IntoView {
             </label>
         </section>
         <section class="settings-section">
-            <h3>"Timeline"</h3>
-            <Toggle label="Show unread only" hint="Also the All / Unread switch above the list (U)."
+            <h3>{t("Timeline")}</h3>
+            <Toggle label=t("Show unread only") hint=t("Also the All / Unread switch above the list (U).")
                 get=unread_get set=Callback::new(move |v| app.set_unread_only(v)) />
-            <Toggle label="Group by date" hint="Today, Yesterday, then by day." get=gd_g set=gd_s />
-            <Choice label="Sort order" hint="Folders can override this."
+            <Toggle label=t("Group by date") hint=t("Today, Yesterday, then by day.") get=gd_g set=gd_s />
+            <Choice label=t("Sort order") hint=t("Folders can override this.")
                 options=vec![("newest", "Newest first"), ("oldest", "Oldest first")]
                 get=Signal::derive(move || if app.ui.with(|u| u.sort) == SortOrder::Oldest { "oldest".into() } else { "newest".into() })
                 set=Callback::new(move |v: String| {
                     app.update_ui(|u| u.sort = if v == "oldest" { SortOrder::Oldest } else { SortOrder::Newest });
                     app.reload_entries();
                 }) />
-            <Toggle label="Expand long social posts" hint="Otherwise long posts are clamped with “Show more”." get=exp_g set=exp_s />
-            <Toggle label="Warn before opening links to other sites" hint="With an “Always trust” choice per site."
+            <Toggle label=t("Expand long social posts") hint=t("Otherwise long posts are clamped with “Show more”.") get=exp_g set=exp_s />
+            <Toggle label=t("Warn before opening links to other sites") hint=t("With an “Always trust” choice per site.")
                 get=Signal::derive(move || app.ui.with(|u| u.external_link_warning))
                 set=Callback::new(move |v| app.update_ui(move |u| u.external_link_warning = v)) />
             <Show when=move || app.ui.with(|u| u.external_link_warning && !u.trusted_domains.is_empty())>
                 <div class="setting stacked">
-                    <span class="setting-text"><span>"Trusted sites"</span></span>
+                    <span class="setting-text"><span>{t("Trusted sites")}</span></span>
                     <div class="row-buttons">
                         {move || app.ui.with(|u| u.trusted_domains.clone()).into_iter().map(|d| {
                             let d2 = d.clone();
-                            view! { <button class="pill" title="Remove" on:click=move |_| { let d = d2.clone(); app.update_ui(move |u| u.trusted_domains.retain(|x| *x != d)) }>{d}" ×"</button> }
+                            view! { <button class="pill" title=t("Remove") on:click=move |_| { let d = d2.clone(); app.update_ui(move |u| u.trusted_domains.retain(|x| *x != d)) }>{d}" ×"</button> }
                         }).collect_view()}
                     </div>
                 </div>
             </Show>
-            <Toggle label="Autoplay videos" hint="Hover previews in Videos, and players start on open." get=ap_g set=ap_s />
+            <Toggle label=t("Autoplay videos") hint=t("Hover previews in Videos, and players start on open.") get=ap_g set=ap_s />
         </section>
         <section class="settings-section">
-            <h3>"Mark as read"</h3>
-            <Toggle label="When opening an entry" get=open_g set=open_s />
-            <Toggle label="When scrolling past it in the list" get=scroll_g set=scroll_s />
-            <Toggle label="Social posts and pictures once they've been on screen" hint="Each item counts as read after it was fully visible for a moment." get=rn_g set=rn_s />
-            <Toggle label="When hovering over it" hint="After a short pause." get=hover_g set=hover_s />
+            <h3>{t("Mark as read")}</h3>
+            <Toggle label=t("When opening an entry") get=open_g set=open_s />
+            <Toggle label=t("When scrolling past it in the list") get=scroll_g set=scroll_s />
+            <Toggle label=t("Social posts and pictures once they've been on screen") hint=t("Each item counts as read after it was fully visible for a moment.") get=rn_g set=rn_s />
+            <Toggle label=t("When hovering over it") hint=t("After a short pause.") get=hover_g set=hover_s />
             <Show when=move || app.ui.with(|u| u.mark_read_on_hover)>
                 <label class="setting">
-                    <span class="setting-text"><span>"Hover delay"</span><small>"Milliseconds"</small></span>
+                    <span class="setting-text"><span>{t("Hover delay")}</span><small>{t("Milliseconds")}</small></span>
                     <input type="number" min="0" max="10000" step="100" prop:value=move || app.ui.with(|u| u.hover_delay_ms).to_string()
                         on:change=move |ev| { if let Ok(v) = event_target_value(&ev).parse::<u32>() { app.update_ui(|u| u.hover_delay_ms = v.min(10_000)) } } />
                 </label>
             </Show>
         </section>
         <section class="settings-section">
-            <h3>"Subscriptions"</h3>
-            <Toggle label="Show unread counts" hint="Folder counts include their sub-folders." get=counts_g set=counts_s />
-            <Toggle label="Hide subscriptions with nothing unread" hint="Only while “Unread” is on." get=hide_g set=hide_s />
-            <Toggle label="Group feeds by website" hint="Feeds from the same site sit together inside a folder." get=site_g set=site_s />
-            <Choice label="Sort subscriptions"
+            <h3>{t("Subscriptions")}</h3>
+            <Toggle label=t("Show unread counts") hint=t("Folder counts include their sub-folders.") get=counts_g set=counts_s />
+            <Toggle label=t("Hide subscriptions with nothing unread") hint=t("Only while “Unread” is on.") get=hide_g set=hide_s />
+            <Toggle label=t("Group feeds by website") hint=t("Feeds from the same site sit together inside a folder.") get=site_g set=site_s />
+            <Choice label=t("Sort subscriptions")
                 options=vec![("manual", "My order (drag to arrange)"), ("name_asc", "Name A–Z"), ("name_desc", "Name Z–A"), ("unread_desc", "Most unread first"), ("unread_asc", "Least unread first")]
                 get=Signal::derive(move || serde_json::to_value(app.ui.with(|u| u.subscription_sort)).ok().and_then(|v| v.as_str().map(String::from)).unwrap_or_default())
                 set=Callback::new(move |v: String| if let Ok(s) = serde_json::from_value::<SubscriptionSort>(serde_json::Value::String(v)) { app.update_ui(|u| u.subscription_sort = s) }) />
@@ -491,7 +493,7 @@ fn GeneralTab() -> impl IntoView {
                     app.ui.set(ui);
                     app.reload_entries();
                 }
-            })>"Reset reader preferences"</button>
+            })>{t("Reset reader preferences")}</button>
         </div>
         {crate::desktop::is_desktop().then(|| view! { <crate::desktop::DesktopSection /> })}
     }
@@ -516,32 +518,32 @@ fn AppearanceTab() -> impl IntoView {
     );
     view! {
         <section class="settings-section">
-            <h3>"Look"</h3>
-            <Choice label="Theme" hint="Remembered on this device."
+            <h3>{t("Look")}</h3>
+            <Choice label=t("Theme") hint=t("Remembered on this device.")
                 options=vec![("system", "Match system"), ("light", "Light"), ("dark", "Dark")]
                 get=Signal::derive(move || app.theme.get().as_str().to_string())
                 set=Callback::new(move |v: String| app.theme.set(match v.as_str() { "light" => Theme::Light, "dark" => Theme::Dark, _ => Theme::System })) />
-            <Toggle label="Dim read entries" get=dim_g set=dim_s />
-            <Toggle label="Show thumbnails" get=th_g set=th_s />
-            <Choice label="Thumbnail shape"
+            <Toggle label=t("Dim read entries") get=dim_g set=dim_s />
+            <Toggle label=t("Show thumbnails") get=th_g set=th_s />
+            <Choice label=t("Thumbnail shape")
                 options=vec![("square", "Square"), ("original", "Original proportions")]
                 get=Signal::derive(move || if app.ui.with(|u| u.thumbnail_ratio) == ThumbnailRatio::Original { "original".into() } else { "square".into() })
                 set=Callback::new(move |v: String| app.update_ui(|u| u.thumbnail_ratio = if v == "original" { ThumbnailRatio::Original } else { ThumbnailRatio::Square })) />
-            <Toggle label="Keep inline styles from feeds" hint="Colours and alignment from the source, filtered for safety." get=st_g set=st_s />
-            <Toggle label="Hide the subscriptions column" hint="⌘B" get=sb_g set=sb_s />
+            <Toggle label=t("Keep inline styles from feeds") hint=t("Colours and alignment from the source, filtered for safety.") get=st_g set=st_s />
+            <Toggle label=t("Hide the subscriptions column") hint="⌘B".to_string() get=sb_g set=sb_s />
         </section>
         <TypeAndColour />
         <section class="settings-section">
-            <h3>"Views"</h3>
-            <Toggle label="Wide mode" hint="The list uses the reader's space in every view and entries open in quick look. Pictures and Videos always work this way."
+            <h3>{t("Views")}</h3>
+            <Toggle label=t("Wide mode") hint=t("The list uses the reader's space in every view and entries open in quick look. Pictures and Videos always work this way.")
                 get=wide_g set=wide_s />
-            <Choice label="Pictures layout" hint="Folders can override this."
+            <Choice label=t("Pictures layout") hint=t("Folders can override this.")
                 options=vec![("masonry", "Masonry"), ("grid", "Square grid")]
                 get=Signal::derive(move || if app.ui.with(|u| u.pictures_masonry) { "masonry".into() } else { "grid".into() })
                 set=Callback::new(move |v: String| app.update_ui(|u| u.pictures_masonry = v == "masonry")) />
-            <Toggle label="Pictures: images only" hint="Hide titles under pictures." get=io_g set=io_s />
+            <Toggle label=t("Pictures: images only") hint=t("Hide titles under pictures.") get=io_g set=io_s />
             <div class="setting stacked">
-                <span class="setting-text"><span>"View tabs"</span><small>"Order and visibility of the tabs above the subscriptions. Number keys follow this order."</small></span>
+                <span class="setting-text"><span>{t("View tabs")}</span><small>{t("Order and visibility of the tabs above the subscriptions. Number keys follow this order.")}</small></span>
                 <ViewTabsEditor />
             </div>
         </section>
@@ -569,8 +571,8 @@ fn SpotlightEditor() -> impl IntoView {
     };
     view! {
         <section class="settings-section">
-            <h3>"Spotlight" <button class="link" on:click=move |_| restructure(Box::new(|v| v.push(Spotlight::default())))>"+ Add"</button></h3>
-            <p class="muted">"Highlight words or patterns in lists and articles. Rules higher up win when they overlap."</p>
+            <h3>{t("Spotlight")} <button class="link" on:click=move |_| restructure(Box::new(|v| v.push(Spotlight::default())))>{t("+ Add")}</button></h3>
+            <p class="muted">{t("Highlight words or patterns in lists and articles. Rules higher up win when they overlap.")}</p>
             {move || {
                 regen.get();
                 let rules = app.ui.with_untracked(|u| u.spotlights.clone());
@@ -581,44 +583,44 @@ fn SpotlightEditor() -> impl IntoView {
                     let down_off = i + 1 >= n;
                     view! {
                         <div class="spot-rule">
-                            <input type="checkbox" class="switch" role="switch" aria-label="Enabled" prop:checked=r.enabled
+                            <input type="checkbox" class="switch" role="switch" aria-label=t("Enabled") prop:checked=r.enabled
                                 on:change=move |ev| { let v = event_target_checked(&ev); edit(i, Box::new(move |r| r.enabled = v)); } />
-                            <input type="text" class="spot-pattern" placeholder="word or pattern" aria-label="Pattern" prop:value=r.pattern.clone()
+                            <input type="text" class="spot-pattern" placeholder=t("word or pattern") aria-label=t("Pattern") prop:value=r.pattern.clone()
                                 on:change=move |ev| {
                                     let v = event_target_value(&ev);
                                     edit(i, Box::new(move |r| r.pattern = v));
                                     err.set(app.ui.with_untracked(|u| u.spotlights.get(i).and_then(|r| crate::spotlight::validate(r).err())));
                                     app.reload_entries();
                                 } />
-                            <select aria-label="Type" on:change=move |ev| { let v = event_target_value(&ev) == "regex"; edit(i, Box::new(move |r| r.regex = v)); err.set(app.ui.with_untracked(|u| u.spotlights.get(i).and_then(|r| crate::spotlight::validate(r).err()))); }>
-                                <option value="keyword" selected=!r.regex>"Keyword"</option>
-                                <option value="regex" selected=r.regex>"Regex"</option>
+                            <select aria-label=t("Type") on:change=move |ev| { let v = event_target_value(&ev) == "regex"; edit(i, Box::new(move |r| r.regex = v)); err.set(app.ui.with_untracked(|u| u.spotlights.get(i).and_then(|r| crate::spotlight::validate(r).err()))); }>
+                                <option value="keyword" selected=!r.regex>{t("Keyword")}</option>
+                                <option value="regex" selected=r.regex>{t("Regex")}</option>
                             </select>
-                            <label class="radio" title="Case sensitive"><input type="checkbox" prop:checked=r.case_sensitive
+                            <label class="radio" title=t("Case sensitive")><input type="checkbox" prop:checked=r.case_sensitive
                                 on:change=move |ev| { let v = event_target_checked(&ev); edit(i, Box::new(move |r| r.case_sensitive = v)); } />"Aa"</label>
-                            <div class="swatches" role="radiogroup" aria-label="Colour">
+                            <div class="swatches" role="radiogroup" aria-label=t("Colour")>
                                 {crate::spotlight::COLORS.iter().map(|c| {
                                     let c = c.to_string();
                                     let (c2, c3) = (c.clone(), c.clone());
                                     let on = r.color == c;
-                                    view! { <button class="swatch small" role="radio" aria-checked=on.to_string() aria-label=format!("Colour {c}") style:background=c.clone()
+                                    view! { <button class="swatch small" role="radio" aria-checked=on.to_string() aria-label=tf!("Colour {colour}", colour = c) style:background=c.clone()
                                         on:click=move |_| { let c = c2.clone(); restructure(Box::new(move |v| if let Some(r) = v.get_mut(i) { r.color = c; })); }></button> }
                                         .attr("title", c3)
                                 }).collect_view()}
-                                <input type="color" aria-label="Custom colour" prop:value=r.color.clone()
+                                <input type="color" aria-label=t("Custom colour") prop:value=r.color.clone()
                                     on:change=move |ev| { let v = event_target_value(&ev); restructure(Box::new(move |s| if let Some(r) = s.get_mut(i) { r.color = v; })); } />
                             </div>
-                            <button class="icon-btn small" aria-label="Move up" disabled=up_off on:click=move |_| restructure(Box::new(move |v| v.swap(i, i - 1)))><span class="rot-90"><Icon i=I::Back size=14 /></span></button>
-                            <button class="icon-btn small" aria-label="Move down" disabled=down_off on:click=move |_| restructure(Box::new(move |v| v.swap(i, i + 1)))><span class="rot-270"><Icon i=I::Back size=14 /></span></button>
-                            <button class="icon-btn small" aria-label="Delete rule" on:click=move |_| restructure(Box::new(move |v| { v.remove(i); }))><Icon i=I::Trash size=14 /></button>
-                            {move || err.get().map(|e| view! { <p class="error spot-error">{format!("Invalid regex: {e}")}</p> })}
+                            <button class="icon-btn small" aria-label=t("Move up") disabled=up_off on:click=move |_| restructure(Box::new(move |v| v.swap(i, i - 1)))><span class="rot-90"><Icon i=I::Back size=14 /></span></button>
+                            <button class="icon-btn small" aria-label=t("Move down") disabled=down_off on:click=move |_| restructure(Box::new(move |v| v.swap(i, i + 1)))><span class="rot-270"><Icon i=I::Back size=14 /></span></button>
+                            <button class="icon-btn small" aria-label=t("Delete rule") on:click=move |_| restructure(Box::new(move |v| { v.remove(i); }))><Icon i=I::Trash size=14 /></button>
+                            {move || err.get().map(|e| view! { <p class="error spot-error">{tf!("Invalid regex: {error}", error = e)}</p> })}
                         </div>
                     }
                 }).collect_view()
             }}
-            <p class="spot-preview">"Preview: "{move || {
+            <p class="spot-preview">{t("Preview:")}" "{move || {
                 app.ui.track();
-                view! { <crate::spotlight::Spot text="Rust 2.0 release notes: async closures, faster builds and a new edition".to_string() /> }
+                view! { <crate::spotlight::Spot text=t("Rust 2.0 release notes: async closures, faster builds and a new edition") /> }
             }}</p>
         </section>
     }
@@ -650,20 +652,20 @@ fn ViewTabsEditor() -> impl IntoView {
                     view! {
                         <li class:hidden-view=is_hidden>
                             <span class="vt-icon"><Icon i=crate::icons::view_icon(v) size=16 /></span>
-                            <span class="vt-name">{v.label()}</span>
+                            <span class="vt-name">{t(v.label())}</span>
                             {if fixed {
-                                view! { <small class="muted">"Always first"</small> }.into_any()
+                                view! { <small class="muted">{t("Always first")}</small> }.into_any()
                             } else {
                                 view! {
-                                    <button class="icon-btn small" title="Move up" aria-label=format!("Move {} up", v.label())
+                                    <button class="icon-btn small" title=t("Move up") aria-label=tf!("Move {view} up", view = t(v.label()))
                                         disabled=up_off on:click=move |_| swap(i, i - 1)>
                                         <span class="rot-90"><Icon i=I::Back size=14 /></span>
                                     </button>
-                                    <button class="icon-btn small" title="Move down" aria-label=format!("Move {} down", v.label())
+                                    <button class="icon-btn small" title=t("Move down") aria-label=tf!("Move {view} down", view = t(v.label()))
                                         disabled=down_off on:click=move |_| swap(i, i + 1)>
                                         <span class="rot-270"><Icon i=I::Back size=14 /></span>
                                     </button>
-                                    <input type="checkbox" class="switch" role="switch" aria-label=format!("Show {}", v.label())
+                                    <input type="checkbox" class="switch" role="switch" aria-label=tf!("Show {view}", view = t(v.label()))
                                         prop:checked=!is_hidden
                                         on:change=move |ev| {
                                             let show = event_target_checked(&ev);
@@ -706,7 +708,7 @@ fn FeedsTab() -> impl IntoView {
             match api::save_fetch_settings(&v).await {
                 Ok(saved) => {
                     s.set(Some(saved));
-                    app.toast("Saved");
+                    app.toast(t("Saved"));
                 }
                 Err(e) => app.error(e.message),
             }
@@ -723,76 +725,76 @@ fn FeedsTab() -> impl IntoView {
     };
     let admin = crate::auth::is_admin();
     view! {
-        {(!admin).then(|| view! { <p class="muted small">"Refresh limits, the network and storage are server-wide settings an admin manages."</p> })}
-        <Show when=move || admin && s.with(|x| x.is_some()) fallback=move || view! { {admin.then(|| view! { <p class="muted">"Loading…"</p> })} }>
+        {(!admin).then(|| view! { <p class="muted small">{t("Refresh limits, the network and storage are server-wide settings an admin manages.")}</p> })}
+        <Show when=move || admin && s.with(|x| x.is_some()) fallback=move || view! { {admin.then(|| view! { <p class="muted">{t("Loading…")}</p> })} }>
             <section class="settings-section">
-                <h3>"Refreshing"</h3>
-                <p class="muted small">"Lumen checks each feed on its own schedule: about four times per typical gap between its posts, within these limits. Feeds and folders can set their own interval."</p>
-                <NumberField label="Default interval" unit="minutes" get=Signal::derive(mins(|x| x.default_interval_secs))
+                <h3>{t("Refreshing")}</h3>
+                <p class="muted small">{t("Lumen checks each feed on its own schedule: about four times per typical gap between its posts, within these limits. Feeds and folders can set their own interval.")}</p>
+                <NumberField label=t("Default interval") unit=t("minutes") get=Signal::derive(mins(|x| x.default_interval_secs))
                     set=Callback::new(move |v: i64| s.update(|x| if let Some(x) = x { x.default_interval_secs = v * 60 })) />
-                <NumberField label="Shortest interval" unit="minutes" get=Signal::derive(mins(|x| x.min_interval_secs))
+                <NumberField label=t("Shortest interval") unit=t("minutes") get=Signal::derive(mins(|x| x.min_interval_secs))
                     set=Callback::new(move |v: i64| s.update(|x| if let Some(x) = x { x.min_interval_secs = v * 60 })) />
-                <NumberField label="Longest interval" unit="minutes" get=Signal::derive(mins(|x| x.max_interval_secs))
+                <NumberField label=t("Longest interval") unit=t("minutes") get=Signal::derive(mins(|x| x.max_interval_secs))
                     set=Callback::new(move |v: i64| s.update(|x| if let Some(x) = x { x.max_interval_secs = v * 60 })) />
-                <NumberField label="Feeds fetched at once" unit="" get=Signal::derive(move || s.with(|x| x.as_ref().map(|x| x.concurrency.to_string()).unwrap_or_default()))
+                <NumberField label=t("Feeds fetched at once") unit=String::new() get=Signal::derive(move || s.with(|x| x.as_ref().map(|x| x.concurrency.to_string()).unwrap_or_default()))
                     set=Callback::new(move |v: i64| s.update(|x| if let Some(x) = x { x.concurrency = v.max(1) as usize })) />
-                <NumberField label="Requests per website at once" unit="" get=Signal::derive(move || s.with(|x| x.as_ref().map(|x| x.per_host_concurrency.to_string()).unwrap_or_default()))
+                <NumberField label=t("Requests per website at once") unit=String::new() get=Signal::derive(move || s.with(|x| x.as_ref().map(|x| x.per_host_concurrency.to_string()).unwrap_or_default()))
                     set=Callback::new(move |v: i64| s.update(|x| if let Some(x) = x { x.per_host_concurrency = v.max(1) as usize })) />
-                <NumberField label="Request timeout" unit="seconds" get=Signal::derive(move || s.with(|x| x.as_ref().map(|x| x.request_timeout_secs.to_string()).unwrap_or_default()))
+                <NumberField label=t("Request timeout") unit=t("seconds") get=Signal::derive(move || s.with(|x| x.as_ref().map(|x| x.request_timeout_secs.to_string()).unwrap_or_default()))
                     set=Callback::new(move |v: i64| s.update(|x| if let Some(x) = x { x.request_timeout_secs = v.max(5) as u64 })) />
             </section>
             <section class="settings-section">
-                <h3>"Network"</h3>
-                <TextField label="RSSHub instance" placeholder="https://rsshub.app"
+                <h3>{t("Network")}</h3>
+                <TextField label=t("RSSHub instance") placeholder="https://rsshub.app".to_string()
                     get=Signal::derive(move || s.with(|x| x.as_ref().map(|x| x.rsshub_url.clone()).unwrap_or_default()))
                     set=Callback::new(move |v: String| s.update(|x| if let Some(x) = x { x.rsshub_url = v })) />
-                <TextField label="RSSHub access key" placeholder="only for instances with ACCESS_KEY set"
+                <TextField label=t("RSSHub access key") placeholder=t("only for instances with ACCESS_KEY set")
                     get=Signal::derive(move || s.with(|x| x.as_ref().and_then(|x| x.rsshub_key.clone()).unwrap_or_default()))
                     set=Callback::new(move |v: String| s.update(|x| if let Some(x) = x { x.rsshub_key = (!v.trim().is_empty()).then_some(v) })) />
                 <div class="setting stacked">
-                    <span class="setting-text"><span>"Fallback instances"</span>
-                        <small>"Tried in order when the instance above fails. Leave empty to use only that one."</small></span>
+                    <span class="setting-text"><span>{t("Fallback instances")}</span>
+                        <small>{t("Tried in order when the instance above fails. Leave empty to use only that one.")}</small></span>
                     {move || s.with(|x| x.as_ref().map(|x| x.rsshub_fallbacks.clone()).unwrap_or_default()).into_iter().enumerate().map(|(i, inst)| view! {
                         <div class="cond rewrite">
-                            <input type="url" placeholder="https://rsshub.example.com" prop:value=inst.url.clone() aria-label="Instance address"
+                            <input type="url" placeholder="https://rsshub.example.com" prop:value=inst.url.clone() aria-label=t("Instance address")
                                 on:change=move |ev| { let v = event_target_value(&ev); s.update(|x| if let Some(f) = x.as_mut().and_then(|x| x.rsshub_fallbacks.get_mut(i)) { f.url = v; }); } />
-                            <input type="text" placeholder="access key (optional)" prop:value=inst.key.clone().unwrap_or_default() aria-label="Access key"
+                            <input type="text" placeholder=t("access key (optional)") prop:value=inst.key.clone().unwrap_or_default() aria-label=t("Access key")
                                 on:change=move |ev| { let v = event_target_value(&ev); s.update(|x| if let Some(f) = x.as_mut().and_then(|x| x.rsshub_fallbacks.get_mut(i)) { f.key = (!v.trim().is_empty()).then_some(v); }); } />
-                            <button class="icon-btn small" aria-label="Remove instance" on:click=move |_| s.update(|x| if let Some(x) = x.as_mut().filter(|x| i < x.rsshub_fallbacks.len()) { x.rsshub_fallbacks.remove(i); })>
+                            <button class="icon-btn small" aria-label=t("Remove instance") on:click=move |_| s.update(|x| if let Some(x) = x.as_mut().filter(|x| i < x.rsshub_fallbacks.len()) { x.rsshub_fallbacks.remove(i); })>
                                 <Icon i=I::X size=14 />
                             </button>
                         </div>
                     }).collect_view()}
-                    <button class="link" on:click=move |_| s.update(|x| if let Some(x) = x { x.rsshub_fallbacks.push(RsshubInstance::default()); })>"+ Add a fallback instance"</button>
+                    <button class="link" on:click=move |_| s.update(|x| if let Some(x) = x { x.rsshub_fallbacks.push(RsshubInstance::default()); })>{t("+ Add a fallback instance")}</button>
                 </div>
-                <button class="button" on:click=move |_| app.modal.set(Modal::Discover)>"Browse RSSHub routes…"</button>
-                <TextField label="User agent" placeholder="Lumen's own"
+                <button class="button" on:click=move |_| app.modal.set(Modal::Discover)>{t("Browse RSSHub routes…")}</button>
+                <TextField label=t("User agent") placeholder=t("Lumen's own")
                     get=Signal::derive(move || s.with(|x| x.as_ref().and_then(|x| x.user_agent.clone()).unwrap_or_default()))
                     set=Callback::new(move |v: String| s.update(|x| if let Some(x) = x { x.user_agent = (!v.trim().is_empty()).then_some(v) })) />
-                <TextField label="Proxy" placeholder="http://, https:// or socks5:// (empty for none)"
+                <TextField label=t("Proxy") placeholder=t("http://, https:// or socks5:// (empty for none)")
                     get=Signal::derive(move || s.with(|x| x.as_ref().and_then(|x| x.proxy.clone()).unwrap_or_default()))
                     set=Callback::new(move |v: String| s.update(|x| if let Some(x) = x { x.proxy = (!v.trim().is_empty()).then_some(v) })) />
             </section>
             <section class="settings-section">
-                <h3>"Storage"</h3>
-                <NumberField label="Delete read entries older than" unit="days (0 keeps everything)"
+                <h3>{t("Storage")}</h3>
+                <NumberField label=t("Delete read entries older than") unit=t("days (0 keeps everything)")
                     get=Signal::derive(move || s.with(|x| x.as_ref().map(|x| x.retention_days.unwrap_or(0).to_string()).unwrap_or_default()))
                     set=Callback::new(move |v: i64| s.update(|x| if let Some(x) = x { x.retention_days = (v > 0).then_some(v) })) />
-                <p class="muted small">"Starred and read-later entries are always kept."</p>
+                <p class="muted small">{t("Starred and read-later entries are always kept.")}</p>
             </section>
             <div class="settings-actions">
-                <button class="button" on:click=move |_| section_reset(app, "fetch", move |v| if let Ok(f) = serde_json::from_value(v) { s.set(Some(f)) })>"Reset"</button>
-                <button class="button primary" on:click=save>"Save"</button>
+                <button class="button" on:click=move |_| section_reset(app, "fetch", move |v| if let Ok(f) = serde_json::from_value(v) { s.set(Some(f)) })>{t("Reset")}</button>
+                <button class="button primary" on:click=save>{t("Save")}</button>
             </div>
         </Show>
         <section class="settings-section">
-            <h3>"All feeds"</h3>
-            <p class="muted">"See every feed in a table with posting rates and status, and change many at once."</p>
-            <button class="button" on:click=move |_| app.modal.set(Modal::FeedManager)>"Open the feed manager"</button>
+            <h3>{t("All feeds")}</h3>
+            <p class="muted">{t("See every feed in a table with posting rates and status, and change many at once.")}</p>
+            <button class="button" on:click=move |_| app.modal.set(Modal::FeedManager)>{t("Open the feed manager")}</button>
         </section>
         <section class="settings-section">
-            <h3>"Feed health"</h3>
-            <Show when=move || broken.with(|b| !b.is_empty()) fallback=|| view! { <p class="muted small">"All feeds refreshed fine on their last check."</p> }>
+            <h3>{t("Feed health")}</h3>
+            <Show when=move || broken.with(|b| !b.is_empty()) fallback=|| view! { <p class="muted small">{t("All feeds refreshed fine on their last check.")}</p> }>
                 <ul class="health" role="list">
                     <For each=move || broken.get() key=|f| f.id children=move |f| {
                         let id = f.id;
@@ -800,12 +802,13 @@ fn FeedsTab() -> impl IntoView {
                             <li>
                                 <div>
                                     <strong>{f.display_title().to_string()}</strong>
-                                    <small class="muted">{format!("Failing{} · {}",
-                                        f.error_since.map(|t| format!(" since {}", relative_time(t))).unwrap_or_default(),
-                                        f.last_error.clone().unwrap_or_default())}</small>
+                                    <small class="muted">{match f.error_since {
+                                        Some(ts) => tf!("Failing since {time} · {error}", time = relative_time(ts), error = f.last_error.clone().unwrap_or_default()),
+                                        None => tf!("Failing · {error}", error = f.last_error.clone().unwrap_or_default()),
+                                    }}</small>
                                 </div>
-                                <button class="button" on:click=move |_| app.refetch(id)>"Re-fetch"</button>
-                                <button class="button" on:click=move |_| app.modal.set(Modal::EditFeed(id))>"Edit"</button>
+                                <button class="button" on:click=move |_| app.refetch(id)>{t("Re-fetch")}</button>
+                                <button class="button" on:click=move |_| app.modal.set(Modal::EditFeed(id))>{t("Edit")}</button>
                             </li>
                         }
                     } />
@@ -817,8 +820,8 @@ fn FeedsTab() -> impl IntoView {
 
 #[component]
 fn NumberField(
-    label: &'static str,
-    unit: &'static str,
+    label: String,
+    unit: String,
     get: Signal<String>,
     set: Callback<i64>,
 ) -> impl IntoView {
@@ -832,8 +835,8 @@ fn NumberField(
 
 #[component]
 fn TextField(
-    label: &'static str,
-    placeholder: &'static str,
+    label: String,
+    placeholder: String,
     get: Signal<String>,
     set: Callback<String>,
 ) -> impl IntoView {
@@ -881,22 +884,22 @@ fn MediaTab() -> impl IntoView {
     let (b_g, b_s) = toggle(|x| x.blurhash, |x, v| x.blurhash = v);
     let admin = crate::auth::is_admin();
     view! {
-        {(!admin).then(|| view! { <p class="muted small">"Image and media settings are server-wide; an admin manages them."</p> })}
-        <Show when=move || admin && s.with(|x| x.is_some()) fallback=move || view! { {admin.then(|| view! { <p class="muted">"Loading…"</p> })} }>
+        {(!admin).then(|| view! { <p class="muted small">{t("Image and media settings are server-wide; an admin manages them.")}</p> })}
+        <Show when=move || admin && s.with(|x| x.is_some()) fallback=move || view! { {admin.then(|| view! { <p class="muted">{t("Loading…")}</p> })} }>
             <section class="settings-section">
-                <h3>"Images"</h3>
-                <Toggle label="Load images through Lumen" hint="Image hosts see Lumen instead of you: no IP address, cookies or referrer. Also fixes hotlink-protected images." get=p_g set=p_s />
-                <NumberField label="Image cache" unit="MB on disk (0 turns caching off)"
+                <h3>{t("Images")}</h3>
+                <Toggle label=t("Load images through Lumen") hint=t("Image hosts see Lumen instead of you: no IP address, cookies or referrer. Also fixes hotlink-protected images.") get=p_g set=p_s />
+                <NumberField label=t("Image cache") unit=t("MB on disk (0 turns caching off)")
                     get=Signal::derive(move || s.with(|x| x.as_ref().map(|x| x.image_cache_mb.to_string()).unwrap_or_default()))
                     set=Callback::new(move |v: i64| if let Some(mut x) = s.get_untracked() { x.image_cache_mb = v.max(0) as u64; save(x) }) />
-                <Toggle label="Work out image sizes" hint="Keeps layouts from jumping while images load." get=d_g set=d_s />
-                <Toggle label="Blurred placeholders" hint="A soft preview of each entry's first image." get=b_g set=b_s />
+                <Toggle label=t("Work out image sizes") hint=t("Keeps layouts from jumping while images load.") get=d_g set=d_s />
+                <Toggle label=t("Blurred placeholders") hint=t("A soft preview of each entry's first image.") get=b_g set=b_s />
             </section>
             <div class="settings-actions">
                 <button class="button" on:click=move |_| section_reset(app, "media", move |v| if let Ok(m) = serde_json::from_value::<MediaSettings>(v) {
                     app.proxy_images.set(m.proxy_images);
                     s.set(Some(m));
-                })>"Reset"</button>
+                })>{t("Reset")}</button>
             </div>
         </Show>
     }
@@ -905,7 +908,7 @@ fn MediaTab() -> impl IntoView {
 #[component]
 fn ShortcutsTab() -> impl IntoView {
     view! {
-        <p class="muted small">"Every action is also in the command palette (⌘K)."</p>
+        <p class="muted small">{t("Every action is also in the command palette (⌘K).")}</p>
         <crate::shortcuts::ShortcutEditor />
     }
 }
@@ -917,14 +920,14 @@ pub fn ShortcutList() -> impl IntoView {
         <div class="shortcuts">
             {Category::ALL.into_iter().map(|cat| view! {
                 <section>
-                    <h3>{cat.label()}</h3>
+                    <h3>{t(cat.label())}</h3>
                     <dl>
                         {COMMANDS.iter().filter(|c| c.category == cat && !crate::shortcuts::keys_for(c).is_empty()).map(|c| view! {
                             <div class="shortcut">
                                 <dt>{crate::shortcuts::keys_for(c).split(' ').map(|alt| alt.to_string()).collect::<Vec<_>>().into_iter().map(|alt| view! {
                                     <span class="keyset">{alt.split('·').map(|k| view! { <kbd>{k.to_string()}</kbd> }).collect_view()}</span>
                                 }).collect_view()}</dt>
-                                <dd>{c.title}</dd>
+                                <dd>{t(c.title)}</dd>
                             </div>
                         }).collect_view()}
                     </dl>
@@ -949,9 +952,9 @@ fn DataTab() -> impl IntoView {
             busy.set(false);
             match r {
                 Ok(()) => app.toast(if what == "vacuum" {
-                    "Database compacted"
+                    t("Database compacted")
                 } else {
-                    "Search index rebuilt"
+                    t("Search index rebuilt")
                 }),
                 Err(e) => app.error(e.message),
             }
@@ -960,36 +963,36 @@ fn DataTab() -> impl IntoView {
     view! {
         <DataPanel />
         <section class="settings-section" class:hidden=!crate::auth::is_admin()>
-            <h3><Icon i=I::Layers size=16 />"Maintenance"</h3>
+            <h3><Icon i=I::Layers size=16 />{t("Maintenance")}</h3>
             <div class="row-buttons">
-                <button class="button" disabled=move || busy.get() on:click=move |_| maintenance("vacuum")>"Compact database"</button>
-                <button class="button" disabled=move || busy.get() on:click=move |_| maintenance("reindex")>"Rebuild search index"</button>
+                <button class="button" disabled=move || busy.get() on:click=move |_| maintenance("vacuum")>{t("Compact database")}</button>
+                <button class="button" disabled=move || busy.get() on:click=move |_| maintenance("reindex")>{t("Rebuild search index")}</button>
                 <button class="button" disabled=move || busy.get() on:click=move |_| {
                     busy.set(true);
                     spawn_local(async move {
                         let r = api::clear_cache().await;
                         busy.set(false);
                         match r {
-                            Ok(v) => app.toast(format!("Image cache emptied ({} MB freed)", v["bytes"].as_u64().unwrap_or(0) / 1_048_576)),
+                            Ok(v) => app.toast(tf!("Image cache emptied ({size} MB freed)", size = v["bytes"].as_u64().unwrap_or(0) / 1_048_576)),
                             Err(e) => app.error(e.message),
                         }
                     });
-                }>"Empty the image cache"</button>
+                }>{t("Empty the image cache")}</button>
             </div>
         </section>
         <section class="settings-section" class:hidden=!crate::auth::is_admin()>
-            <h3>"Backup"</h3>
-            <p class="muted small">"A copy of the whole database, every account included. Keep it together with secret.key from the server's data folder: saved tokens and passwords for integrations need both. To restore, stop Lumen and put the file in place of lumen.db."</p>
-            <a class="button" href="/api/admin/backup" download>"Download a backup"</a>
+            <h3>{t("Backup")}</h3>
+            <p class="muted small">{t("A copy of the whole database, every account included. Keep it together with secret.key from the server's data folder: saved tokens and passwords for integrations need both. To restore, stop Lumen and put the file in place of lumen.db.")}</p>
+            <a class="button" href="/api/admin/backup" download>{t("Download a backup")}</a>
         </section>
         <section class="settings-section">
-            <h3>"This device"</h3>
-            <p class="muted small">"Forget what this browser remembers (theme, pane sizes, custom shortcuts, cached app files) and reload. Your library and settings on the server stay."</p>
+            <h3>{t("This device")}</h3>
+            <p class="muted small">{t("Forget what this browser remembers (theme, pane sizes, custom shortcuts, cached app files) and reload. Your library and settings on the server stay.")}</p>
             <button class="button" on:click=move |_| {
-                if window().confirm_with_message("Reset Lumen on this device and reload?").unwrap_or(false) {
+                if window().confirm_with_message(&t("Reset Lumen on this device and reload?")).unwrap_or(false) {
                     crate::util::reset_device();
                 }
-            }>"Reset this device"</button>
+            }>{t("Reset this device")}</button>
         </section>
     }
 }
