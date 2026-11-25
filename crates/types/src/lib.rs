@@ -469,6 +469,18 @@ impl Entry {
     }
 }
 
+/// Activity of one feed (feed manager).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[cfg_attr(feature = "sqlx", derive(sqlx::FromRow))]
+pub struct FeedStats {
+    pub feed_id: i64,
+    pub entries: i64,
+    /// Entries per week over the last 30 days.
+    pub per_week: f64,
+    pub latest_at: Option<i64>,
+}
+
 /// Saved playback position (`PUT /api/entries/{id}/playback`).
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
@@ -1144,6 +1156,35 @@ pub struct UiSettings {
     pub player_volume: f64,
     /// Player speed (1.0 = normal).
     pub player_rate: f64,
+    /// Spotlight: words or patterns highlighted in lists and articles, in
+    /// priority order.
+    pub spotlights: Vec<Spotlight>,
+}
+
+/// One Spotlight highlight rule.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(default)]
+pub struct Spotlight {
+    pub enabled: bool,
+    pub pattern: String,
+    /// Treat `pattern` as a regular expression (JavaScript syntax).
+    pub regex: bool,
+    pub case_sensitive: bool,
+    /// CSS colour, e.g. `#f59e0b`.
+    pub color: String,
+}
+
+impl Default for Spotlight {
+    fn default() -> Self {
+        Spotlight {
+            enabled: true,
+            pattern: String::new(),
+            regex: false,
+            case_sensitive: false,
+            color: "#f59e0b".into(),
+        }
+    }
 }
 
 impl UiSettings {
@@ -1198,6 +1239,7 @@ impl Default for UiSettings {
             pictures_image_only: false,
             player_volume: 1.0,
             player_rate: 1.0,
+            spotlights: vec![],
         }
     }
 }

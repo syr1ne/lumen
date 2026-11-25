@@ -692,6 +692,18 @@ pub static COMMANDS: &[Command] = &[
     cmd!("app.settings", "Settings…", App, "⌘,", true, |a| a
         .modal
         .set(Modal::Settings(SettingsTab::General))),
+    cmd!("app.new_list", "New list…", App, "", true, |a| a
+        .modal
+        .set(Modal::EditList(None))),
+    cmd!("app.new_inbox", "New inbox…", App, "", true, |a| a
+        .modal
+        .set(Modal::EditInbox(None))),
+    cmd!("app.new_smart", "New smart folder…", App, "", true, |a| a
+        .modal
+        .set(Modal::EditSmart(None))),
+    cmd!("app.feed_manager", "Feed manager…", App, "", true, |a| a
+        .modal
+        .set(Modal::FeedManager)),
     cmd!("app.rules", "Rules…", App, "", true, |a| a
         .modal
         .set(Modal::Rules)),

@@ -118,7 +118,7 @@ pub fn AudioRow(rect: Rect, entry: EntrySummary) -> impl IntoView {
                     {duration.map(|d| view! { <span class="sep">"·"</span><span>{human_duration(d)}</span> })}
                     {starred.then(|| view! { <span class="flag star" title="Starred"><Icon i=I::StarFilled size=12 /></span> })}
                 </div>
-                <h2 class="entry-title two-line">{title_of(&entry)}</h2>
+                <h2 class="entry-title two-line"><crate::spotlight::Spot text=title_of(&entry) /></h2>
                 <div class="episode-state">
                     {played.then(|| view! { <span class="played"><Icon i=I::Check size=12 />" Played"</span> })}
                     {progress.map(|p| view! {
@@ -163,7 +163,7 @@ pub fn NotificationRow(rect: Rect, entry: EntrySummary) -> impl IntoView {
                 }}
             </span>
             <div class="entry-text">
-                <h2 class="entry-title">{title_of(&entry)}</h2>
+                <h2 class="entry-title"><crate::spotlight::Spot text=title_of(&entry) /></h2>
                 <div class="entry-meta">
                     <span class="feed-name">{feed_name(app, entry.feed_id)}</span>
                     {starred.then(|| view! { <span class="flag star"><Icon i=I::StarFilled size=12 /></span> })}
@@ -226,7 +226,7 @@ pub fn PictureTile(rect: Rect, entry: EntrySummary, image_only: bool) -> impl In
             </div>
             {(!image_only).then(|| view! {
                 <div class="tile-caption">
-                    <span class="tile-title" title=title.clone()>{title.clone()}</span>
+                    <span class="tile-title" title=title.clone()><crate::spotlight::Spot text=title.clone() /></span>
                     <span class="tile-meta">{feed_name(app, entry.feed_id)}" · "<time title=full_date(ts)>{relative_time(ts)}</time></span>
                 </div>
             })}
@@ -308,7 +308,7 @@ pub fn VideoCard(rect: Rect, entry: EntrySummary) -> impl IntoView {
                 {(!read).then(|| view! { <span class="tile-unread" aria-label="Unread"></span> })}
             </div>
             <div class="tile-caption">
-                <span class="tile-title two-line" title=title.clone()>{title.clone()}</span>
+                <span class="tile-title two-line" title=title.clone()><crate::spotlight::Spot text=title.clone() /></span>
                 <span class="tile-meta">{feed_name(app, entry.feed_id)}" · "<time title=full_date(ts)>{relative_time(ts)}</time>
                     {starred.then(|| view! { <span class="flag star"><Icon i=I::StarFilled size=11 /></span> })}
                 </span>
@@ -410,6 +410,14 @@ pub fn SocialCard(entry: EntrySummary) -> impl IntoView {
     );
     let url = entry.url.clone();
     let title = entry.title.clone();
+    // Highlight Spotlight matches in the post body once it's in the DOM.
+    let body = NodeRef::<leptos::html::Div>::new();
+    Effect::new(move |_| {
+        if let Some(el) = body.get() {
+            let rules = app.ui.with_untracked(|u| u.spotlights.clone());
+            crate::spotlight::highlight_dom(&rules, &el);
+        }
+    });
     view! {
         <article role="listitem" class="social-card" class:read=read data-entry=id.to_string()
             class:selected=move || app.selected.get() == Some(id)
@@ -427,7 +435,7 @@ pub fn SocialCard(entry: EntrySummary) -> impl IntoView {
                     <time title=full_date(ts)>{relative_time(ts)}</time>
                     {(!read).then(|| view! { <span class="sc-unread" aria-label="Unread"></span> })}
                 </header>
-                <div class="sc-content" class:clamped=move || long && !expanded.get() class:hide-media=has_media
+                <div class="sc-content" node_ref=body class:clamped=move || long && !expanded.get() class:hide-media=has_media
                     inner_html=content on:click=intercept_links></div>
                 {long.then(|| view! {
                     <button class="link sc-more" on:click=move |ev| { ev.stop_propagation(); expanded.update(|e| *e = !*e); }>

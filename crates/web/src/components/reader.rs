@@ -123,6 +123,7 @@ pub fn Reader(#[prop(optional)] peek: bool) -> impl IntoView {
         let id = entry.with(|e| e.as_ref().map(|e| e.id));
         let proxy = app.proxy_images.get();
         let keep_styles = app.ui.with(|u| u.render_inline_styles);
+        let spotlights = app.ui.with(|u| u.spotlights.clone());
         app.show_full_text.track();
         tab.track();
         if let Some(el) = scroller.get_untracked() {
@@ -166,6 +167,7 @@ pub fn Reader(#[prop(optional)] peek: bool) -> impl IntoView {
                     }
                 }
             }
+            crate::spotlight::highlight_dom(&spotlights, &root);
             if !keep_styles && let Ok(styled) = root.query_selector_all("[style]") {
                 for i in 0..styled.length() {
                     if let Some(el) = styled
@@ -381,8 +383,8 @@ pub fn Reader(#[prop(optional)] peek: bool) -> impl IntoView {
                                             view! {
                                                 <h1 class="article-title">
                                                     {match title_url {
-                                                        Some(u) => view! { <a href=u target="_blank" rel="noopener noreferrer">{title_text}</a> }.into_any(),
-                                                        None => view! { <span>{title_text}</span> }.into_any(),
+                                                        Some(u) => view! { <a href=u target="_blank" rel="noopener noreferrer"><crate::spotlight::Spot text=title_text /></a> }.into_any(),
+                                                        None => view! { <span><crate::spotlight::Spot text=title_text /></span> }.into_any(),
                                                     }}
                                                 </h1>
                                                 <div class="article-meta">

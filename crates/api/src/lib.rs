@@ -48,6 +48,7 @@ pub fn router(engine: Engine) -> Router {
             get(routes::list_feeds).post(routes::subscribe),
         )
         .route("/api/feeds/health", get(routes::feed_health))
+        .route("/api/feeds/stats", get(routes::feed_stats))
         .route("/api/feeds/preview", post(routes::preview_feed))
         .route("/api/feeds/bulk", post(routes::bulk_feeds))
         .route(

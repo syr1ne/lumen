@@ -775,10 +775,10 @@ fn EntryRow(top: f64, entry: EntrySummary) -> impl IntoView {
                     {starred.then(|| view! { <span class="flag star" title="Starred"><Icon i=I::StarFilled size=12 /></span> })}
                     {later.then(|| view! { <span class="flag later" title="Read later"><Icon i=I::BookmarkFilled size=12 /></span> })}
                 </div>
-                <h2 class="entry-title">{title}</h2>
+                <h2 class="entry-title"><crate::spotlight::Spot text=title /></h2>
                 {move || match snippet() {
                     Some(s) => view! { <p class="entry-excerpt" inner_html=s></p> }.into_any(),
-                    None => view! { <p class="entry-excerpt">{excerpt.clone()}</p> }.into_any(),
+                    None => view! { <p class="entry-excerpt"><crate::spotlight::Spot text=excerpt.clone() /></p> }.into_any(),
                 }}
             </div>
             {thumb.map(|src| view! { <img class="thumb" src=src alt="" loading="lazy" decoding="async"

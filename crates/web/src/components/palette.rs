@@ -134,6 +134,34 @@ fn commands(app: App) -> Vec<Item> {
             ));
         }
     }
+    // Feeds, so ⌘K finds subscriptions as well as commands and entries.
+    app.tree.with_untracked(|t| {
+        fn walk(nodes: &[lumen_types::FolderNode], out: &mut Vec<(i64, String)>) {
+            for n in nodes {
+                out.extend(
+                    n.feeds
+                        .iter()
+                        .map(|f| (f.feed.id, f.feed.display_title().to_string())),
+                );
+                walk(&n.children, out);
+            }
+        }
+        let mut feeds: Vec<(i64, String)> = t
+            .feeds
+            .iter()
+            .map(|f| (f.feed.id, f.feed.display_title().to_string()))
+            .collect();
+        walk(&t.folders, &mut feeds);
+        for (id, name) in feeds {
+            v.push(item(
+                format!("Feed: {name}"),
+                "Go to feed",
+                I::Rss,
+                "",
+                move |a| a.select_source(crate::state::Source::Feed(id)),
+            ));
+        }
+    });
     for i in app.collections.with_untracked(|c| c.inboxes.clone()) {
         let id = i.id;
         v.push(item(

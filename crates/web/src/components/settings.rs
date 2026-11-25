@@ -39,6 +39,7 @@ pub const SETTINGS_INDEX: &[(&str, SettingsTab)] = &[
     ("Wide mode", SettingsTab::Appearance),
     ("Pictures layout (masonry / grid)", SettingsTab::Appearance),
     ("Pictures: images only", SettingsTab::Appearance),
+    ("Spotlight (highlight words)", SettingsTab::Appearance),
     ("Theme", SettingsTab::Appearance),
     ("Dim read entries", SettingsTab::Appearance),
     ("Show thumbnails", SettingsTab::Appearance),
@@ -52,6 +53,10 @@ pub const SETTINGS_INDEX: &[(&str, SettingsTab)] = &[
     ("RSSHub instance", SettingsTab::Feeds),
     ("Delete old read entries (retention)", SettingsTab::Feeds),
     ("Feed health", SettingsTab::Feeds),
+    (
+        "Feed manager (bulk move, view, interval, unsubscribe)",
+        SettingsTab::Feeds,
+    ),
     ("Load images through Lumen's proxy", SettingsTab::Media),
     ("Image cache size", SettingsTab::Media),
     ("Image sizes and blur placeholders", SettingsTab::Media),
@@ -314,6 +319,82 @@ fn AppearanceTab() -> impl IntoView {
                 <ViewTabsEditor />
             </div>
         </section>
+        <SpotlightEditor />
+    }
+}
+
+/// Spotlight rules: highlight words or patterns everywhere.
+#[component]
+fn SpotlightEditor() -> impl IntoView {
+    let app = app();
+    let regen = RwSignal::new(0u32);
+    let edit = move |i: usize, f: Box<dyn FnOnce(&mut Spotlight)>| {
+        app.update_ui(|u| {
+            if let Some(r) = u.spotlights.get_mut(i) {
+                f(r);
+            }
+        });
+    };
+    type Change = Box<dyn FnOnce(&mut Vec<Spotlight>)>;
+    let restructure = move |f: Change| {
+        app.update_ui(|u| f(&mut u.spotlights));
+        regen.update(|g| *g += 1);
+        app.reload_entries();
+    };
+    view! {
+        <section class="settings-section">
+            <h3>"Spotlight" <button class="link" on:click=move |_| restructure(Box::new(|v| v.push(Spotlight::default())))>"+ Add"</button></h3>
+            <p class="muted">"Highlight words or patterns in lists and articles. Rules higher up win when they overlap."</p>
+            {move || {
+                regen.get();
+                let rules = app.ui.with_untracked(|u| u.spotlights.clone());
+                let n = rules.len();
+                rules.into_iter().enumerate().map(|(i, r)| {
+                    let err = RwSignal::new(crate::spotlight::validate(&r).err());
+                    let up_off = i == 0;
+                    let down_off = i + 1 >= n;
+                    view! {
+                        <div class="spot-rule">
+                            <input type="checkbox" class="switch" role="switch" aria-label="Enabled" prop:checked=r.enabled
+                                on:change=move |ev| { let v = event_target_checked(&ev); edit(i, Box::new(move |r| r.enabled = v)); } />
+                            <input type="text" class="spot-pattern" placeholder="word or pattern" aria-label="Pattern" prop:value=r.pattern.clone()
+                                on:change=move |ev| {
+                                    let v = event_target_value(&ev);
+                                    edit(i, Box::new(move |r| r.pattern = v));
+                                    err.set(app.ui.with_untracked(|u| u.spotlights.get(i).and_then(|r| crate::spotlight::validate(r).err())));
+                                    app.reload_entries();
+                                } />
+                            <select aria-label="Type" on:change=move |ev| { let v = event_target_value(&ev) == "regex"; edit(i, Box::new(move |r| r.regex = v)); err.set(app.ui.with_untracked(|u| u.spotlights.get(i).and_then(|r| crate::spotlight::validate(r).err()))); }>
+                                <option value="keyword" selected=!r.regex>"Keyword"</option>
+                                <option value="regex" selected=r.regex>"Regex"</option>
+                            </select>
+                            <label class="radio" title="Case sensitive"><input type="checkbox" prop:checked=r.case_sensitive
+                                on:change=move |ev| { let v = event_target_checked(&ev); edit(i, Box::new(move |r| r.case_sensitive = v)); } />"Aa"</label>
+                            <div class="swatches" role="radiogroup" aria-label="Colour">
+                                {crate::spotlight::COLORS.iter().map(|c| {
+                                    let c = c.to_string();
+                                    let (c2, c3) = (c.clone(), c.clone());
+                                    let on = r.color == c;
+                                    view! { <button class="swatch small" role="radio" aria-checked=on.to_string() aria-label=format!("Colour {c}") style:background=c.clone()
+                                        on:click=move |_| { let c = c2.clone(); restructure(Box::new(move |v| if let Some(r) = v.get_mut(i) { r.color = c; })); }></button> }
+                                        .attr("title", c3)
+                                }).collect_view()}
+                                <input type="color" aria-label="Custom colour" prop:value=r.color.clone()
+                                    on:change=move |ev| { let v = event_target_value(&ev); restructure(Box::new(move |s| if let Some(r) = s.get_mut(i) { r.color = v; })); } />
+                            </div>
+                            <button class="icon-btn small" aria-label="Move up" disabled=up_off on:click=move |_| restructure(Box::new(move |v| v.swap(i, i - 1)))><span class="rot-90"><Icon i=I::Back size=14 /></span></button>
+                            <button class="icon-btn small" aria-label="Move down" disabled=down_off on:click=move |_| restructure(Box::new(move |v| v.swap(i, i + 1)))><span class="rot-270"><Icon i=I::Back size=14 /></span></button>
+                            <button class="icon-btn small" aria-label="Delete rule" on:click=move |_| restructure(Box::new(move |v| { v.remove(i); }))><Icon i=I::Trash size=14 /></button>
+                            {move || err.get().map(|e| view! { <p class="error spot-error">{format!("Invalid regex: {e}")}</p> })}
+                        </div>
+                    }
+                }).collect_view()
+            }}
+            <p class="spot-preview">"Preview: "{move || {
+                app.ui.track();
+                view! { <crate::spotlight::Spot text="Rust 2.0 release notes: async closures, faster builds and a new edition".to_string() /> }
+            }}</p>
+        </section>
     }
 }
 
@@ -454,6 +535,11 @@ fn FeedsTab() -> impl IntoView {
                 <button class="button primary" on:click=save>"Save"</button>
             </div>
         </Show>
+        <section class="settings-section">
+            <h3>"All feeds"</h3>
+            <p class="muted">"See every feed in a table with posting rates and status, and change many at once."</p>
+            <button class="button" on:click=move |_| app.modal.set(Modal::FeedManager)>"Open the feed manager"</button>
+        </section>
         <section class="settings-section">
             <h3>"Feed health"</h3>
             <Show when=move || broken.with(|b| !b.is_empty()) fallback=|| view! { <p class="muted small">"All feeds refreshed fine on their last check."</p> }>

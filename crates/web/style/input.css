@@ -782,3 +782,39 @@
   .custom-form .cond.rewrite { grid-template-columns: 1fr 1.4fr auto; }
   .menu-empty { padding: 4px 10px 8px; font-size: 12.5px; color: var(--ink-3); }
 }
+
+/* ── Milestone 4: Spotlight, feed manager ────────────────────────────── */
+@layer components {
+  mark.spot { color: inherit; background: color-mix(in srgb, var(--spot) 28%, transparent); box-shadow: inset 0 -2px 0 color-mix(in srgb, var(--spot) 70%, transparent); border-radius: 2px; padding: 0 1px; }
+  .spot-rule { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 8px 0; border-bottom: 1px solid var(--line); }
+  .spot-rule .spot-pattern { flex: 1; min-width: 140px; height: 32px; padding: 0 10px; border-radius: 8px; background: var(--surface); color: var(--ink); font-size: 13px; box-shadow: inset 0 0 0 1px var(--line-strong); }
+  .spot-rule select { height: 32px; padding: 0 8px; border-radius: 8px; background: var(--surface); color: var(--ink); font-size: 13px; box-shadow: inset 0 0 0 1px var(--line-strong); }
+  .swatch.small { width: 18px; height: 18px; }
+  .swatches input[type=color] { width: 24px; height: 22px; padding: 0; border: 0; background: none; }
+  .spot-error { flex-basis: 100%; }
+  .spot-preview { margin-top: 8px; font-size: 13.5px; color: var(--ink-2); }
+  .modal.wide:has(.feed-manager) { width: min(1100px, 100%); }
+  .feed-manager { gap: 10px; }
+  .fm-status { flex: none !important; width: auto; }
+  .fm-bulk { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 8px 10px; border-radius: 10px; background: var(--bg); font-size: 13px; color: var(--ink-3); }
+  .fm-bulk.active { color: var(--ink); box-shadow: inset 0 0 0 1px var(--accent); }
+  .fm-bulk > span { margin-right: auto; }
+  .fm-bulk select { height: 30px; padding: 0 8px; border-radius: 8px; background: var(--surface); color: var(--ink); font-size: 12.5px; box-shadow: inset 0 0 0 1px var(--line-strong); }
+  .fm-bulk .button { height: 30px; }
+  .fm-table-wrap { max-height: 56vh; overflow: auto; border-radius: 10px; box-shadow: inset 0 0 0 1px var(--line); }
+  .fm-table { width: 100%; border-collapse: collapse; font-size: 13px; }
+  .fm-table th { position: sticky; top: 0; z-index: 1; background: var(--surface); text-align: left; font-weight: 600; color: var(--ink-3); border-bottom: 1px solid var(--line); padding: 0; white-space: nowrap; }
+  .th-sort { width: 100%; padding: 8px 10px; text-align: left; font: inherit; color: inherit; }
+  .th-sort:hover { color: var(--ink); }
+  .fm-table td { padding: 7px 10px; border-bottom: 1px solid var(--line); vertical-align: top; white-space: nowrap; }
+  .fm-table tr.selected td { background: var(--selected); }
+  .fm-check { width: 32px; padding-left: 12px !important; }
+  .fm-check input { accent-color: var(--accent); }
+  .fm-name { white-space: normal !important; min-width: 220px; max-width: 360px; }
+  .fm-name .link { text-decoration: none; color: var(--ink); font-weight: 550; text-align: left; }
+  .fm-name .chip { margin-left: 6px; }
+  .fm-name small { display: block; color: var(--ink-3); font-size: 11.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 340px; }
+  .fm-table .num { text-align: right; font-variant-numeric: tabular-nums; }
+  .fm-status-cell { max-width: 220px; overflow: hidden; text-overflow: ellipsis; color: var(--ink-3); }
+  .fm-status-cell.error { color: var(--danger); }
+}

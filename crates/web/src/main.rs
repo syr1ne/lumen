@@ -9,6 +9,7 @@ mod media;
 mod notifications;
 mod player;
 mod router;
+mod spotlight;
 mod sse;
 mod state;
 mod util;
@@ -113,6 +114,7 @@ fn Root() -> impl IntoView {
             Modal::EditList(id) => view! { <components::collections::ListDialog id=id /> }.into_any(),
             Modal::EditInbox(id) => view! { <components::collections::InboxDialog id=id /> }.into_any(),
             Modal::EditSmart(id) => view! { <components::collections::SmartDialog id=id /> }.into_any(),
+            Modal::FeedManager => view! { <components::feed_manager::FeedManager /> }.into_any(),
         }}
         <components::integrations::SaveMenu />
         <CornerPlayer />

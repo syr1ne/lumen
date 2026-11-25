@@ -447,3 +447,14 @@ pub async fn notion_properties(db: &str) -> ApiResult<Vec<(String, String)>> {
         })
         .collect())
 }
+
+pub async fn feed_stats() -> ApiResult<Vec<FeedStats>> {
+    get("/api/feeds/stats").await
+}
+
+/// `op` is the operation object, e.g. `{"op": "unsubscribe"}`.
+pub async fn bulk_feeds(ids: &[i64], op: serde_json::Value) -> ApiResult<()> {
+    let mut body = op;
+    body["feed_ids"] = serde_json::json!(ids);
+    with_body(Method::POST, "/api/feeds/bulk", &body).await
+}

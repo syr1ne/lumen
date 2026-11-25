@@ -2,6 +2,7 @@ pub mod add_feed;
 pub mod channels;
 pub mod collections;
 pub mod dialogs;
+pub mod feed_manager;
 pub mod integrations;
 pub mod media;
 pub mod overlays;

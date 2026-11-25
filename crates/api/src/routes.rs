@@ -27,7 +27,7 @@ use crate::{
     info(title = "Lumen API", description = "Self-hosted RSS reader API. Single user, no authentication: bind to localhost or put it behind your own auth proxy."),
     paths(
         health, tree, create_folder, get_folder, update_folder, delete_folder, export_folder_opml,
-        list_feeds, subscribe, feed_health, preview_feed, bulk_feeds, get_feed, update_feed, delete_feed,
+        list_feeds, subscribe, feed_health, feed_stats, preview_feed, bulk_feeds, get_feed, update_feed, delete_feed,
         discover, refresh, list_entries, set_entry_state, mark_read, get_entry, search,
         get_fetch_settings, put_fetch_settings, get_media_settings, put_media_settings, proxy_image,
         get_ui_settings, put_ui_settings, reset_settings, full_text, refetch_feed, preview_opml,
@@ -211,9 +211,19 @@ pub async fn discover(
 #[derive(Deserialize, ToSchema)]
 #[serde(tag = "op", rename_all = "snake_case")]
 pub enum BulkOp {
-    Move { folder_id: Option<i64> },
-    SetView { view_type: ViewType },
-    Pause { paused: bool },
+    Move {
+        folder_id: Option<i64>,
+    },
+    SetView {
+        view_type: ViewType,
+    },
+    Pause {
+        paused: bool,
+    },
+    /// Refresh interval in seconds; `null` goes back to automatic.
+    SetInterval {
+        secs: Option<i64>,
+    },
     Unsubscribe,
     Refresh,
 }
@@ -268,6 +278,18 @@ pub async fn bulk_feeds(
                         )
                         .await?;
                     }
+                    BulkOp::SetInterval { secs } => {
+                        db.update_feed(
+                            *id,
+                            FeedPatch {
+                                refresh_interval_override: Some(
+                                    secs.filter(|s| *s > 0).map(|s| s.max(60)),
+                                ),
+                                ..Default::default()
+                            },
+                        )
+                        .await?;
+                    }
                     BulkOp::Unsubscribe => db.delete_feed(*id).await?,
                     BulkOp::Refresh => unreachable!(),
                 }
@@ -277,6 +299,13 @@ pub async fn bulk_feeds(
         }
     }
     Ok(StatusCode::NO_CONTENT)
+}
+
+/// Per-feed activity for the feed manager.
+#[utoipa::path(get, path = "/api/feeds/stats", tag = "subscriptions",
+    responses((status = 200, body = Vec<lumen_types::FeedStats>)))]
+pub async fn feed_stats(State(s): State<AppState>) -> ApiResult<Json<Vec<lumen_types::FeedStats>>> {
+    Ok(Json(s.engine.db().feed_stats().await?))
 }
 
 #[utoipa::path(get, path = "/api/feeds/{id}", tag = "subscriptions", params(("id" = i64, Path)),

@@ -42,6 +42,20 @@ pub struct FeedFetchMeta {
 }
 
 impl Db {
+    /// Entry counts and posting rate per feed (last 30 days).
+    pub async fn feed_stats(&self) -> DbResult<Vec<lumen_types::FeedStats>> {
+        let since = now_ms() - 30 * 86_400_000;
+        Ok(sqlx::query_as(
+            "SELECT feed_id, COUNT(*) AS entries,
+                CAST(SUM(CASE WHEN COALESCE(published_at, inserted_at) >= ?1 THEN 1 ELSE 0 END) AS REAL) * 7.0 / 30.0 AS per_week,
+                MAX(COALESCE(published_at, inserted_at)) AS latest_at
+             FROM entries WHERE feed_id IS NOT NULL GROUP BY feed_id",
+        )
+        .bind(since)
+        .fetch_all(&self.pool)
+        .await?)
+    }
+
     pub async fn feeds(&self) -> DbResult<Vec<Feed>> {
         Ok(sqlx::query_as::<_, Feed>(AssertSqlSafe(format!(
             "SELECT {FEED_COLS} FROM feeds WHERE unsubscribed_at IS NULL ORDER BY sort_order, COALESCE(custom_title, title, url) COLLATE NOCASE"

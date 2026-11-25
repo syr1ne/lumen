@@ -75,6 +75,7 @@ pub enum Modal {
     EditList(Option<i64>),
     EditInbox(Option<i64>),
     EditSmart(Option<i64>),
+    FeedManager,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
