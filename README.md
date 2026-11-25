@@ -2,14 +2,14 @@
 
 A fast, self-hostable RSS and information reader written in Rust. Single user, no accounts, every feature included.
 
-> **Status: milestone 2 (reader UI) in progress.** The backend from milestone 1 is complete. The web UI now has:
-> - a three-pane reader with a nested, drag-and-drop folder tree
-> - a virtualised timeline
-> - starring, read later and history
+> **Status: milestones 1 (backend) and 2 (reader UI) complete.** The web UI has:
+> - a three-pane reader with a nested, drag-and-drop folder tree (multi-select, Move to…, undo)
+> - a virtualised timeline with optional date headers
+> - full-text extraction, starring, read later and history
 > - full-text search
-> - OPML import and export
-> - a ⌘K command palette and vim-style shortcuts
-> - light and dark themes, and phone layouts
+> - OPML import with preview and export with layouts
+> - a settings dialog, a ⌘K command palette and vim-style shortcuts
+> - shareable URLs, light and dark themes, and phone layouts
 >
 > See [docs/PARITY.md](docs/PARITY.md) for what's left.
 
@@ -23,7 +23,7 @@ docker compose up -d
 
 Then open http://localhost:8420. Data lives in the `lumen-data` volume.
 
-The image is a static binary on an empty distroless base: about 30 MB unpacked, 8 MB to download, around 20 MiB of RAM at idle. It runs as a non-root user and has a built-in healthcheck.
+The image is a static binary on an empty distroless base: about 34 MB unpacked with the web UI, around 20 MiB of RAM at idle. It runs as a non-root user and has a built-in healthcheck.
 
 To run your own RSSHub instance next to it:
 
@@ -78,6 +78,8 @@ Refresh behaviour lives under `GET/PUT /api/settings/fetch`:
 - proxy
 - RSSHub URL
 - retention
+
+Moving from Feedly, Inoreader, Folo, NetNewsWire, Miniflux or FreshRSS? See [docs/MIGRATING.md](docs/MIGRATING.md).
 
 ## Exposing Lumen safely
 

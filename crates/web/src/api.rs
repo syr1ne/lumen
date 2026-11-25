@@ -169,10 +169,67 @@ pub async fn search(q: &str) -> ApiResult<Vec<SearchHit>> {
 
 // ── Data & settings ─────────────────────────────────────────────────────────
 
-pub async fn import_opml(xml: String) -> ApiResult<ImportReport> {
-    send(Request::post("/api/opml"), Some((xml, "text/x-opml"))).await
-}
-
 pub async fn media_settings() -> ApiResult<MediaSettings> {
     get("/api/settings/media").await
+}
+
+pub async fn ui_settings() -> ApiResult<UiSettings> {
+    get("/api/settings/ui").await
+}
+
+pub async fn save_ui_settings(s: &UiSettings) -> ApiResult<UiSettings> {
+    with_body(Method::PUT, "/api/settings/ui", s).await
+}
+
+pub async fn fetch_settings() -> ApiResult<FetchSettings> {
+    get("/api/settings/fetch").await
+}
+
+pub async fn save_fetch_settings(s: &FetchSettings) -> ApiResult<FetchSettings> {
+    with_body(Method::PUT, "/api/settings/fetch", s).await
+}
+
+pub async fn save_media_settings(s: &MediaSettings) -> ApiResult<MediaSettings> {
+    with_body(Method::PUT, "/api/settings/media", s).await
+}
+
+/// Reset `fetch`, `media` or `ui` to defaults; returns the defaults.
+pub async fn reset_settings(group: &str) -> ApiResult<serde_json::Value> {
+    send(Request::post(&format!("/api/settings/{group}/reset")), None).await
+}
+
+pub async fn full_text(id: i64) -> ApiResult<Entry> {
+    send(Request::post(&format!("/api/entries/{id}/full-text")), None).await
+}
+
+pub async fn refetch(id: i64) -> ApiResult<RefreshReport> {
+    send(Request::post(&format!("/api/feeds/{id}/refetch")), None).await
+}
+
+pub async fn feed_health() -> ApiResult<Vec<Feed>> {
+    get("/api/feeds/health").await
+}
+
+pub async fn opml_preview(xml: String) -> ApiResult<OpmlPreview> {
+    send(
+        Request::post("/api/opml/preview"),
+        Some((xml, "text/x-opml")),
+    )
+    .await
+}
+
+pub async fn opml_import(r: &OpmlImportRequest) -> ApiResult<ImportReport> {
+    with_body(Method::POST, "/api/opml/import", r).await
+}
+
+pub async fn vacuum() -> ApiResult<()> {
+    send::<serde_json::Value>(Request::post("/api/maintenance/vacuum"), None)
+        .await
+        .map(|_| ())
+}
+
+pub async fn reindex() -> ApiResult<()> {
+    send::<serde_json::Value>(Request::post("/api/maintenance/reindex"), None)
+        .await
+        .map(|_| ())
 }

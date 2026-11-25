@@ -5,7 +5,7 @@ use lumen_types::ViewType;
 
 use crate::{
     icons::{I, Icon, view_icon},
-    state::{App, Modal, Source, Theme, app, folder_options},
+    state::{App, Modal, Source, app, folder_options},
 };
 
 #[derive(Clone)]
@@ -39,72 +39,30 @@ fn item(
     }
 }
 
+fn command_icon(id: &str) -> I {
+    match id.split('.').next().unwrap_or("") {
+        "entry" | "reader" => I::Article,
+        "timeline" => I::Layers,
+        "sub" => I::Rss,
+        "go" => I::Inbox,
+        "view" => I::Layers,
+        "layout" | "focus" => I::Layers,
+        "theme" => I::Sun,
+        _ => I::Keyboard,
+    }
+}
+
+/// Palette items from the command registry, the views and the settings index.
 fn commands() -> Vec<Item> {
-    let mut v = vec![
-        item(
-            "Add feed…",
-            "Subscribe by URL, site or rsshub://",
-            I::Plus,
-            "⌘N",
-            |a| a.modal.set(Modal::AddFeed),
-        ),
-        item(
-            "Import or export OPML…",
-            "Move subscriptions in or out",
-            I::Upload,
-            "",
-            |a| a.modal.set(Modal::Data),
-        ),
-        item("Refresh all feeds", "", I::Refresh, "", |a| {
-            a.refresh(None, None)
-        }),
-        item("Refresh current", "", I::Refresh, "R", |a| {
-            a.refresh_current()
-        }),
-        item(
-            "Mark all as read",
-            "In the current list",
-            I::CheckAll,
-            "Shift+A",
-            |a| a.mark_all_read(),
-        ),
-        item("Show unread only", "", I::Circle, "", |a| {
-            a.unread_only.set(true);
-            a.reload_entries();
-        }),
-        item("Show all entries", "", I::Layers, "", |a| {
-            a.unread_only.set(false);
-            a.reload_entries();
-        }),
-        item("Go to All", "", I::Layers, "G A", |a| {
-            a.select_source(Source::All)
-        }),
-        item("Go to Starred", "", I::Star, "G S", |a| {
-            a.select_source(Source::Starred)
-        }),
-        item("Go to Read later", "", I::Bookmark, "G L", |a| {
-            a.select_source(Source::ReadLater)
-        }),
-        item("Go to History", "", I::History, "G H", |a| {
-            a.select_source(Source::History)
-        }),
-        item("Collapse all folders", "", I::Folder, "Shift+C", |a| {
-            a.set_all_collapsed(true)
-        }),
-        item("Expand all folders", "", I::FolderOpen, "", |a| {
-            a.set_all_collapsed(false)
-        }),
-        item("Theme: light", "", I::Sun, "", |a| {
-            a.theme.set(Theme::Light)
-        }),
-        item("Theme: dark", "", I::Moon, "", |a| a.theme.set(Theme::Dark)),
-        item("Theme: match system", "", I::Sun, "", |a| {
-            a.theme.set(Theme::System)
-        }),
-        item("Keyboard shortcuts", "", I::Keyboard, "?", |a| {
-            a.modal.set(Modal::Help)
-        }),
-    ];
+    let mut v: Vec<Item> = crate::commands::COMMANDS
+        .iter()
+        .filter(|c| c.palette)
+        .map(|c| {
+            let run = c.run;
+            let keys: &'static str = c.keys.split(' ').next().unwrap_or("");
+            item(c.title, c.category.label(), command_icon(c.id), keys, run)
+        })
+        .collect();
     for (i, view) in ViewType::ALL.into_iter().enumerate() {
         let keys: &'static str = ["1", "2", "3", "4", "5", "6"][i];
         v.push(item(
@@ -113,6 +71,16 @@ fn commands() -> Vec<Item> {
             view_icon(view),
             keys,
             move |a| a.set_view(view),
+        ));
+    }
+    for (label, tab) in crate::components::settings::SETTINGS_INDEX {
+        let tab = *tab;
+        v.push(item(
+            format!("Settings: {label}"),
+            tab.label(),
+            I::Keyboard,
+            "",
+            move |a| a.modal.set(crate::state::Modal::Settings(tab)),
         ));
     }
     v

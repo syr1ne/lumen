@@ -40,6 +40,7 @@ pub fn AddFeed() -> impl IntoView {
     });
     let view_type = RwSignal::new(app.view.get_untracked());
     let title = RwSignal::new(String::new());
+    let hide = RwSignal::new(false);
 
     let load_preview = move |u: String| {
         busy.set(true);
@@ -60,6 +61,13 @@ pub fn AddFeed() -> impl IntoView {
     let find = move || {
         let u = url.get_untracked().trim().to_string();
         if u.is_empty() {
+            return;
+        }
+        // A word without a dot or scheme is a search term, not an address.
+        if !u.contains('.') && !u.contains("://") && !u.starts_with("localhost") {
+            error.set(Some(format!(
+                "“{u}” isn't an address. Paste a website or feed URL; searching feeds by keyword comes with the Discover page."
+            )));
             return;
         }
         busy.set(true);
@@ -93,7 +101,7 @@ pub fn AddFeed() -> impl IntoView {
             folder_id: folder.get_untracked(),
             title: Some(title.get_untracked()).filter(|t| !t.trim().is_empty()),
             view_type: Some(view_type.get_untracked()),
-            hide_from_timeline: false,
+            hide_from_timeline: hide.get_untracked(),
         };
         spawn_local(async move {
             match api::subscribe(&req).await {
@@ -154,7 +162,8 @@ pub fn AddFeed() -> impl IntoView {
                                     {p.image.clone().map(|i| view! { <img class="preview-img" src=crate::util::proxied(&i, true) alt="" /> })}
                                     <div>
                                         <h3>{p.title.clone().unwrap_or_else(|| host(&p.url))}</h3>
-                                        <p class="muted small">{p.site_url.clone().map(|s| host(&s)).unwrap_or_else(|| host(&p.url))}" · "{p.entry_count}" entries"</p>
+                                        <p class="muted small">{p.site_url.clone().map(|s| host(&s)).unwrap_or_else(|| host(&p.url))}" · "{p.entry_count}" entries"
+                                            {p.updates_per_week.map(|w| format!(" · about {} a week", if w >= 10.0 { format!("{w:.0}") } else { format!("{w:.1}") }))}</p>
                                     </div>
                                 </div>
                                 {p.description.clone().map(|d| view! { <p class="preview-desc">{d}</p> })}
@@ -193,6 +202,10 @@ pub fn AddFeed() -> impl IntoView {
                                                 </select>
                                             </label>
                                         </div>
+                                        <label class="setting">
+                                            <span class="setting-text"><span>"Hide from the All timeline"</span><small>"Still shown when you open the feed."</small></span>
+                                            <input type="checkbox" class="switch" prop:checked=move || hide.get() on:change=move |ev| hide.set(event_target_checked(&ev)) />
+                                        </label>
                                         <div class="form-actions">
                                             <button class="button primary" disabled=move || busy.get() on:click=move |_| follow(p_follow.clone())>
                                                 {move || if busy.get() { "Following…" } else { "Follow" }}

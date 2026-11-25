@@ -19,7 +19,9 @@ Lumen has no accounts, login, sessions or API tokens. One instance is one reader
   - `rel="noopener noreferrer nofollow"` is added to links;
   - `<iframe>` is allowed only for known video and audio hosts;
   - `class` is limited to `language-*` hints.
-- The CSP on every response is strict: `script-src 'self' 'wasm-unsafe-eval'`, `object-src 'none'`, `base-uri 'none'`, `frame-ancestors 'self'`. Iframes are limited to the same allowed hosts.
+- The CSP on every response is strict: `script-src 'self' 'wasm-unsafe-eval'` plus the hash of the one inline WASM loader, `object-src 'none'`, `base-uri 'none'`, `frame-ancestors 'self'`.
+- `frame-src` allows `https:` so the reader can embed the original article ("View website"). Those frames are cross-origin and sandboxed, so they can't reach Lumen's DOM, storage or API. Embeds inside feed HTML are still limited to known video/audio hosts by the sanitiser.
+- Inline `style` attributes from feeds pass through a property allowlist. `url()`, positioning, `var()` and expressions are removed, so feed CSS can't overlay the UI or load trackers.
 - FTS queries are built from user text by stripping punctuation and quoting every term, so FTS5 operators can't be injected.
 - Fetched bodies are capped at 25 MB. Only `http(s)` URLs are accepted for subscriptions and discovery.
 

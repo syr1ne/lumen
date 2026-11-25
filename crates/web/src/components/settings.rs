@@ -1,0 +1,505 @@
+//! Settings dialog. UI preferences apply instantly (saved server-side, so all
+//! devices share them); fetch and media settings save explicitly because the
+//! server validates them. Every section can be reset to defaults.
+
+use leptos::{prelude::*, task::spawn_local};
+use lumen_types::*;
+
+use crate::{
+    api,
+    commands::{COMMANDS, Category},
+    components::overlays::{DataPanel, ModalShell},
+    icons::{I, Icon},
+    state::{App, Modal, SettingsTab, Theme, app},
+    util::relative_time,
+};
+
+/// Every setting by name, so the palette can jump to it.
+pub const SETTINGS_INDEX: &[(&str, SettingsTab)] = &[
+    ("Show unread only", SettingsTab::General),
+    ("Group timeline by date", SettingsTab::General),
+    ("Sort order (newest / oldest first)", SettingsTab::General),
+    ("Mark as read when opening", SettingsTab::General),
+    ("Mark as read when scrolling past", SettingsTab::General),
+    ("Mark as read when hovering", SettingsTab::General),
+    ("Show unread counts", SettingsTab::General),
+    (
+        "Hide subscriptions with nothing unread",
+        SettingsTab::General,
+    ),
+    ("Group feeds by website", SettingsTab::General),
+    ("Sort subscriptions", SettingsTab::General),
+    ("Theme", SettingsTab::Appearance),
+    ("Dim read entries", SettingsTab::Appearance),
+    ("Show thumbnails", SettingsTab::Appearance),
+    ("Thumbnail shape", SettingsTab::Appearance),
+    ("Keep inline styles from feeds", SettingsTab::Appearance),
+    ("Hide the subscriptions column", SettingsTab::Appearance),
+    ("Refresh interval", SettingsTab::Feeds),
+    ("Fetch concurrency", SettingsTab::Feeds),
+    ("User agent", SettingsTab::Feeds),
+    ("Proxy for feed requests", SettingsTab::Feeds),
+    ("RSSHub instance", SettingsTab::Feeds),
+    ("Delete old read entries (retention)", SettingsTab::Feeds),
+    ("Feed health", SettingsTab::Feeds),
+    ("Load images through Lumen's proxy", SettingsTab::Media),
+    ("Image cache size", SettingsTab::Media),
+    ("Image sizes and blur placeholders", SettingsTab::Media),
+    ("Keyboard shortcuts", SettingsTab::Shortcuts),
+    ("Import OPML", SettingsTab::Data),
+    ("Export OPML", SettingsTab::Data),
+    ("Compact database", SettingsTab::Data),
+    ("Rebuild search index", SettingsTab::Data),
+];
+
+#[component]
+pub fn SettingsDialog(tab: SettingsTab) -> impl IntoView {
+    let app = app();
+    view! {
+        <ModalShell title="Settings" wide=true>
+            <div class="settings">
+                <nav class="settings-tabs" role="tablist" aria-label="Settings sections">
+                    {SettingsTab::ALL.into_iter().map(|t| view! {
+                        <button role="tab" class="settings-tab" class:active=move || matches!(app.modal.get(), Modal::Settings(x) if x == t)
+                            aria-selected=move || matches!(app.modal.get(), Modal::Settings(x) if x == t).to_string()
+                            on:click=move |_| app.modal.set(Modal::Settings(t))>{t.label()}</button>
+                    }).collect_view()}
+                </nav>
+                <div class="settings-body" role="tabpanel">
+                    {match tab {
+                        SettingsTab::General => view! { <GeneralTab /> }.into_any(),
+                        SettingsTab::Appearance => view! { <AppearanceTab /> }.into_any(),
+                        SettingsTab::Feeds => view! { <FeedsTab /> }.into_any(),
+                        SettingsTab::Media => view! { <MediaTab /> }.into_any(),
+                        SettingsTab::Shortcuts => view! { <ShortcutsTab /> }.into_any(),
+                        SettingsTab::Data => view! { <DataTab /> }.into_any(),
+                    }}
+                </div>
+            </div>
+        </ModalShell>
+    }
+}
+
+// ── Building blocks ─────────────────────────────────────────────────────────
+
+#[component]
+fn Toggle(
+    label: &'static str,
+    #[prop(optional)] hint: &'static str,
+    get: Signal<bool>,
+    set: Callback<bool>,
+) -> impl IntoView {
+    view! {
+        <label class="setting">
+            <span class="setting-text"><span>{label}</span>{(!hint.is_empty()).then(|| view! { <small>{hint}</small> })}</span>
+            <input type="checkbox" class="switch" role="switch" prop:checked=move || get.get()
+                on:change=move |ev| set.run(event_target_checked(&ev)) />
+        </label>
+    }
+}
+
+#[component]
+fn Choice(
+    label: &'static str,
+    #[prop(optional)] hint: &'static str,
+    options: Vec<(&'static str, &'static str)>,
+    get: Signal<String>,
+    set: Callback<String>,
+) -> impl IntoView {
+    view! {
+        <label class="setting">
+            <span class="setting-text"><span>{label}</span>{(!hint.is_empty()).then(|| view! { <small>{hint}</small> })}</span>
+            <select on:change=move |ev| set.run(event_target_value(&ev))>
+                {options.into_iter().map(|(v, l)| view! { <option value=v selected=move || get.get() == v>{l}</option> }).collect_view()}
+            </select>
+        </label>
+    }
+}
+
+fn section_reset(
+    app: App,
+    group: &'static str,
+    after: impl Fn(serde_json::Value) + Send + Sync + 'static,
+) {
+    spawn_local(async move {
+        match api::reset_settings(group).await {
+            Ok(v) => {
+                after(v);
+                app.toast("Restored the defaults");
+            }
+            Err(e) => app.error(format!("Couldn't reset: {e}")),
+        }
+    });
+}
+
+fn ui_toggle(
+    app: App,
+    f: fn(&UiSettings) -> bool,
+    g: fn(&mut UiSettings, bool),
+) -> (Signal<bool>, Callback<bool>) {
+    (
+        Signal::derive(move || app.ui.with(f)),
+        Callback::new(move |v| app.update_ui(|u| g(u, v))),
+    )
+}
+
+// ── Tabs ────────────────────────────────────────────────────────────────────
+
+#[component]
+fn GeneralTab() -> impl IntoView {
+    let app = app();
+    let (unread_get, _) = ui_toggle(app, |u| u.unread_only, |u, v| u.unread_only = v);
+    let (gd_g, gd_s) = ui_toggle(app, |u| u.group_by_date, |u, v| u.group_by_date = v);
+    let (open_g, open_s) = ui_toggle(app, |u| u.mark_read_on_open, |u, v| u.mark_read_on_open = v);
+    let (scroll_g, scroll_s) = ui_toggle(
+        app,
+        |u| u.mark_read_on_scroll,
+        |u, v| u.mark_read_on_scroll = v,
+    );
+    let (hover_g, hover_s) = ui_toggle(
+        app,
+        |u| u.mark_read_on_hover,
+        |u, v| u.mark_read_on_hover = v,
+    );
+    let (counts_g, counts_s) = ui_toggle(
+        app,
+        |u| u.show_unread_counts,
+        |u, v| u.show_unread_counts = v,
+    );
+    let (hide_g, hide_s) = ui_toggle(
+        app,
+        |u| u.hide_read_subscriptions,
+        |u, v| u.hide_read_subscriptions = v,
+    );
+    let (site_g, site_s) = ui_toggle(app, |u| u.group_by_site, |u, v| u.group_by_site = v);
+    view! {
+        <section class="settings-section">
+            <h3>"Timeline"</h3>
+            <Toggle label="Show unread only" hint="Also the All / Unread switch above the list (U)."
+                get=unread_get set=Callback::new(move |v| app.set_unread_only(v)) />
+            <Toggle label="Group by date" hint="Today, Yesterday, then by day." get=gd_g set=gd_s />
+            <Choice label="Sort order" hint="Folders can override this."
+                options=vec![("newest", "Newest first"), ("oldest", "Oldest first")]
+                get=Signal::derive(move || if app.ui.with(|u| u.sort) == SortOrder::Oldest { "oldest".into() } else { "newest".into() })
+                set=Callback::new(move |v: String| {
+                    app.update_ui(|u| u.sort = if v == "oldest" { SortOrder::Oldest } else { SortOrder::Newest });
+                    app.reload_entries();
+                }) />
+        </section>
+        <section class="settings-section">
+            <h3>"Mark as read"</h3>
+            <Toggle label="When opening an entry" get=open_g set=open_s />
+            <Toggle label="When scrolling past it in the list" get=scroll_g set=scroll_s />
+            <Toggle label="When hovering over it" hint="After a short pause." get=hover_g set=hover_s />
+            <Show when=move || app.ui.with(|u| u.mark_read_on_hover)>
+                <label class="setting">
+                    <span class="setting-text"><span>"Hover delay"</span><small>"Milliseconds"</small></span>
+                    <input type="number" min="0" max="10000" step="100" prop:value=move || app.ui.with(|u| u.hover_delay_ms).to_string()
+                        on:change=move |ev| { if let Ok(v) = event_target_value(&ev).parse::<u32>() { app.update_ui(|u| u.hover_delay_ms = v.min(10_000)) } } />
+                </label>
+            </Show>
+        </section>
+        <section class="settings-section">
+            <h3>"Subscriptions"</h3>
+            <Toggle label="Show unread counts" hint="Folder counts include their sub-folders." get=counts_g set=counts_s />
+            <Toggle label="Hide subscriptions with nothing unread" hint="Only while “Unread” is on." get=hide_g set=hide_s />
+            <Toggle label="Group feeds by website" hint="Feeds from the same site sit together inside a folder." get=site_g set=site_s />
+            <Choice label="Sort subscriptions"
+                options=vec![("manual", "My order (drag to arrange)"), ("name_asc", "Name A–Z"), ("name_desc", "Name Z–A"), ("unread_desc", "Most unread first"), ("unread_asc", "Least unread first")]
+                get=Signal::derive(move || serde_json::to_value(app.ui.with(|u| u.subscription_sort)).ok().and_then(|v| v.as_str().map(String::from)).unwrap_or_default())
+                set=Callback::new(move |v: String| if let Ok(s) = serde_json::from_value::<SubscriptionSort>(serde_json::Value::String(v)) { app.update_ui(|u| u.subscription_sort = s) }) />
+        </section>
+        <div class="settings-actions">
+            <button class="button" on:click=move |_| section_reset(app, "ui", move |v| {
+                if let Ok(ui) = serde_json::from_value::<UiSettings>(v) {
+                    app.unread_only.set(ui.unread_only);
+                    app.ui.set(ui);
+                    app.reload_entries();
+                }
+            })>"Reset reader preferences"</button>
+        </div>
+    }
+}
+
+#[component]
+fn AppearanceTab() -> impl IntoView {
+    let app = app();
+    let (dim_g, dim_s) = ui_toggle(app, |u| u.dim_read, |u, v| u.dim_read = v);
+    let (th_g, th_s) = ui_toggle(app, |u| u.show_thumbnails, |u, v| u.show_thumbnails = v);
+    let (st_g, st_s) = ui_toggle(
+        app,
+        |u| u.render_inline_styles,
+        |u, v| u.render_inline_styles = v,
+    );
+    let (sb_g, sb_s) = ui_toggle(app, |u| u.sidebar_collapsed, |u, v| u.sidebar_collapsed = v);
+    view! {
+        <section class="settings-section">
+            <h3>"Look"</h3>
+            <Choice label="Theme" hint="Remembered on this device."
+                options=vec![("system", "Match system"), ("light", "Light"), ("dark", "Dark")]
+                get=Signal::derive(move || app.theme.get().as_str().to_string())
+                set=Callback::new(move |v: String| app.theme.set(match v.as_str() { "light" => Theme::Light, "dark" => Theme::Dark, _ => Theme::System })) />
+            <Toggle label="Dim read entries" get=dim_g set=dim_s />
+            <Toggle label="Show thumbnails" get=th_g set=th_s />
+            <Choice label="Thumbnail shape"
+                options=vec![("square", "Square"), ("original", "Original proportions")]
+                get=Signal::derive(move || if app.ui.with(|u| u.thumbnail_ratio) == ThumbnailRatio::Original { "original".into() } else { "square".into() })
+                set=Callback::new(move |v: String| app.update_ui(|u| u.thumbnail_ratio = if v == "original" { ThumbnailRatio::Original } else { ThumbnailRatio::Square })) />
+            <Toggle label="Keep inline styles from feeds" hint="Colours and alignment from the source, filtered for safety." get=st_g set=st_s />
+            <Toggle label="Hide the subscriptions column" hint="⌘B" get=sb_g set=sb_s />
+        </section>
+    }
+}
+
+#[component]
+fn FeedsTab() -> impl IntoView {
+    let app = app();
+    let s: RwSignal<Option<FetchSettings>> = RwSignal::new(None);
+    let broken: RwSignal<Vec<Feed>> = RwSignal::new(vec![]);
+    spawn_local(async move {
+        if let Ok(v) = api::fetch_settings().await {
+            s.set(Some(v));
+        }
+        if let Ok(b) = api::feed_health().await {
+            broken.set(b);
+        }
+    });
+    let save = move |_| {
+        let Some(v) = s.get_untracked() else { return };
+        spawn_local(async move {
+            match api::save_fetch_settings(&v).await {
+                Ok(saved) => {
+                    s.set(Some(saved));
+                    app.toast("Saved");
+                }
+                Err(e) => app.error(e.message),
+            }
+        });
+    };
+    let mins = move |f: fn(&FetchSettings) -> i64| {
+        move || {
+            s.with(|x| {
+                x.as_ref()
+                    .map(|x| (f(x) / 60).to_string())
+                    .unwrap_or_default()
+            })
+        }
+    };
+    view! {
+        <Show when=move || s.with(|x| x.is_some()) fallback=|| view! { <p class="muted">"Loading…"</p> }>
+            <section class="settings-section">
+                <h3>"Refreshing"</h3>
+                <p class="muted small">"Lumen checks each feed on its own schedule: about four times per typical gap between its posts, within these limits. Feeds and folders can set their own interval."</p>
+                <NumberField label="Default interval" unit="minutes" get=Signal::derive(mins(|x| x.default_interval_secs))
+                    set=Callback::new(move |v: i64| s.update(|x| if let Some(x) = x { x.default_interval_secs = v * 60 })) />
+                <NumberField label="Shortest interval" unit="minutes" get=Signal::derive(mins(|x| x.min_interval_secs))
+                    set=Callback::new(move |v: i64| s.update(|x| if let Some(x) = x { x.min_interval_secs = v * 60 })) />
+                <NumberField label="Longest interval" unit="minutes" get=Signal::derive(mins(|x| x.max_interval_secs))
+                    set=Callback::new(move |v: i64| s.update(|x| if let Some(x) = x { x.max_interval_secs = v * 60 })) />
+                <NumberField label="Feeds fetched at once" unit="" get=Signal::derive(move || s.with(|x| x.as_ref().map(|x| x.concurrency.to_string()).unwrap_or_default()))
+                    set=Callback::new(move |v: i64| s.update(|x| if let Some(x) = x { x.concurrency = v.max(1) as usize })) />
+                <NumberField label="Requests per website at once" unit="" get=Signal::derive(move || s.with(|x| x.as_ref().map(|x| x.per_host_concurrency.to_string()).unwrap_or_default()))
+                    set=Callback::new(move |v: i64| s.update(|x| if let Some(x) = x { x.per_host_concurrency = v.max(1) as usize })) />
+                <NumberField label="Request timeout" unit="seconds" get=Signal::derive(move || s.with(|x| x.as_ref().map(|x| x.request_timeout_secs.to_string()).unwrap_or_default()))
+                    set=Callback::new(move |v: i64| s.update(|x| if let Some(x) = x { x.request_timeout_secs = v.max(5) as u64 })) />
+            </section>
+            <section class="settings-section">
+                <h3>"Network"</h3>
+                <TextField label="RSSHub instance" placeholder="https://rsshub.app"
+                    get=Signal::derive(move || s.with(|x| x.as_ref().map(|x| x.rsshub_url.clone()).unwrap_or_default()))
+                    set=Callback::new(move |v: String| s.update(|x| if let Some(x) = x { x.rsshub_url = v })) />
+                <TextField label="User agent" placeholder="Lumen's own"
+                    get=Signal::derive(move || s.with(|x| x.as_ref().and_then(|x| x.user_agent.clone()).unwrap_or_default()))
+                    set=Callback::new(move |v: String| s.update(|x| if let Some(x) = x { x.user_agent = (!v.trim().is_empty()).then_some(v) })) />
+                <TextField label="Proxy" placeholder="http://, https:// or socks5:// (empty for none)"
+                    get=Signal::derive(move || s.with(|x| x.as_ref().and_then(|x| x.proxy.clone()).unwrap_or_default()))
+                    set=Callback::new(move |v: String| s.update(|x| if let Some(x) = x { x.proxy = (!v.trim().is_empty()).then_some(v) })) />
+            </section>
+            <section class="settings-section">
+                <h3>"Storage"</h3>
+                <NumberField label="Delete read entries older than" unit="days (0 keeps everything)"
+                    get=Signal::derive(move || s.with(|x| x.as_ref().map(|x| x.retention_days.unwrap_or(0).to_string()).unwrap_or_default()))
+                    set=Callback::new(move |v: i64| s.update(|x| if let Some(x) = x { x.retention_days = (v > 0).then_some(v) })) />
+                <p class="muted small">"Starred and read-later entries are always kept."</p>
+            </section>
+            <div class="settings-actions">
+                <button class="button" on:click=move |_| section_reset(app, "fetch", move |v| if let Ok(f) = serde_json::from_value(v) { s.set(Some(f)) })>"Reset"</button>
+                <button class="button primary" on:click=save>"Save"</button>
+            </div>
+        </Show>
+        <section class="settings-section">
+            <h3>"Feed health"</h3>
+            <Show when=move || broken.with(|b| !b.is_empty()) fallback=|| view! { <p class="muted small">"All feeds refreshed fine on their last check."</p> }>
+                <ul class="health" role="list">
+                    <For each=move || broken.get() key=|f| f.id children=move |f| {
+                        let id = f.id;
+                        view! {
+                            <li>
+                                <div>
+                                    <strong>{f.display_title().to_string()}</strong>
+                                    <small class="muted">{format!("Failing{} · {}",
+                                        f.error_since.map(|t| format!(" since {}", relative_time(t))).unwrap_or_default(),
+                                        f.last_error.clone().unwrap_or_default())}</small>
+                                </div>
+                                <button class="button" on:click=move |_| app.refetch(id)>"Re-fetch"</button>
+                                <button class="button" on:click=move |_| app.modal.set(Modal::EditFeed(id))>"Edit"</button>
+                            </li>
+                        }
+                    } />
+                </ul>
+            </Show>
+        </section>
+    }
+}
+
+#[component]
+fn NumberField(
+    label: &'static str,
+    unit: &'static str,
+    get: Signal<String>,
+    set: Callback<i64>,
+) -> impl IntoView {
+    view! {
+        <label class="setting">
+            <span class="setting-text"><span>{label}</span>{(!unit.is_empty()).then(|| view! { <small>{unit}</small> })}</span>
+            <input type="number" min="0" prop:value=move || get.get() on:change=move |ev| { if let Ok(v) = event_target_value(&ev).parse() { set.run(v) } } />
+        </label>
+    }
+}
+
+#[component]
+fn TextField(
+    label: &'static str,
+    placeholder: &'static str,
+    get: Signal<String>,
+    set: Callback<String>,
+) -> impl IntoView {
+    view! {
+        <label class="setting stacked">
+            <span class="setting-text"><span>{label}</span></span>
+            <input type="text" placeholder=placeholder spellcheck="false" prop:value=move || get.get() on:change=move |ev| set.run(event_target_value(&ev)) />
+        </label>
+    }
+}
+
+#[component]
+fn MediaTab() -> impl IntoView {
+    let app = app();
+    let s: RwSignal<Option<MediaSettings>> = RwSignal::new(None);
+    spawn_local(async move {
+        if let Ok(v) = api::media_settings().await {
+            s.set(Some(v));
+        }
+    });
+    let save = move |v: MediaSettings| {
+        spawn_local(async move {
+            match api::save_media_settings(&v).await {
+                Ok(saved) => {
+                    app.proxy_images.set(saved.proxy_images);
+                    s.set(Some(saved));
+                }
+                Err(e) => app.error(e.message),
+            }
+        });
+    };
+    let toggle = move |f: fn(&MediaSettings) -> bool, g: fn(&mut MediaSettings, bool)| {
+        (
+            Signal::derive(move || s.with(|x| x.as_ref().map(f).unwrap_or(false))),
+            Callback::new(move |v: bool| {
+                if let Some(mut x) = s.get_untracked() {
+                    g(&mut x, v);
+                    save(x);
+                }
+            }),
+        )
+    };
+    let (p_g, p_s) = toggle(|x| x.proxy_images, |x, v| x.proxy_images = v);
+    let (d_g, d_s) = toggle(|x| x.probe_dimensions, |x, v| x.probe_dimensions = v);
+    let (b_g, b_s) = toggle(|x| x.blurhash, |x, v| x.blurhash = v);
+    view! {
+        <Show when=move || s.with(|x| x.is_some()) fallback=|| view! { <p class="muted">"Loading…"</p> }>
+            <section class="settings-section">
+                <h3>"Images"</h3>
+                <Toggle label="Load images through Lumen" hint="Image hosts see Lumen instead of you: no IP address, cookies or referrer. Also fixes hotlink-protected images." get=p_g set=p_s />
+                <NumberField label="Image cache" unit="MB on disk (0 turns caching off)"
+                    get=Signal::derive(move || s.with(|x| x.as_ref().map(|x| x.image_cache_mb.to_string()).unwrap_or_default()))
+                    set=Callback::new(move |v: i64| if let Some(mut x) = s.get_untracked() { x.image_cache_mb = v.max(0) as u64; save(x) }) />
+                <Toggle label="Work out image sizes" hint="Keeps layouts from jumping while images load." get=d_g set=d_s />
+                <Toggle label="Blurred placeholders" hint="A soft preview of each entry's first image." get=b_g set=b_s />
+            </section>
+            <div class="settings-actions">
+                <button class="button" on:click=move |_| section_reset(app, "media", move |v| if let Ok(m) = serde_json::from_value::<MediaSettings>(v) {
+                    app.proxy_images.set(m.proxy_images);
+                    s.set(Some(m));
+                })>"Reset"</button>
+            </div>
+        </Show>
+    }
+}
+
+#[component]
+fn ShortcutsTab() -> impl IntoView {
+    view! {
+        <p class="muted small">"Every action is also in the command palette (⌘K). Custom key bindings arrive with the remaining settings work."</p>
+        <ShortcutList />
+    }
+}
+
+/// Shortcuts grouped by category, straight from the command registry.
+#[component]
+pub fn ShortcutList() -> impl IntoView {
+    view! {
+        <div class="shortcuts">
+            {Category::ALL.into_iter().map(|cat| view! {
+                <section>
+                    <h3>{cat.label()}</h3>
+                    <dl>
+                        {COMMANDS.iter().filter(|c| c.category == cat && !c.keys.is_empty()).map(|c| view! {
+                            <div class="shortcut">
+                                <dt>{c.keys.split(' ').map(|alt| view! {
+                                    <span class="keyset">{alt.split('·').map(|k| view! { <kbd>{k.to_string()}</kbd> }).collect_view()}</span>
+                                }).collect_view()}</dt>
+                                <dd>{c.title}</dd>
+                            </div>
+                        }).collect_view()}
+                    </dl>
+                </section>
+            }).collect_view()}
+        </div>
+    }
+}
+
+#[component]
+fn DataTab() -> impl IntoView {
+    let app = app();
+    let busy = RwSignal::new(false);
+    let maintenance = move |what: &'static str| {
+        busy.set(true);
+        spawn_local(async move {
+            let r = if what == "vacuum" {
+                api::vacuum().await
+            } else {
+                api::reindex().await
+            };
+            busy.set(false);
+            match r {
+                Ok(()) => app.toast(if what == "vacuum" {
+                    "Database compacted"
+                } else {
+                    "Search index rebuilt"
+                }),
+                Err(e) => app.error(e.message),
+            }
+        });
+    };
+    view! {
+        <DataPanel />
+        <section class="settings-section">
+            <h3><Icon i=I::Layers size=16 />"Maintenance"</h3>
+            <div class="row-buttons">
+                <button class="button" disabled=move || busy.get() on:click=move |_| maintenance("vacuum")>"Compact database"</button>
+                <button class="button" disabled=move || busy.get() on:click=move |_| maintenance("reindex")>"Rebuild search index"</button>
+            </div>
+        </section>
+    }
+}

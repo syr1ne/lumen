@@ -22,7 +22,10 @@ enum Zone {
 #[component]
 pub fn Sidebar() -> impl IntoView {
     let app = app();
-    let rows = Memo::new(move |_| app.tree.with(|t| visible_rows(t, app.view.get())));
+    let rows = Memo::new(move |_| {
+        let opts = app.row_opts();
+        app.tree.with(|t| visible_rows(t, app.view.get(), &opts))
+    });
     let by_view = Memo::new(move |_| app.tree.with(unread_by_view));
     // Drag state lives here (dataTransfer isn't readable during dragover).
     let dragging: RwSignal<Vec<TreeKey>> = RwSignal::new(vec![]);
@@ -86,6 +89,8 @@ pub fn Sidebar() -> impl IntoView {
                 <CollectionItem label="Starred" icon=I::Star source=Source::Starred count=Signal::derive(|| 0) />
                 <CollectionItem label="Read later" icon=I::Bookmark source=Source::ReadLater count=Signal::derive(|| 0) />
                 <CollectionItem label="History" icon=I::History source=Source::History count=Signal::derive(|| 0) />
+                <CollectionItem label="Everything" icon=I::Inbox source=Source::Everything
+                    count=Signal::derive(move || app.tree.with(|t| t.total_unread)) />
             </ul>
 
             <div class="section-head">
@@ -105,7 +110,10 @@ pub fn Sidebar() -> impl IntoView {
                 <For
                     each=move || rows.get()
                     key=|row| format!("{row:?}")
-                    children=move |row| view! { <TreeItem row=row dragging=dragging drop_hint=drop_hint /> }
+                    children=move |row| match row {
+                        TreeRow::Group { .. } => view! { <GroupRow row=row /> }.into_any(),
+                        row => view! { <TreeItem row=row dragging=dragging drop_hint=drop_hint /> }.into_any(),
+                    }
                 />
             </ul>
             <Show when=move || rows.with(|r| r.is_empty()) && app.tree.with(|t| t.folders.is_empty() && t.feeds.is_empty())>
@@ -165,11 +173,16 @@ fn TreeItem(
     drop_hint: RwSignal<Option<(TreeKey, Zone)>>,
 ) -> impl IntoView {
     let app = app();
-    let key = row.key();
+    let key = row.key().expect("TreeItem renders feeds and folders only");
     let (depth, unread) = match &row {
-        TreeRow::Folder { depth, unread, .. } | TreeRow::Feed { depth, unread, .. } => {
-            (*depth, *unread)
-        }
+        TreeRow::Folder { depth, unread, .. }
+        | TreeRow::Feed { depth, unread, .. }
+        | TreeRow::Group { depth, unread, .. } => (*depth, *unread),
+    };
+    let show_counts = move || app.ui.with(|u| u.show_unread_counts);
+    let (folder_icon, folder_color) = match &row {
+        TreeRow::Folder { folder, .. } => (folder.icon.clone(), folder.color.clone()),
+        _ => (None, None),
     };
     let is_folder = matches!(row, TreeRow::Folder { .. });
     let (label, collapsed, has_children, error, icon_url) = match &row {
@@ -188,11 +201,18 @@ fn TreeItem(
             feed.display_title().to_string(),
             false,
             false,
-            feed.last_error.clone().filter(|_| feed.error_count > 0),
+            feed.last_error
+                .clone()
+                .filter(|_| feed.error_count > 0)
+                .map(|e| match feed.error_since {
+                    Some(t) => format!("Failing since {} ago: {e}", crate::util::relative_time(t)),
+                    None => format!("Last refresh failed: {e}"),
+                }),
             feed.site_url
                 .as_deref()
                 .map(|s| format!("{}/favicon.ico", s.trim_end_matches('/'))),
         ),
+        TreeRow::Group { .. } => unreachable!(),
     };
     let source = match key {
         TreeKey::Folder(id) => Source::Folder(id),
@@ -290,7 +310,7 @@ fn TreeItem(
                 class:has-unread=(unread > 0)
                 class:errored=error.is_some()
                 style:padding-left=format!("{}px", 10 + depth * 14)
-                title=error.clone().map(|e| format!("Last refresh failed: {e}"))
+                title=error.clone()
                 on:click=on_click
                 on:dblclick=move |_| app.renaming.set(Some(key))
                 on:contextmenu=on_contextmenu
@@ -306,7 +326,14 @@ fn TreeItem(
                             tabindex="-1" on:click=toggle>
                             <Icon i=I::Chevron size=14 />
                         </button>
-                        <Icon i=if collapsed { I::Folder } else { I::FolderOpen } size=16 />
+                        {match folder_icon.clone() {
+                            Some(emoji) => view! { <span class="folder-emoji" aria-hidden="true">{emoji}</span> }.into_any(),
+                            None => view! {
+                                <span class="folder-glyph" style:color=folder_color.clone()>
+                                    <Icon i=if collapsed { I::Folder } else { I::FolderOpen } size=16 />
+                                </span>
+                            }.into_any(),
+                        }}
                     }.into_any()
                 } else {
                     view! { <FeedIcon url=icon_url /> }.into_any()
@@ -317,7 +344,42 @@ fn TreeItem(
                     view! { <span class="row-label">{label_clone.clone()}</span> }.into_any()
                 }}
                 {error.is_some().then(|| view! { <span class="err-dot" aria-label="Refresh failing"></span> })}
-                {(unread > 0).then(|| view! { <span class="count">{unread}</span> })}
+                {move || (unread > 0 && show_counts()).then(|| view! { <span class="count">{unread}</span> })}
+            </div>
+        </li>
+    }
+}
+
+/// A virtual "same website" group inside a folder (`group_by_site`).
+#[component]
+fn GroupRow(row: TreeRow) -> impl IntoView {
+    let app = app();
+    let TreeRow::Group {
+        id,
+        host,
+        depth,
+        unread,
+        count,
+        collapsed,
+    } = row
+    else {
+        unreachable!()
+    };
+    let id2 = id.clone();
+    let title = format!("{count} feeds from {host}");
+    view! {
+        <li role="treeitem" class="tree-item" attr:aria-level=(depth + 1).to_string() aria-expanded=(!collapsed).to_string()>
+            <div class="row group-row" style:padding-left=format!("{}px", 10 + depth * 14)
+                title=title
+                on:click=move |ev| {
+                    ev.stop_propagation();
+                    let id = id2.clone();
+                    app.collapsed_groups.update(|g| { if !g.remove(&id) { g.insert(id); } });
+                }>
+                <span class="chevron" class:open=!collapsed><Icon i=I::Chevron size=14 /></span>
+                <Icon i=I::Layers size=15 />
+                <span class="row-label">{host}</span>
+                {move || (unread > 0 && app.ui.with(|u| u.show_unread_counts)).then(|| view! { <span class="count">{unread}</span> })}
             </div>
         </li>
     }

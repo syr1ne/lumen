@@ -21,6 +21,7 @@ pub enum I {
     X,
     History,
     Layers,
+    Inbox,
     Article,
     Social,
     Picture,
@@ -65,6 +66,9 @@ fn paths(i: I) -> &'static str {
         I::Chevron => "M9 6l6 6-6 6",
         I::X => "M6 6l12 12M18 6L6 18",
         I::History => "M4 12a8 8 0 1 0 2.4-5.7L4 8.5M4 4v4.5h4.5M12 8v4.5l3 2",
+        I::Inbox => {
+            "M3.5 13.5l2.6-7.3a1 1 0 0 1 .9-.7h10a1 1 0 0 1 .9.7l2.6 7.3v5a1 1 0 0 1-1 1h-15a1 1 0 0 1-1-1zM3.5 13.5h5l1 2h5l1-2h5"
+        }
         I::Layers => "M12 3.5l8.5 4.5L12 12.5 3.5 8zM3.5 12l8.5 4.5 8.5-4.5M3.5 16l8.5 4.5 8.5-4.5",
         I::Article => "M5.5 3.5h13v17h-13zM8.5 8h7M8.5 12h7M8.5 16h4",
         I::Social => "M4 5.5h16v10H9l-5 4z",

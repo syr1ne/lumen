@@ -1,9 +1,11 @@
 //! Lumen web UI: Leptos (client-side rendered) compiled to WASM.
 
 mod api;
+mod commands;
 mod components;
 mod icons;
 mod keys;
+mod router;
 mod sse;
 mod state;
 mod util;
@@ -13,9 +15,11 @@ use leptos::{prelude::*, task::spawn_local};
 use crate::{
     components::{
         add_feed::AddFeed,
-        overlays::{ContextMenu, DataDialog, HelpDialog, Toasts},
+        dialogs::{EditFeed, EditFolder, MoveTo},
+        overlays::{ContextMenu, DataDialog, EntryMenu, HelpDialog, Toasts},
         palette::Palette,
         reader::Reader,
+        settings::SettingsDialog,
         sidebar::Sidebar,
         timeline::Timeline,
     },
@@ -44,7 +48,9 @@ fn Root() -> impl IntoView {
 
     // Initial load, live updates, shortcuts.
     app.reload_tree();
-    app.reload_entries();
+    app.load_ui();
+    // Reads the URL (list, view, open entry) and loads the first page.
+    router::install(app);
     spawn_local(async move {
         if let Ok(s) = api::media_settings().await {
             app.proxy_images.set(s.proxy_images);
@@ -66,6 +72,7 @@ fn Root() -> impl IntoView {
 
     view! {
         <div class="app"
+            class:sidebar-hidden=move || app.ui.with(|u| u.sidebar_collapsed)
             data-pane=move || match app.focus.get() { Pane::Sidebar => "sidebar", Pane::List => "list", Pane::Reader => "reader" }
             style:--sidebar-w=move || format!("{}px", sidebar_w.get())
             style:--list-w=move || format!("{}px", list_w.get())>
@@ -84,8 +91,13 @@ fn Root() -> impl IntoView {
             Modal::AddFeed => view! { <AddFeed /> }.into_any(),
             Modal::Help => view! { <HelpDialog /> }.into_any(),
             Modal::Data => view! { <DataDialog /> }.into_any(),
+            Modal::Settings(tab) => view! { <SettingsDialog tab=tab /> }.into_any(),
+            Modal::EditFeed(id) => view! { <EditFeed id=id /> }.into_any(),
+            Modal::EditFolder(id) => view! { <EditFolder id=id /> }.into_any(),
+            Modal::MoveTo => view! { <MoveTo /> }.into_any(),
         }}
         <ContextMenu />
+        <EntryMenu />
         <Toasts />
         <ThemeToggle />
     }

@@ -19,6 +19,8 @@ pub enum Source {
     Starred,
     ReadLater,
     History,
+    /// Every entry from every view.
+    Everything,
     Search(String),
 }
 
@@ -42,6 +44,42 @@ pub enum Modal {
     AddFeed,
     Help,
     Data,
+    Settings(SettingsTab),
+    EditFeed(i64),
+    EditFolder(i64),
+    /// Move `App::move_targets` to another folder.
+    MoveTo,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SettingsTab {
+    General,
+    Appearance,
+    Feeds,
+    Media,
+    Shortcuts,
+    Data,
+}
+
+impl SettingsTab {
+    pub const ALL: [SettingsTab; 6] = [
+        SettingsTab::General,
+        SettingsTab::Appearance,
+        SettingsTab::Feeds,
+        SettingsTab::Media,
+        SettingsTab::Shortcuts,
+        SettingsTab::Data,
+    ];
+    pub fn label(self) -> &'static str {
+        match self {
+            SettingsTab::General => "General",
+            SettingsTab::Appearance => "Appearance",
+            SettingsTab::Feeds => "Feeds",
+            SettingsTab::Media => "Images & media",
+            SettingsTab::Shortcuts => "Shortcuts",
+            SettingsTab::Data => "Data",
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -61,11 +99,16 @@ impl Theme {
     }
 }
 
+/// A deferred action (toast button / undo). A plain `Arc`, not a Leptos
+/// `Callback`: callbacks are owned by the component that created them, and
+/// undo must keep working after the menu or dialog that started it closes.
+pub type Action = std::sync::Arc<dyn Fn() + Send + Sync>;
+
 #[derive(Clone)]
 pub struct Toast {
     pub id: u64,
     pub text: String,
-    pub action: Option<(String, Callback<()>)>,
+    pub action: Option<(String, Action)>,
     pub error: bool,
 }
 
@@ -73,6 +116,14 @@ pub struct Toast {
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct MenuState {
     pub target: TreeKey,
+    pub x: f64,
+    pub y: f64,
+}
+
+/// Right-click menu on a timeline entry.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct EntryMenu {
+    pub id: i64,
     pub x: f64,
     pub y: f64,
 }
@@ -91,13 +142,24 @@ pub enum TreeRow {
         depth: usize,
         unread: i64,
     },
+    /// Virtual group of feeds from the same website (`group_by_site`).
+    Group {
+        id: String,
+        host: String,
+        depth: usize,
+        unread: i64,
+        count: usize,
+        collapsed: bool,
+    },
 }
 
 impl TreeRow {
-    pub fn key(&self) -> TreeKey {
+    /// Feeds and folders have a key; virtual "by site" groups don't.
+    pub fn key(&self) -> Option<TreeKey> {
         match self {
-            TreeRow::Folder { folder, .. } => TreeKey::Folder(folder.id),
-            TreeRow::Feed { feed, .. } => TreeKey::Feed(feed.id),
+            TreeRow::Folder { folder, .. } => Some(TreeKey::Folder(folder.id)),
+            TreeRow::Feed { feed, .. } => Some(TreeKey::Feed(feed.id)),
+            TreeRow::Group { .. } => None,
         }
     }
 }
@@ -130,10 +192,24 @@ pub struct App {
 
     pub toasts: RwSignal<Vec<Toast>>,
     pub proxy_images: RwSignal<bool>,
+    /// Server-side UI preferences (see `UiSettings`).
+    pub ui: RwSignal<UiSettings>,
+    pub entry_menu: RwSignal<Option<EntryMenu>>,
+    pub move_targets: RwSignal<Vec<TreeKey>>,
+    /// Feeds / folders removed in the UI whose deletion is still undoable.
+    pub pending_removal: RwSignal<HashSet<TreeKey>>,
+    /// Folder groups ("by site") the user collapsed, keyed by folder + host.
+    pub collapsed_groups: RwSignal<HashSet<String>>,
+    /// Full text toggled on in the reader, per entry.
+    pub show_full_text: RwSignal<HashSet<i64>>,
+    /// Entry whose original page is embedded in the reader.
+    pub show_website: RwSignal<Option<i64>>,
     pub theme: RwSignal<Theme>,
     pub connected: RwSignal<bool>,
     next_toast: StoredValue<u64>,
     tree_refresh_queued: StoredValue<bool>,
+    ui_save_queued: StoredValue<bool>,
+    undo_stack: StoredValue<Vec<Action>>,
 }
 
 pub fn app() -> App {
@@ -164,6 +240,13 @@ impl App {
             renaming: RwSignal::new(None),
             toasts: RwSignal::new(vec![]),
             proxy_images: RwSignal::new(true),
+            ui: RwSignal::new(UiSettings::default()),
+            entry_menu: RwSignal::new(None),
+            move_targets: RwSignal::new(vec![]),
+            pending_removal: RwSignal::new(HashSet::new()),
+            collapsed_groups: RwSignal::new(HashSet::new()),
+            show_full_text: RwSignal::new(HashSet::new()),
+            show_website: RwSignal::new(None),
             theme: RwSignal::new(crate::util::load_pref("theme").map_or(Theme::System, |t| {
                 match t.as_str() {
                     "light" => Theme::Light,
@@ -174,6 +257,8 @@ impl App {
             connected: RwSignal::new(true),
             next_toast: StoredValue::new(0),
             tree_refresh_queued: StoredValue::new(false),
+            ui_save_queued: StoredValue::new(false),
+            undo_stack: StoredValue::new(vec![]),
         }
     }
 
@@ -187,15 +272,126 @@ impl App {
         self.push_toast(text.into(), None, true);
     }
 
+    /// A toast with an Undo button; ⌘Z runs the most recent undo too.
     pub fn toast_undo(&self, text: impl Into<String>, undo: impl Fn() + Send + Sync + 'static) {
-        self.push_toast(
-            text.into(),
-            Some(("Undo".into(), Callback::new(move |_| undo()))),
-            false,
+        let done = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let cb: Action = std::sync::Arc::new(move || {
+            // Each undo runs at most once (button and ⌘Z share it).
+            if !done.swap(true, std::sync::atomic::Ordering::SeqCst) {
+                undo();
+            }
+        });
+        self.undo_stack.update_value(|s| {
+            s.push(cb.clone());
+            if s.len() > 20 {
+                s.remove(0);
+            }
+        });
+        self.push_toast(text.into(), Some(("Undo".into(), cb)), false);
+    }
+
+    /// ⌘Z: undo the most recent undoable action.
+    pub fn undo_last(&self) {
+        match self.undo_stack.try_update_value(|s| s.pop()).flatten() {
+            Some(cb) => cb(),
+            None => self.toast("Nothing to undo"),
+        }
+    }
+
+    /// Run `commit` after the undo window unless the user undoes first.
+    /// Used for unsubscribe / delete so mistakes cost nothing.
+    pub fn deferred(
+        &self,
+        text: impl Into<String>,
+        key: TreeKey,
+        commit: impl Fn() + Send + Sync + 'static,
+    ) {
+        let undone = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        self.pending_removal.update(|p| {
+            p.insert(key);
+        });
+        let u = undone.clone();
+        let this = *self;
+        self.toast_undo(text, move || {
+            u.store(true, std::sync::atomic::Ordering::SeqCst);
+            this.pending_removal.update(|p| {
+                p.remove(&key);
+            });
+        });
+        set_timeout(
+            move || {
+                if !undone.load(std::sync::atomic::Ordering::SeqCst) {
+                    commit();
+                }
+            },
+            std::time::Duration::from_millis(6000),
         );
     }
 
-    fn push_toast(&self, text: String, action: Option<(String, Callback<()>)>, error: bool) {
+    // ── UI settings ─────────────────────────────────────────────────────────
+
+    pub fn load_ui(&self) {
+        let this = *self;
+        spawn_local(async move {
+            if let Ok(ui) = api::ui_settings().await {
+                let changed_filter = ui.unread_only != this.unread_only.get_untracked()
+                    || ui.sort != this.ui.with_untracked(|u| u.sort);
+                this.unread_only.set(ui.unread_only);
+                this.ui.set(ui);
+                if changed_filter {
+                    this.reload_entries();
+                }
+            }
+        });
+    }
+
+    /// Change a UI setting and save it (debounced).
+    pub fn update_ui(&self, f: impl FnOnce(&mut UiSettings)) {
+        self.ui.update(f);
+        if self.ui_save_queued.get_value() {
+            return;
+        }
+        self.ui_save_queued.set_value(true);
+        let this = *self;
+        set_timeout(
+            move || {
+                this.ui_save_queued.set_value(false);
+                let ui = this.ui.get_untracked();
+                spawn_local(async move {
+                    if let Err(e) = api::save_ui_settings(&ui).await {
+                        this.error(format!("Couldn't save settings: {e}"));
+                    }
+                });
+            },
+            std::time::Duration::from_millis(300),
+        );
+    }
+
+    pub fn set_unread_only(&self, on: bool) {
+        self.unread_only.set(on);
+        self.update_ui(|u| u.unread_only = on);
+        self.reload_entries();
+    }
+
+    /// Effective sort for the current list (folder override, then global).
+    pub fn effective_sort(&self) -> SortOrder {
+        let global = self.ui.with_untracked(|u| u.sort);
+        match self.source.get_untracked() {
+            Source::Folder(id) => self
+                .folder(id)
+                .and_then(|f| f.settings.sort)
+                .unwrap_or(global),
+            Source::Feed(id) => self
+                .feed(id)
+                .and_then(|f| f.folder_id)
+                .and_then(|fid| self.folder(fid))
+                .and_then(|f| f.settings.sort)
+                .unwrap_or(global),
+            _ => global,
+        }
+    }
+
+    fn push_toast(&self, text: String, action: Option<(String, Action)>, error: bool) {
         let id = self.next_toast.get_value();
         self.next_toast.set_value(id + 1);
         self.toasts.update(|t| {
@@ -345,6 +541,7 @@ impl App {
             cursor,
             limit: Some(60),
             filter: base_filter,
+            sort: self.effective_sort(),
             ..Default::default()
         };
         match self.source.get_untracked() {
@@ -357,6 +554,7 @@ impl App {
             Source::Starred => q.filter = Filter::Starred,
             Source::ReadLater => q.filter = Filter::ReadLater,
             Source::History => q.filter = Filter::History,
+            Source::Everything => {}
             Source::Search(_) => {}
         }
         q
@@ -598,7 +796,9 @@ impl App {
     pub fn open_entry(&self, id: i64) {
         self.selected.set(Some(id));
         self.ensure_cached(id);
-        self.set_read(id, true);
+        if self.ui.with_untracked(|u| u.mark_read_on_open) {
+            self.set_read(id, true);
+        }
         let next = self.entries.with_untracked(|l| {
             l.iter()
                 .position(|e| e.id == id)
@@ -641,6 +841,16 @@ impl App {
                 .with_untracked(|l| l.iter().position(|e| e.id == id))
         });
         let next = match idx {
+            Some(i) if i as i64 + delta < 0 => {
+                self.toast("Already at the first entry");
+                return;
+            }
+            Some(i)
+                if i as i64 + delta >= list_len && self.cursor.with_untracked(|c| c.is_none()) =>
+            {
+                self.toast("Already at the last entry");
+                return;
+            }
             Some(i) => (i as i64 + delta).clamp(0, list_len - 1),
             None => 0,
         } as usize;
@@ -775,9 +985,204 @@ impl App {
         });
     }
 
+    /// Mark several entries read at once (scroll-past marking).
+    pub fn mark_read_batch(&self, ids: Vec<i64>) {
+        let now = js_sys::Date::now() as i64;
+        let mut per_feed: HashMap<i64, i64> = HashMap::new();
+        let ids: Vec<i64> = self.entries.with_untracked(|l| {
+            ids.into_iter()
+                .filter(|id| l.iter().any(|e| e.id == *id && e.read_at.is_none()))
+                .inspect(|id| {
+                    if let Some(f) = l.iter().find(|e| e.id == *id).and_then(|e| e.feed_id) {
+                        *per_feed.entry(f).or_default() += 1;
+                    }
+                })
+                .collect()
+        });
+        if ids.is_empty() {
+            return;
+        }
+        self.entries.update(|l| {
+            for e in l.iter_mut().filter(|e| ids.contains(&e.id)) {
+                e.read_at = Some(now);
+            }
+        });
+        for (f, n) in per_feed {
+            self.adjust_unread(f, -n);
+        }
+        let this = *self;
+        spawn_local(async move {
+            if let Err(e) = api::set_state(&EntryStatePatch {
+                ids,
+                read: Some(true),
+                ..Default::default()
+            })
+            .await
+            {
+                this.error(format!("Couldn't mark as read: {e}"));
+                this.reload_tree();
+            }
+        });
+    }
+
     /// Show entries that arrived since the list was loaded.
     pub fn show_new(&self) {
         self.reload_entries();
+    }
+
+    /// Mark everything above or below an entry (in list order) as read.
+    pub fn mark_relative(&self, id: i64, above: bool) {
+        let Some(scope) = self.current_scope() else {
+            self.toast("Open a feed, folder or view to use this");
+            return;
+        };
+        let Some((idx, ts)) = self.entries.with_untracked(|l| {
+            l.iter()
+                .position(|e| e.id == id)
+                .map(|i| (i, l[i].published_at.unwrap_or(l[i].inserted_at)))
+        }) else {
+            return;
+        };
+        let newest_first = self.effective_sort() == SortOrder::Newest;
+        let (older_than, newer_than) = if above == newest_first {
+            (None, Some(ts))
+        } else {
+            (Some(ts), None)
+        };
+        let now = js_sys::Date::now() as i64;
+        let before = self.entries.get_untracked();
+        self.entries.update(|l| {
+            for (i, e) in l.iter_mut().enumerate() {
+                if (above && i < idx) || (!above && i > idx) {
+                    e.read_at = e.read_at.or(Some(now));
+                }
+            }
+        });
+        let this = *self;
+        spawn_local(async move {
+            match api::mark_read(&MarkReadRequest {
+                scope,
+                older_than,
+                newer_than,
+            })
+            .await
+            {
+                Ok(r) => {
+                    this.reload_tree();
+                    let ids = r.ids;
+                    let n = ids.len();
+                    this.toast_undo(format!("Marked {n} as read"), move || {
+                        let ids = ids.clone();
+                        let before = before.clone();
+                        spawn_local(async move {
+                            if api::set_state(&EntryStatePatch {
+                                ids,
+                                read: Some(false),
+                                ..Default::default()
+                            })
+                            .await
+                            .is_ok()
+                            {
+                                this.entries.set(before);
+                                this.reload_tree();
+                            }
+                        });
+                    });
+                }
+                Err(e) => {
+                    this.entries.set(before);
+                    this.error(format!("Couldn't mark as read: {e}"));
+                }
+            }
+        });
+    }
+
+    /// Unsubscribe with a 6-second undo window.
+    pub fn unsubscribe(&self, id: i64) {
+        let name = self
+            .feed(id)
+            .map(|f| f.display_title().to_string())
+            .unwrap_or_else(|| "feed".into());
+        if self.source.get_untracked() == Source::Feed(id) {
+            self.select_source(Source::All);
+        }
+        let this = *self;
+        self.deferred(
+            format!("Unsubscribed from {name}"),
+            TreeKey::Feed(id),
+            move || {
+                spawn_local(async move {
+                    match api::unsubscribe(id).await {
+                        Ok(()) => {
+                            this.pending_removal.update(|p| {
+                                p.remove(&TreeKey::Feed(id));
+                            });
+                            this.reload_tree();
+                        }
+                        Err(e) => {
+                            this.pending_removal.update(|p| {
+                                p.remove(&TreeKey::Feed(id));
+                            });
+                            this.error(format!("Couldn't unsubscribe: {e}"));
+                        }
+                    }
+                });
+            },
+        );
+    }
+
+    /// Delete a folder with a 6-second undo window.
+    pub fn delete_folder(&self, id: i64, mode: DeleteMode) {
+        let name = self
+            .folder(id)
+            .map(|f| f.name)
+            .unwrap_or_else(|| "folder".into());
+        if self.source.get_untracked() == Source::Folder(id) {
+            self.select_source(Source::All);
+        }
+        let this = *self;
+        let what = if mode == DeleteMode::DeleteFeeds {
+            "and its feeds "
+        } else {
+            ""
+        };
+        self.deferred(
+            format!("Deleted {name} {what}"),
+            TreeKey::Folder(id),
+            move || {
+                spawn_local(async move {
+                    let result = api::delete_folder(id, mode).await;
+                    this.pending_removal.update(|p| {
+                        p.remove(&TreeKey::Folder(id));
+                    });
+                    match result {
+                        Ok(()) => this.reload_tree(),
+                        Err(e) => this.error(format!("Couldn't delete folder: {e}")),
+                    }
+                });
+            },
+        );
+    }
+
+    /// Open the "Move to…" picker for these items.
+    pub fn ask_move(&self, items: Vec<TreeKey>) {
+        if items.is_empty() {
+            return;
+        }
+        self.move_targets.set(items);
+        self.modal.set(Modal::MoveTo);
+    }
+
+    /// The feed or folder keyboard actions apply to: the sidebar cursor, else
+    /// the open feed/folder.
+    pub fn current_subscription(&self) -> Option<TreeKey> {
+        self.tree_cursor
+            .get_untracked()
+            .or_else(|| match self.source.get_untracked() {
+                Source::Feed(id) => Some(TreeKey::Feed(id)),
+                Source::Folder(id) => Some(TreeKey::Folder(id)),
+                _ => None,
+            })
     }
 
     // ── Moving things around (drag and drop) ────────────────────────────────
@@ -880,29 +1285,147 @@ fn view_unread(n: &FolderNode, view: ViewType) -> i64 {
         + n.children.iter().map(|c| view_unread(c, view)).sum::<i64>()
 }
 
-/// Flatten the tree into visible rows for `view`, honouring collapsed folders.
-pub fn visible_rows(t: &Tree, view: ViewType) -> Vec<TreeRow> {
-    fn walk(nodes: &[FolderNode], view: ViewType, depth: usize, out: &mut Vec<TreeRow>) {
-        for n in nodes.iter().filter(|n| folder_visible(n, view)) {
-            let kids: Vec<&FolderNode> = n
-                .children
-                .iter()
-                .filter(|c| folder_visible(c, view))
-                .collect();
-            let feeds: Vec<&FeedWithCount> = n
-                .feeds
-                .iter()
-                .filter(|f| f.feed.view_type == view)
-                .collect();
-            out.push(TreeRow::Folder {
-                folder: n.folder.clone(),
+/// Options that shape the sidebar rows.
+#[derive(Debug, Clone, Default)]
+pub struct RowOpts {
+    pub sort: SubscriptionSort,
+    pub group_by_site: bool,
+    /// Hide feeds/folders with nothing unread (only while "Unread" is on).
+    pub hide_read: bool,
+    pub pending_removal: HashSet<TreeKey>,
+    pub collapsed_groups: HashSet<String>,
+}
+
+impl App {
+    /// Same as `row_opts` without subscribing (for event handlers).
+    pub fn row_opts_untracked(&self) -> RowOpts {
+        untrack(|| self.row_opts())
+    }
+
+    /// Re-fetch a feed ignoring HTTP caches.
+    pub fn refetch(&self, id: i64) {
+        let this = *self;
+        self.toast("Re-fetching…");
+        spawn_local(async move {
+            match api::refetch(id).await {
+                Ok(r) => {
+                    match r.error {
+                        Some(e) => this.error(format!("Re-fetch failed: {e}")),
+                        None if r.new_entries > 0 => {
+                            this.toast(format!("{} new entries", r.new_entries))
+                        }
+                        None => this.toast("Feed is up to date"),
+                    }
+                    this.reload_tree();
+                    this.reload_entries();
+                }
+                Err(e) => this.error(format!("Re-fetch failed: {e}")),
+            }
+        });
+    }
+
+    pub fn row_opts(&self) -> RowOpts {
+        let ui = self.ui.get();
+        RowOpts {
+            sort: ui.subscription_sort,
+            group_by_site: ui.group_by_site,
+            hide_read: ui.hide_read_subscriptions && self.unread_only.get(),
+            pending_removal: self.pending_removal.get(),
+            collapsed_groups: self.collapsed_groups.get(),
+        }
+    }
+}
+
+fn site_of(f: &Feed) -> String {
+    crate::util::host(f.site_url.as_deref().unwrap_or(&f.url))
+}
+
+/// Flatten the tree into visible rows for `view`, honouring collapsed folders
+/// and the sidebar options.
+pub fn visible_rows(t: &Tree, view: ViewType, o: &RowOpts) -> Vec<TreeRow> {
+    fn sort_feeds(feeds: &mut [&FeedWithCount], s: SubscriptionSort) {
+        let name = |f: &FeedWithCount| f.feed.display_title().to_lowercase();
+        match s {
+            SubscriptionSort::Manual => {}
+            SubscriptionSort::NameAsc => feeds.sort_by_key(|f| name(f)),
+            SubscriptionSort::NameDesc => feeds.sort_by_key(|f| std::cmp::Reverse(name(f))),
+            SubscriptionSort::UnreadDesc => {
+                feeds.sort_by_key(|f| (std::cmp::Reverse(f.unread), name(f)))
+            }
+            SubscriptionSort::UnreadAsc => feeds.sort_by_key(|f| (f.unread, name(f))),
+        }
+    }
+    fn sort_folders(folders: &mut [(&FolderNode, i64)], s: SubscriptionSort) {
+        let name = |f: &FolderNode| f.folder.name.to_lowercase();
+        match s {
+            SubscriptionSort::Manual => {}
+            SubscriptionSort::NameAsc => folders.sort_by_key(|(f, _)| name(f)),
+            SubscriptionSort::NameDesc => folders.sort_by_key(|(f, _)| std::cmp::Reverse(name(f))),
+            SubscriptionSort::UnreadDesc => {
+                folders.sort_by_key(|(f, u)| (std::cmp::Reverse(*u), name(f)))
+            }
+            SubscriptionSort::UnreadAsc => folders.sort_by_key(|(f, u)| (*u, name(f))),
+        }
+    }
+    fn feeds_level(
+        parent: &str,
+        feeds: &[FeedWithCount],
+        view: ViewType,
+        depth: usize,
+        o: &RowOpts,
+        out: &mut Vec<TreeRow>,
+    ) {
+        let mut list: Vec<&FeedWithCount> = feeds
+            .iter()
+            .filter(|f| {
+                f.feed.view_type == view && !o.pending_removal.contains(&TreeKey::Feed(f.feed.id))
+            })
+            .filter(|f| !o.hide_read || f.unread > 0)
+            .collect();
+        sort_feeds(&mut list, o.sort);
+        if !o.group_by_site {
+            for f in list {
+                out.push(TreeRow::Feed {
+                    feed: Box::new(f.feed.clone()),
+                    depth,
+                    unread: f.unread,
+                });
+            }
+            return;
+        }
+        // Group feeds sharing a site (2+), keeping first-appearance order.
+        let mut order: Vec<String> = vec![];
+        let mut by_site: HashMap<String, Vec<&FeedWithCount>> = HashMap::new();
+        for f in list {
+            let h = site_of(&f.feed);
+            if !by_site.contains_key(&h) {
+                order.push(h.clone());
+            }
+            by_site.entry(h).or_default().push(f);
+        }
+        for h in order {
+            let group = &by_site[&h];
+            if group.len() < 2 {
+                let f = group[0];
+                out.push(TreeRow::Feed {
+                    feed: Box::new(f.feed.clone()),
+                    depth,
+                    unread: f.unread,
+                });
+                continue;
+            }
+            let id = format!("{parent}/{h}");
+            let collapsed = o.collapsed_groups.contains(&id);
+            out.push(TreeRow::Group {
+                id: id.clone(),
+                host: h.clone(),
                 depth,
-                unread: view_unread(n, view),
-                has_children: !kids.is_empty() || !feeds.is_empty(),
+                unread: group.iter().map(|f| f.unread).sum(),
+                count: group.len(),
+                collapsed,
             });
-            if !n.folder.collapsed {
-                walk(&n.children, view, depth + 1, out);
-                for f in feeds {
+            if !collapsed {
+                for f in group {
                     out.push(TreeRow::Feed {
                         feed: Box::new(f.feed.clone()),
                         depth: depth + 1,
@@ -912,15 +1435,41 @@ pub fn visible_rows(t: &Tree, view: ViewType) -> Vec<TreeRow> {
             }
         }
     }
-    let mut out = vec![];
-    walk(&t.folders, view, 0, &mut out);
-    for f in t.feeds.iter().filter(|f| f.feed.view_type == view) {
-        out.push(TreeRow::Feed {
-            feed: Box::new(f.feed.clone()),
-            depth: 0,
-            unread: f.unread,
-        });
+    fn walk(
+        nodes: &[FolderNode],
+        view: ViewType,
+        depth: usize,
+        o: &RowOpts,
+        out: &mut Vec<TreeRow>,
+    ) {
+        let mut folders: Vec<(&FolderNode, i64)> = nodes
+            .iter()
+            .filter(|n| {
+                folder_visible(n, view)
+                    && !o.pending_removal.contains(&TreeKey::Folder(n.folder.id))
+            })
+            .map(|n| (n, view_unread(n, view)))
+            .filter(|(_, u)| !o.hide_read || *u > 0)
+            .collect();
+        sort_folders(&mut folders, o.sort);
+        for (n, unread) in folders {
+            let kids = n.children.iter().any(|c| folder_visible(c, view));
+            let feeds = n.feeds.iter().any(|f| f.feed.view_type == view);
+            out.push(TreeRow::Folder {
+                folder: n.folder.clone(),
+                depth,
+                unread,
+                has_children: kids || feeds,
+            });
+            if !n.folder.collapsed {
+                walk(&n.children, view, depth + 1, o, out);
+                feeds_level(&n.folder.id.to_string(), &n.feeds, view, depth + 1, o, out);
+            }
+        }
     }
+    let mut out = vec![];
+    walk(&t.folders, view, 0, o, &mut out);
+    feeds_level("root", &t.feeds, view, 0, o, &mut out);
     out
 }
 

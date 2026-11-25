@@ -1,4 +1,6 @@
-//! Context menu, toasts, the shortcut sheet and the data (OPML) dialog.
+//! Context menus, toasts, the shortcut sheet and the data (OPML) panel.
+
+use std::collections::HashSet;
 
 use leptos::{prelude::*, task::spawn_local};
 use lumen_types::*;
@@ -6,18 +8,46 @@ use wasm_bindgen::JsCast;
 
 use crate::{
     api,
+    components::settings::ShortcutList,
     icons::{I, Icon},
-    keys::SHORTCUTS,
-    state::{Modal, TreeKey, app},
+    state::{App, Modal, Pane, Source, TreeKey, app},
     util::{copy_to_clipboard, open_in_new_tab},
 };
 
-// ── Context menu ────────────────────────────────────────────────────────────
+fn menu_pos(x: f64, y: f64, h: f64) -> (f64, f64) {
+    let (vw, vh) = crate::util::viewport();
+    (x.min(vw - 250.0).max(8.0), y.min(vh - h).max(8.0))
+}
+
+#[component]
+fn MenuItem(
+    icon: I,
+    label: String,
+    #[prop(optional)] keys: &'static str,
+    #[prop(optional)] danger: bool,
+    on: Callback<()>,
+) -> impl IntoView {
+    view! {
+        <button role="menuitem" class="menu-item" class:danger=danger on:click=move |_| on.run(())>
+            <Icon i=icon size=16 /><span class="menu-label">{label}</span>
+            {(!keys.is_empty()).then(|| view! { <kbd class="menu-kbd">{keys}</kbd> })}
+        </button>
+    }
+}
+
+// ── Sidebar context menu ────────────────────────────────────────────────────
+
+/// A menu action on a tree item that closes the menu first.
+fn act(app: App, k: TreeKey, f: fn(App, TreeKey)) -> Callback<()> {
+    Callback::new(move |_| {
+        app.menu.set(None);
+        f(app, k);
+    })
+}
 
 #[component]
 pub fn ContextMenu() -> impl IntoView {
     let app = app();
-    // Two-step confirmations for destructive actions.
     let confirm: RwSignal<Option<&'static str>> = RwSignal::new(None);
     Effect::new(move |_| {
         app.menu.track();
@@ -30,114 +60,143 @@ pub fn ContextMenu() -> impl IntoView {
             <div class="menu-backdrop" on:click=move |_| close() on:contextmenu=move |ev| { ev.prevent_default(); close(); }></div>
             {move || app.menu.get().map(|m| {
                 let target = m.target;
-                // Keep the menu on screen.
-                let (vw, vh) = crate::util::viewport();
-                let x = m.x.min(vw - 240.0).max(8.0);
-                let y = m.y.min(vh - 320.0).max(8.0);
-                let item = move |icon: I, label: &'static str, f: Box<dyn Fn() + Send + Sync>| view! {
-                    <button role="menuitem" class="menu-item" on:click=move |_| { f(); }>
-                        <Icon i=icon size=16 />{label}
-                    </button>
-                };
-                let items = match target {
-                    TreeKey::Folder(id) => view! {
-                        {item(I::Check, "Mark all as read", Box::new(move || { app.mark_folder_or_feed_read(target); app.menu.set(None); }))}
-                        {item(I::Refresh, "Refresh", Box::new(move || { app.refresh(None, Some(id)); app.menu.set(None); }))}
-                        {item(I::Edit, "Rename", Box::new(move || { app.renaming.set(Some(target)); app.menu.set(None); }))}
-                        {item(I::Folder, "New sub-folder", Box::new(move || {
+                let (x, y) = menu_pos(m.x, m.y, 400.0);
+                let selection: Vec<TreeKey> = app.tree_selection.with(|s| {
+                    if s.len() > 1 && s.contains(&target) { s.iter().copied().collect() } else { vec![] }
+                });
+                let items = if !selection.is_empty() {
+                    // Several items selected: bulk actions.
+                    let n = selection.len();
+                    let sel_move = selection.clone();
+                    let sel_read = selection.clone();
+                    let feeds: Vec<i64> = selection.iter().filter_map(|k| if let TreeKey::Feed(id) = k { Some(*id) } else { None }).collect();
+                    let nf = feeds.len();
+                    view! {
+                        <div class="menu-title">{format!("{n} selected")}</div>
+                        <MenuItem icon=I::FolderOpen label="Move to…".into() on=Callback::new(move |_| { app.menu.set(None); app.ask_move(sel_move.clone()); }) />
+                        <MenuItem icon=I::Check label="Mark all as read".into() on=Callback::new(move |_| {
                             app.menu.set(None);
-                            spawn_local(async move {
-                                match api::create_folder(&NewFolder { name: "New folder".into(), parent_id: Some(id), ..Default::default() }).await {
-                                    Ok(f) => {
-                                        // Make sure the parent is open so the new folder is visible.
-                                        if app.folder(id).is_some_and(|p| p.collapsed) { app.toggle_folder(id); }
-                                        app.reload_tree();
-                                        app.renaming.set(Some(TreeKey::Folder(f.id)));
-                                    }
-                                    Err(e) => app.error(format!("Couldn't create folder: {e}")),
-                                }
-                            });
-                        }))}
-                        {item(I::Download, "Export as OPML", Box::new(move || { open_in_new_tab(&format!("/api/folders/{id}/opml")); app.menu.set(None); }))}
-                        <div class="menu-sep"></div>
-                        <Show when=move || confirm.get() != Some("delete")
-                            fallback=move || view! {
-                                <div class="menu-confirm">
-                                    <p>"Delete this folder?"</p>
-                                    <button class="menu-item" on:click=move |_| delete_folder(id, DeleteMode::MoveChildrenUp)>"Keep its feeds (move them up)"</button>
-                                    <button class="menu-item danger" on:click=move |_| delete_folder(id, DeleteMode::DeleteFeeds)>"Unsubscribe from its feeds too"</button>
-                                </div>
-                            }>
-                            <button role="menuitem" class="menu-item danger" on:click=move |_| confirm.set(Some("delete"))>
-                                <Icon i=I::Trash size=16 />"Delete folder…"
-                            </button>
-                        </Show>
-                    }.into_any(),
-                    TreeKey::Feed(id) => {
-                        let feed = app.feed(id);
-                        let site = feed.as_ref().and_then(|f| f.site_url.clone());
-                        let url = feed.as_ref().map(|f| f.url.clone()).unwrap_or_default();
-                        view! {
-                            {item(I::Check, "Mark all as read", Box::new(move || { app.mark_folder_or_feed_read(target); app.menu.set(None); }))}
-                            {item(I::Refresh, "Refresh", Box::new(move || { app.refresh(Some(id), None); app.menu.set(None); }))}
-                            {item(I::Edit, "Rename", Box::new(move || { app.renaming.set(Some(target)); app.menu.set(None); }))}
-                            {site.map(|s| item(I::External, "Open website", Box::new(move || { open_in_new_tab(&s); app.menu.set(None); })))}
-                            {item(I::Link, "Copy feed URL", Box::new(move || { copy_to_clipboard(&url); app.toast("Feed URL copied"); app.menu.set(None); }))}
+                            for k in sel_read.clone() { app.mark_folder_or_feed_read(k); }
+                        }) />
+                        {(nf > 0).then(|| view! {
                             <div class="menu-sep"></div>
-                            <Show when=move || confirm.get() != Some("unsub")
+                            <MenuItem icon=I::Trash label=format!("Unsubscribe from {nf} feed{}", if nf == 1 { "" } else { "s" }) danger=true on=Callback::new(move |_| {
+                                app.menu.set(None);
+                                app.tree_selection.update(|s| s.clear());
+                                for id in feeds.clone() { app.unsubscribe(id); }
+                            }) />
+                        })}
+                    }.into_any()
+                } else {
+                    match target {
+                        TreeKey::Folder(id) => view! {
+                            <MenuItem icon=I::Check label="Mark all as read".into() on=act(app, target, |a, k| a.mark_folder_or_feed_read(k)) />
+                            <MenuItem icon=I::Refresh label="Refresh".into() on=act(app, target, |a, k| if let TreeKey::Folder(id) = k { a.refresh(None, Some(id)) }) />
+                            <MenuItem icon=I::Edit label="Edit folder…".into() keys="E" on=act(app, target, |a, k| if let TreeKey::Folder(id) = k { a.modal.set(Modal::EditFolder(id)) }) />
+                            <MenuItem icon=I::Edit label="Rename".into() on=act(app, target, |a, k| a.renaming.set(Some(k))) />
+                            <MenuItem icon=I::Folder label="New sub-folder".into() on=Callback::new(move |_| {
+                                app.menu.set(None);
+                                spawn_local(async move {
+                                    match api::create_folder(&NewFolder { name: "New folder".into(), parent_id: Some(id), ..Default::default() }).await {
+                                        Ok(f) => {
+                                            if app.folder(id).is_some_and(|p| p.collapsed) { app.toggle_folder(id); }
+                                            app.reload_tree();
+                                            app.renaming.set(Some(TreeKey::Folder(f.id)));
+                                        }
+                                        Err(e) => app.error(format!("Couldn't create folder: {e}")),
+                                    }
+                                });
+                            }) />
+                            <MenuItem icon=I::FolderOpen label="Move to…".into() on=act(app, target, |a, k| a.ask_move(vec![k])) />
+                            <MenuItem icon=I::Download label="Export as OPML".into() on=act(app, target, |_, k| if let TreeKey::Folder(id) = k { open_in_new_tab(&format!("/api/folders/{id}/opml")) }) />
+                            <div class="menu-sep"></div>
+                            <Show when=move || confirm.get() != Some("delete")
                                 fallback=move || view! {
                                     <div class="menu-confirm">
-                                        <p>"Unsubscribe? Starred and saved entries are kept."</p>
-                                        <button class="menu-item danger" on:click=move |_| unsubscribe(id)>"Unsubscribe"</button>
+                                        <p>"Delete this folder?"</p>
+                                        <MenuItem icon=I::FolderOpen label="Keep its feeds (move them up)".into() on=Callback::new(move |_| { app.menu.set(None); app.delete_folder(id, DeleteMode::MoveChildrenUp); }) />
+                                        <MenuItem icon=I::Trash label="Unsubscribe from its feeds too".into() danger=true on=Callback::new(move |_| { app.menu.set(None); app.delete_folder(id, DeleteMode::DeleteFeeds); }) />
                                     </div>
                                 }>
-                                <button role="menuitem" class="menu-item danger" on:click=move |_| confirm.set(Some("unsub"))>
-                                    <Icon i=I::Trash size=16 />"Unsubscribe…"
-                                </button>
+                                <MenuItem icon=I::Trash label="Delete folder…".into() danger=true on=Callback::new(move |_| confirm.set(Some("delete"))) />
                             </Show>
-                        }.into_any()
+                        }.into_any(),
+                        TreeKey::Feed(id) => {
+                            let feed = app.feed(id);
+                            let site = feed.as_ref().and_then(|f| f.site_url.clone());
+                            let url = feed.as_ref().map(|f| f.url.clone()).unwrap_or_default();
+                            let url_open = url.clone();
+                            view! {
+                                <MenuItem icon=I::Check label="Mark all as read".into() on=act(app, target, |a, k| a.mark_folder_or_feed_read(k)) />
+                                <MenuItem icon=I::Refresh label="Refresh".into() on=act(app, target, |a, k| if let TreeKey::Feed(id) = k { a.refresh(Some(id), None) }) />
+                                <MenuItem icon=I::Refresh label="Re-fetch (ignore cache)".into() on=act(app, target, |a, k| if let TreeKey::Feed(id) = k { a.refetch(id) }) />
+                                <MenuItem icon=I::Edit label="Edit feed…".into() keys="E" on=act(app, target, |a, k| if let TreeKey::Feed(id) = k { a.modal.set(Modal::EditFeed(id)) }) />
+                                <MenuItem icon=I::Edit label="Rename".into() on=act(app, target, |a, k| a.renaming.set(Some(k))) />
+                                <MenuItem icon=I::FolderOpen label="Move to…".into() on=act(app, target, |a, k| a.ask_move(vec![k])) />
+                                {site.map(|s| view! { <MenuItem icon=I::External label="Open website".into() keys="⌘O" on=Callback::new(move |_| { app.menu.set(None); open_in_new_tab(&s); }) /> })}
+                                <MenuItem icon=I::Rss label="Open feed in browser".into() keys="O" on=Callback::new(move |_| { app.menu.set(None); open_in_new_tab(&url_open); }) />
+                                <MenuItem icon=I::Link label="Copy feed URL".into() on=Callback::new(move |_| { app.menu.set(None); copy_to_clipboard(&url); app.toast("Feed URL copied"); }) />
+                                <MenuItem icon=I::Link label="Copy feed ID".into() on=Callback::new(move |_| { app.menu.set(None); copy_to_clipboard(&id.to_string()); app.toast("Feed ID copied"); }) />
+                                <div class="menu-sep"></div>
+                                <MenuItem icon=I::Trash label="Unsubscribe".into() keys="⌘⌫" danger=true on=Callback::new(move |_| { app.menu.set(None); app.unsubscribe(id); }) />
+                            }.into_any()
+                        }
                     }
                 };
-                view! {
-                    <div class="menu" role="menu" style:left=format!("{x}px") style:top=format!("{y}px")>{items}</div>
-                }
+                view! { <div class="menu" role="menu" style:left=format!("{x}px") style:top=format!("{y}px")>{items}</div> }
             })}
         </Show>
     }
 }
 
-fn delete_folder(id: i64, mode: DeleteMode) {
-    let app = app();
-    app.menu.set(None);
-    spawn_local(async move {
-        match api::delete_folder(id, mode).await {
-            Ok(()) => {
-                if app.source.get_untracked() == crate::state::Source::Folder(id) {
-                    app.select_source(crate::state::Source::All);
-                }
-                app.reload_tree();
-                app.toast("Folder deleted");
-            }
-            Err(e) => app.error(format!("Couldn't delete folder: {e}")),
-        }
-    });
-}
+// ── Entry context menu ──────────────────────────────────────────────────────
 
-fn unsubscribe(id: i64) {
+#[component]
+pub fn EntryMenu() -> impl IntoView {
     let app = app();
-    app.menu.set(None);
-    spawn_local(async move {
-        match api::unsubscribe(id).await {
-            Ok(()) => {
-                if app.source.get_untracked() == crate::state::Source::Feed(id) {
-                    app.select_source(crate::state::Source::All);
+    let close = move || app.entry_menu.set(None);
+    view! {
+        <Show when=move || app.entry_menu.with(|m| m.is_some())>
+            <div class="menu-backdrop" on:click=move |_| close() on:contextmenu=move |ev| { ev.prevent_default(); close(); }></div>
+            {move || app.entry_menu.get().map(|m| {
+                let id = m.id;
+                let (x, y) = menu_pos(m.x, m.y, 420.0);
+                let e = app.entries.with(|l| l.iter().find(|e| e.id == id).cloned());
+                let (read, starred, later) = e.as_ref()
+                    .map(|e| (e.read_at.is_some(), e.starred_at.is_some(), e.read_later_at.is_some()))
+                    .unwrap_or_default();
+                let url = e.as_ref().and_then(|e| e.url.clone());
+                let title = e.as_ref().and_then(|e| e.title.clone());
+                let feed_id = e.as_ref().and_then(|e| e.feed_id);
+                let run = move |f: fn(App, i64)| Callback::new(move |_| { app.entry_menu.set(None); f(app, id); });
+                view! {
+                    <div class="menu" role="menu" style:left=format!("{x}px") style:top=format!("{y}px")>
+                        <MenuItem icon=I::Article label="Open".into() keys="Enter" on=run(|a, id| { a.open_entry(id); a.focus.set(Pane::Reader); }) />
+                        <MenuItem icon=if starred { I::StarFilled } else { I::Star } label=if starred { "Unstar".into() } else { "Star".into() } keys="S" on=run(|a, id| a.toggle_star(id)) />
+                        <MenuItem icon=I::Bookmark label=if later { "Remove from Read later".into() } else { "Read later".into() } keys="B" on=run(|a, id| a.toggle_read_later(id)) />
+                        <MenuItem icon=if read { I::Circle } else { I::Check } label=if read { "Mark unread".into() } else { "Mark read".into() } keys="M" on=run(|a, id| a.toggle_read(id)) />
+                        <div class="menu-sep"></div>
+                        <MenuItem icon=I::CheckAll label="Mark above as read".into() on=run(|a, id| a.mark_relative(id, true)) />
+                        <MenuItem icon=I::CheckAll label="Mark below as read".into() on=run(|a, id| a.mark_relative(id, false)) />
+                        <div class="menu-sep"></div>
+                        {url.map(|u| {
+                            let u2 = u.clone();
+                            view! {
+                                <MenuItem icon=I::External label="Open in browser".into() keys="V" on=Callback::new(move |_| { app.entry_menu.set(None); open_in_new_tab(&u); }) />
+                                <MenuItem icon=I::Link label="Copy link".into() keys="C" on=Callback::new(move |_| { app.entry_menu.set(None); copy_to_clipboard(&u2); app.toast("Link copied"); }) />
+                            }
+                        })}
+                        {title.map(|t| view! {
+                            <MenuItem icon=I::Edit label="Copy title".into() keys="⇧⌘B" on=Callback::new(move |_| { app.entry_menu.set(None); copy_to_clipboard(&t); app.toast("Title copied"); }) />
+                        })}
+                        {feed_id.map(|f| view! {
+                            <MenuItem icon=I::Rss label="Go to feed".into() on=Callback::new(move |_| { app.entry_menu.set(None); app.select_source(Source::Feed(f)); }) />
+                        })}
+                    </div>
                 }
-                app.reload_tree();
-                app.toast("Unsubscribed");
-            }
-            Err(e) => app.error(format!("Couldn't unsubscribe: {e}")),
-        }
-    });
+            })}
+        </Show>
+    }
 }
 
 // ── Toasts ──────────────────────────────────────────────────────────────────
@@ -153,7 +212,7 @@ pub fn Toasts() -> impl IntoView {
                     <div class="toast" class:error=t.error>
                         <span>{t.text.clone()}</span>
                         {t.action.clone().map(|(label, cb)| view! {
-                            <button class="toast-action" on:click=move |_| { cb.run(()); app.dismiss_toast(id); }>{label}</button>
+                            <button class="toast-action" on:click=move |_| { cb(); app.dismiss_toast(id); }>{label}</button>
                         })}
                         <button class="icon-btn small" aria-label="Dismiss" on:click=move |_| app.dismiss_toast(id)><Icon i=I::X size=14 /></button>
                     </div>
@@ -174,7 +233,6 @@ pub fn ModalShell(
     let app = app();
     view! {
         <div class="modal-backdrop" on:click=move |ev| {
-            // Only clicks on the backdrop itself close the dialog.
             if ev.target() == ev.current_target() { app.modal.set(Modal::None); }
         }>
             <div class="modal" class:wide=wide role="dialog" aria-modal="true" aria-label=title>
@@ -188,36 +246,65 @@ pub fn ModalShell(
     }
 }
 
-// ── Shortcut sheet ──────────────────────────────────────────────────────────
-
 #[component]
 pub fn HelpDialog() -> impl IntoView {
     view! {
         <ModalShell title="Keyboard shortcuts" wide=true>
-            <div class="shortcuts">
-                {SHORTCUTS.iter().map(|(section, items)| view! {
-                    <section>
-                        <h3>{*section}</h3>
-                        <dl>
-                            {items.iter().map(|(keys, what)| view! {
-                                <div class="shortcut"><dt>{keys.split(' ').map(|k| view! { <kbd>{k}</kbd> }).collect_view()}</dt><dd>{*what}</dd></div>
-                            }).collect_view()}
-                        </dl>
-                    </section>
-                }).collect_view()}
-            </div>
+            <div class="modal-body"><ShortcutList /></div>
         </ModalShell>
     }
 }
 
-// ── Data: OPML import / export ──────────────────────────────────────────────
+// ── Data: OPML import (with preview) and export ─────────────────────────────
 
 #[component]
 pub fn DataDialog() -> impl IntoView {
+    view! { <ModalShell title="Import & export" wide=true><div class="modal-body"><DataPanel /></div></ModalShell> }
+}
+
+const GUIDES: &[(&str, &str)] = &[
+    (
+        "Feedly",
+        "Organize (the gear) → OPML → Export OPML. Feedly categories become Lumen folders.",
+    ),
+    (
+        "Inoreader",
+        "Preferences → Import/Export → Export → OPML. Inoreader exports one folder level; re-nest folders here by dragging.",
+    ),
+    (
+        "Folo",
+        "Settings → Data control → Export subscriptions (OPML). Categories become folders; rsshub:// routes keep working.",
+    ),
+    (
+        "NetNewsWire",
+        "File → Export Subscriptions… (one file per account). Folders map one-to-one.",
+    ),
+    (
+        "Miniflux",
+        "Settings → Import → Export subscriptions (or GET /v1/export). Categories become folders.",
+    ),
+    (
+        "FreshRSS",
+        "Subscription management → Import / export → Export OPML. Categories become folders.",
+    ),
+];
+
+#[derive(Clone)]
+struct Loaded {
+    xml: String,
+    preview: OpmlPreview,
+}
+
+#[component]
+pub fn DataPanel() -> impl IntoView {
     let app = app();
     let busy = RwSignal::new(false);
-    let result: RwSignal<Option<String>> = RwSignal::new(None);
+    let loaded: RwSignal<Option<Loaded>> = RwSignal::new(None);
+    let selected: RwSignal<HashSet<String>> = RwSignal::new(HashSet::new());
+    let filter = RwSignal::new(String::new());
     let file_input = NodeRef::<leptos::html::Input>::new();
+    let layout = RwSignal::new("folders".to_string());
+    let resolve = RwSignal::new(false);
 
     let on_file = move |_| {
         let Some(input) = file_input.get_untracked() else {
@@ -227,7 +314,6 @@ pub fn DataDialog() -> impl IntoView {
             return;
         };
         busy.set(true);
-        result.set(None);
         spawn_local(async move {
             let text = wasm_bindgen_futures::JsFuture::from(file.text())
                 .await
@@ -238,14 +324,40 @@ pub fn DataDialog() -> impl IntoView {
                 app.error("Couldn't read that file");
                 return;
             };
-            match api::import_opml(xml).await {
+            match api::opml_preview(xml.clone()).await {
+                Ok(preview) => {
+                    let mut all = HashSet::new();
+                    collect_new(&preview.nodes, &mut all);
+                    selected.set(all);
+                    filter.set(String::new());
+                    loaded.set(Some(Loaded { xml, preview }));
+                }
+                Err(e) => app.error(format!("That doesn't look like OPML: {e}")),
+            }
+            busy.set(false);
+        });
+    };
+
+    let import = move |_| {
+        let Some(l) = loaded.get_untracked() else {
+            return;
+        };
+        let include: Vec<String> = selected.get_untracked().into_iter().collect();
+        busy.set(true);
+        spawn_local(async move {
+            match api::opml_import(&OpmlImportRequest {
+                xml: l.xml,
+                include: Some(include),
+                folder_id: None,
+            })
+            .await
+            {
                 Ok(r) => {
-                    result.set(Some(format!(
-                        "Imported {} feeds into {} new folders{}. They'll refresh in the background.",
-                        r.feeds_added,
-                        r.folders_created,
-                        if r.feeds_skipped > 0 { format!(" ({} already subscribed)", r.feeds_skipped) } else { String::new() }
-                    )));
+                    app.toast(format!(
+                        "Imported {} feeds ({} new folders); refreshing in the background",
+                        r.feeds_added, r.folders_created
+                    ));
+                    loaded.set(None);
                     app.reload_tree();
                     app.refresh(None, None);
                 }
@@ -255,30 +367,171 @@ pub fn DataDialog() -> impl IntoView {
         });
     };
 
+    let export_href = move || {
+        format!(
+            "/api/opml?layout={}&resolve_rsshub={}",
+            layout.get(),
+            resolve.get()
+        )
+    };
+
     view! {
-        <ModalShell title="Import & export">
-            <div class="modal-body">
-                <section class="data-block">
-                    <h3><Icon i=I::Upload size=16 />"Import OPML"</h3>
-                    <p class="muted">"From Feedly, Inoreader, NetNewsWire, Miniflux, FreshRSS, Folo or any reader. Nested folders are kept; feeds you already follow are skipped."</p>
-                    <label class="button primary" class:disabled=move || busy.get()>
-                        {move || if busy.get() { "Importing…" } else { "Choose file…" }}
-                        <input type="file" accept=".opml,.xml,text/xml,application/xml,text/x-opml" class="visually-hidden"
-                            node_ref=file_input on:change=on_file disabled=move || busy.get() />
-                    </label>
-                    {move || result.get().map(|r| view! { <p class="success">{r}</p> })}
-                </section>
-                <section class="data-block">
-                    <h3><Icon i=I::Download size=16 />"Export OPML"</h3>
-                    <p class="muted">"All subscriptions with their folder structure. Right-click a folder to export just that folder."</p>
-                    <a class="button" href="/api/opml" download="lumen-subscriptions.opml">"Download"</a>
-                </section>
+        <section class="settings-section">
+            <h3><Icon i=I::Upload size=16 />"Import OPML"</h3>
+            <Show when=move || loaded.with(|l| l.is_none())>
+                <p class="muted small">"Choose an export from another reader. You'll see its feeds and folders before anything is added; feeds you already follow are skipped."</p>
+                <label class="button primary" class:disabled=move || busy.get()>
+                    {move || if busy.get() { "Reading…" } else { "Choose file…" }}
+                    <input type="file" accept=".opml,.xml,text/xml,application/xml,text/x-opml" class="visually-hidden"
+                        node_ref=file_input on:change=on_file disabled=move || busy.get() />
+                </label>
+                <details class="guides">
+                    <summary>"How to export from another reader"</summary>
+                    <dl>{GUIDES.iter().map(|(n, g)| view! { <dt>{*n}</dt><dd>{*g}</dd> }).collect_view()}</dl>
+                </details>
+            </Show>
+            {move || loaded.get().map(|l| {
+                let total_new = { let mut s = HashSet::new(); collect_new(&l.preview.nodes, &mut s); s.len() };
+                let nodes = l.preview.nodes.clone();
+                let nodes2 = nodes.clone();
+                let nodes3 = nodes.clone();
+                view! {
+                    <div class="import-head">
+                        <strong>{l.preview.title.clone().unwrap_or_else(|| "OPML file".into())}</strong>
+                        <span class="muted small">{format!("{} feeds, {} new", l.preview.feed_count, total_new)}</span>
+                    </div>
+                    <div class="import-tools">
+                        <input class="filter" type="search" placeholder="Filter feeds" prop:value=move || filter.get() on:input=move |ev| filter.set(event_target_value(&ev)) />
+                        <button class="button" on:click=move |_| { let mut s = HashSet::new(); collect_new(&nodes, &mut s); selected.set(s); }>"All"</button>
+                        <button class="button" on:click=move |_| selected.set(HashSet::new())>"None"</button>
+                        <button class="button" title="Add the feeds matching the filter" on:click=move |_| {
+                            let q = filter.get_untracked().to_lowercase();
+                            let mut s = selected.get_untracked();
+                            collect_matching(&nodes2, &q, &mut s);
+                            selected.set(s);
+                        }>"Matching"</button>
+                    </div>
+                    <ul class="import-tree">
+                        {move || render_nodes(nodes3.clone(), 0, filter.get().to_lowercase(), selected)}
+                    </ul>
+                    <div class="form-actions">
+                        <button class="button" on:click=move |_| loaded.set(None)>"Cancel"</button>
+                        <button class="button primary" disabled=move || busy.get() || selected.with(|s| s.is_empty()) on:click=import>
+                            {move || match selected.with(|s| s.len()) { 1 => "Import 1 feed".to_string(), n => format!("Import {n} feeds") }}
+                        </button>
+                    </div>
+                }
+            })}
+        </section>
+        <section class="settings-section">
+            <h3><Icon i=I::Download size=16 />"Export OPML"</h3>
+            <div class="radio-row" role="radiogroup" aria-label="Structure">
+                {[("folders", "Nested folders"), ("views", "One folder per view"), ("flat", "No folders")].into_iter().map(|(v, l)| view! {
+                    <label class="radio"><input type="radio" name="opml-layout" value=v prop:checked=move || layout.get() == v on:change=move |_| layout.set(v.into()) />{l}</label>
+                }).collect_view()}
             </div>
-        </ModalShell>
+            <label class="setting">
+                <span class="setting-text"><span>"Write RSSHub routes as full URLs"</span><small>"For readers that don't understand rsshub:// links."</small></span>
+                <input type="checkbox" class="switch" prop:checked=move || resolve.get() on:change=move |ev| resolve.set(event_target_checked(&ev)) />
+            </label>
+            <a class="button" href=export_href download="lumen-subscriptions.opml">"Download"</a>
+            <p class="muted small">"Right-click a folder to export just that folder."</p>
+        </section>
     }
 }
 
-/// Swallow keyboard events inside text fields (used by inputs in dialogs).
+fn collect_new(nodes: &[OpmlPreviewNode], out: &mut HashSet<String>) {
+    for n in nodes {
+        match n {
+            OpmlPreviewNode::Folder { children, .. } => collect_new(children, out),
+            OpmlPreviewNode::Feed {
+                url,
+                subscribed: false,
+                ..
+            } => {
+                out.insert(url.clone());
+            }
+            _ => {}
+        }
+    }
+}
+
+fn feed_matches(q: &str, url: &str, title: &Option<String>) -> bool {
+    q.is_empty()
+        || url.to_lowercase().contains(q)
+        || title
+            .as_deref()
+            .is_some_and(|t| t.to_lowercase().contains(q))
+}
+
+fn collect_matching(nodes: &[OpmlPreviewNode], q: &str, out: &mut HashSet<String>) {
+    for n in nodes {
+        match n {
+            OpmlPreviewNode::Folder { children, .. } => collect_matching(children, q, out),
+            OpmlPreviewNode::Feed {
+                url,
+                title,
+                subscribed: false,
+                ..
+            } if feed_matches(q, url, title) => {
+                out.insert(url.clone());
+            }
+            _ => {}
+        }
+    }
+}
+
+fn any_match(nodes: &[OpmlPreviewNode], q: &str) -> bool {
+    nodes.iter().any(|n| match n {
+        OpmlPreviewNode::Folder { name, children } => {
+            name.to_lowercase().contains(q) || any_match(children, q)
+        }
+        OpmlPreviewNode::Feed { url, title, .. } => feed_matches(q, url, title),
+    })
+}
+
+fn render_nodes(
+    nodes: Vec<OpmlPreviewNode>,
+    depth: usize,
+    q: String,
+    selected: RwSignal<HashSet<String>>,
+) -> AnyView {
+    nodes
+        .into_iter()
+        .filter(|n| q.is_empty() || any_match(std::slice::from_ref(n), &q))
+        .map(|n| match n {
+            OpmlPreviewNode::Folder { name, children } => view! {
+                <li class="import-folder" style:padding-left=format!("{}px", depth * 16)>
+                    <Icon i=I::Folder size=15 /><span>{name}</span>
+                </li>
+                {render_nodes(children, depth + 1, q.clone(), selected)}
+            }
+            .into_any(),
+            OpmlPreviewNode::Feed { url, title, subscribed, .. } => {
+                let u = url.clone();
+                let u2 = url.clone();
+                view! {
+                    <li class="import-feed" style:padding-left=format!("{}px", depth * 16)>
+                        <label class:muted=subscribed>
+                            <input type="checkbox" disabled=subscribed
+                                prop:checked=move || !subscribed && selected.with(|s| s.contains(&u))
+                                on:change=move |ev| {
+                                    let on = event_target_checked(&ev);
+                                    selected.update(|s| { if on { s.insert(u2.clone()); } else { s.remove(&u2); } });
+                                } />
+                            <span class="import-title">{title.unwrap_or_else(|| url.clone())}</span>
+                            {subscribed.then(|| view! { <small>"already following"</small> })}
+                        </label>
+                    </li>
+                }
+                .into_any()
+            }
+        })
+        .collect_view()
+        .into_any()
+}
+
+/// Is a keyboard event coming from a text field?
 pub fn is_typing(ev: &web_sys::KeyboardEvent) -> bool {
     ev.target()
         .and_then(|t| t.dyn_into::<web_sys::Element>().ok())

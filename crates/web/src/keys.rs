@@ -1,74 +1,25 @@
-//! Global keyboard shortcuts (vim-style, single keys plus `g` chords).
-//!
-//! The table below is also what the `?` cheat sheet shows. Rebinding (M7)
-//! will map these action names to user-chosen keys.
+//! Global keyboard handling. Keys map to command ids from `commands.rs`;
+//! some keys depend on which pane has focus (sidebar, list, reader).
 
 use leptos::prelude::*;
 use lumen_types::ViewType;
 
 use crate::{
+    commands::{self, reader_down_or_next, run, step_tree},
     components::overlays::is_typing,
     state::{App, Modal, Pane, Source, TreeKey, TreeRow, visible_rows},
 };
-
-pub const SHORTCUTS: &[(&str, &[(&str, &str)])] = &[
-    (
-        "Navigate",
-        &[
-            ("j", "Next entry"),
-            ("k", "Previous entry"),
-            ("Shift+J", "Next feed or folder"),
-            ("Shift+K", "Previous feed or folder"),
-            ("g g", "First entry"),
-            ("Shift+G", "Last loaded entry"),
-            ("h", "Focus list / sidebar"),
-            ("l", "Open entry"),
-            ("← →", "Collapse / expand folder (sidebar)"),
-            ("1 2 3 4 5 6", "Switch view"),
-        ],
-    ),
-    (
-        "Entry",
-        &[
-            ("s", "Star"),
-            ("m", "Toggle read"),
-            ("b", "Read later"),
-            ("v", "Open original"),
-            ("c", "Copy link"),
-        ],
-    ),
-    (
-        "Lists",
-        &[
-            ("Shift+A", "Mark all as read"),
-            ("r", "Refresh"),
-            ("u", "Toggle unread only"),
-            ("g s", "Go to Starred"),
-            ("g l", "Go to Read later"),
-            ("g h", "Go to History"),
-            ("g a", "Go to All"),
-            ("Shift+C", "Collapse all folders"),
-        ],
-    ),
-    (
-        "App",
-        &[
-            ("⌘K", "Command palette"),
-            ("⌘N", "Add feed"),
-            ("/", "Search"),
-            ("?", "This sheet"),
-            ("Esc", "Close / back"),
-        ],
-    ),
-];
 
 pub fn install(app: App) {
     let pending_g = StoredValue::new(false);
     let handle = window_event_listener(leptos::ev::keydown, move |ev| {
         let key = ev.key();
         let meta = ev.meta_key() || ev.ctrl_key();
+        let shift = ev.shift_key();
+        let modal_open = app.modal.get_untracked() != Modal::None;
+        let typing = is_typing(&ev);
 
-        // Palette and add-feed work everywhere, even inside inputs.
+        // Work everywhere, even in text fields.
         if meta && key.eq_ignore_ascii_case("k") {
             ev.prevent_default();
             app.modal.update(|m| {
@@ -80,103 +31,128 @@ pub fn install(app: App) {
             });
             return;
         }
-        if meta && key.eq_ignore_ascii_case("n") {
+        if meta && !shift && key.eq_ignore_ascii_case("n") {
             ev.prevent_default();
             app.modal.set(Modal::AddFeed);
             return;
         }
+        if meta && key == "," {
+            ev.prevent_default();
+            run(app, "app.settings");
+            return;
+        }
         if key == "Escape" {
-            if app.menu.get_untracked().is_some() {
+            if app.menu.get_untracked().is_some() || app.entry_menu.get_untracked().is_some() {
                 app.menu.set(None);
-            } else if app.modal.get_untracked() != Modal::None {
+                app.entry_menu.set(None);
+            } else if modal_open {
                 app.modal.set(Modal::None);
+            } else if app.show_website.get_untracked().is_some() {
+                app.show_website.set(None);
             } else if app.focus.get_untracked() == Pane::Reader {
                 app.focus.set(Pane::List);
             }
             return;
         }
-        if meta
-            || ev.alt_key()
-            || is_typing(&ev)
-            || app.modal.get_untracked() != Modal::None
-            || app.renaming.get_untracked().is_some()
-        {
+        if typing || modal_open || app.renaming.get_untracked().is_some() {
             return;
         }
 
-        // `g` chords.
+        // ⌘ chords.
+        if meta {
+            let id = match (key.to_ascii_lowercase().as_str(), shift, ev.alt_key()) {
+                ("z", false, _) => Some("app.undo"),
+                ("b", false, _) => Some("layout.sidebar"),
+                ("o", false, _) => Some("sub.open_site"),
+                ("backspace", _, _) => Some("sub.unsubscribe"),
+                ("c", true, _) => Some("entry.copy_link"),
+                ("b", true, _) => Some("entry.copy_title"),
+                ("s", _, true) | ("ß", _, true) => Some("entry.share"),
+                _ => None,
+            };
+            if let Some(id) = id {
+                ev.prevent_default();
+                run(app, id);
+            }
+            return;
+        }
+        if ev.alt_key() {
+            return;
+        }
+
+        // Tab cycles views only when nothing has keyboard focus, so normal
+        // focus navigation keeps working.
+        if key == "Tab" {
+            let body_focused = document()
+                .active_element()
+                .is_none_or(|el| el.tag_name().eq_ignore_ascii_case("body"));
+            if body_focused {
+                ev.prevent_default();
+                run(app, if shift { "view.prev" } else { "view.next" });
+            }
+            return;
+        }
+
+        // `g` sequences.
         if pending_g.get_value() {
             pending_g.set_value(false);
-            match key.as_str() {
-                "g" => app.select_index(0),
-                "s" => app.select_source(Source::Starred),
-                "l" => app.select_source(Source::ReadLater),
-                "h" => app.select_source(Source::History),
-                "a" => app.select_source(Source::All),
-                _ => {}
+            let id = match key.as_str() {
+                "g" => Some("entry.first"),
+                "a" => Some("go.all"),
+                "e" => Some("go.everything"),
+                "s" => Some("go.starred"),
+                "l" => Some("go.later"),
+                "h" => Some("go.history"),
+                "f" => Some("focus.sidebar"),
+                "t" => Some("focus.timeline"),
+                "r" => Some("focus.reader"),
+                _ => None,
+            };
+            if let Some(id) = id {
+                run(app, id);
             }
             ev.prevent_default();
             return;
         }
 
-        let selected = app.selected.get_untracked();
-        let handled = match key.as_str() {
-            "g" => {
+        let pane = app.focus.get_untracked();
+        let id: Option<&str> = match (pane, key.as_str()) {
+            (_, "g") => {
                 pending_g.set_value(true);
                 set_timeout(
                     move || pending_g.set_value(false),
                     std::time::Duration::from_millis(900),
                 );
-                true
+                ev.prevent_default();
+                return;
             }
-            "j" | "ArrowDown" if app.focus.get_untracked() != Pane::Sidebar => {
-                app.step_entry(1);
-                true
+            // Reader-focused navigation.
+            (Pane::Reader, "j") | (Pane::Reader, " ") => {
+                ev.prevent_default();
+                reader_down_or_next(app);
+                return;
             }
-            "k" | "ArrowUp" if app.focus.get_untracked() != Pane::Sidebar => {
-                app.step_entry(-1);
-                true
-            }
-            "j" | "ArrowDown" => {
+            (Pane::Reader, "k") => Some("reader.up"),
+            (Pane::Reader, "ArrowRight") => Some("reader.next"),
+            (Pane::Reader, "ArrowLeft") => Some("reader.prev"),
+            // Sidebar-focused navigation.
+            (Pane::Sidebar, "j") | (Pane::Sidebar, "ArrowDown") => {
                 step_tree(app, 1, false);
-                true
+                None
             }
-            "k" | "ArrowUp" => {
+            (Pane::Sidebar, "k") | (Pane::Sidebar, "ArrowUp") => {
                 step_tree(app, -1, false);
-                true
+                None
             }
-            "J" => {
-                step_tree(app, 1, true);
-                true
-            }
-            "K" => {
-                step_tree(app, -1, true);
-                true
-            }
-            "G" => {
-                let n = app.entries.with_untracked(|l| l.len());
-                if n > 0 {
-                    app.select_index(n - 1);
-                }
-                true
-            }
-            "ArrowLeft" if app.focus.get_untracked() == Pane::Sidebar => {
+            (Pane::Sidebar, "ArrowLeft") => {
                 expand_cursor(app, false);
-                true
+                None
             }
-            "ArrowRight" if app.focus.get_untracked() == Pane::Sidebar => {
+            (Pane::Sidebar, "ArrowRight") => {
                 expand_cursor(app, true);
-                true
+                None
             }
-            "h" => {
-                app.focus.set(if app.focus.get_untracked() == Pane::Reader {
-                    Pane::List
-                } else {
-                    Pane::Sidebar
-                });
-                true
-            }
-            "l" | "Enter" if app.focus.get_untracked() == Pane::Sidebar => {
+            (Pane::Sidebar, "l") | (Pane::Sidebar, "Enter") => {
                 if let Some(k) = app.tree_cursor.get_untracked() {
                     app.select_source(match k {
                         TreeKey::Folder(id) => Source::Folder(id),
@@ -184,128 +160,67 @@ pub fn install(app: App) {
                     });
                 }
                 app.focus.set(Pane::List);
-                true
+                None
             }
-            "l" | "Enter" => {
-                match selected {
-                    Some(id) => app.open_entry(id),
-                    None => app.step_entry(1),
-                }
-                app.focus.set(Pane::Reader);
-                true
+            // List.
+            (_, "j") | (_, "ArrowDown") => Some("entry.next"),
+            (_, "k") | (_, "ArrowUp") => Some("entry.prev"),
+            (_, "l") | (_, "Enter") => Some("entry.open"),
+            (_, "h") => {
+                app.focus.set(if pane == Pane::Reader {
+                    Pane::List
+                } else {
+                    Pane::Sidebar
+                });
+                None
             }
-            "s" => selected.map(|id| app.toggle_star(id)).is_some(),
-            "m" => selected.map(|id| app.toggle_read(id)).is_some(),
-            "b" => selected.map(|id| app.toggle_read_later(id)).is_some(),
-            "v" => {
-                if let Some(u) = selected.and_then(|id| entry_url(app, id)) {
-                    crate::util::open_in_new_tab(&u);
-                }
-                true
-            }
-            "c" => {
-                if let Some(u) = selected.and_then(|id| entry_url(app, id)) {
-                    crate::util::copy_to_clipboard(&u);
-                    app.toast("Link copied");
-                }
-                true
-            }
-            "A" => {
-                app.mark_all_read();
-                true
-            }
-            "C" => {
-                app.set_all_collapsed(true);
-                true
-            }
-            "r" => {
-                app.refresh_current();
-                true
-            }
-            "u" => {
-                app.unread_only.update(|u| *u = !*u);
-                app.reload_entries();
-                true
-            }
-            "/" => {
-                if let Some(el) = document().get_element_by_id("search") {
-                    use wasm_bindgen::JsCast;
-                    if let Ok(i) = el.dyn_into::<web_sys::HtmlInputElement>() {
-                        let _ = i.focus();
-                        i.select();
-                    }
-                }
-                true
-            }
-            "?" => {
-                app.modal.set(Modal::Help);
-                true
-            }
-            "1" | "2" | "3" | "4" | "5" | "6" => {
-                let i: usize = key.parse::<usize>().unwrap_or(1) - 1;
+            (_, "J") => Some("sub.next"),
+            (_, "K") => Some("sub.prev"),
+            (_, "G") => Some("entry.last"),
+            (_, "A") => Some("timeline.mark_all"),
+            (_, "C") => Some("sub.collapse_all"),
+            (_, "s") => Some("entry.star"),
+            (_, "m") => Some("entry.read"),
+            (_, "b") => Some("entry.later"),
+            (_, "v") => Some("entry.browser"),
+            (_, "c") => Some("entry.copy_link"),
+            (_, "f") => Some("entry.full_text"),
+            (_, "w") => Some("entry.website"),
+            (_, "r") => Some("timeline.refresh"),
+            (_, "u") => Some("timeline.unread"),
+            (_, "e") => Some("sub.edit"),
+            (_, "o") => Some("sub.open_feed"),
+            (_, "z") => Some("sub.toggle_folder"),
+            (_, "/") => Some("timeline.search"),
+            (_, "?") => Some("app.help"),
+            (_, k @ ("1" | "2" | "3" | "4" | "5" | "6")) => {
+                let i: usize = k.parse::<usize>().unwrap_or(1) - 1;
                 app.set_view(ViewType::ALL[i]);
-                true
+                None
             }
-            _ => false,
+            _ => {
+                return;
+            }
         };
-        if handled {
-            ev.prevent_default();
+        ev.prevent_default();
+        if let Some(id) = id {
+            commands::run(app, id);
         }
     });
     // The listener lives as long as the app.
     std::mem::forget(handle);
 }
 
-fn entry_url(app: App, id: i64) -> Option<String> {
-    app.entries
-        .with_untracked(|l| l.iter().find(|e| e.id == id).and_then(|e| e.url.clone()))
-        .or_else(|| {
-            app.cache
-                .with_untracked(|c| c.get(&id).and_then(|e| e.url.clone()))
-        })
-}
-
-/// Move the tree cursor; with `open`, also select that feed/folder (J/K).
-fn step_tree(app: App, delta: i64, open: bool) {
-    let rows = app
-        .tree
-        .with_untracked(|t| visible_rows(t, app.view.get_untracked()));
-    if rows.is_empty() {
-        return;
-    }
-    let current = app
-        .tree_cursor
-        .get_untracked()
-        .or_else(|| match app.source.get_untracked() {
-            Source::Feed(id) => Some(TreeKey::Feed(id)),
-            Source::Folder(id) => Some(TreeKey::Folder(id)),
-            _ => None,
-        });
-    let idx = current.and_then(|c| rows.iter().position(|r| r.key() == c));
-    let next = match idx {
-        Some(i) => (i as i64 + delta).clamp(0, rows.len() as i64 - 1) as usize,
-        None if delta > 0 => 0,
-        None => rows.len() - 1,
-    };
-    let key = rows[next].key();
-    app.tree_cursor.set(Some(key));
-    if open {
-        app.select_source(match key {
-            TreeKey::Folder(id) => Source::Folder(id),
-            TreeKey::Feed(id) => Source::Feed(id),
-        });
-    }
-}
-
 fn expand_cursor(app: App, expand: bool) {
     let Some(TreeKey::Folder(id)) = app.tree_cursor.get_untracked() else {
         return;
     };
+    let opts = app.row_opts_untracked();
     let rows = app
         .tree
-        .with_untracked(|t| visible_rows(t, app.view.get_untracked()));
+        .with_untracked(|t| visible_rows(t, app.view.get_untracked(), &opts));
     if let Some(TreeRow::Folder { folder, .. }) =
-        rows.iter().find(|r| r.key() == TreeKey::Folder(id))
+        rows.iter().find(|r| r.key() == Some(TreeKey::Folder(id)))
         && folder.collapsed == expand
     {
         app.toggle_folder(id);

@@ -1,18 +1,24 @@
 //! Middle pane: the entry list. Virtualised (only visible rows are in the
-//! DOM), keyset-paginated, with a "new entries" pill instead of list jumps.
+//! DOM), keyset-paginated, optionally grouped by date, with a "new entries"
+//! pill instead of list jumps.
+
+use std::collections::HashSet;
 
 use leptos::{html, prelude::*};
 use lumen_types::*;
 
 use crate::{
     icons::{I, Icon},
-    state::{App, Pane, Source, app},
+    state::{App, EntryMenu, Pane, Source, app},
     util::{full_date, proxied, relative_time, safe_snippet},
 };
 
-/// Fixed row height (px) — keeps virtualisation O(1).
+/// Entry row height (px).
 pub const ROW_H: f64 = 92.0;
-const OVERSCAN: usize = 8;
+/// Date header height (px).
+const HEADER_H: f64 = 34.0;
+/// Extra pixels rendered above and below the viewport.
+const OVERSCAN_PX: f64 = 600.0;
 
 fn source_title(app: App) -> String {
     match app.source.get() {
@@ -28,8 +34,92 @@ fn source_title(app: App) -> String {
         Source::Starred => "Starred".into(),
         Source::ReadLater => "Read later".into(),
         Source::History => "History".into(),
+        Source::Everything => "Everything".into(),
         Source::Search(q) => format!("“{q}”"),
     }
+}
+
+/// One rendered row: a date header or an entry (index into `App::entries`).
+#[derive(Debug, Clone, PartialEq)]
+enum Item {
+    Header(String),
+    Entry(usize),
+}
+
+#[derive(Debug, Clone, PartialEq, Default)]
+struct Layout {
+    items: Vec<Item>,
+    tops: Vec<f64>,
+    height: f64,
+}
+
+impl Layout {
+    fn item_height(i: &Item) -> f64 {
+        match i {
+            Item::Header(_) => HEADER_H,
+            Item::Entry(_) => ROW_H,
+        }
+    }
+    /// Index of the first item whose bottom is below `y`.
+    fn first_after(&self, y: f64) -> usize {
+        self.tops.partition_point(|t| *t + ROW_H <= y)
+    }
+    fn top_of_entry(&self, idx: usize) -> Option<f64> {
+        self.items
+            .iter()
+            .position(|it| *it == Item::Entry(idx))
+            .map(|i| self.tops[i])
+    }
+}
+
+/// "Today", "Yesterday", a weekday within the last week, else a date.
+fn day_label(ts: i64) -> (i64, String) {
+    let d = js_sys::Date::new(&wasm_bindgen::JsValue::from_f64(ts as f64));
+    let day = js_sys::Date::new_with_year_month_day(
+        d.get_full_year(),
+        d.get_month() as i32,
+        d.get_date() as i32,
+    );
+    let now = js_sys::Date::new_0();
+    let today = js_sys::Date::new_with_year_month_day(
+        now.get_full_year(),
+        now.get_month() as i32,
+        now.get_date() as i32,
+    );
+    let days = ((today.get_time() - day.get_time()) / 86_400_000.0).round() as i64;
+    let weekdays = [
+        "Sunday",
+        "Monday",
+        "Tuesday",
+        "Wednesday",
+        "Thursday",
+        "Friday",
+        "Saturday",
+    ];
+    let months = [
+        "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
+    ];
+    let wd = weekdays[d.get_day() as usize % 7];
+    let label = match days {
+        i64::MIN..=0 => "Today".to_string(),
+        1 => "Yesterday".to_string(),
+        2..=6 => wd.to_string(),
+        _ if d.get_full_year() == now.get_full_year() => {
+            format!(
+                "{}, {} {}",
+                &wd[..3],
+                months[d.get_month() as usize % 12],
+                d.get_date()
+            )
+        }
+        _ => format!(
+            "{} {}, {}",
+            months[d.get_month() as usize % 12],
+            d.get_date(),
+            d.get_full_year()
+        ),
+    };
+    (day.get_time() as i64, label)
 }
 
 #[component]
@@ -39,6 +129,36 @@ pub fn Timeline() -> impl IntoView {
     let scroll_top = RwSignal::new(0.0_f64);
     let viewport = RwSignal::new(800.0_f64);
     let search_input = NodeRef::<html::Input>::new();
+
+    let layout = Memo::new(move |_| {
+        let group =
+            app.ui.with(|u| u.group_by_date) && !matches!(app.source.get(), Source::Search(_));
+        app.entries.with(|l| {
+            let mut items = Vec::with_capacity(l.len() + 16);
+            let mut last_day = None;
+            for (i, e) in l.iter().enumerate() {
+                if group {
+                    let (day, label) = day_label(e.published_at.unwrap_or(e.inserted_at));
+                    if last_day != Some(day) {
+                        items.push(Item::Header(label));
+                        last_day = Some(day);
+                    }
+                }
+                items.push(Item::Entry(i));
+            }
+            let mut tops = Vec::with_capacity(items.len());
+            let mut y = 0.0;
+            for it in &items {
+                tops.push(y);
+                y += Layout::item_height(it);
+            }
+            Layout {
+                items,
+                tops,
+                height: y,
+            }
+        })
+    });
 
     // Measure the viewport on mount and on resize.
     let measure = move || {
@@ -54,12 +174,14 @@ pub fn Timeline() -> impl IntoView {
     let _resize = window_event_listener(leptos::ev::resize, move |_| measure());
 
     // Reset scroll when the list is replaced.
+    let marked: StoredValue<HashSet<i64>> = StoredValue::new(HashSet::new());
     Effect::new(move |_| {
         app.list_gen.track();
         if let Some(el) = scroller.get_untracked() {
             el.set_scroll_top(0);
         }
         scroll_top.set(0.0);
+        marked.update_value(|m| m.clear());
     });
 
     // Keep the selected row in view (keyboard navigation).
@@ -71,10 +193,12 @@ pub fn Timeline() -> impl IntoView {
         else {
             return;
         };
+        let Some(top) = layout.with_untracked(|l| l.top_of_entry(i)) else {
+            return;
+        };
         let Some(el) = scroller.get_untracked() else {
             return;
         };
-        let top = i as f64 * ROW_H;
         let st = el.scroll_top() as f64;
         let h = el.client_height() as f64;
         if top < st {
@@ -85,31 +209,83 @@ pub fn Timeline() -> impl IntoView {
     });
 
     let range = Memo::new(move |_| {
-        let len = app.entries.with(|l| l.len());
-        let first = (scroll_top.get() / ROW_H).floor() as usize;
-        let start = first.saturating_sub(OVERSCAN);
-        let end = (first + (viewport.get() / ROW_H).ceil() as usize + OVERSCAN).min(len);
-        (start, end)
+        let st = scroll_top.get();
+        let vh = viewport.get();
+        layout.with(|l| {
+            let start = l.first_after((st - OVERSCAN_PX).max(0.0));
+            let end = l.first_after(st + vh + OVERSCAN_PX).min(l.items.len());
+            (start, end.max(start))
+        })
     });
 
     // Infinite scroll.
     Effect::new(move |_| {
         let (_, end) = range.get();
-        let len = app.entries.with(|l| l.len());
-        if len > 0 && end + 15 >= len && app.cursor.with(|c| c.is_some()) {
+        let n = layout.with(|l| l.items.len());
+        if n > 0 && end + 15 >= n && app.cursor.with(|c| c.is_some()) {
             app.load_more();
         }
     });
 
+    // Mark entries read once they scroll out of view above (optional).
+    let pending_scroll_mark = StoredValue::new(false);
+    Effect::new(move |_| {
+        let st = scroll_top.get();
+        if !app.ui.with_untracked(|u| u.mark_read_on_scroll)
+            || st <= 0.0
+            || pending_scroll_mark.get_value()
+        {
+            return;
+        }
+        pending_scroll_mark.set_value(true);
+        set_timeout(
+            move || {
+                pending_scroll_mark.try_set_value(false);
+                let Some(st) = scroll_top.try_get_untracked() else {
+                    return;
+                };
+                let ids: Vec<i64> = layout.with_untracked(|l| {
+                    app.entries.with_untracked(|entries| {
+                        l.items
+                            .iter()
+                            .zip(&l.tops)
+                            .take_while(|(_, top)| **top + ROW_H <= st)
+                            .filter_map(|(it, _)| match it {
+                                Item::Entry(i) => entries
+                                    .get(*i)
+                                    .filter(|e| e.read_at.is_none())
+                                    .map(|e| e.id),
+                                Item::Header(_) => None,
+                            })
+                            .filter(|id| marked.with_value(|m| !m.contains(id)))
+                            .collect()
+                    })
+                });
+                if !ids.is_empty() {
+                    marked.update_value(|m| m.extend(ids.iter().copied()));
+                    app.mark_read_batch(ids);
+                }
+            },
+            std::time::Duration::from_millis(400),
+        );
+    });
+
     let visible = move || {
         let (start, end) = range.get();
-        app.entries.with(|l| {
-            l[start.min(l.len())..end.min(l.len())]
-                .iter()
-                .cloned()
-                .enumerate()
-                .map(|(i, e)| (start + i, e))
-                .collect::<Vec<_>>()
+        layout.with(|l| {
+            app.entries.with(|entries| {
+                (start..end)
+                    .filter_map(|i| {
+                        let top = l.tops[i];
+                        match &l.items[i] {
+                            Item::Header(label) => Some((top, None, label.clone())),
+                            Item::Entry(idx) => entries
+                                .get(*idx)
+                                .map(|e| (top, Some(e.clone()), String::new())),
+                        }
+                    })
+                    .collect::<Vec<_>>()
+            })
         })
     };
 
@@ -119,6 +295,12 @@ pub fn Timeline() -> impl IntoView {
             Source::Starred | Source::ReadLater | Source::History | Source::Search(_)
         )
     };
+    let oldest_first = move || {
+        app.ui.track();
+        app.source.track();
+        app.tree.track();
+        app.effective_sort() == SortOrder::Oldest
+    };
 
     view! {
         <section class="timeline" aria-label="Entries" on:click=move |_| app.focus.set(Pane::List)>
@@ -126,13 +308,25 @@ pub fn Timeline() -> impl IntoView {
                 <button class="icon-btn mobile-only" aria-label="Subscriptions" on:click=move |ev| { ev.stop_propagation(); app.focus.set(Pane::Sidebar); }>
                     <Icon i=I::Back />
                 </button>
+                <Show when=move || app.ui.with(|u| u.sidebar_collapsed)>
+                    <button class="icon-btn desktop-only" title="Show subscriptions (⌘B)" aria-label="Show subscriptions"
+                        on:click=move |_| app.update_ui(|u| u.sidebar_collapsed = false)>
+                        <Icon i=I::Layers />
+                    </button>
+                </Show>
                 <h1 class="pane-title" title=move || source_title(app)>{move || source_title(app)}</h1>
                 <div class="head-actions">
                     <Show when=move || !is_collection()>
                         <div class="segmented" role="group" aria-label="Filter">
-                            <button class:on=move || !app.unread_only.get() on:click=move |_| { app.unread_only.set(false); app.reload_entries(); }>"All"</button>
-                            <button class:on=move || app.unread_only.get() on:click=move |_| { app.unread_only.set(true); app.reload_entries(); }>"Unread"</button>
+                            <button class:on=move || !app.unread_only.get() on:click=move |_| app.set_unread_only(false)>"All"</button>
+                            <button class:on=move || app.unread_only.get() on:click=move |_| app.set_unread_only(true)>"Unread"</button>
                         </div>
+                        <button class="icon-btn"
+                            title=move || if oldest_first() { "Oldest first (click for newest)" } else { "Newest first (click for oldest)" }
+                            aria-label="Sort order"
+                            on:click=move |_| crate::commands::run(app, "timeline.sort")>
+                            <span class="sort-glyph" class:flip=oldest_first><Icon i=I::Download size=16 /></span>
+                        </button>
                         <button class="icon-btn" title="Mark all as read (Shift+A)" aria-label="Mark all as read" on:click=move |_| app.mark_all_read()>
                             <Icon i=I::CheckAll />
                         </button>
@@ -151,9 +345,11 @@ pub fn Timeline() -> impl IntoView {
                 <Icon i=I::Search size=16 />
                 <input id="search" node_ref=search_input type="search" placeholder="Search everything" aria-label="Search entries"
                     autocomplete="off"
-                    on:keydown=move |ev| if ev.key() == "Escape" {
-                        if let Some(i) = search_input.get_untracked() { i.set_value(""); let _ = i.blur(); }
-                        if matches!(app.source.get_untracked(), Source::Search(_)) { app.select_source(Source::All); }
+                    on:keydown=move |ev| {
+                        if ev.key() == "Escape" {
+                            if let Some(i) = search_input.get_untracked() { i.set_value(""); let _ = i.blur(); }
+                            if matches!(app.source.get_untracked(), Source::Search(_)) { app.select_source(Source::All); }
+                        }
                     } />
                 <kbd>"/"</kbd>
             </form>
@@ -165,11 +361,20 @@ pub fn Timeline() -> impl IntoView {
             </Show>
 
             <div class="scroller" node_ref=scroller role="list" tabindex="-1"
+                class:dim-read=move || app.ui.with(|u| u.dim_read)
+                class:no-thumbs=move || !app.ui.with(|u| u.show_thumbnails)
+                class:thumbs-original=move || app.ui.with(|u| u.thumbnail_ratio == ThumbnailRatio::Original)
                 on:scroll=move |_| if let Some(el) = scroller.get_untracked() { scroll_top.set(el.scroll_top() as f64) }>
-                <div class="spacer" style:height=move || format!("{}px", app.entries.with(|l| l.len()) as f64 * ROW_H)>
+                <div class="spacer" style:height=move || format!("{}px", layout.with(|l| l.height))>
                     <For each=visible
-                        key=|(i, e)| format!("{i}-{}-{}-{}-{}-{}", e.id, e.read_at.is_some(), e.starred_at.is_some(), e.read_later_at.is_some(), e.media.len())
-                        children=move |(i, e)| view! { <EntryRow index=i entry=e /> } />
+                        key=|(top, e, label)| match e {
+                            Some(e) => format!("{top}-{}-{}-{}-{}-{}", e.id, e.read_at.is_some(), e.starred_at.is_some(), e.read_later_at.is_some(), e.media.len()),
+                            None => format!("{top}-h-{label}"),
+                        }
+                        children=move |(top, e, label)| match e {
+                            Some(e) => view! { <EntryRow top=top entry=e /> }.into_any(),
+                            None => view! { <h2 class="date-header" style:top=format!("{top}px")>{label}</h2> }.into_any(),
+                        } />
                 </div>
                 <Show when=move || app.loaded_once.get() && !app.loading.get() && app.entries.with(|l| l.is_empty())>
                     <EmptyList />
@@ -185,7 +390,7 @@ pub fn Timeline() -> impl IntoView {
 }
 
 #[component]
-fn EntryRow(index: usize, entry: EntrySummary) -> impl IntoView {
+fn EntryRow(top: f64, entry: EntrySummary) -> impl IntoView {
     let app = app();
     let id = entry.id;
     let feed = entry.feed_id.and_then(|f| app.feed(f));
@@ -223,12 +428,40 @@ fn EntryRow(index: usize, entry: EntrySummary) -> impl IntoView {
         String::new()
     };
 
+    // Hover-to-read: only if the pointer stays on the row long enough.
+    let hover_token = StoredValue::new(0u32);
+    let on_enter = move |_| {
+        if read || !app.ui.with_untracked(|u| u.mark_read_on_hover) {
+            return;
+        }
+        let token = hover_token.get_value().wrapping_add(1);
+        hover_token.set_value(token);
+        let delay = app.ui.with_untracked(|u| u.hover_delay_ms) as u64;
+        set_timeout(
+            move || {
+                if hover_token.try_get_value() == Some(token) {
+                    app.set_read(id, true);
+                }
+            },
+            std::time::Duration::from_millis(delay),
+        );
+    };
+    let on_leave = move |_| {
+        hover_token.try_update_value(|t| *t = t.wrapping_add(1));
+    };
+
     view! {
         <article role="listitem" class="entry-row"
             class:read=read
             class:selected=move || app.selected.get() == Some(id)
-            style:top=format!("{}px", index as f64 * ROW_H)
+            style:top=format!("{top}px")
             style:height=format!("{ROW_H}px")
+            on:mouseenter=on_enter
+            on:mouseleave=on_leave
+            on:contextmenu=move |ev| {
+                ev.prevent_default();
+                app.entry_menu.set(Some(EntryMenu { id, x: ev.client_x() as f64, y: ev.client_y() as f64 }));
+            }
             on:click=move |ev| {
                 // Don't let the list's own click handler pull focus back.
                 ev.stop_propagation();
@@ -251,7 +484,12 @@ fn EntryRow(index: usize, entry: EntrySummary) -> impl IntoView {
                 }}
             </div>
             {thumb.map(|src| view! { <img class="thumb" src=src alt="" loading="lazy" decoding="async"
-                on:error=|ev| { use wasm_bindgen::JsCast; if let Some(t) = ev.target().and_then(|t| t.dyn_into::<web_sys::HtmlElement>().ok()) { let _ = t.style().set_property("display", "none"); } } /> })}
+                on:error=|ev| {
+                    use wasm_bindgen::JsCast;
+                    if let Some(t) = ev.target().and_then(|t| t.dyn_into::<web_sys::HtmlElement>().ok()) {
+                        let _ = t.style().set_property("display", "none");
+                    }
+                } /> })}
             <div class="row-actions" on:click=|ev| ev.stop_propagation()>
                 <button class="icon-btn small" title="Star (S)" aria-label="Star" on:click=move |_| app.toggle_star(id)>
                     <Icon i=if starred { I::StarFilled } else { I::Star } size=15 />

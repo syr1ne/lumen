@@ -46,21 +46,21 @@ Paths in the second column are relative to the root of the Folo repository (the 
 ## Summary counts
 
 <!-- SUMMARY-START -->
-Last updated: 2026-11-25 (M1 complete; M2 core reader UI in progress), against a local clone of the Folo repository.
+Last updated: 2026-11-25 (M1 and M2 complete), against a local clone of the Folo repository.
 
-**Folo parity rows: 464** (every row above "Lumen additions beyond Folo")
+**Folo parity rows: 475** (every row above "Lumen additions beyond Folo"; 464 originally, plus 11 rows split out of M2 rows whose later-milestone parts moved to M3/M4/M5/M7)
 
 | Status | Rows |
 |---|---|
 | ⬜ todo (M1) Foundation | 0 |
-| ⬜ todo (M2) Core reader UI | 61 |
-| ⬜ todo (M3) All views & media | 26 |
-| ⬜ todo (M4) Power features | 102 |
-| ⬜ todo (M5) AI | 59 |
+| ⬜ todo (M2) Core reader UI | 0 |
+| ⬜ todo (M3) All views & media | 28 |
+| ⬜ todo (M4) Power features | 106 |
+| ⬜ todo (M5) AI | 62 |
 | ⬜ todo (M6) Desktop/Tauri | 28 |
-| ⬜ todo (M7) Polish & settings | 57 |
+| ⬜ todo (M7) Polish & settings | 59 |
 | 🔁 intentionally replaced | 79 |
-| ✅ done | 52 |
+| ✅ done | 113 |
 
 **Lumen additions: 25 rows** (done: 4, the Docker server, nested folders, roll-up counts and read-later; todo: M4: 16, M5: 3, M6: 1, M7: 1)
 
@@ -84,17 +84,17 @@ Defaults come from `packages/internal/shared/src/settings/defaults.ts` (abbrevia
 | **AI Actions › AI Translation** (`translation`, bool, default `false`). Translates entries into the AI output language. | apps/desktop/layer/renderer/src/modules/settings/tabs/general.tsx; packages/internal/shared/src/settings/defaults.ts | `ai.auto_translate` | ⬜ todo (M5) |
 | **AI Actions › AI Translation Mode** (`translationMode`, select `bilingual` / `translation-only`, default `bilingual`). Paid badge in Folo. | apps/desktop/layer/renderer/src/modules/settings/tabs/general.tsx (TranslationModeSelector) | `ai.translation_mode` (unlimited) | ⬜ todo (M5) |
 | **AI Actions › AI Output Language** (`actionLanguage`, select, default `default` = UI language). Changing it clears the translation cache. | apps/desktop/layer/renderer/src/modules/settings/tabs/general.tsx (ActionLanguageSelector) | `ai.output_language` | ⬜ todo (M5) |
-| **Subscription › Auto group feeds by site** (`autoGroup`, bool, default `true`). Feeds from the same domain are grouped automatically. | apps/desktop/layer/renderer/src/modules/settings/tabs/general.tsx; packages/internal/shared/src/settings/defaults.ts | `subscriptions.auto_group_by_site`: virtual grouping inside a folder | ⬜ todo (M2) |
-| **Subscription › Hide read** (`hideAllReadSubscriptions`, bool, default `false`). While Unread Only is on, subscriptions with no unread entries are hidden from the sidebar. | apps/desktop/layer/renderer/src/modules/settings/tabs/general.tsx; apps/desktop/layer/renderer/src/atoms/settings/general.ts | `subscriptions.hide_read_when_unread_only` (also hides empty folders) | ⬜ todo (M2) |
+| **Subscription › Auto group feeds by site** (`autoGroup`, bool, default `true`). Feeds from the same domain are grouped automatically. | apps/desktop/layer/renderer/src/modules/settings/tabs/general.tsx; packages/internal/shared/src/settings/defaults.ts | `ui.group_by_site` (off by default in Lumen): feeds sharing a website are grouped inside their folder | ✅ done (M2) |
+| **Subscription › Hide read** (`hideAllReadSubscriptions`, bool, default `false`). While Unread Only is on, subscriptions with no unread entries are hidden from the sidebar. | apps/desktop/layer/renderer/src/modules/settings/tabs/general.tsx; apps/desktop/layer/renderer/src/atoms/settings/general.ts | `subscriptions.hide_read_when_unread_only` (also hides empty folders) | ✅ done (M2) |
 | **Subscription › Hide private** (`hidePrivateSubscriptionsInTimeline`, bool, default `false`). Hides private follows from the list and the timeline. | apps/desktop/layer/renderer/src/modules/settings/tabs/general.tsx | No public profile, so the idea of a "private follow" doesn't exist. The per-feed "Hide from timeline" option covers the same need. | 🔁 intentionally replaced — single-user, nothing is public by default |
-| **Timeline › Show unread only** (`unreadOnly`, bool, default `false`). The timeline header toggle writes to this setting, so the choice persists. | apps/desktop/layer/renderer/src/modules/settings/tabs/general.tsx; packages/internal/shared/src/settings/defaults.ts | `timeline.unread_only` (persisted) | ⬜ todo (M2) |
-| **Timeline › Group by date** (`groupByDate`, bool, default `false`). An "enhanced" setting. | apps/desktop/layer/renderer/src/modules/settings/tabs/general.tsx | `timeline.group_by_date` | ⬜ todo (M2) |
+| **Timeline › Show unread only** (`unreadOnly`, bool, default `false`). The timeline header toggle writes to this setting, so the choice persists. | apps/desktop/layer/renderer/src/modules/settings/tabs/general.tsx; packages/internal/shared/src/settings/defaults.ts | `timeline.unread_only` (persisted) | ✅ done (M2) |
+| **Timeline › Group by date** (`groupByDate`, bool, default `false`). An "enhanced" setting. | apps/desktop/layer/renderer/src/modules/settings/tabs/general.tsx | `timeline.group_by_date` | ✅ done (M2) |
 | **Timeline › Expand long social media** (`autoExpandLongSocialMedia`, bool, default `false`). An "enhanced" setting. | apps/desktop/layer/renderer/src/modules/settings/tabs/general.tsx | `timeline.auto_expand_long_social` | ⬜ todo (M3) |
 | **Timeline › Autoplay videos** (`autoPlayVideo`, bool, default `true`). Autoplays videos and hover previews. | apps/desktop/layer/renderer/src/modules/settings/tabs/general.tsx; packages/internal/shared/src/settings/defaults.ts | `media.autoplay_video` | ⬜ todo (M3) |
-| **Timeline › Fade read items** (`dimRead`, bool, default `false`) | apps/desktop/layer/renderer/src/modules/settings/tabs/general.tsx | `timeline.dim_read` | ⬜ todo (M2) |
-| **Timeline sort order** (`timelineSortOrder`, `asc`/`desc`, default `desc`). Set from the list header ("Sort newest first" or "Sort oldest unread first"). | packages/internal/shared/src/settings/interface.ts; apps/mobile/src/atoms/settings/general.ts | `timeline.sort_order`, overridable per folder | ⬜ todo (M2) |
-| **Mark as read › When scrolling past article** (`scrollMarkUnread`, bool, default `true`) | apps/desktop/layer/renderer/src/modules/settings/tabs/general.tsx; packages/internal/shared/src/scroll-mark-read.ts | `reading.mark_read_on_scroll` | ⬜ todo (M2) |
-| **Mark as read › When hovering over article** (`hoverMarkUnread`, bool, default `false`) | apps/desktop/layer/renderer/src/modules/settings/tabs/general.tsx | `reading.mark_read_on_hover` | ⬜ todo (M2) |
+| **Timeline › Fade read items** (`dimRead`, bool, default `false`) | apps/desktop/layer/renderer/src/modules/settings/tabs/general.tsx | `timeline.dim_read` | ✅ done (M2) |
+| **Timeline sort order** (`timelineSortOrder`, `asc`/`desc`, default `desc`). Set from the list header ("Sort newest first" or "Sort oldest unread first"). | packages/internal/shared/src/settings/interface.ts; apps/mobile/src/atoms/settings/general.ts | `timeline.sort_order`, overridable per folder | ✅ done (M2) |
+| **Mark as read › When scrolling past article** (`scrollMarkUnread`, bool, default `true`) | apps/desktop/layer/renderer/src/modules/settings/tabs/general.tsx; packages/internal/shared/src/scroll-mark-read.ts | `reading.mark_read_on_scroll` | ✅ done (M2) |
+| **Mark as read › When hovering over article** (`hoverMarkUnread`, bool, default `false`) | apps/desktop/layer/renderer/src/modules/settings/tabs/general.tsx | `reading.mark_read_on_hover` | ✅ done (M2) |
 | **Mark as read › Single items when they enter view** (`renderMarkUnread`, bool, default `false`). For social posts and pictures. | apps/desktop/layer/renderer/src/modules/settings/tabs/general.tsx | `reading.mark_read_on_render` | ⬜ todo (M3) |
 | **TTS › Voices** (`voice`, select, default `en-US-AvaMultilingualNeural`). The voice list comes from Folo's TTS service. Stored per device. | apps/desktop/layer/renderer/src/modules/settings/tabs/general.tsx (VoiceSelector); apps/desktop/layer/renderer/src/modules/player/tts-service.ts | `tts.voice`: Piper voices or a remote TTS provider | ⬜ todo (M5) |
 | **Network › Proxy** (Electron, text). Accepts socks/http URLs. A value with no scheme is treated as HTTP. Validated on blur or Enter. | apps/desktop/layer/renderer/src/modules/settings/tabs/general.tsx (NettingSetting); apps/desktop/layer/main/src/lib/proxy.ts | `network.proxy`: used by the server's outbound fetcher (env/config) and by the desktop webview | ⬜ todo (M6) |
@@ -114,7 +114,7 @@ Defaults come from `packages/internal/shared/src/settings/defaults.ts` (abbrevia
 | **Common › Global Font Size** (`uiTextSize`, default 16). Options: Smaller / Default / Medium / Large. Also sets the content font size. | apps/desktop/layer/renderer/src/modules/settings/tabs/appearance.tsx (GlobalFontSize) | `ui.text_size` | ⬜ todo (M7) |
 | **Common › Global Font** (`uiFontFamily`, default `system-ui`). System font, installed fonts, or a custom font name. Stored per device. | apps/desktop/layer/renderer/src/modules/settings/sections/fonts.tsx | `ui.font_family` (Tauri can list system fonts) | ⬜ todo (M7) |
 | **Common › Content Line Height** (`contentLineHeight`, default 1.75). Tight 1.25 / Snug 1.375 / Normal 1.5 / Relaxed 1.75 / Loose 2. | apps/desktop/layer/renderer/src/modules/settings/tabs/appearance.tsx (ContentLineHeight) | `reader.line_height` | ⬜ todo (M7) |
-| **Subscription List › Show unread count** (`sidebarShowUnreadCount`, default `true`) | apps/desktop/layer/renderer/src/modules/settings/tabs/appearance.tsx | `sidebar.show_unread_counts` (folder counts roll up) | ⬜ todo (M2) |
+| **Subscription List › Show unread count** (`sidebarShowUnreadCount`, default `true`) | apps/desktop/layer/renderer/src/modules/settings/tabs/appearance.tsx | `sidebar.show_unread_counts` (folder counts roll up) | ✅ done (M2) |
 | **Subscription List › Hide special badges** (`hideExtraBadge`, default `false`). Hides the Boost and Claimed badges. Enhanced setting. | apps/desktop/layer/renderer/src/modules/settings/tabs/appearance.tsx | Lumen has no boost or claim badges | 🔁 intentionally replaced — boosts and claims don't exist in Lumen |
 | **Interface & Window › Opaque sidebars** (`opaqueSidebar`, default `false`). Window vibrancy/blur, only where the OS supports it. Stored per device. | apps/desktop/layer/renderer/src/modules/settings/tabs/appearance.tsx | `desktop.window_vibrancy` (Tauri window effects) | ⬜ todo (M6) |
 | **Interface & Window › Show modal overlay** (`modalOverlay`, default `true`). Enhanced setting. | apps/desktop/layer/renderer/src/modules/settings/tabs/appearance.tsx | `ui.modal_overlay` | ⬜ todo (M7) |
@@ -124,10 +124,10 @@ Defaults come from `packages/internal/shared/src/settings/defaults.ts` (abbrevia
 | **System Integration › Show as badge** (`showDockBadge`, default `true`). Unread count on the dock icon (macOS/Linux). | apps/desktop/layer/renderer/src/modules/settings/tabs/appearance.tsx; apps/desktop/layer/main/src/lib/dock.ts | `desktop.dock_badge` | ⬜ todo (M6) |
 | **Typography › Content Font** (`readerFontFamily`, default `inherit`). Default (UI font), System, installed fonts, Custom. Stored per device. | apps/desktop/layer/renderer/src/modules/settings/sections/fonts.tsx | `reader.font_family` (serif / sans / mono / custom) | ⬜ todo (M7) |
 | **Content font size** (`contentFontSize`, default 16). Set together with the global size on desktop and separately on mobile. | packages/internal/shared/src/settings/defaults.ts | `reader.font_size` | ⬜ todo (M7) |
-| **Content Display › Thumbnail Ratio** (`thumbnailRatio`, `square`/`original`, default `square`) | apps/desktop/layer/renderer/src/modules/settings/tabs/appearance.tsx (ThumbnailRatio) | `timeline.thumbnail_ratio` | ⬜ todo (M2) |
+| **Content Display › Thumbnail Ratio** (`thumbnailRatio`, `square`/`original`, default `square`) | apps/desktop/layer/renderer/src/modules/settings/tabs/appearance.tsx (ThumbnailRatio) | `timeline.thumbnail_ratio` | ✅ done (M2) |
 | **Content Display › Date Format** (`dateFormat`, default `default`). Options: MM/DD/YY HH:mm, DD/MM/YYYY HH:mm, and locale formats L, LTS, LT, LLLL, LL, LLL. Only shown with Enhanced on. | apps/desktop/layer/renderer/src/modules/settings/tabs/appearance.tsx (DateFormat) | `ui.date_format` (presets plus a custom strftime pattern) | ⬜ todo (M7) |
 | **Content Display › Hide recent readers & view counts** (`hideRecentReader`, default `false`) | apps/desktop/layer/renderer/src/modules/settings/tabs/appearance.tsx | No social reader data in Lumen | 🔁 intentionally replaced — no other users, so no reader avatars or view counts |
-| **Content Display › Render inline style** (`readerRenderInlineStyle`, default `true`). Keeps the source HTML's inline styles. Enhanced setting. | apps/desktop/layer/renderer/src/modules/settings/tabs/appearance.tsx | `reader.render_inline_styles` (sanitised server-side) | ⬜ todo (M2) |
+| **Content Display › Render inline style** (`readerRenderInlineStyle`, default `true`). Keeps the source HTML's inline styles. Enhanced setting. | apps/desktop/layer/renderer/src/modules/settings/tabs/appearance.tsx | `reader.render_inline_styles` (sanitised server-side) | ✅ done (M2) |
 | **Code Highlighting › Code highlight theme** (`codeHighlightThemeLight` default `github-light`, `codeHighlightThemeDark` default `github-dark`). Shiki themes, shown with Enhanced on. | apps/desktop/layer/renderer/src/modules/settings/tabs/appearance.tsx (ShikiTheme) | `reader.code_theme_light` / `reader.code_theme_dark` (syntect or tree-sitter themes) | ⬜ todo (M7) |
 | **Code Highlighting › Guess code language** (`guessCodeLanguage`, default `true`). Uses a model to detect the language of unlabelled code blocks. Electron only. | apps/desktop/layer/renderer/src/modules/settings/tabs/appearance.tsx | `reader.guess_code_language` (heuristic detector) | ⬜ todo (M7) |
 | **Customization › Custom CSS** (`customCSS`, string). Editor modal with live preview of the article behind it. | apps/desktop/layer/renderer/src/modules/settings/tabs/appearance.tsx (CustomCSS / CustomCSSModal); apps/desktop/layer/renderer/src/modules/editor | `reader.custom_css` with a live-preview editor | ⬜ todo (M7) |
@@ -148,8 +148,8 @@ These settings have no tab of their own. Folo writes them from the UI and syncs 
 | Pictures view: image only (`pictureViewImageOnly`, default `false`) | packages/internal/shared/src/settings/defaults.ts | `views.pictures.image_only` | ⬜ todo (M3) |
 | Wide mode (`wideMode`, default `false`). Hides the reader pane for wide views. | packages/internal/shared/src/settings/defaults.ts; packages/internal/constants/src/tabs.tsx | `layout.wide_mode` | ⬜ todo (M3) |
 | Discover language (`discoverLanguage`, `all`/`eng`/`cmn`/`fra`). Default depends on the UI language. | packages/internal/shared/src/settings/defaults.ts; apps/mobile/src/screens/(modal)/DiscoverSettingsScreen.tsx | `discover.language` filter for the RSSHub catalogue | ⬜ todo (M4) |
-| Subscription sort (alphabetical asc/desc, unread count asc/desc) | locales/app/en.json (`sidebar.sort.*`); apps/desktop/layer/renderer/src/modules/subscription-column/sort-by | `sidebar.sort` (applies within each folder level) | ⬜ todo (M2) |
-| Sidebar collapsed state (toggle subscription column) | apps/desktop/layer/renderer/src/modules/command/commands/layout.tsx | `layout.sidebar_collapsed` | ⬜ todo (M2) |
+| Subscription sort (alphabetical asc/desc, unread count asc/desc) | locales/app/en.json (`sidebar.sort.*`); apps/desktop/layer/renderer/src/modules/subscription-column/sort-by | `sidebar.sort` (applies within each folder level) | ✅ done (M2) |
+| Sidebar collapsed state (toggle subscription column) | apps/desktop/layer/renderer/src/modules/command/commands/layout.tsx | `layout.sidebar_collapsed` | ✅ done (M2) |
 | AI chat panel style (`panelStyle`, Floating/Fixed, default Floating) | apps/desktop/layer/renderer/src/atoms/settings/ai.ts | `ai.panel_style` | ⬜ todo (M5) |
 
 ## Settings › AI tab
@@ -221,7 +221,7 @@ Folo stores integration secrets locally and never uploads them. The tab has sear
 | Folo feature / setting | Where in Folo (file path, relative to repo root) | Lumen equivalent | Status |
 |---|---|---|---|
 | **Data › Import subscriptions from OPML** (mobile Data page; on desktop it's in Discover › Import). Result shows imported / already subscribed / failed. | apps/mobile/src/modules/settings/routes/Data.tsx; apps/desktop/layer/renderer/src/modules/discover/DiscoverImport.tsx | OPML import. Nested `<outline>`s become nested folders. | ✅ done (M2) |
-| **Export Data › Export Feeds (OPML)**. Options: RSSHub URL (base URL to resolve `rsshub://` routes, empty = rsshub.app), Folder Mode (by Category or by View). | apps/desktop/layer/renderer/src/modules/settings/tabs/data-control.tsx | OPML export of the full folder tree. Option: flatten / by view / by folder. RSSHub routes resolved against the configured instance. | ⬜ todo (M2) |
+| **Export Data › Export Feeds (OPML)**. Options: RSSHub URL (base URL to resolve `rsshub://` routes, empty = rsshub.app), Folder Mode (by Category or by View). | apps/desktop/layer/renderer/src/modules/settings/tabs/data-control.tsx | OPML export of the full folder tree. Option: flatten / by view / by folder. RSSHub routes resolved against the configured instance. | ✅ done (M2) |
 | **Export Data › Export Database** (full backup including articles) | apps/desktop/layer/renderer/src/modules/settings/tabs/data-control.tsx | Full SQLite backup download (`GET /api/backup`) and restore | ⬜ todo (M7) |
 | Export local database (mobile) | apps/mobile/src/modules/settings/routes/Data.tsx | Same backup endpoint | ⬜ todo (M7) |
 | **Maintenance › Rebuild Database**. Clears the local data cache when rendering breaks. | apps/desktop/layer/renderer/src/modules/settings/tabs/data-control.tsx | "Reset client cache" (clears the WASM/IndexedDB cache; the server is the source of truth) | ⬜ todo (M7) |
@@ -243,7 +243,7 @@ Folo stores integration secrets locally and never uploads them. The tab has sear
 
 | Folo feature / setting | Where in Folo (file path, relative to repo root) | Lumen equivalent | Status |
 |---|---|---|---|
-| Shortcut list grouped by category (Layout, Subscription, Timeline, Entry, Entry Render, Global, …) | apps/desktop/layer/renderer/src/modules/command/shortcuts/SettingShortcuts.tsx; apps/desktop/layer/renderer/src/modules/settings/tabs/shortcut.tsx | Shortcuts settings page | ⬜ todo (M2) |
+| Shortcut list grouped by category (Layout, Subscription, Timeline, Entry, Entry Render, Global, …) | apps/desktop/layer/renderer/src/modules/command/shortcuts/SettingShortcuts.tsx; apps/desktop/layer/renderer/src/modules/settings/tabs/shortcut.tsx | Shortcuts settings page | ✅ done (M2) |
 | Rebind a shortcut ("press keys to record"), stored as per-device overrides | apps/desktop/layer/renderer/src/modules/command/hooks/use-command-binding.ts (`overrideCommandShortcutsAtom`) | `shortcuts.overrides{}` | ⬜ todo (M7) |
 | Customisable commands: toggle sidebar, mark all read, open feed / open site in browser, next/previous view tab, toggle folder, refetch, unread only, copy link, copy title, open in browser, toggle read, share, star, TTS | apps/desktop/layer/renderer/src/modules/command/hooks/use-command-binding.ts (`allowCustomizeCommands`) | Every Lumen command is rebindable | ⬜ todo (M7) |
 | Conflict detection (warns when a shortcut is already used by another command) | apps/desktop/layer/renderer/src/modules/command/hooks/use-command-binding.ts (`useIsShortcutConflict`) | Conflict warning | ⬜ todo (M7) |
@@ -320,7 +320,7 @@ Folo stores integration secrets locally and never uploads them. The tab has sear
 | Reader text color (`readerTextColor`: Default / High Contrast / Soft / Warm) | apps/mobile/src/modules/settings/routes/Reading.tsx | `reader.text_color` preset | ⬜ todo (M7) |
 | Hide header while reading (`autoHideReaderHeader`, default `false`) | apps/mobile/src/modules/settings/routes/Reading.tsx | `reader.auto_hide_header` | ⬜ todo (M7) |
 | Haptic feedback (`hapticFeedback`, default `true`) | apps/mobile/src/atoms/settings/ui.ts | — | 🔁 intentionally replaced — no native mobile app (responsive web/PWA only) |
-| Show unread count in view and subscription list (`showUnreadCountViewAndSubscriptionMobile`) | packages/internal/shared/src/settings/defaults.ts | `sidebar.show_unread_counts` covers this | ⬜ todo (M2) |
+| Show unread count in view and subscription list (`showUnreadCountViewAndSubscriptionMobile`) | packages/internal/shared/src/settings/defaults.ts | `sidebar.show_unread_counts` covers this | ✅ done (M2) |
 | Show unread count on app icon (`showUnreadCountBadgeMobile`) | packages/internal/shared/src/settings/defaults.ts | PWA Badging API / desktop dock badge | ⬜ todo (M6) |
 | Onboarding reading preference: Conservative (on click) / Balanced (on scroll) / Radical (on display) | locales/mobile/default/en.json (`onboarding.reading_*`) | Onboarding step that sets the mark-as-read options | ⬜ todo (M7) |
 | Pull up to go to the next entry | locales/mobile/default/en.json (`entry.pull_up_to_next_entry`) | Overscroll-to-next in the reader (touch) | ⬜ todo (M7) |
@@ -343,24 +343,25 @@ Folo stores integration secrets locally and never uploads them. The tab has sear
 | Extra links (`extra.links[]` with type and embedded HTML) | wiki/Folo-Flavored-Feed-Spec.md | `extra_links_json` from JSON Feed `_extra.links` (url, type, sanitised `content_html`) | ✅ done (M1) |
 | Feed model: url, siteUrl, title, description, image, language, ttl | wiki/Folo-Flavored-Feed-Spec.md (FeedModel) | `feeds` table | ✅ done (M1) |
 | Conditional GET (ETag / Last-Modified headers), TTL-aware refresh | wiki/Folo-Flavored-Feed-Spec.md (`etagHeader`, `lastModifiedHeader`, `ttl`) | Conditional requests honouring TTL, `Cache-Control: max-age` and `Retry-After` (seconds or HTTP date) on 429/503 | ✅ done (M1) |
-| Feed error tracking (errorMessage, errorAt, "Error since …" in the sidebar) | wiki/Folo-Flavored-Feed-Spec.md; locales/app/en.json (`feed_item.error_since`) | `feeds.last_error`, `error_count`, `last_checked_at`, `GET /api/feeds/health` (✅ M1); `error_since` + sidebar display | ⬜ todo (M2) |
+| Feed error tracking (errorMessage, errorAt, "Error since …" in the sidebar) | wiki/Folo-Flavored-Feed-Spec.md; locales/app/en.json (`feed_item.error_since`) | `feeds.last_error`, `error_count`, `last_checked_at`, `GET /api/feeds/health` (✅ M1); `error_since` + sidebar display | ✅ done (M2) |
 | Feed migration (`migrateTo`, permanent redirect) | wiki/Folo-Flavored-Feed-Spec.md | Redirects followed manually; if every hop is 301/308 the stored URL is updated and the old one kept in `previous_url` (skipped if the new URL is already subscribed; never for RSSHub routes) | ✅ done (M1) |
 | Entry language detection (used by translation) | apps/desktop/layer/main/src/modules/language-detection | `whatlang` detection on ingest | ⬜ todo (M5) |
 | `follow_challenge` element for proving feed ownership | wiki/Folo-Flavored-Feed-Spec.md | Ignored | 🔁 intentionally replaced — no feed claiming |
 | Server-side refresh scheduler (Folo cloud fetches feeds) | — (Folo backend) | Adaptive scheduler with global, per-folder (inherited by sub-folders) and per-feed intervals, per-host limits, persistent job queue | ✅ done (M1) |
-| Reset feed (re-fetch from scratch, owner only) | apps/desktop/layer/renderer/src/hooks/biz/useFeedActions.tsx (`reset_feed`) | "Re-fetch feed" / "Clear and re-fetch" | ⬜ todo (M2) |
+| Reset feed (re-fetch from scratch, owner only) | apps/desktop/layer/renderer/src/hooks/biz/useFeedActions.tsx (`reset_feed`) | "Re-fetch feed" / "Clear and re-fetch" | ✅ done (M2) |
 | Secure image proxy (paid in Folo) | locales/settings/en.json (`plan.features.SECURE_IMAGE_PROXY`) | `GET /api/proxy/image?url=` with an LRU disk cache (`image_cache_mb`, default 256), sandboxed CSP, image-only (sniffed); toggles in `GET/PUT /api/settings/media`. UI rewrites image URLs in M2 | ✅ done (M1) |
-| Readability full-text extraction ("Enable Readability" / "Readability" button) | locales/app/en.json (`entry_content.header.readability*`); packages/readability | Server-side readability extraction (cached), with an auto-enable flag per feed or folder | ⬜ todo (M2) |
+| Readability full-text extraction ("Enable Readability" / "Readability" button) | locales/app/en.json (`entry_content.header.readability*`); packages/readability | Server-side readability extraction (cached), with an auto-enable flag per feed or folder | ✅ done (M2) |
 
 ## Subscribing & discovery
 
 | Folo feature / setting | Where in Folo (file path, relative to repo root) | Lumen equivalent | Status |
 |---|---|---|---|
-| Discover page: unified search box (URL, RSSHub route, or keyword), auto-detecting the input type | apps/desktop/layer/renderer/src/modules/discover/UnifiedDiscoverForm.tsx; apps/desktop/layer/renderer/src/pages/(main)/(layer)/(subview)/discover/index.tsx | Add-feed dialog: paste a URL (with autodiscovery of `<link rel=alternate>`) or an `rsshub://` route | ⬜ todo (M2) |
+| Discover page: unified search box (URL, RSSHub route, or keyword), auto-detecting the input type | apps/desktop/layer/renderer/src/modules/discover/UnifiedDiscoverForm.tsx; apps/desktop/layer/renderer/src/pages/(main)/(layer)/(subview)/discover/index.tsx | Add-feed dialog: URL, bare domain, `feed:` and `rsshub://` auto-detected, with autodiscovery; a keyword gets a pointer to Discover (keyword search is split out to M4) | ✅ done (M2) |
+| Discover: search feeds by keyword | apps/desktop/layer/renderer/src/modules/discover | Discover page keyword search (with the RSSHub catalog) | ⬜ todo (M4) |
 | Keyword search for feeds and lists across Folo's catalogue ("Search for: Feeds / Lists") | apps/desktop/layer/renderer/src/modules/discover/DiscoveryContent.tsx; locales/app/en.json (`discover.target.*`) | Keyword search over the RSSHub route catalogue and a curated OPML directory. No cloud user catalogue. | ⬜ todo (M4) |
 | Feed autodiscovery from a site URL | apps/desktop/layer/renderer/src/modules/discover | `POST /api/discover` (HTML `<link>` scan plus common paths) | ✅ done (M1) |
-| Follow form fields: View, Category, custom Title, Private follow, Hide from timeline | apps/desktop/layer/renderer/src/modules/discover/FeedForm.tsx; locales/app/en.json (`feed_form.*`) | Subscribe form: view, **folder (tree picker)**, custom title, hide-from-timeline. No private flag. | ⬜ todo (M2) |
-| Feed preview before following (latest entries, description, updates/week, followers) | apps/desktop/layer/renderer/src/modules/discover/DiscoverFeedCard.tsx; apps/desktop/layer/renderer/src/modules/discover/FeedSummary.tsx | Preview of the latest entries plus estimated update frequency | ⬜ todo (M2) |
+| Follow form fields: View, Category, custom Title, Private follow, Hide from timeline | apps/desktop/layer/renderer/src/modules/discover/FeedForm.tsx; locales/app/en.json (`feed_form.*`) | Subscribe form: view, **folder (tree picker)**, custom title, hide-from-timeline. No private flag. | ✅ done (M2) |
+| Feed preview before following (latest entries, description, updates/week, followers) | apps/desktop/layer/renderer/src/modules/discover/DiscoverFeedCard.tsx; apps/desktop/layer/renderer/src/modules/discover/FeedSummary.tsx | Preview of the latest entries plus estimated update frequency | ✅ done (M2) |
 | Quick Add / Quick Follow panel (⌘N) | apps/desktop/layer/renderer/src/modules/command/commands/global.tsx; locales/app/en.json (`quick_add.*`) | Quick-add dialog | ✅ done (M2) |
 | Discover categories (Popular, ACG, BBS, Blog, Design, Finance, Forecast, Gaming, Government, Journal, Live, Multimedia, New Media, Picture, App Updates, Programming, Reading, Shopping, Social Media, Study, News, Travel, University) | locales/common/en.json (`discover.category.*`); apps/desktop/layer/renderer/src/pages/(main)/(layer)/(subview)/discover/category/[category].tsx | Browse RSSHub routes by category | ⬜ todo (M4) |
 | Discover language filter (All / English / Chinese / French) | locales/settings/en.json (`discoverFilters.*`) | `discover.language` | ⬜ todo (M4) |
@@ -368,7 +369,7 @@ Folo stores integration secrets locally and never uploads them. The tab has sear
 | Recommendations ("go to Discover" hints, recommended feeds) | apps/desktop/layer/renderer/src/modules/discover/recommendations.tsx; apps/desktop/layer/renderer/src/modules/discover/RecommendationContent.tsx | AI recommendations (M5) and starter packs | ⬜ todo (M5) |
 | **HTML to RSS** transform tool: CSS selectors for item, title (+attr), link (+attr), description (+attr), pubDate (+attr), content, encoding, feed title | apps/desktop/layer/renderer/src/modules/discover/DiscoverTransform.tsx; locales/app/en.json (`discover.transform.*`) | "Scrape page" feed source (CSS selectors, run by the Lumen fetcher) | ⬜ todo (M4) |
 | **Follow User** tool (subscribe to another Folo user's public subscriptions) | apps/desktop/layer/renderer/src/modules/discover/DiscoverUser.tsx | Import another reader's OPML or a public Lumen list | 🔁 intentionally replaced — no user directory |
-| **Import OPML** tool in Discover: upload (≤500 KB, .opml/.xml), preview, search, select all / select filtered, step-by-step guides for Feedly, Inoreader and other readers | apps/desktop/layer/renderer/src/modules/discover/DiscoverImport.tsx; apps/desktop/layer/renderer/src/modules/discover/OpmlSelectionModal.tsx; apps/desktop/layer/renderer/src/modules/discover/opml-import.ts | OPML import with preview and per-feed selection, keeping nested folders. No size quota. | ⬜ todo (M2) |
+| **Import OPML** tool in Discover: upload (≤500 KB, .opml/.xml), preview, search, select all / select filtered, step-by-step guides for Feedly, Inoreader and other readers | apps/desktop/layer/renderer/src/modules/discover/DiscoverImport.tsx; apps/desktop/layer/renderer/src/modules/discover/OpmlSelectionModal.tsx; apps/desktop/layer/renderer/src/modules/discover/opml-import.ts | OPML import with preview and per-feed selection, keeping nested folders. No size quota. | ✅ done (M2) |
 | Inbox tool in Discover (create/manage inboxes) | apps/desktop/layer/renderer/src/modules/discover/DiscoverInboxList.tsx | See the Inbox section | ⬜ todo (M4) |
 | Add list (subscribe to a list by URL/ID) | locales/app/en.json (`feed_form.add_list`); apps/desktop/layer/renderer/src/modules/discover/ListForm.tsx | Subscribe to a remote Lumen public list (via its feed/OPML URL) | ⬜ todo (M4) |
 | Onboarding feeds (pre-subscribed samples) | locales/app/en.json (`feed_item.onboarding_feed`) | Optional starter pack on first run | ⬜ todo (M7) |
@@ -392,18 +393,19 @@ Folo stores integration secrets locally and never uploads them. The tab has sear
 |---|---|---|---|
 | Subscription column with view tabs at the top (All + one tab per view), switchable by click, Tab/Shift+Tab, or swipe | apps/desktop/layer/renderer/src/modules/subscription-column/index.tsx; apps/desktop/layer/renderer/src/modules/subscription-column/SubscriptionTabButton.tsx | Sidebar with view switcher above the folder tree | ✅ done (M2) |
 | Categories (flat, one level) with expand/collapse (Z) | apps/desktop/layer/renderer/src/modules/subscription-column/FeedCategory.tsx | **Nested folders of any depth**, expand/collapse, remembered state | 🔁 intentionally replaced — nested folders instead of flat categories (see additions) |
-| New category / Move to category / Move to new category | apps/desktop/layer/renderer/src/hooks/biz/useFeedActions.tsx; locales/app/en.json (`sidebar.feed_column.context_menu.*`) | New folder, move to folder (tree picker), drag-and-drop between levels | ⬜ todo (M2) |
+| New category / Move to category / Move to new category | apps/desktop/layer/renderer/src/hooks/biz/useFeedActions.tsx; locales/app/en.json (`sidebar.feed_column.context_menu.*`) | New folder, move to folder (tree picker), drag-and-drop between levels | ✅ done (M2) |
 | Rename category | apps/desktop/layer/renderer/src/modules/subscription-column/RenameCategoryForm.tsx | Rename folder | ✅ done (M2) |
 | Ungroup category (feeds go back to their default grouping) | apps/desktop/layer/renderer/src/modules/subscription-column/CategoryRemoveDialogContent.tsx | Delete folder → move children to the parent folder | ✅ done (M2) |
 | Unsubscribe all in category (with count confirmation) | apps/desktop/layer/renderer/src/modules/subscription-column/CategoryUnsubscribeDialogContent.tsx | Unsubscribe the folder recursively (confirm with count) | ✅ done (M2) |
-| Feed context menu: Mark as read, Edit (E), Unfollow (⌘⌫), Add to list, Move to category, Switch to another view, Claim, Open feed in browser (O), Open site in browser (⌘O), Copy feed ID (⌘⇧C) | apps/desktop/layer/renderer/src/hooks/biz/useFeedActions.tsx | The same context menu (minus Claim), plus "Copy feed URL", "Refresh now", "Feed settings" | ⬜ todo (M2) |
-| Multi-select feeds (unfollow selected, move selected) | locales/app/en.json (`sidebar.feed_actions.unfollow_feed_many*`) | Multi-select with Shift/Cmd-click | ⬜ todo (M2) |
-| Undo unsubscribe (⌘Z) | apps/desktop/layer/renderer/src/hooks/biz/useSubscriptionActions.tsx | Undo toast | ⬜ todo (M2) |
-| Switch subscription to another view | locales/app/en.json (`sidebar.feed_column.context_menu.change_to_other_view`) | Change a feed's view (also per folder: the folder's default view) | ⬜ todo (M2) |
-| Hide from timeline (per subscription) | locales/app/en.json (`feed_form.hide_from_timeline*`) | `subscriptions.hide_from_timeline`, inheritable from the folder | ⬜ todo (M2) |
+| Feed context menu: Mark as read, Edit (E), Unfollow (⌘⌫), Add to list, Move to category, Switch to another view, Claim, Open feed in browser (O), Open site in browser (⌘O), Copy feed ID (⌘⇧C) | apps/desktop/layer/renderer/src/hooks/biz/useFeedActions.tsx | Context menu: mark read, refresh, re-fetch, edit (E), rename, move to…, open website / feed, copy feed URL / ID, unsubscribe (with undo); view switching in the edit dialog. "Add to list" is split out to M4 | ✅ done (M2) |
+| Feed context menu: Add to list | apps/desktop/layer/renderer/src/modules/command/commands/list.tsx | "Add to list…" in the feed context menu | ⬜ todo (M4) |
+| Multi-select feeds (unfollow selected, move selected) | locales/app/en.json (`sidebar.feed_actions.unfollow_feed_many*`) | Multi-select with Shift/Cmd-click | ✅ done (M2) |
+| Undo unsubscribe (⌘Z) | apps/desktop/layer/renderer/src/hooks/biz/useSubscriptionActions.tsx | Undo toast | ✅ done (M2) |
+| Switch subscription to another view | locales/app/en.json (`sidebar.feed_column.context_menu.change_to_other_view`) | Change a feed's view (also per folder: the folder's default view) | ✅ done (M2) |
+| Hide from timeline (per subscription) | locales/app/en.json (`feed_form.hide_from_timeline*`) | `subscriptions.hide_from_timeline`, inheritable from the folder | ✅ done (M2) |
 | Custom feed title | locales/app/en.json (`feed_form.title_description`) | `subscriptions.custom_title` | ✅ done (M2) |
 | Unread count per feed and category | apps/desktop/layer/renderer/src/modules/subscription-column/UnreadNumber.tsx | Per-feed counts plus folder roll-up counts | ✅ done (M2) |
-| Sort subscriptions (alphabetical / unread count, asc/desc) | apps/desktop/layer/renderer/src/modules/subscription-column/sort-by | Same, plus manual drag order | ⬜ todo (M2) |
+| Sort subscriptions (alphabetical / unread count, asc/desc) | apps/desktop/layer/renderer/src/modules/subscription-column/sort-by | Same, plus manual drag order | ✅ done (M2) |
 | Starred / collections entry point in the sidebar | locales/app/en.json (`words.starred`) | Smart entries: Starred, Read later, All unread | ✅ done (M2) |
 | Lists and inboxes shown in the sidebar | apps/desktop/layer/renderer/src/modules/subscription-column/subscription-list | Sidebar sections for Lists and Inboxes | ⬜ todo (M4) |
 | Feed badges: Boost, Claimed, private, onboarding feed | locales/app/en.json (`feed_item.*`) | — | 🔁 intentionally replaced — social/paid badges not applicable |
@@ -413,7 +415,7 @@ Folo stores integration secrets locally and never uploads them. The tab has sear
 
 | Folo feature / setting | Where in Folo (file path, relative to repo root) | Lumen equivalent | Status |
 |---|---|---|---|
-| **All** view (every subscription; dedicated AI-enhanced layout) | packages/internal/constants/src/tabs.tsx (`viewAll`); apps/desktop/layer/renderer/src/modules/app-layout/ai-enhanced-timeline/AIEnhancedTimelineLayout.tsx | "All" view | ⬜ todo (M2) |
+| **All** view (every subscription; dedicated AI-enhanced layout) | packages/internal/constants/src/tabs.tsx (`viewAll`); apps/desktop/layer/renderer/src/modules/app-layout/ai-enhanced-timeline/AIEnhancedTimelineLayout.tsx | "All" view | ✅ done (M2) |
 | **Articles** view (list with thumbnail, title, description; translation of title and description) | packages/internal/constants/src/tabs.tsx; apps/desktop/layer/renderer/src/modules/entry-column/Items/article-item.tsx | Articles view | ✅ done (M2) |
 | **Social Media** view (wide mode, full post content, author avatar, media grid, expand long posts) | apps/desktop/layer/renderer/src/modules/entry-column/Items/social-media-item.tsx | Social view | ⬜ todo (M3) |
 | **Pictures** view (grid/masonry, image-only toggle, gallery) | apps/desktop/layer/renderer/src/modules/entry-column/Items/picture-item.tsx; apps/desktop/layer/renderer/src/modules/entry-column/Items/picture-masonry.tsx | Pictures view | ⬜ todo (M3) |
@@ -428,12 +430,13 @@ Folo stores integration secrets locally and never uploads them. The tab has sear
 
 | Folo feature / setting | Where in Folo (file path, relative to repo root) | Lumen equivalent | Status |
 |---|---|---|---|
-| Timeline routes: by view, by feed, by folder, by list, by inbox (`view-`, `folder-`, `list-`, `inbox-` prefixes) | apps/desktop/layer/renderer/src/constants (ROUTE_* constants); apps/desktop/layer/renderer/src/pages/(main)/(layer)/timeline/* | Routes `/view/:v`, `/folder/:id` (recursive), `/feed/:id`, `/list/:id`, `/inbox/:id`, `/smart/:id` | ⬜ todo (M2) |
+| Timeline routes: by view, by feed, by folder, by list, by inbox (`view-`, `folder-`, `list-`, `inbox-` prefixes) | apps/desktop/layer/renderer/src/constants (ROUTE_* constants); apps/desktop/layer/renderer/src/pages/(main)/(layer)/timeline/* | History-API routes `/{view}`, `/{view}/feed/:id`, `/{view}/folder/:id` (recursive), `/starred`, `/later`, `/history`, `/everything`, `/search/:q`, each with optional `/entry/:id`. List, inbox and smart-folder routes are split out to M4 | ✅ done (M2) |
+| Timeline routes for lists, inboxes and smart folders | apps/desktop/layer/renderer/src/router.tsx | `/list/:id`, `/inbox/:id`, `/smart/:id` | ⬜ todo (M4) |
 | Infinite scroll with pagination, skeletons, scroll reset on refresh | apps/desktop/layer/renderer/src/modules/entry-column/list.tsx; apps/desktop/layer/renderer/src/modules/entry-column/next-page.ts | Virtualised infinite list | ✅ done (M2) |
-| Header: Refresh / Refetch (R), unread-only toggle (U), sort newest / oldest-unread first | apps/desktop/layer/renderer/src/modules/entry-column/layouts/EntryListHeader.tsx | List header controls | ⬜ todo (M2) |
+| Header: Refresh / Refetch (R), unread-only toggle (U), sort newest / oldest-unread first | apps/desktop/layer/renderer/src/modules/entry-column/layouts/EntryListHeader.tsx | List header controls | ✅ done (M2) |
 | Mark all as read button (⇧⌘A) with confirmation, auto-confirm countdown, and Undo (⌘Z) | apps/desktop/layer/renderer/src/modules/entry-column/components/mark-all-button.tsx | Mark-all-read (folder-recursive) with undo | ✅ done (M2) |
-| Mark above as read / mark below as read | apps/desktop/layer/renderer/src/modules/command/commands/id.ts (`entry:read-above`, `entry:read-below`) | Same | ⬜ todo (M2) |
-| Group by date separators | packages/internal/shared/src/settings/defaults.ts (`groupByDate`) | Date headers | ⬜ todo (M2) |
+| Mark above as read / mark below as read | apps/desktop/layer/renderer/src/modules/command/commands/id.ts (`entry:read-above`, `entry:read-below`) | Same | ✅ done (M2) |
+| Group by date separators | packages/internal/shared/src/settings/defaults.ts (`groupByDate`) | Date headers | ✅ done (M2) |
 | Zero unread / empty / offline states | locales/app/en.json (`entry_list.*`) | Empty states | ✅ done (M2) |
 | Open entry with Enter / L / →, close with Backspace / Esc / H / ← | apps/desktop/layer/renderer/src/modules/entry-column/EntryColumnShortcutHandler.tsx | Same bindings | ✅ done (M2) |
 | Entry peek / preview modal (open entry without leaving the list) | locales/app/en.json (`peek_modal.*`) | Quick-look modal | ⬜ todo (M3) |
@@ -448,12 +451,14 @@ Folo stores integration secrets locally and never uploads them. The tab has sear
 
 | Folo feature / setting | Where in Folo (file path, relative to repo root) | Lumen equivalent | Status |
 |---|---|---|---|
-| Entry header: title, feed, author, date, breadcrumb (open entries from this feed / this view) | apps/desktop/layer/renderer/src/modules/entry-content/components/entry-header/EntryHeader.tsx; locales/app/en.json (`entry_content.breadcrumb.*`) | Reader header with breadcrumb to the feed and folder path | ⬜ todo (M2) |
+| Entry header: title, feed, author, date, breadcrumb (open entries from this feed / this view) | apps/desktop/layer/renderer/src/modules/entry-content/components/entry-header/EntryHeader.tsx; locales/app/en.json (`entry_content.breadcrumb.*`) | Reader header with breadcrumb to the feed and folder path | ✅ done (M2) |
 | Sanitised HTML rendering with optional inline styles | apps/desktop/layer/renderer/src/modules/renderer | Server-side sanitising (ammonia) plus client rendering | ✅ done (M2) |
 | Code block syntax highlighting (Shiki, themes, language guessing) | apps/desktop/layer/renderer/src/modules/renderer; apps/desktop/layer/renderer/src/modules/settings/tabs/appearance.tsx | Highlighting in the reader | ⬜ todo (M7) |
 | Table of contents sidebar with "Back to top" | apps/desktop/layer/renderer/src/modules/entry-content/components/entry-content/accessories/ContainerToc.tsx | TOC for long articles | ⬜ todo (M7) |
-| Reader toolbar (customisable): Toggle read (M), Star (S), Readability, View source content, Share (⌘⌥S), Open in browser (B), Toggle AI translation, Image gallery, Copy link (⇧⌘C), Copy title (⇧⌘B), TTS (⇧⌘V), Export as PDF, Delete, plus integrations | apps/desktop/layer/renderer/src/modules/command/commands/id.ts; apps/desktop/layer/renderer/src/modules/entry-content/actions/header-actions.tsx; apps/desktop/layer/renderer/src/modules/entry-content/actions/more-actions.tsx | The same command set in Lumen's toolbar | ⬜ todo (M2) |
-| Readability (fetch the original page and extract the full text), with a notice and error fallback | apps/desktop/layer/renderer/src/modules/entry-content/components/entry-content/ReadabilityNotice.tsx; packages/readability | Full-text extraction (server, cached) | ⬜ todo (M2) |
+| Reader toolbar (customisable): Toggle read (M), Star (S), Readability, View source content, Share (⌘⌥S), Open in browser (B), Toggle AI translation, Image gallery, Copy link (⇧⌘C), Copy title (⇧⌘B), TTS (⇧⌘V), Export as PDF, Delete, plus integrations | apps/desktop/layer/renderer/src/modules/command/commands/id.ts; apps/desktop/layer/renderer/src/modules/entry-content/actions/header-actions.tsx; apps/desktop/layer/renderer/src/modules/entry-content/actions/more-actions.tsx | Reader toolbar: star, read later, toggle read, full text, view website inline, previous/next, copy link, share, open in browser. AI translation (M5) and toolbar customisation (M7) are split out | ✅ done (M2) |
+| Reader toolbar: AI translation toggle | apps/desktop/layer/renderer/src/modules/command/commands/entry.tsx | Translation toggle in the reader toolbar | ⬜ todo (M5) |
+| Reader toolbar customisation (reorder, hide) | apps/desktop/layer/renderer/src/modules/customize-toolbar | Customisable reader toolbar | ⬜ todo (M7) |
+| Readability (fetch the original page and extract the full text), with a notice and error fallback | apps/desktop/layer/renderer/src/modules/entry-content/components/entry-content/ReadabilityNotice.tsx; packages/readability | Full-text extraction (server, cached) | ✅ done (M2) |
 | View source content (show the original site in an embedded webview, with an "embedding blocked" notice) | apps/desktop/layer/renderer/src/modules/entry-content/components/SourceContentView.tsx | Embedded webview (desktop) or iframe with fallback | ⬜ todo (M3) |
 | Image gallery (browse every image in the article) | apps/desktop/layer/renderer/src/modules/entry-content/components/ImageGalleryContent.tsx; apps/desktop/layer/renderer/src/modules/entry-content/actions/picture-gallery.tsx | Gallery / lightbox | ⬜ todo (M3) |
 | Media preview modal (next/previous, open original, low-quality fallback, retry) | locales/app/en.json (`media.*`) | Lightbox | ⬜ todo (M3) |
@@ -466,7 +471,7 @@ Folo stores integration secrets locally and never uploads them. The tab has sear
 | Recent readers / read history avatars on the entry | apps/desktop/layer/renderer/src/modules/entry-content/components/entry-read-history | — | 🔁 intentionally replaced — no other users |
 | AI summary block at the top of the entry | apps/desktop/layer/renderer/src/modules/entry-content/components/AISummary.tsx | AI summary card | ⬜ todo (M5) |
 | Smart AI sidebar in the reader ("Ask AI anything", "Get insights about this article") | locales/ai/en.json (`chat.smart_sidebar.*`) | Contextual chat panel | ⬜ todo (M5) |
-| Next/previous entry (L/→, H/←), scroll (J/K, ↑/↓), "keep pressing to jump to next" at the bottom, "already at first/last" toasts | apps/desktop/layer/renderer/src/modules/entry-content/components/entry-content/EntryScrollingAndNavigationHandler.tsx | Same navigation | ⬜ todo (M2) |
+| Next/previous entry (L/→, H/←), scroll (J/K, ↑/↓), "keep pressing to jump to next" at the bottom, "already at first/last" toasts | apps/desktop/layer/renderer/src/modules/entry-content/components/entry-content/EntryScrollingAndNavigationHandler.tsx | Same navigation | ✅ done (M2) |
 | External link warning with "trust this domain" | apps/desktop/layer/renderer/src/modules/entry-content/components/WarnGoToExternalLink.tsx | Optional warning | ⬜ todo (M7) |
 | Entry timeline sidebar (mini list beside the reader in wide layouts) | apps/desktop/layer/renderer/src/modules/entry-content/components/EntryTimelineSidebar.tsx | Collapsible mini-list | ⬜ todo (M7) |
 | Apply action results in the reader (auto readability / source content / translation from rules) | apps/desktop/layer/renderer/src/modules/entry-content/components/ApplyEntryActions.tsx | Rule effects applied when opening | ⬜ todo (M4) |
@@ -607,58 +612,64 @@ Source of the defaults: `apps/desktop/layer/renderer/src/modules/command/hooks/u
 
 | Folo feature / setting | Where in Folo (file path, relative to repo root) | Lumen equivalent | Status |
 |---|---|---|---|
-| Toggle subscription column: `$mod+B` | apps/desktop/layer/renderer/src/modules/command/hooks/use-command-binding.ts | `layout.toggle_sidebar` | ⬜ todo (M2) |
+| Toggle subscription column: `$mod+B` | apps/desktop/layer/renderer/src/modules/command/hooks/use-command-binding.ts | `layout.toggle_sidebar` | ✅ done (M2) |
 | Mark all as read: `Shift+$mod+A` | apps/desktop/layer/renderer/src/modules/command/hooks/use-command-binding.ts | `subscription.mark_all_read` | ✅ done (M2) |
-| Open feed in browser: `O` | apps/desktop/layer/renderer/src/modules/command/hooks/use-command-binding.ts | `subscription.open_feed_url` | ⬜ todo (M2) |
-| Open site in browser: `$mod+O` | apps/desktop/layer/renderer/src/modules/command/hooks/use-command-binding.ts | `subscription.open_site` | ⬜ todo (M2) |
+| Open feed in browser: `O` | apps/desktop/layer/renderer/src/modules/command/hooks/use-command-binding.ts | `subscription.open_feed_url` | ✅ done (M2) |
+| Open site in browser: `$mod+O` | apps/desktop/layer/renderer/src/modules/command/hooks/use-command-binding.ts | `subscription.open_site` | ✅ done (M2) |
 | Previous subscription: `K` / `↑` (sidebar focused) | apps/desktop/layer/renderer/src/modules/command/hooks/use-command-binding.ts | `subscription.previous` | ✅ done (M2) |
 | Next subscription: `J` / `↓` (sidebar focused) | apps/desktop/layer/renderer/src/modules/command/hooks/use-command-binding.ts | `subscription.next` | ✅ done (M2) |
 | Open selected subscription: `Enter` / `L` / `→` | apps/desktop/layer/renderer/src/modules/subscription-column/subscription-list/SubscriptionList.tsx | `subscription.open` | ✅ done (M2) |
-| Next view tab: `Tab` | apps/desktop/layer/renderer/src/modules/command/hooks/use-command-binding.ts | `view.next` | ⬜ todo (M2) |
-| Previous view tab: `Shift+Tab` | apps/desktop/layer/renderer/src/modules/command/hooks/use-command-binding.ts | `view.previous` | ⬜ todo (M2) |
+| Next view tab: `Tab` | apps/desktop/layer/renderer/src/modules/command/hooks/use-command-binding.ts | `view.next` | ✅ done (M2) |
+| Previous view tab: `Shift+Tab` | apps/desktop/layer/renderer/src/modules/command/hooks/use-command-binding.ts | `view.previous` | ✅ done (M2) |
 | Switch directly to Articles / Social / Pictures / Videos / Audio / Notifications tab (commands, no default key) | apps/desktop/layer/renderer/src/modules/command/commands/id.ts (`subscription:switch-tab-to-*`) | `view.goto_<view>` (default `1`…`7` in Lumen) | ⬜ todo (M3) |
-| Toggle folder collapse: `Z` | apps/desktop/layer/renderer/src/modules/command/hooks/use-command-binding.ts | `folder.toggle_collapse` (nested) | ⬜ todo (M2) |
+| Toggle folder collapse: `Z` | apps/desktop/layer/renderer/src/modules/command/hooks/use-command-binding.ts | `folder.toggle_collapse` (nested) | ✅ done (M2) |
 | Refetch timeline: `R` | apps/desktop/layer/renderer/src/modules/command/hooks/use-command-binding.ts | `timeline.refresh` | ✅ done (M2) |
 | Toggle unread only: `U` | apps/desktop/layer/renderer/src/modules/command/hooks/use-command-binding.ts | `timeline.toggle_unread_only` | ✅ done (M2) |
 | Previous timeline item: `K` / `↑` (timeline focused) | apps/desktop/layer/renderer/src/modules/command/hooks/use-command-binding.ts | `timeline.previous` | ✅ done (M2) |
 | Next timeline item: `J` / `↓` (timeline focused) | apps/desktop/layer/renderer/src/modules/command/hooks/use-command-binding.ts | `timeline.next` | ✅ done (M2) |
 | Open entry: `Enter` / `L` / `→`; back: `Backspace` / `Esc` / `H` / `←` | apps/desktop/layer/renderer/src/modules/entry-column/EntryColumnShortcutHandler.tsx | `entry.open` / `entry.close` | ✅ done (M2) |
-| Copy link: `Shift+$mod+C` | apps/desktop/layer/renderer/src/modules/command/hooks/use-command-binding.ts | `entry.copy_link` | ⬜ todo (M2) |
-| Copy title: `Shift+$mod+B` | apps/desktop/layer/renderer/src/modules/command/hooks/use-command-binding.ts | `entry.copy_title` | ⬜ todo (M2) |
+| Copy link: `Shift+$mod+C` | apps/desktop/layer/renderer/src/modules/command/hooks/use-command-binding.ts | `entry.copy_link` | ✅ done (M2) |
+| Copy title: `Shift+$mod+B` | apps/desktop/layer/renderer/src/modules/command/hooks/use-command-binding.ts | `entry.copy_title` | ✅ done (M2) |
 | Open entry in browser: `B` | apps/desktop/layer/renderer/src/modules/command/hooks/use-command-binding.ts | `entry.open_in_browser` | ✅ done (M2) |
 | Toggle read: `M` | apps/desktop/layer/renderer/src/modules/command/hooks/use-command-binding.ts | `entry.toggle_read` | ✅ done (M2) |
 | Share: `$mod+Alt+S` | apps/desktop/layer/renderer/src/modules/command/hooks/use-command-binding.ts | `entry.share` | ⬜ todo (M4) |
 | Star: `S` | apps/desktop/layer/renderer/src/modules/command/hooks/use-command-binding.ts | `entry.toggle_star` | ✅ done (M2) |
 | TTS: `Shift+$mod+V` | apps/desktop/layer/renderer/src/modules/command/hooks/use-command-binding.ts | `entry.tts` | ⬜ todo (M5) |
-| Reader next entry: `L` / `→` | apps/desktop/layer/renderer/src/modules/command/hooks/use-command-binding.ts | `reader.next_entry` | ⬜ todo (M2) |
-| Reader previous entry: `H` / `←` | apps/desktop/layer/renderer/src/modules/command/hooks/use-command-binding.ts | `reader.previous_entry` | ⬜ todo (M2) |
-| Reader scroll up: `K` / `↑` | apps/desktop/layer/renderer/src/modules/command/hooks/use-command-binding.ts | `reader.scroll_up` | ⬜ todo (M2) |
-| Reader scroll down: `J` / `↓` | apps/desktop/layer/renderer/src/modules/command/hooks/use-command-binding.ts | `reader.scroll_down` | ⬜ todo (M2) |
+| Reader next entry: `L` / `→` | apps/desktop/layer/renderer/src/modules/command/hooks/use-command-binding.ts | `→` in the reader (`h`/`l` move between panes, per the Lumen brief) | ✅ done (M2) |
+| Reader previous entry: `H` / `←` | apps/desktop/layer/renderer/src/modules/command/hooks/use-command-binding.ts | `←` in the reader | ✅ done (M2) |
+| Reader scroll up: `K` / `↑` | apps/desktop/layer/renderer/src/modules/command/hooks/use-command-binding.ts | `reader.scroll_up` | ✅ done (M2) |
+| Reader scroll down: `J` / `↓` | apps/desktop/layer/renderer/src/modules/command/hooks/use-command-binding.ts | `reader.scroll_down` | ✅ done (M2) |
 | Toggle corner audio play/pause: `Space` | apps/desktop/layer/renderer/src/modules/command/hooks/use-command-binding.ts | `player.toggle` | ⬜ todo (M3) |
 | Quick add: `$mod+N` | apps/desktop/layer/renderer/src/modules/command/hooks/use-command-binding.ts | `global.quick_add` | ✅ done (M2) |
 | Show shortcuts guide: `?` | apps/desktop/layer/renderer/src/modules/command/hooks/use-command-binding.ts | `global.show_shortcuts` (cheat-sheet modal) | ✅ done (M2) |
 | Toggle AI chat: `$mod+I` | apps/desktop/layer/renderer/src/modules/command/hooks/use-command-binding.ts | `ai.toggle_chat` | ⬜ todo (M5) |
 | Quick search: `$mod+K` | apps/desktop/layer/renderer/src/modules/command/hooks/use-command-binding.ts | `global.command_palette` | ✅ done (M2) |
-| Edit feed/list/inbox: `E` (context menu) | apps/desktop/layer/renderer/src/hooks/biz/useFeedActions.tsx | `subscription.edit` | ⬜ todo (M2) |
-| Unfollow: `$mod+Backspace` (context menu) | apps/desktop/layer/renderer/src/hooks/biz/useFeedActions.tsx | `subscription.unsubscribe` | ⬜ todo (M2) |
-| Copy feed ID / list ID / inbox email: `$mod+Shift+C`; copy list URL: `$mod+C` (context menu) | apps/desktop/layer/renderer/src/hooks/biz/useFeedActions.tsx | `subscription.copy_id` / `copy_url` | ⬜ todo (M2) |
+| Edit feed/list/inbox: `E` (context menu) | apps/desktop/layer/renderer/src/hooks/biz/useFeedActions.tsx | `subscription.edit` | ✅ done (M2) |
+| Unfollow: `$mod+Backspace` (context menu) | apps/desktop/layer/renderer/src/hooks/biz/useFeedActions.tsx | `subscription.unsubscribe` | ✅ done (M2) |
+| Copy feed ID / list ID / inbox email: `$mod+Shift+C`; copy list URL: `$mod+C` (context menu) | apps/desktop/layer/renderer/src/hooks/biz/useFeedActions.tsx | Copy feed ID and feed URL from the context menu. List ID/URL is split out to M4 | ✅ done (M2) |
+| Copy list ID / list URL (context menu) | apps/desktop/layer/renderer/src/modules/command/commands/list.tsx | Copy list ID / URL | ⬜ todo (M4) |
 | Claim feed: `C` (context menu) | apps/desktop/layer/renderer/src/hooks/biz/useFeedActions.tsx | — | 🔁 intentionally replaced — no feed claiming |
-| Undo (unsubscribe / mark all read): `$mod+Z` | apps/desktop/layer/renderer/src/hooks/biz/useSubscriptionActions.tsx; apps/desktop/layer/renderer/src/modules/entry-column/components/mark-all-button.tsx | `global.undo` | ⬜ todo (M2) |
+| Undo (unsubscribe / mark all read): `$mod+Z` | apps/desktop/layer/renderer/src/hooks/biz/useSubscriptionActions.tsx; apps/desktop/layer/renderer/src/modules/entry-column/components/mark-all-button.tsx | `global.undo` | ✅ done (M2) |
 | Close subview: `Esc` | apps/desktop/layer/renderer/src/modules/app-layout/subview/SubviewLayout.tsx | `global.back` | ✅ done (M2) |
-| Focus timeline / subscription / entry render (commands) | apps/desktop/layer/renderer/src/modules/command/commands/id.ts (`layout:focus-to-*`) | `layout.focus_<pane>` (default `g t`, `g s`, `g r` in Lumen) | ⬜ todo (M2) |
+| Focus timeline / subscription / entry render (commands) | apps/desktop/layer/renderer/src/modules/command/commands/id.ts (`layout:focus-to-*`) | `g f` sidebar, `g t` timeline, `g r` reader (also `h`) | ✅ done (M2) |
 | Per-AI-shortcut hotkeys (`hotkey` field) | packages/internal/shared/src/settings/interface.ts (`AIShortcut.hotkey`) | AI shortcut hotkeys | ⬜ todo (M5) |
 
 ## Command palette & command system
 
 | Folo feature / setting | Where in Folo (file path, relative to repo root) | Lumen equivalent | Status |
 |---|---|---|---|
-| Central command registry (id, category, title, icon, run, keybinding), used by toolbar, menus, hotkeys and palette | apps/desktop/layer/renderer/src/modules/command/registry; apps/desktop/layer/renderer/src/modules/command/README.md | Leptos command registry | ⬜ todo (M2) |
-| Entry commands: read, read above/below, view source, readability, open in browser, star, toggle AI translation, image gallery, copy link/title, TTS, export PDF, delete, share | apps/desktop/layer/renderer/src/modules/command/commands/id.ts (`entry`) | Same commands | ⬜ todo (M2) |
+| Central command registry (id, category, title, icon, run, keybinding), used by toolbar, menus, hotkeys and palette | apps/desktop/layer/renderer/src/modules/command/registry; apps/desktop/layer/renderer/src/modules/command/README.md | Leptos command registry | ✅ done (M2) |
+| Entry commands: read, read above/below, view source, readability, open in browser, star, toggle AI translation, image gallery, copy link/title, TTS, export PDF, delete, share | apps/desktop/layer/renderer/src/modules/command/commands/id.ts (`entry`) | Commands: read, star, read later, read above/below, full text, view website, open in browser, copy link/title, share. AI translation, gallery and TTS are split out (M3/M5) | ✅ done (M2) |
+| Entry commands: image gallery | apps/desktop/layer/renderer/src/modules/command/commands/entry.tsx | Gallery command (Pictures view) | ⬜ todo (M3) |
+| Entry commands: AI translation, text-to-speech | apps/desktop/layer/renderer/src/modules/command/commands/entry.tsx | Translate / read aloud commands | ⬜ todo (M5) |
 | Integration commands (save to each integration, custom) | apps/desktop/layer/renderer/src/modules/command/commands/id.ts (`integration`) | Same | ⬜ todo (M4) |
 | List commands: edit, unfollow, navigate to, open in browser, copy URL, copy ID | apps/desktop/layer/renderer/src/modules/command/commands/id.ts (`list`) | Same | ⬜ todo (M4) |
-| Settings commands: theme auto/dark/light, customise toolbar | apps/desktop/layer/renderer/src/modules/command/commands/id.ts (`settings`) | Same, plus "open settings tab X" | ⬜ todo (M2) |
-| Global commands: show shortcuts, corner play, quick add, AI chat, quick search | apps/desktop/layer/renderer/src/modules/command/commands/id.ts (`global`) | Same | ⬜ todo (M2) |
-| Layout, timeline, entry-render and subscription commands (see shortcut table) | apps/desktop/layer/renderer/src/modules/command/commands/id.ts | Same | ⬜ todo (M2) |
+| Settings commands: theme auto/dark/light, customise toolbar | apps/desktop/layer/renderer/src/modules/command/commands/id.ts (`settings`) | Theme commands plus "Settings: …" entries for every setting. Toolbar customisation is split out to M7 | ✅ done (M2) |
+| Settings command: customise toolbar | apps/desktop/layer/renderer/src/modules/command/commands/settings.tsx | "Customise toolbar" command | ⬜ todo (M7) |
+| Global commands: show shortcuts, corner play, quick add, AI chat, quick search | apps/desktop/layer/renderer/src/modules/command/commands/id.ts (`global`) | Shortcuts sheet, quick add, palette/search, undo, settings. Corner audio player (M3) and AI chat (M5) are split out | ✅ done (M2) |
+| Global commands: corner audio player | apps/desktop/layer/renderer/src/modules/command/commands/global.tsx | Mini-player commands | ⬜ todo (M3) |
+| Global commands: AI chat | apps/desktop/layer/renderer/src/modules/command/commands/global.tsx | Open AI chat | ⬜ todo (M5) |
+| Layout, timeline, entry-render and subscription commands (see shortcut table) | apps/desktop/layer/renderer/src/modules/command/commands/id.ts | Same | ✅ done (M2) |
 | Quick search / palette UI (⌘K): entries, feeds, commands | apps/desktop/layer/renderer/src/modules/command/commands/global.tsx | Palette with fuzzy match over commands, feeds, folders, entries | ✅ done (M2) |
 
 ## Onboarding, tips & first-run
