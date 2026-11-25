@@ -13,6 +13,8 @@
     <enclosure url="https://cdn.pod.example/ep2.mp3" length="5000000" type="audio/mpeg"/>
     <itunes:duration>1:02:03</itunes:duration>
     <itunes:image href="https://pod.example/ep2.jpg"/>
+    <podcast:transcript url="https://pod.example/ep2.html" type="text/html"/>
+    <podcast:transcript url="/ep2.vtt" type="text/vtt" language="en"/>
   </item>
   <item>
     <title>Ep 1: Seconds</title>

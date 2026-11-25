@@ -569,3 +569,46 @@ async fn shared_artwork_is_probed_once() {
         assert!(m.blurhash.is_some());
     }
 }
+
+#[tokio::test]
+async fn podcast_transcript_is_fetched_once_and_cached() {
+    let server = MockServer::start().await;
+    let feed = format!(
+        r#"<?xml version="1.0"?><rss version="2.0" xmlns:podcast="https://podcastindex.org/namespace/1.0"><channel><title>Pod</title><link>https://pod.test/</link><description>d</description>
+        <item><guid>e1</guid><title>Episode</title><enclosure url="{0}/e1.mp3" type="audio/mpeg" length="1"/>
+        <podcast:transcript url="{0}/e1.vtt" type="text/vtt"/></item></channel></rss>"#,
+        server.uri()
+    );
+    Mock::given(method("GET"))
+        .and(path("/feed.xml"))
+        .respond_with(ResponseTemplate::new(200).set_body_string(feed))
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/e1.vtt"))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .insert_header("content-type", "text/vtt")
+                .set_body_string(
+                    "WEBVTT\n\n00:00:01.000 --> 00:00:02.000\n<v Host>Welcome to the show.\n",
+                ),
+        )
+        .expect(1)
+        .mount(&server)
+        .await;
+    let e = engine().await;
+    e.subscribe(SubscribeRequest {
+        url: format!("{}/feed.xml", server.uri()),
+        ..Default::default()
+    })
+    .await
+    .unwrap();
+    let page = e.db().list_entries(&EntryQuery::default()).await.unwrap();
+    let id = page.entries[0].id;
+    assert!(page.entries[0].audio().is_some());
+    let t = e.transcript(id).await.unwrap();
+    assert_eq!(t.cues.len(), 1);
+    assert_eq!(t.cues[0].speaker.as_deref(), Some("Host"));
+    // Second call is served from the cache (the mock expects exactly one hit).
+    assert_eq!(e.transcript(id).await.unwrap(), t);
+}

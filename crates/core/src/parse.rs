@@ -266,6 +266,7 @@ fn collect_media(e: &model::Entry, base: Option<&Url>) -> (Vec<Media>, Vec<Attac
                     size: c.size,
                     title: title.clone(),
                     duration_secs: c.duration.map(|d| d.as_secs()).or(duration),
+                    rel: None,
                 });
             }
         }
@@ -298,6 +299,7 @@ fn collect_media(e: &model::Entry, base: Option<&Url>) -> (Vec<Media>, Vec<Attac
                 size: l.length,
                 title: l.title.clone(),
                 duration_secs: None,
+                rel: None,
             });
         }
     }
@@ -457,19 +459,34 @@ fn json_feed_extras(body: &[u8]) -> HashMap<String, JsonItemExtras> {
         .collect()
 }
 
-/// Per-item `<itunes:duration>` / `<itunes:image>`, which `feed-rs` drops for
-/// plain RSS podcasts. Keyed by GUID and by enclosure URL.
+/// Per-item `<itunes:duration>` / `<itunes:image>` / `<podcast:transcript>`,
+/// which `feed-rs` drops for plain RSS podcasts. Keyed by GUID and by
+/// enclosure URL.
 #[derive(Debug, Default, Clone)]
 struct ItunesItem {
     duration_secs: Option<u64>,
     image: Option<String>,
+    /// (url, mime type)
+    transcripts: Vec<(String, Option<String>)>,
+}
+
+fn xml_attr(e: &quick_xml::events::BytesStart, key: &str) -> Option<String> {
+    e.attributes().with_checks(false).flatten().find_map(|a| {
+        let k: &str = a.key.as_ref();
+        (k == key)
+            .then(|| a.normalized_value(quick_xml::XmlVersion::Implicit1_0).ok())
+            .flatten()
+            .map(|v| v.trim().to_string())
+    })
 }
 
 fn itunes_item_extras(body: &[u8]) -> HashMap<String, ItunesItem> {
     use quick_xml::{Reader, events::Event};
     let mut out = HashMap::new();
     let head = &body[..body.len().min(4096)];
-    if !head.windows(6).any(|w| w.eq_ignore_ascii_case(b"itunes")) {
+    if !head.windows(6).any(|w| w.eq_ignore_ascii_case(b"itunes"))
+        && !head.windows(7).any(|w| w.eq_ignore_ascii_case(b"podcast"))
+    {
         return out;
     }
     let Ok(text) = std::str::from_utf8(body) else {
@@ -493,17 +510,14 @@ fn itunes_item_extras(body: &[u8]) -> HashMap<String, ItunesItem> {
                     }
                     "guid" if in_item => field = Some("guid"),
                     "itunes:duration" if in_item => field = Some("duration"),
+                    "podcast:transcript" if in_item => {
+                        if let Some(u) = xml_attr(&e, "url") {
+                            cur.transcripts.push((u, xml_attr(&e, "type")));
+                        }
+                    }
                     "enclosure" | "itunes:image" if in_item => {
                         let attr = if name == "enclosure" { "url" } else { "href" };
-                        let val = e.attributes().with_checks(false).flatten().find_map(|a| {
-                            let key: &str = a.key.as_ref();
-                            (key == attr)
-                                .then(|| {
-                                    a.normalized_value(quick_xml::XmlVersion::Implicit1_0).ok()
-                                })
-                                .flatten()
-                                .map(|v| v.trim().to_string())
-                        });
+                        let val = xml_attr(&e, attr);
                         if name == "enclosure" {
                             enclosure = enclosure.or(val);
                         } else {
@@ -530,7 +544,10 @@ fn itunes_item_extras(body: &[u8]) -> HashMap<String, ItunesItem> {
                 let name: &str = qname.as_ref();
                 if name == "item" {
                     in_item = false;
-                    if cur.duration_secs.is_some() || cur.image.is_some() {
+                    if cur.duration_secs.is_some()
+                        || cur.image.is_some()
+                        || !cur.transcripts.is_empty()
+                    {
                         for k in [guid.take(), enclosure.take()].into_iter().flatten() {
                             out.insert(k, cur.clone());
                         }
@@ -567,6 +584,27 @@ fn apply_itunes(
         {
             a.duration_secs = Some(d);
         }
+    }
+    // Prefer one transcript: timed formats first.
+    let rank = |m: &Option<String>| match m.as_deref().unwrap_or("") {
+        "text/vtt" => 0,
+        "application/json" => 1,
+        "application/srt" | "application/x-subrip" | "text/srt" => 2,
+        "text/html" => 3,
+        _ => 4,
+    };
+    if let Some((u, mime)) = it.transcripts.iter().min_by_key(|(_, m)| rank(m))
+        && let Some(u) = resolve(u, base)
+        && !ne.attachments.iter().any(|a| a.url == u)
+    {
+        ne.attachments.push(Attachment {
+            url: u,
+            mime: mime.clone(),
+            size: None,
+            title: Some("Transcript".into()),
+            duration_secs: None,
+            rel: Some("transcript".into()),
+        });
     }
     if let Some(img) = it.image.as_deref().and_then(|i| resolve(i, base))
         && !ne.media.iter().any(|m| m.url == img)

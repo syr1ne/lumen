@@ -12,14 +12,21 @@ pub use lumen_types::{
 use crate::{Db, DbError, DbResult, Entry, EntrySummary, NewEntry, SortOrder, now_ms};
 
 const SUMMARY_COLS: &str = "e.id, e.feed_id, e.inbox_id, e.url, e.title, e.author, e.author_avatar,
-    e.description, e.published_at, e.inserted_at, e.media_json AS media, e.read_at, e.starred_at, e.read_later_at";
+    e.description, e.published_at, e.inserted_at, e.media_json AS media,
+    e.attachments_json AS attachments, NULL AS content, e.read_at, e.starred_at, e.read_later_at,
+    pb.position_secs AS play_position, pb.completed_at AS play_completed_at";
+
+/// Joined wherever `SUMMARY_COLS` is selected.
+const PLAYBACK_JOIN: &str = "LEFT JOIN playback pb ON pb.entry_id = e.id";
 
 const ENTRY_COLS: &str = "id, feed_id, inbox_id, guid, url, title, author, author_url,
     author_avatar, language, description,
     content_html, content_readable, published_at, inserted_at, media_json AS media,
     attachments_json AS attachments, categories_json AS categories,
     extra_links_json AS extra_links, read_at, starred_at,
-    read_later_at, hidden, ai_summary, extracted_at";
+    read_later_at, hidden, ai_summary, extracted_at,
+    (SELECT position_secs FROM playback WHERE entry_id = entries.id) AS play_position,
+    (SELECT completed_at FROM playback WHERE entry_id = entries.id) AS play_completed_at";
 
 #[derive(Debug, Clone, Serialize, sqlx::FromRow)]
 struct SearchRow {
@@ -210,8 +217,17 @@ impl Db {
         // History is always newest-read first; otherwise honour the requested sort.
         let desc = q.filter == Filter::History || q.sort == SortOrder::Newest;
 
+        let cols = if q.include_content {
+            SUMMARY_COLS.replace(
+                "NULL AS content",
+                "COALESCE(e.content_html, e.content_readable) AS content",
+            )
+        } else {
+            SUMMARY_COLS.to_string()
+        };
         let mut qb: QueryBuilder<Sqlite> = QueryBuilder::new(format!(
-            "SELECT {SUMMARY_COLS}, {ts_expr} AS sort_ts FROM entries e
+            "SELECT {cols}, {ts_expr} AS sort_ts FROM entries e
+             {PLAYBACK_JOIN}
              LEFT JOIN feeds f ON f.id = e.feed_id
              LEFT JOIN inboxes i ON i.id = e.inbox_id
              WHERE e.hidden = 0"
@@ -370,6 +386,7 @@ impl Db {
             "SELECT {SUMMARY_COLS},
                     snippet(entries_fts, -1, '<mark>', '</mark>', '…', 24) AS snippet
              FROM entries_fts JOIN entries e ON e.id = entries_fts.rowid
+             {PLAYBACK_JOIN}
              WHERE entries_fts MATCH ? AND e.hidden = 0
              ORDER BY bm25(entries_fts, 10.0, 2.0, 4.0, 1.0, 3.0) LIMIT ?"
         )))

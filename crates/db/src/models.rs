@@ -3,5 +3,6 @@
 
 pub use lumen_types::{
     Attachment, Entry, EntrySummary, ExtraLink, Feed, FeedSettings, FeedWithCount, Folder,
-    FolderNode, FolderSettings, Media, MediaKind, NewEntry, SortOrder, Tree, ViewType,
+    FolderNode, FolderSettings, Media, MediaKind, NewEntry, Playback, SortOrder, Transcript,
+    TranscriptCue, Tree, ViewType,
 };

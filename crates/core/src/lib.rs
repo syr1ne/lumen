@@ -14,6 +14,7 @@ pub mod proxy;
 pub mod rsshub;
 pub mod sanitize;
 pub mod schedule;
+pub mod transcript;
 
 use std::{
     collections::{HashMap, HashSet},

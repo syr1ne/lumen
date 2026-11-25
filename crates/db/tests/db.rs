@@ -1,5 +1,5 @@
 use lumen_db::{
-    Db, DbError, NewEntry,
+    Db, DbError, NewEntry, Playback,
     entries::{EntryQuery, EntryStatePatch, Filter, MarkReadRequest, Scope},
     feeds::NewFeed,
     folders::{DeleteMode, FolderPatch, NewFolder},
@@ -487,4 +487,82 @@ async fn mark_above_and_below_as_read() {
         1,
         "only the middle entry stays unread"
     );
+}
+
+#[tokio::test]
+async fn playback_positions_and_social_content() {
+    let db = db().await;
+    let f = feed(&db, "https://pod.test/feed", None).await;
+    let mut es = entries(2, "ep");
+    es[0].content_html = Some("<p>Show notes</p>".into());
+    db.insert_feed_entries(f, &es).await.unwrap();
+    let page = db.list_entries(&EntryQuery::default()).await.unwrap();
+    let id = page.entries[0].id;
+    assert!(
+        page.entries
+            .iter()
+            .all(|e| e.content.is_none() && e.play_position.is_none())
+    );
+
+    db.save_playback(
+        id,
+        &Playback {
+            position_secs: 42.5,
+            duration_secs: Some(600.0),
+            completed: false,
+        },
+    )
+    .await
+    .unwrap();
+    let page = db
+        .list_entries(&EntryQuery {
+            include_content: true,
+            ..Default::default()
+        })
+        .await
+        .unwrap();
+    let e = page.entries.iter().find(|e| e.id == id).unwrap();
+    assert_eq!(e.play_position, Some(42.5));
+    assert!(e.play_completed_at.is_none());
+    let with_body = page.entries.iter().find(|e| e.content.is_some()).unwrap();
+    assert_eq!(with_body.content.as_deref(), Some("<p>Show notes</p>"));
+    assert_eq!(db.entry(id).await.unwrap().play_position, Some(42.5));
+
+    // Completing keeps the first completion time; zero without completion clears.
+    db.save_playback(
+        id,
+        &Playback {
+            position_secs: 600.0,
+            duration_secs: None,
+            completed: true,
+        },
+    )
+    .await
+    .unwrap();
+    let p = db.playback(id).await.unwrap().unwrap();
+    assert!(p.completed);
+    assert_eq!(p.duration_secs, Some(600.0));
+    db.save_playback(
+        id,
+        &Playback {
+            position_secs: 0.0,
+            duration_secs: None,
+            completed: false,
+        },
+    )
+    .await
+    .unwrap();
+    assert!(db.playback(id).await.unwrap().is_none());
+    assert!(matches!(
+        db.save_playback(
+            999_999,
+            &Playback {
+                position_secs: 1.0,
+                duration_secs: None,
+                completed: false
+            }
+        )
+        .await,
+        Err(DbError::NotFound)
+    ));
 }

@@ -236,6 +236,16 @@ fn podcast_itunes_duration_and_artwork() {
     assert_eq!(ep2.media[0].url, "https://pod.example/ep2.jpg");
     assert_eq!(f.entries[1].attachments[0].duration_secs, Some(754));
     assert_eq!(suggest_view(&f), ViewType::Audio);
+    // `<podcast:transcript>`: the timed (VTT) one wins, resolved against the feed.
+    let t = ep2.attachments.iter().find(|a| a.is_transcript()).unwrap();
+    assert_eq!(t.url, "https://pod.example/ep2.vtt");
+    assert_eq!(t.mime.as_deref(), Some("text/vtt"));
+    assert_eq!(
+        ep2.attachments.iter().filter(|a| a.is_transcript()).count(),
+        1
+    );
+    assert!(ep2.attachments[0].is_audio());
+    assert!(f.entries[1].attachments.iter().all(|a| !a.is_transcript()));
 }
 
 #[test]

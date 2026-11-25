@@ -123,6 +123,8 @@ pub struct FolderSettings {
     /// Keep this subtree's entries out of the "All" timeline (they still show
     /// when the folder or feed is opened directly).
     pub hide_from_timeline: Option<bool>,
+    /// Pictures view layout for this subtree: masonry (`true`) or a square grid.
+    pub pictures_masonry: Option<bool>,
 }
 
 impl FolderSettings {
@@ -135,6 +137,7 @@ impl FolderSettings {
         self.notifications = self.notifications.or(parent.notifications);
         self.hide_all_read = self.hide_all_read.or(parent.hide_all_read);
         self.hide_from_timeline = self.hide_from_timeline.or(parent.hide_from_timeline);
+        self.pictures_masonry = self.pictures_masonry.or(parent.pictures_masonry);
     }
 }
 
@@ -289,6 +292,43 @@ pub struct Attachment {
     pub title: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub duration_secs: Option<u64>,
+    /// What the file is for, when it isn't the entry's main enclosure:
+    /// `"transcript"` (Podcasting 2.0 `<podcast:transcript>`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rel: Option<String>,
+}
+
+impl Attachment {
+    pub fn is_transcript(&self) -> bool {
+        self.rel.as_deref() == Some("transcript")
+    }
+    /// Playable in an `<audio>` element.
+    pub fn is_audio(&self) -> bool {
+        !self.is_transcript()
+            && (self
+                .mime
+                .as_deref()
+                .is_some_and(|m| m.starts_with("audio/"))
+                || (self.mime.is_none()
+                    && [".mp3", ".m4a", ".aac", ".ogg", ".opus", ".wav", ".flac"]
+                        .iter()
+                        .any(|ext| {
+                            self.url
+                                .split(['?', '#'])
+                                .next()
+                                .unwrap_or("")
+                                .to_ascii_lowercase()
+                                .ends_with(ext)
+                        })))
+    }
+    /// Playable in a `<video>` element.
+    pub fn is_video(&self) -> bool {
+        !self.is_transcript()
+            && self
+                .mime
+                .as_deref()
+                .is_some_and(|m| m.starts_with("video/"))
+    }
 }
 
 /// A related link attached to an entry (Folo-flavoured JSON Feed `_extra.links`):
@@ -320,9 +360,29 @@ pub struct EntrySummary {
     pub inserted_at: i64,
     #[cfg_attr(feature = "sqlx", sqlx(json))]
     pub media: Vec<Media>,
+    #[cfg_attr(feature = "sqlx", sqlx(json))]
+    #[serde(default)]
+    pub attachments: Vec<Attachment>,
+    /// Sanitised HTML body, only filled when the query asks for it
+    /// (`include_content`, used by the Social view).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub content: Option<String>,
     pub read_at: Option<i64>,
     pub starred_at: Option<i64>,
     pub read_later_at: Option<i64>,
+    /// Saved playback position for audio/video, in seconds.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub play_position: Option<f64>,
+    /// When the episode was played to the end.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub play_completed_at: Option<i64>,
+}
+
+impl EntrySummary {
+    /// The first playable audio enclosure.
+    pub fn audio(&self) -> Option<&Attachment> {
+        self.attachments.iter().find(|a| a.is_audio())
+    }
 }
 
 /// Full entry including sanitised content.
@@ -359,6 +419,79 @@ pub struct Entry {
     pub hidden: bool,
     pub ai_summary: Option<String>,
     pub extracted_at: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub play_position: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub play_completed_at: Option<i64>,
+}
+
+impl Entry {
+    pub fn audio(&self) -> Option<&Attachment> {
+        self.attachments.iter().find(|a| a.is_audio())
+    }
+    pub fn transcript(&self) -> Option<&Attachment> {
+        self.attachments.iter().find(|a| a.is_transcript())
+    }
+    /// The summary view of this entry (for lists built from a full entry).
+    pub fn summary(&self) -> EntrySummary {
+        EntrySummary {
+            id: self.id,
+            feed_id: self.feed_id,
+            inbox_id: self.inbox_id,
+            url: self.url.clone(),
+            title: self.title.clone(),
+            author: self.author.clone(),
+            author_avatar: self.author_avatar.clone(),
+            description: self.description.clone(),
+            published_at: self.published_at,
+            inserted_at: self.inserted_at,
+            media: self.media.clone(),
+            attachments: self.attachments.clone(),
+            content: None,
+            read_at: self.read_at,
+            starred_at: self.starred_at,
+            read_later_at: self.read_later_at,
+            play_position: self.play_position,
+            play_completed_at: self.play_completed_at,
+        }
+    }
+}
+
+/// Saved playback position (`PUT /api/entries/{id}/playback`).
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct Playback {
+    pub position_secs: f64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub duration_secs: Option<f64>,
+    /// Played to the end.
+    #[serde(default)]
+    pub completed: bool,
+}
+
+/// One timed line of a transcript.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct TranscriptCue {
+    /// Start time in seconds.
+    pub start: f64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub end: Option<f64>,
+    pub text: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub speaker: Option<String>,
+}
+
+/// A parsed episode transcript (`GET /api/entries/{id}/transcript`).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct Transcript {
+    pub url: String,
+    /// Timed cues (WebVTT, SRT, Podcasting 2.0 JSON). Empty for plain text.
+    pub cues: Vec<TranscriptCue>,
+    /// Untimed text (HTML or plain transcripts), already reduced to paragraphs.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub paragraphs: Vec<String>,
 }
 
 /// An entry as produced by the parser, ready to insert.
@@ -436,6 +569,10 @@ pub struct EntryQuery {
     /// Opaque cursor returned as `next_cursor` by the previous page.
     pub cursor: Option<String>,
     pub limit: Option<i64>,
+    /// Include each entry's HTML body (`content`). Off by default: lists
+    /// normally only need titles and excerpts.
+    #[serde(default)]
+    pub include_content: bool,
 }
 
 impl EntryQuery {
@@ -484,6 +621,9 @@ impl EntryQuery {
         }
         if let Some(l) = self.limit {
             push("limit", l.to_string());
+        }
+        if self.include_content {
+            push("include_content", "true".into());
         }
         parts.join("&")
     }
@@ -944,6 +1084,51 @@ pub struct UiSettings {
     /// Group feeds from the same website inside a folder.
     pub group_by_site: bool,
     pub sidebar_collapsed: bool,
+    // Views & media
+    /// View tabs in display order. Views missing from the list are appended.
+    pub view_order: Vec<ViewType>,
+    /// View tabs hidden from the switcher (Articles can't be hidden).
+    pub hidden_views: Vec<ViewType>,
+    /// Use the full width for the list in every view; entries open in a
+    /// quick-look window. Pictures and Videos always work this way.
+    pub wide_mode: bool,
+    /// Show long social posts in full instead of clamping them.
+    pub auto_expand_long_social: bool,
+    /// Play video previews on hover and start players automatically.
+    pub autoplay_video: bool,
+    /// Social and Pictures: mark items read once they have been on screen.
+    pub mark_read_on_render: bool,
+    /// Pictures view: masonry (`true`) or a square grid. Folders can override.
+    pub pictures_masonry: bool,
+    /// Pictures view: hide titles and captions.
+    pub pictures_image_only: bool,
+    /// Player volume, 0.0 – 1.0.
+    pub player_volume: f64,
+    /// Player speed (1.0 = normal).
+    pub player_rate: f64,
+}
+
+impl UiSettings {
+    /// Visible view tabs in display order.
+    pub fn visible_views(&self) -> Vec<ViewType> {
+        let mut out: Vec<ViewType> = vec![ViewType::Articles];
+        for v in self.view_order.iter().chain(ViewType::ALL.iter()) {
+            if !out.contains(v) && !self.hidden_views.contains(v) {
+                out.push(*v);
+            }
+        }
+        out
+    }
+    /// All views in display order (visible and hidden).
+    pub fn ordered_views(&self) -> Vec<ViewType> {
+        let mut out: Vec<ViewType> = vec![ViewType::Articles];
+        for v in self.view_order.iter().chain(ViewType::ALL.iter()) {
+            if !out.contains(v) {
+                out.push(*v);
+            }
+        }
+        out
+    }
 }
 
 impl Default for UiSettings {
@@ -965,6 +1150,16 @@ impl Default for UiSettings {
             subscription_sort: SubscriptionSort::Manual,
             group_by_site: false,
             sidebar_collapsed: false,
+            view_order: vec![],
+            hidden_views: vec![],
+            wide_mode: false,
+            auto_expand_long_social: false,
+            autoplay_video: true,
+            mark_read_on_render: false,
+            pictures_masonry: true,
+            pictures_image_only: false,
+            player_volume: 1.0,
+            player_rate: 1.0,
         }
     }
 }

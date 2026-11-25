@@ -76,6 +76,11 @@ pub fn router(engine: Engine) -> Router {
         .route("/api/opml/preview", post(routes::preview_opml))
         .route("/api/opml/import", post(routes::import_opml_selected))
         .route("/api/entries/{id}/full-text", post(routes::full_text))
+        .route(
+            "/api/entries/{id}/playback",
+            get(routes::get_playback).put(routes::put_playback),
+        )
+        .route("/api/entries/{id}/transcript", get(routes::transcript))
         .route("/api/feeds/{id}/refetch", post(routes::refetch_feed))
         .route(
             "/api/settings/ui",

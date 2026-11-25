@@ -31,6 +31,7 @@ use crate::{
         discover, refresh, list_entries, set_entry_state, mark_read, get_entry, search,
         get_fetch_settings, put_fetch_settings, get_media_settings, put_media_settings, proxy_image,
         get_ui_settings, put_ui_settings, reset_settings, full_text, refetch_feed, preview_opml,
+        get_playback, put_playback, transcript,
         import_opml_selected, export_opml, import_opml, vacuum, reindex,
         crate::events,
     ),
@@ -488,6 +489,9 @@ pub async fn put_media_settings(
 pub struct ProxyParams {
     /// Absolute http(s) image URL.
     url: String,
+    /// Answer with `Content-Disposition: attachment` (the "Download image" button).
+    #[serde(default)]
+    download: bool,
 }
 
 /// Fetch an image on the reader's behalf (no IP/referrer leak), cached on disk.
@@ -500,8 +504,32 @@ pub async fn proxy_image(
     Query(p): Query<ProxyParams>,
 ) -> ApiResult<impl IntoResponse> {
     let img = s.engine.proxied_image(&p.url).await?;
+    let disposition = if p.download {
+        let name = p
+            .url
+            .split(['?', '#'])
+            .next()
+            .and_then(|u| u.rsplit('/').next())
+            .filter(|n| !n.is_empty())
+            .unwrap_or("image");
+        let safe: String = name
+            .chars()
+            .map(|c| {
+                if c.is_ascii_alphanumeric() || c == '-' || c == '.' {
+                    c
+                } else {
+                    '_'
+                }
+            })
+            .take(100)
+            .collect();
+        format!("attachment; filename=\"{safe}\"")
+    } else {
+        "inline".to_string()
+    };
     Ok((
         [
+            (header::CONTENT_DISPOSITION, disposition),
             (header::CONTENT_TYPE, img.content_type),
             (
                 header::CACHE_CONTROL,
@@ -687,4 +715,42 @@ pub async fn vacuum(State(s): State<AppState>) -> ApiResult<StatusCode> {
 pub async fn reindex(State(s): State<AppState>) -> ApiResult<StatusCode> {
     s.engine.db().rebuild_search_index().await?;
     Ok(StatusCode::NO_CONTENT)
+}
+
+// ── Playback & transcripts ──────────────────────────────────────────────────
+
+/// Saved playback position of an audio/video entry (`null` if none).
+#[utoipa::path(get, path = "/api/entries/{id}/playback", tag = "entries", params(("id" = i64, Path)),
+    responses((status = 200, body = Option<lumen_types::Playback>)))]
+pub async fn get_playback(
+    State(s): State<AppState>,
+    Path(id): Path<i64>,
+) -> ApiResult<Json<Option<lumen_types::Playback>>> {
+    Ok(Json(s.engine.db().playback(id).await?))
+}
+
+/// Save the playback position (a position of 0 that isn't completed clears it).
+#[utoipa::path(put, path = "/api/entries/{id}/playback", tag = "entries", params(("id" = i64, Path)),
+    request_body = lumen_types::Playback,
+    responses((status = 204), (status = 404, body = ErrorBody)))]
+pub async fn put_playback(
+    State(s): State<AppState>,
+    Path(id): Path<i64>,
+    Json(p): Json<lumen_types::Playback>,
+) -> ApiResult<StatusCode> {
+    if !p.position_secs.is_finite() || p.duration_secs.is_some_and(|d| !d.is_finite()) {
+        return Err(ApiError::bad_request("position must be a finite number"));
+    }
+    s.engine.db().save_playback(id, &p).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+/// The episode transcript (`<podcast:transcript>`), fetched once and cached.
+#[utoipa::path(get, path = "/api/entries/{id}/transcript", tag = "entries", params(("id" = i64, Path)),
+    responses((status = 200, body = lumen_types::Transcript), (status = 404, body = ErrorBody), (status = 422, body = ErrorBody)))]
+pub async fn transcript(
+    State(s): State<AppState>,
+    Path(id): Path<i64>,
+) -> ApiResult<Json<lumen_types::Transcript>> {
+    Ok(Json(s.engine.transcript(id).await?))
 }
