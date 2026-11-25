@@ -6,6 +6,7 @@ pub mod folders;
 pub mod jobs;
 pub mod models;
 pub mod playback;
+pub mod rules;
 pub mod settings;
 
 use std::{path::Path, str::FromStr, time::Duration};

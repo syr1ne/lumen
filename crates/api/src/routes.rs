@@ -32,6 +32,10 @@ use crate::{
         get_fetch_settings, put_fetch_settings, get_media_settings, put_media_settings, proxy_image,
         get_ui_settings, put_ui_settings, reset_settings, full_text, refetch_feed, preview_opml,
         get_playback, put_playback, transcript,
+        crate::rules::list_rules, crate::rules::create_rule, crate::rules::get_rule,
+        crate::rules::update_rule, crate::rules::delete_rule, crate::rules::test_rule,
+        crate::rules::run_rule, crate::rules::export_rules, crate::rules::import_rules,
+        crate::rules::notifications, crate::rules::read_notifications,
         import_opml_selected, export_opml, import_opml, vacuum, reindex,
         crate::events,
     ),
@@ -39,6 +43,7 @@ use crate::{
     tags(
         (name = "subscriptions", description = "Folders and feeds"),
         (name = "entries", description = "Timeline, reading state and search"),
+        (name = "rules", description = "Automation rules and notifications"),
         (name = "settings"), (name = "data"), (name = "events")
     )
 )]
@@ -380,6 +385,15 @@ pub async fn set_entry_state(
     let affected = s.engine.db().set_entry_state(&p).await?;
     if p.read.is_some() {
         s.engine.emit(Event::UnreadChanged);
+    }
+    // "When starred" rules run in the background.
+    if p.starred == Some(true) {
+        let (engine, ids) = (s.engine.clone(), p.ids.clone());
+        tokio::spawn(async move {
+            if let Err(e) = engine.on_starred(&ids).await {
+                tracing::warn!(error = %e, "starred rules failed");
+            }
+        });
     }
     Ok(Json(Affected { affected }))
 }

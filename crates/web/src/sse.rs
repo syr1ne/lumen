@@ -33,6 +33,7 @@ pub fn connect(app: App) {
         "tree_changed",
         "refresh_started",
         "refresh_finished",
+        "notification",
         "resync",
     ] {
         let _ = es.add_event_listener_with_callback(kind, on_message.as_ref().unchecked_ref());
@@ -87,6 +88,14 @@ fn handle(app: App, event: Event) {
         }
         Event::RefreshStarted { .. } => {}
         Event::RefreshFinished { .. } => app.reload_tree_soon(),
+        Event::Notification {
+            entry_id,
+            title,
+            body,
+            ..
+        } => {
+            crate::notifications::show(app, entry_id, &title, body.as_deref());
+        }
     }
 }
 

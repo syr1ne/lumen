@@ -2045,6 +2045,7 @@ dependencies = [
  "lumen-db",
  "lumen-types",
  "quick-xml",
+ "regex",
  "reqwest",
  "scraper",
  "serde",

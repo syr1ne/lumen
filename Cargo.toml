@@ -12,6 +12,7 @@ rust-version = "1.88"
 repository = "https://github.com/lumen-reader/lumen"
 
 [workspace.dependencies]
+regex = { version = "1", default-features = false, features = ["std", "perf", "unicode"] }
 lumen-types = { path = "crates/types" }
 lumen-core = { path = "crates/core" }
 lumen-db = { path = "crates/db" }

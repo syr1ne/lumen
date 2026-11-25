@@ -5,6 +5,7 @@
 
 pub mod error;
 mod routes;
+mod rules;
 
 use std::{convert::Infallible, time::Duration};
 
@@ -89,6 +90,22 @@ pub fn router(engine: Engine) -> Router {
         .route("/api/settings/{group}/reset", post(routes::reset_settings))
         .route("/api/maintenance/vacuum", post(routes::vacuum))
         .route("/api/maintenance/reindex", post(routes::reindex))
+        .route(
+            "/api/rules",
+            get(rules::list_rules).post(rules::create_rule),
+        )
+        .route("/api/rules/test", post(rules::test_rule))
+        .route("/api/rules/export", get(rules::export_rules))
+        .route("/api/rules/import", post(rules::import_rules))
+        .route(
+            "/api/rules/{id}",
+            get(rules::get_rule)
+                .put(rules::update_rule)
+                .delete(rules::delete_rule),
+        )
+        .route("/api/rules/{id}/run", post(rules::run_rule))
+        .route("/api/notifications", get(rules::notifications))
+        .route("/api/notifications/read", post(rules::read_notifications))
         .route("/api/events", get(events))
         .route("/api/openapi.json", get(openapi))
         .layer(DefaultBodyLimit::max(16 * 1024 * 1024))

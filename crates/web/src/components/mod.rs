@@ -4,6 +4,7 @@ pub mod media;
 pub mod overlays;
 pub mod palette;
 pub mod reader;
+pub mod rules;
 pub mod settings;
 pub mod sidebar;
 pub mod timeline;

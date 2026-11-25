@@ -58,6 +58,7 @@ pub enum Modal {
     MoveTo,
     /// Quick look: the selected entry in a window over the list.
     Peek,
+    Rules,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -223,6 +224,7 @@ pub struct App {
     tree_refresh_queued: StoredValue<bool>,
     ui_save_queued: StoredValue<bool>,
     undo_stack: StoredValue<Vec<Action>>,
+    open_mode_applied: StoredValue<HashSet<i64>>,
 }
 
 pub fn app() -> App {
@@ -275,6 +277,7 @@ impl App {
             tree_refresh_queued: StoredValue::new(false),
             ui_save_queued: StoredValue::new(false),
             undo_stack: StoredValue::new(vec![]),
+            open_mode_applied: StoredValue::new(HashSet::new()),
         }
     }
 
@@ -304,6 +307,53 @@ impl App {
             }
         });
         self.push_toast(text.into(), Some(("Undo".into(), cb)), false);
+    }
+
+    /// A toast with one action button.
+    pub fn toast_action(
+        &self,
+        text: impl Into<String>,
+        label: &str,
+        f: impl Fn() + Send + Sync + 'static,
+    ) {
+        self.push_toast(
+            text.into(),
+            Some((label.into(), std::sync::Arc::new(f))),
+            false,
+        );
+    }
+
+    /// Open an entry the way a rule asked (full text or the website), once
+    /// per entry per session so the user can switch back.
+    fn apply_open_mode(&self, id: i64) {
+        if self.selected.get_untracked() != Some(id)
+            || self.open_mode_applied.with_value(|s| s.contains(&id))
+        {
+            return;
+        }
+        let Some((mode, has_url, has_readable)) = self.cache.with_untracked(|c| {
+            c.get(&id).map(|e| {
+                (
+                    e.open_mode.clone(),
+                    e.url.is_some(),
+                    e.content_readable.is_some(),
+                )
+            })
+        }) else {
+            return;
+        };
+        let Some(mode) = mode else { return };
+        self.open_mode_applied.update_value(|s| {
+            s.insert(id);
+        });
+        match mode.as_str() {
+            "website" if has_url => self.show_website.set(Some(id)),
+            "full_text" if has_readable => self.show_full_text.update(|s| {
+                s.insert(id);
+            }),
+            "full_text" => crate::commands::toggle_full_text(*self, id),
+            _ => {}
+        }
     }
 
     /// ⌘Z: undo the most recent undoable action.
@@ -937,6 +987,7 @@ impl App {
     pub fn open_entry(&self, id: i64) {
         self.selected.set(Some(id));
         self.ensure_cached(id);
+        self.apply_open_mode(id);
         if self.ui.with_untracked(|u| u.mark_read_on_open) {
             self.set_read(id, true);
         }
@@ -958,13 +1009,16 @@ impl App {
         let this = *self;
         spawn_local(async move {
             match api::entry(id).await {
-                Ok(e) => this.cache.update(|c| {
-                    // Keep the cache bounded.
-                    if c.len() > 300 {
-                        c.clear();
-                    }
-                    c.insert(id, e);
-                }),
+                Ok(e) => {
+                    this.cache.update(|c| {
+                        // Keep the cache bounded.
+                        if c.len() > 300 {
+                            c.clear();
+                        }
+                        c.insert(id, e);
+                    });
+                    this.apply_open_mode(id);
+                }
                 Err(e) => this.error(format!("Couldn't load entry: {e}")),
             }
         });

@@ -612,3 +612,177 @@ async fn podcast_transcript_is_fetched_once_and_cached() {
     // Second call is served from the cache (the mock expects exactly one hit).
     assert_eq!(e.transcript(id).await.unwrap(), t);
 }
+
+#[tokio::test]
+async fn rules_apply_at_ingest_on_star_and_on_demand() {
+    use lumen_db::{
+        entries::{EntryQuery, EntryStatePatch, Filter},
+        rules::{RuleInput, RuleTrigger},
+    };
+    use lumen_types::{Condition, Conditions, Field, Op, Operation, Rewrite, RewriteTarget};
+    use wiremock::matchers::body_partial_json;
+
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/feed.xml"))
+        .respond_with(ResponseTemplate::new(200).set_body_string(rss(&[
+            ("a", "Rust release [AD]"),
+            ("b", "Sponsored: buy things"),
+            ("c", "Plain news"),
+        ])))
+        .mount(&server)
+        .await;
+    Mock::given(method("POST"))
+        .and(path("/hook"))
+        .and(body_partial_json(serde_json::json!({"view": 0})))
+        .respond_with(ResponseTemplate::new(200))
+        .expect(2)
+        .mount(&server)
+        .await;
+    let e = engine().await;
+    let cond = |field, op, value: &str| Condition {
+        field,
+        op,
+        value: value.into(),
+    };
+    e.create_rule(&RuleInput {
+        name: "Clean and star releases".into(),
+        enabled: true,
+        conditions: Conditions {
+            any: vec![vec![cond(Field::EntryTitle, Op::Contains, "release")]],
+        },
+        operations: vec![
+            Operation::Rewrite {
+                rules: vec![Rewrite {
+                    from: " [AD]".into(),
+                    to: "".into(),
+                    regex: false,
+                    target: RewriteTarget::Title,
+                }],
+            },
+            Operation::Star,
+            Operation::Notify,
+            Operation::Webhook {
+                urls: vec![format!("{}/hook", server.uri())],
+            },
+        ],
+        ..Default::default()
+    })
+    .await
+    .unwrap();
+    e.create_rule(&RuleInput {
+        name: "Hide ads".into(),
+        enabled: true,
+        conditions: Conditions {
+            any: vec![vec![cond(Field::EntryTitle, Op::Regex, "^Sponsored")]],
+        },
+        operations: vec![Operation::Block],
+        ..Default::default()
+    })
+    .await
+    .unwrap();
+    let starred_hook = e
+        .create_rule(&RuleInput {
+            name: "Forward starred".into(),
+            enabled: true,
+            trigger: RuleTrigger::Starred,
+            operations: vec![Operation::Webhook {
+                urls: vec![format!("{}/hook", server.uri())],
+            }],
+            ..Default::default()
+        })
+        .await
+        .unwrap();
+
+    e.subscribe(SubscribeRequest {
+        url: format!("{}/feed.xml", server.uri()),
+        ..Default::default()
+    })
+    .await
+    .unwrap();
+    let page = e.db().list_entries(&EntryQuery::default()).await.unwrap();
+    let titles: Vec<_> = page
+        .entries
+        .iter()
+        .map(|x| x.title.clone().unwrap())
+        .collect();
+    assert!(
+        titles.contains(&"Rust release".to_string()),
+        "rewritten: {titles:?}"
+    );
+    assert!(!titles.iter().any(|t| t.starts_with("Sponsored")), "hidden");
+    let release = page
+        .entries
+        .iter()
+        .find(|x| x.title.as_deref() == Some("Rust release"))
+        .unwrap();
+    assert!(release.starred_at.is_some());
+    assert_eq!(
+        e.db().notifications(10).await.unwrap()[0].title,
+        "Rust release"
+    );
+
+    // Starring "Plain news" by hand runs the "when starred" rule.
+    let plain = page
+        .entries
+        .iter()
+        .find(|x| x.title.as_deref() == Some("Plain news"))
+        .unwrap();
+    e.db()
+        .set_entry_state(&EntryStatePatch {
+            ids: vec![plain.id],
+            starred: Some(true),
+            ..Default::default()
+        })
+        .await
+        .unwrap();
+    e.on_starred(&[plain.id]).await.unwrap();
+    // Deliver the queued webhooks (one at ingest, one on star).
+    for _ in 0..5 {
+        e.run_jobs_once().await.unwrap();
+    }
+
+    // Stale versions are refused.
+    let mut edit = RuleInput::from(&starred_hook);
+    edit.name = "Renamed".into();
+    e.update_rule(starred_hook.id, &edit).await.unwrap();
+    assert!(matches!(
+        e.update_rule(starred_hook.id, &edit).await,
+        Err(lumen_core::EngineError::Db(lumen_db::DbError::Conflict(_)))
+    ));
+
+    // Run on existing entries: mark everything read.
+    let all_read = e
+        .create_rule(&RuleInput {
+            name: "Read all".into(),
+            enabled: false,
+            operations: vec![Operation::MarkRead],
+            ..Default::default()
+        })
+        .await
+        .unwrap();
+    let r = e.run_rule(all_read.id).await.unwrap();
+    assert_eq!(r.matched, 3);
+    let unread = e
+        .db()
+        .list_entries(&EntryQuery {
+            filter: Filter::Unread,
+            ..Default::default()
+        })
+        .await
+        .unwrap();
+    assert!(unread.entries.is_empty());
+    // Testing a rule doesn't change anything.
+    let t = e
+        .test_rule(&RuleInput {
+            name: "t".into(),
+            operations: vec![Operation::Star],
+            conditions: Conditions {
+                any: vec![vec![cond(Field::EntryTitle, Op::Contains, "news")]],
+            },
+            ..Default::default()
+        })
+        .await
+        .unwrap();
+    assert_eq!((t.checked, t.matched), (3, 1));
+}

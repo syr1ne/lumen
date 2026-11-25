@@ -8,10 +8,12 @@ pub mod fetch;
 pub mod fulltext;
 mod jobs;
 pub mod media;
+pub mod notify;
 pub mod opml;
 pub mod parse;
 pub mod proxy;
 pub mod rsshub;
+pub mod rules;
 pub mod sanitize;
 pub mod schedule;
 pub mod transcript;
@@ -76,6 +78,8 @@ struct Inner {
     /// one image (podcast artwork, logos), so this avoids re-downloading it.
     probe_memo: Mutex<HashMap<String, jobs::Probed>>,
     probe_locks: Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>,
+    /// Compiled enabled rules per trigger; cleared whenever rules change.
+    rule_cache: Mutex<HashMap<lumen_db::rules::RuleTrigger, Arc<rules::RuleSet>>>,
 }
 
 /// Cheaply cloneable engine handle.
@@ -112,6 +116,7 @@ impl Engine {
             cache_writes: std::sync::atomic::AtomicU64::new(0),
             probe_memo: Mutex::new(HashMap::new()),
             probe_locks: Mutex::new(HashMap::new()),
+            rule_cache: Mutex::new(HashMap::new()),
         })))
     }
 
@@ -289,15 +294,34 @@ impl Engine {
         parsed: ParsedFeed,
         f: fetch::Fetched,
     ) -> EngineResult<usize> {
+        let mut parsed = parsed;
+        let src = self.feed_ctx(feed).await?;
+        self.rewrite_incoming(&src, &mut parsed.entries).await?;
         let out = self
             .0
             .db
             .insert_feed_entries(feed.id, &parsed.entries)
             .await?;
         self.enqueue_media_probes(&out.inserted).await?;
+        let applied = self
+            .apply_rules(
+                lumen_db::rules::RuleTrigger::NewEntry,
+                &out.inserted,
+                Some(&src),
+            )
+            .await?;
+        let mut full_text = applied.full_text;
         if !out.inserted.is_empty() && self.full_text_enabled(feed).await? {
-            self.enqueue_full_text(&out.inserted).await?;
+            full_text = out.inserted.clone();
         }
+        self.enqueue_full_text(&full_text).await?;
+        // Entries a rule hid don't count as new for the UI.
+        let visible: Vec<i64> = out
+            .inserted
+            .iter()
+            .copied()
+            .filter(|id| !applied.hidden.contains(id))
+            .collect();
         let (settings, _) = self.client().await?;
         let recent = self.0.db.recent_publish_times(feed.id, 10).await?;
         let override_secs = self.interval_override(feed).await?;
@@ -328,10 +352,10 @@ impl Engine {
                 now_ms() + jitter(secs, feed.id) * 1000,
             )
             .await?;
-        if !out.inserted.is_empty() {
+        if !visible.is_empty() {
             self.emit(Event::EntriesAdded {
                 feed_id: feed.id,
-                entry_ids: out.inserted.clone(),
+                entry_ids: visible,
             });
         }
         self.emit(Event::FeedUpdated { feed_id: feed.id });

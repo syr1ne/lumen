@@ -24,7 +24,7 @@ const ENTRY_COLS: &str = "id, feed_id, inbox_id, guid, url, title, author, autho
     content_html, content_readable, published_at, inserted_at, media_json AS media,
     attachments_json AS attachments, categories_json AS categories,
     extra_links_json AS extra_links, read_at, starred_at,
-    read_later_at, hidden, ai_summary, extracted_at,
+    read_later_at, hidden, ai_summary, extracted_at, open_mode,
     (SELECT position_secs FROM playback WHERE entry_id = entries.id) AS play_position,
     (SELECT completed_at FROM playback WHERE entry_id = entries.id) AS play_completed_at";
 
@@ -202,6 +202,16 @@ impl Db {
         .fetch_optional(&self.pool)
         .await?
         .ok_or(DbError::NotFound)
+    }
+
+    /// The most recent entries (by id), including hidden ones, for rules.
+    pub async fn latest_entries(&self, limit: i64) -> DbResult<Vec<Entry>> {
+        Ok(sqlx::query_as(AssertSqlSafe(format!(
+            "SELECT {ENTRY_COLS} FROM entries ORDER BY id DESC LIMIT ?"
+        )))
+        .bind(limit.clamp(1, 100_000))
+        .fetch_all(&self.pool)
+        .await?)
     }
 
     /// Timeline page. Uses keyset pagination on (sort timestamp, id) so deep

@@ -63,6 +63,8 @@ pub fn install(app: App) {
             if app.menu.get_untracked().is_some() || app.entry_menu.get_untracked().is_some() {
                 app.menu.set(None);
                 app.entry_menu.set(None);
+            } else if modal == Modal::Rules {
+                // The rules editor asks before discarding unsaved changes.
             } else if modal_open || peek {
                 app.modal.set(Modal::None);
             } else if app.show_website.get_untracked().is_some() {

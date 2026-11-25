@@ -672,3 +672,58 @@
     .social-card { padding: 12px 14px 6px; }
   }
 }
+
+/* ── Milestone 4: rules ──────────────────────────────────────────────── */
+@layer components {
+  .visually-hidden { position: absolute !important; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+  .modal.rules-modal { width: min(1060px, 100%); max-height: 86vh; display: flex; flex-direction: column; overflow: hidden; }
+  .rules { display: grid; grid-template-columns: 260px minmax(0, 1fr); min-height: 0; flex: 1; border-top: 1px solid var(--line); }
+  .rules-list { display: flex; flex-direction: column; min-height: 0; border-right: 1px solid var(--line); background: var(--bg); }
+  .rules-tools { padding: 12px; }
+  .rules-tools .button { width: 100%; }
+  .rules-list ul { flex: 1; overflow-y: auto; padding: 0 8px; }
+  .rule-item { display: grid; gap: 1px; padding: 8px 10px; border-radius: 8px; cursor: pointer; }
+  .rule-item:hover { background: var(--hover); }
+  .rule-item.active { background: var(--selected); }
+  .rule-item.disabled .rule-name { color: var(--ink-3); }
+  .rule-name { font-size: 13.5px; font-weight: 550; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .rule-item small { font-size: 12px; color: var(--ink-3); }
+  .rules-empty { padding: 8px 18px; font-size: 13px; }
+  .rules-io { display: flex; gap: 14px; padding: 12px 18px; border-top: 1px solid var(--line); font-size: 13px; }
+  .rules-io .link { cursor: pointer; text-decoration: none; }
+  .rule-editor { display: flex; flex-direction: column; gap: 12px; min-height: 0; overflow-y: auto; padding: 16px 22px 0; }
+  .rules-pick { margin: auto; }
+  .rule-form { display: grid; gap: 10px; }
+  .rule-head { display: flex; align-items: center; gap: 12px; }
+  .rule-title { flex: 1; min-width: 0; height: 38px; padding: 0 12px; border-radius: 9px; background: var(--surface); color: var(--ink); font-size: 16px; font-weight: 600; box-shadow: inset 0 0 0 1px var(--line-strong); }
+  .rule-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; font-size: 13.5px; }
+  .rule-label { color: var(--ink-3); }
+  .rule-form select, .rule-form input[type=text], .rule-form input[type=number], .rule-form textarea {
+    height: 32px; padding: 0 10px; border-radius: 8px; background: var(--surface); color: var(--ink); font-size: 13px; box-shadow: inset 0 0 0 1px var(--line-strong); min-width: 0;
+  }
+  .rule-form textarea { height: auto; padding: 8px 10px; width: 100%; font-family: var(--mono); font-size: 12.5px; resize: vertical; }
+  .rule-form .subhead { margin-top: 8px; }
+  .cond-groups { display: grid; gap: 6px; justify-items: start; }
+  .cond-group { display: grid; gap: 6px; justify-items: start; width: 100%; padding: 10px; border-radius: 10px; box-shadow: inset 0 0 0 1px var(--line); }
+  .cond { display: grid; grid-template-columns: minmax(130px, 1fr) minmax(120px, 0.8fr) minmax(140px, 1.4fr) auto; align-items: center; gap: 6px; width: 100%; }
+  .cond.rewrite { grid-template-columns: 120px 1fr 1fr auto auto; }
+  .or-sep { font-size: 11.5px; font-weight: 650; letter-spacing: 0.04em; text-transform: uppercase; color: var(--accent); padding-left: 4px; }
+  .ops { display: grid; gap: 4px; }
+  .op { display: flex; align-items: center; gap: 8px; font-size: 13.5px; padding: 3px 0; }
+  .op input { accent-color: var(--accent); }
+  .op-detail { display: grid; gap: 6px; justify-items: start; padding: 4px 0 8px 24px; }
+  .op-detail textarea { width: 100%; }
+  .hint-row { display: flex; gap: 8px; align-items: center; padding-left: 24px; font-size: 12.5px; color: var(--ink-3); }
+  .conflict { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; padding: 10px 12px; border-radius: 10px; background: color-mix(in srgb, var(--star) 14%, transparent); font-size: 13px; }
+  .conflict p { flex: 1 1 100%; }
+  .test-result { padding: 10px 12px; border-radius: 10px; background: var(--bg); font-size: 13px; }
+  .test-result ul { margin-top: 6px; display: grid; gap: 2px; color: var(--ink-2); }
+  .test-result li { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .rule-actions { position: sticky; bottom: 0; display: flex; flex-wrap: wrap; gap: 8px; margin-top: auto; padding: 12px 0 16px; background: var(--surface); border-top: 1px solid var(--line); }
+  .spacer-flex { flex: 1; }
+  @media (max-width: 720px) {
+    .rules { grid-template-columns: 1fr; grid-template-rows: auto minmax(0, 1fr); }
+    .rules-list { border-right: 0; border-bottom: 1px solid var(--line); max-height: 30vh; }
+    .cond, .cond.rewrite { grid-template-columns: 1fr 1fr; }
+  }
+}

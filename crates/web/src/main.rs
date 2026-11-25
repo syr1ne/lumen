@@ -6,6 +6,7 @@ mod components;
 mod icons;
 mod keys;
 mod media;
+mod notifications;
 mod player;
 mod router;
 mod sse;
@@ -107,6 +108,7 @@ fn Root() -> impl IntoView {
             Modal::EditFolder(id) => view! { <EditFolder id=id /> }.into_any(),
             Modal::MoveTo => view! { <MoveTo /> }.into_any(),
             Modal::Peek => view! { <PeekWindow /> }.into_any(),
+            Modal::Rules => view! { <components::rules::RulesDialog /> }.into_any(),
         }}
         <CornerPlayer />
         <ExpandedPlayer />
@@ -193,6 +195,10 @@ fn ThemeToggle() -> impl IntoView {
     };
     view! {
         <div class="corner">
+            <button class="icon-btn small" title="Rules" aria-label="Rules"
+                on:click=move |_| app.modal.set(Modal::Rules)>
+                <icons::Icon i=icons::I::Bolt size=15 />
+            </button>
             <button class="icon-btn small" title="Import / export OPML" aria-label="Import or export OPML"
                 on:click=move |_| app.modal.set(Modal::Data)>
                 <icons::Icon i=icons::I::Upload size=15 />

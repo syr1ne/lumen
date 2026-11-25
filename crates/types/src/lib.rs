@@ -9,6 +9,9 @@
 //! Every JSON column maps to a typed struct here, so the UI never has to render
 //! an opaque blob.
 
+mod rules;
+pub use rules::*;
+
 use serde::{Deserialize, Serialize};
 
 // ── Views ───────────────────────────────────────────────────────────────────
@@ -419,6 +422,9 @@ pub struct Entry {
     pub hidden: bool,
     pub ai_summary: Option<String>,
     pub extracted_at: Option<i64>,
+    /// Set by a rule: open as `full_text` or `website`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub open_mode: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub play_position: Option<f64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -957,6 +963,13 @@ pub enum Event {
     RefreshFinished {
         feeds: usize,
         new_entries: usize,
+    },
+    /// A rule asked to notify about an entry.
+    Notification {
+        id: i64,
+        entry_id: Option<i64>,
+        title: String,
+        body: Option<String>,
     },
 }
 

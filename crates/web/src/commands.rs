@@ -686,6 +686,9 @@ pub static COMMANDS: &[Command] = &[
     cmd!("app.settings", "Settings…", App, "⌘,", true, |a| a
         .modal
         .set(Modal::Settings(SettingsTab::General))),
+    cmd!("app.rules", "Rules…", App, "", true, |a| a
+        .modal
+        .set(Modal::Rules)),
     cmd!("app.data", "Import or export OPML…", App, "", true, |a| a
         .modal
         .set(Modal::Data)),

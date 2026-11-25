@@ -23,6 +23,7 @@ feed-rs.workspace = true
 reqwest.workspace = true
 ammonia.workspace = true
 scraper.workspace = true
+regex.workspace = true
 quick-xml.workspace = true
 encoding_rs.workspace = true
 lumen-db.workspace = true

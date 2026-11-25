@@ -149,6 +149,12 @@ impl Engine {
                 }
                 Ok(())
             }
+            crate::rules::WEBHOOK => {
+                let p: crate::rules::WebhookJob = job
+                    .payload()
+                    .map_err(|e| crate::EngineError::Invalid(e.to_string()))?;
+                self.send_webhook(&p).await
+            }
             other => Err(crate::EngineError::Invalid(format!(
                 "unknown job kind {other}"
             ))),

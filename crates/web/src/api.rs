@@ -241,3 +241,31 @@ pub async fn save_playback(id: i64, p: &Playback) -> ApiResult<()> {
 pub async fn transcript(id: i64) -> ApiResult<Transcript> {
     get(&format!("/api/entries/{id}/transcript")).await
 }
+
+pub async fn rules() -> ApiResult<Vec<Rule>> {
+    get("/api/rules").await
+}
+
+pub async fn create_rule(r: &RuleInput) -> ApiResult<Rule> {
+    with_body(Method::POST, "/api/rules", r).await
+}
+
+pub async fn update_rule(id: i64, r: &RuleInput) -> ApiResult<Rule> {
+    with_body(Method::PUT, &format!("/api/rules/{id}"), r).await
+}
+
+pub async fn delete_rule(id: i64) -> ApiResult<()> {
+    delete(&format!("/api/rules/{id}")).await
+}
+
+pub async fn test_rule(r: &RuleInput) -> ApiResult<RuleTestResult> {
+    with_body(Method::POST, "/api/rules/test", r).await
+}
+
+pub async fn run_rule(id: i64) -> ApiResult<RuleRunResult> {
+    send(Request::post(&format!("/api/rules/{id}/run")), None).await
+}
+
+pub async fn import_rules(rules: &[RuleInput]) -> ApiResult<serde_json::Value> {
+    with_body(Method::POST, "/api/rules/import", &rules).await
+}
