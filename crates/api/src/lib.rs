@@ -1,1 +1,107 @@
+//! Lumen HTTP API: REST + Server-Sent Events, documented with OpenAPI.
+//!
+//! The router is UI-agnostic: the Leptos web app, the Tauri desktop shell and
+//! third-party tools all talk to it the same way.
 
+pub mod error;
+mod routes;
+
+use std::{convert::Infallible, time::Duration};
+
+use axum::{
+    Json, Router,
+    extract::{DefaultBodyLimit, State},
+    response::sse::{Event as SseEvent, KeepAlive, Sse},
+    routing::{get, post},
+};
+use futures::Stream;
+use lumen_core::Engine;
+use tokio_stream::{StreamExt, wrappers::BroadcastStream};
+use utoipa::OpenApi;
+
+pub use routes::ApiDoc;
+
+#[derive(Clone)]
+pub struct AppState {
+    pub engine: Engine,
+}
+
+/// Build the `/api` router.
+pub fn router(engine: Engine) -> Router {
+    let state = AppState { engine };
+    Router::new()
+        .route("/api/health", get(routes::health))
+        .route("/api/tree", get(routes::tree))
+        .route("/api/folders", post(routes::create_folder))
+        .route(
+            "/api/folders/{id}",
+            get(routes::get_folder)
+                .patch(routes::update_folder)
+                .delete(routes::delete_folder),
+        )
+        .route("/api/folders/{id}/opml", get(routes::export_folder_opml))
+        .route(
+            "/api/feeds",
+            get(routes::list_feeds).post(routes::subscribe),
+        )
+        .route("/api/feeds/health", get(routes::feed_health))
+        .route("/api/feeds/preview", post(routes::preview_feed))
+        .route("/api/feeds/bulk", post(routes::bulk_feeds))
+        .route(
+            "/api/feeds/{id}",
+            get(routes::get_feed)
+                .patch(routes::update_feed)
+                .delete(routes::delete_feed),
+        )
+        .route("/api/discover", post(routes::discover))
+        .route("/api/refresh", post(routes::refresh))
+        .route("/api/entries", get(routes::list_entries))
+        .route("/api/entries/state", post(routes::set_entry_state))
+        .route("/api/entries/mark-read", post(routes::mark_read))
+        .route("/api/entries/{id}", get(routes::get_entry))
+        .route("/api/search", get(routes::search))
+        .route(
+            "/api/settings/fetch",
+            get(routes::get_fetch_settings).put(routes::put_fetch_settings),
+        )
+        .route(
+            "/api/opml",
+            get(routes::export_opml).post(routes::import_opml),
+        )
+        .route("/api/maintenance/vacuum", post(routes::vacuum))
+        .route("/api/maintenance/reindex", post(routes::reindex))
+        .route("/api/events", get(events))
+        .route("/api/openapi.json", get(openapi))
+        .layer(DefaultBodyLimit::max(16 * 1024 * 1024))
+        .with_state(state)
+}
+
+async fn openapi() -> Json<utoipa::openapi::OpenApi> {
+    Json(ApiDoc::openapi())
+}
+
+/// Server-Sent Events stream of [`lumen_core::Event`]s.
+///
+/// Each SSE message has `event: <type>` and a JSON `data` payload. Slow clients
+/// that fall behind receive a `resync` event and should refetch state.
+#[utoipa::path(get, path = "/api/events", tag = "events",
+    responses((status = 200, description = "text/event-stream of Event objects", body = lumen_core::Event)))]
+pub async fn events(
+    State(s): State<AppState>,
+) -> Sse<impl Stream<Item = Result<SseEvent, Infallible>>> {
+    let rx = s.engine.subscribe_events();
+    let stream = BroadcastStream::new(rx).map(|msg| {
+        Ok(match msg {
+            Ok(ev) => {
+                let data = serde_json::to_string(&ev).unwrap_or_default();
+                let kind = serde_json::to_value(&ev)
+                    .ok()
+                    .and_then(|v| v.get("type").and_then(|t| t.as_str()).map(String::from))
+                    .unwrap_or_else(|| "message".into());
+                SseEvent::default().event(kind).data(data)
+            }
+            Err(_lagged) => SseEvent::default().event("resync").data("{}"),
+        })
+    });
+    Sse::new(stream).keep_alive(KeepAlive::new().interval(Duration::from_secs(20)))
+}

@@ -46,21 +46,21 @@ Paths in the second column are relative to the root of the Folo repository (the 
 ## Summary counts
 
 <!-- SUMMARY-START -->
-Last updated: 2026-11-25, against a local clone of the Folo repository.
+Last updated: 2026-11-25 (after the M1 backend work), against a local clone of the Folo repository.
 
 **Folo parity rows: 464** (every row above "Lumen additions beyond Folo")
 
 | Status | Rows |
 |---|---|
-| ⬜ todo (M1) Foundation | 15 |
-| ⬜ todo (M2) Core reader UI | 99 |
+| ⬜ todo (M1) Foundation | 10 |
+| ⬜ todo (M2) Core reader UI | 100 |
 | ⬜ todo (M3) All views & media | 26 |
 | ⬜ todo (M4) Power features | 102 |
 | ⬜ todo (M5) AI | 59 |
 | ⬜ todo (M6) Desktop/Tauri | 27 |
 | ⬜ todo (M7) Polish & settings | 57 |
 | 🔁 intentionally replaced | 79 |
-| ✅ done | 0 |
+| ✅ done | 4 |
 
 **Lumen additions: 25 rows** (M1: 1, M2: 3, M4: 16, M5: 3, M6: 1, M7: 1)
 
@@ -335,19 +335,19 @@ Folo stores integration secrets locally and never uploads them. The tab has sear
 
 | Folo feature / setting | Where in Folo (file path, relative to repo root) | Lumen equivalent | Status |
 |---|---|---|---|
-| RSS 2.0 / Atom / RDF parsing, preferring `content:encoded` over content over summary | wiki/Folo-Flavored-Feed-Spec.md (Convert from RSS) | `feed-rs` based parser | ⬜ todo (M1) |
-| JSON Feed 1.0 / 1.1 parsing (authors, tags → categories, image → media, attachments, `_extra.links`) | wiki/Folo-Flavored-Feed-Spec.md (Convert from JSON Feed) | JSON Feed parsing | ⬜ todo (M1) |
+| RSS 2.0 / Atom / RDF parsing, preferring `content:encoded` over content over summary | wiki/Folo-Flavored-Feed-Spec.md (Convert from RSS) | `feed-rs` based parser | ✅ done (M1) |
+| JSON Feed 1.0 / 1.1 parsing (authors, tags → categories, image → media, attachments, `_extra.links`) | wiki/Folo-Flavored-Feed-Spec.md (Convert from JSON Feed) | JSON Feed parsing | ✅ done (M1) |
 | Entry model: guid, title, url, description, content, author, authorUrl, authorAvatar, categories, publishedAt, insertedAt, language | wiki/Folo-Flavored-Feed-Spec.md (EntryModel) | `entries` table with the same fields | ⬜ todo (M1) |
 | Media array (photo/video, preview image, width/height, blurhash) | wiki/Folo-Flavored-Feed-Spec.md | `entry_media`, with dimensions and blurhash computed server-side | ⬜ todo (M1) |
 | Attachments / enclosures (url, mime, size, duration incl. `itunes:duration`, title); `itunes:image` as media | wiki/Folo-Flavored-Feed-Spec.md | `entry_attachments` (podcasts) | ⬜ todo (M1) |
 | Extra links (`extra.links[]` with type and embedded HTML) | wiki/Folo-Flavored-Feed-Spec.md | `entry_links` | ⬜ todo (M1) |
-| Feed model: url, siteUrl, title, description, image, language, ttl | wiki/Folo-Flavored-Feed-Spec.md (FeedModel) | `feeds` table | ⬜ todo (M1) |
-| Conditional GET (ETag / Last-Modified headers), TTL-aware refresh | wiki/Folo-Flavored-Feed-Spec.md (`etagHeader`, `lastModifiedHeader`, `ttl`) | Conditional requests, honouring TTL and `Retry-After` | ⬜ todo (M1) |
-| Feed error tracking (errorMessage, errorAt, "Error since …" in the sidebar) | wiki/Folo-Flavored-Feed-Spec.md; locales/app/en.json (`feed_item.error_since`) | `feeds.last_error`, `error_since`, shown in the sidebar | ⬜ todo (M1) |
+| Feed model: url, siteUrl, title, description, image, language, ttl | wiki/Folo-Flavored-Feed-Spec.md (FeedModel) | `feeds` table | ✅ done (M1) |
+| Conditional GET (ETag / Last-Modified headers), TTL-aware refresh | wiki/Folo-Flavored-Feed-Spec.md (`etagHeader`, `lastModifiedHeader`, `ttl`) | Conditional requests honouring TTL and `Cache-Control: max-age` (✅); `Retry-After` still to do | ⬜ todo (M1) |
+| Feed error tracking (errorMessage, errorAt, "Error since …" in the sidebar) | wiki/Folo-Flavored-Feed-Spec.md; locales/app/en.json (`feed_item.error_since`) | `feeds.last_error`, `error_count`, `last_checked_at`, `GET /api/feeds/health` (✅ M1); `error_since` + sidebar display | ⬜ todo (M2) |
 | Feed migration (`migrateTo`, permanent redirect) | wiki/Folo-Flavored-Feed-Spec.md | 301 handling updates the feed URL | ⬜ todo (M1) |
 | Entry language detection (used by translation) | apps/desktop/layer/main/src/modules/language-detection | `whatlang` detection on ingest | ⬜ todo (M5) |
 | `follow_challenge` element for proving feed ownership | wiki/Folo-Flavored-Feed-Spec.md | Ignored | 🔁 intentionally replaced — no feed claiming |
-| Server-side refresh scheduler (Folo cloud fetches feeds) | — (Folo backend) | Lumen refresh scheduler with global, per-folder and per-feed intervals | ⬜ todo (M1) |
+| Server-side refresh scheduler (Folo cloud fetches feeds) | — (Folo backend) | Adaptive scheduler with global and per-feed intervals and per-host limits (✅); per-folder interval still to do | ⬜ todo (M1) |
 | Reset feed (re-fetch from scratch, owner only) | apps/desktop/layer/renderer/src/hooks/biz/useFeedActions.tsx (`reset_feed`) | "Re-fetch feed" / "Clear and re-fetch" | ⬜ todo (M2) |
 | Secure image proxy (paid in Folo) | locales/settings/en.json (`plan.features.SECURE_IMAGE_PROXY`) | Built-in image proxy with cache (free, always on, configurable) | ⬜ todo (M1) |
 | Readability full-text extraction ("Enable Readability" / "Readability" button) | locales/app/en.json (`entry_content.header.readability*`); packages/readability | Server-side readability extraction (cached), with an auto-enable flag per feed or folder | ⬜ todo (M2) |
@@ -358,7 +358,7 @@ Folo stores integration secrets locally and never uploads them. The tab has sear
 |---|---|---|---|
 | Discover page: unified search box (URL, RSSHub route, or keyword), auto-detecting the input type | apps/desktop/layer/renderer/src/modules/discover/UnifiedDiscoverForm.tsx; apps/desktop/layer/renderer/src/pages/(main)/(layer)/(subview)/discover/index.tsx | Add-feed dialog: paste a URL (with autodiscovery of `<link rel=alternate>`) or an `rsshub://` route | ⬜ todo (M2) |
 | Keyword search for feeds and lists across Folo's catalogue ("Search for: Feeds / Lists") | apps/desktop/layer/renderer/src/modules/discover/DiscoveryContent.tsx; locales/app/en.json (`discover.target.*`) | Keyword search over the RSSHub route catalogue and a curated OPML directory. No cloud user catalogue. | ⬜ todo (M4) |
-| Feed autodiscovery from a site URL | apps/desktop/layer/renderer/src/modules/discover | `GET /api/discover?url=` (HTML `<link>` scan plus common paths) | ⬜ todo (M1) |
+| Feed autodiscovery from a site URL | apps/desktop/layer/renderer/src/modules/discover | `POST /api/discover` (HTML `<link>` scan plus common paths) | ✅ done (M1) |
 | Follow form fields: View, Category, custom Title, Private follow, Hide from timeline | apps/desktop/layer/renderer/src/modules/discover/FeedForm.tsx; locales/app/en.json (`feed_form.*`) | Subscribe form: view, **folder (tree picker)**, custom title, hide-from-timeline. No private flag. | ⬜ todo (M2) |
 | Feed preview before following (latest entries, description, updates/week, followers) | apps/desktop/layer/renderer/src/modules/discover/DiscoverFeedCard.tsx; apps/desktop/layer/renderer/src/modules/discover/FeedSummary.tsx | Preview of the latest entries plus estimated update frequency | ⬜ todo (M2) |
 | Quick Add / Quick Follow panel (⌘N) | apps/desktop/layer/renderer/src/modules/command/commands/global.tsx; locales/app/en.json (`quick_add.*`) | Quick-add dialog | ⬜ todo (M2) |
@@ -577,7 +577,7 @@ Folo calls a rule an "action". Each rule has a name, an enabled flag, a conditio
 | Folo feature / setting | Where in Folo (file path, relative to repo root) | Lumen equivalent | Status |
 |---|---|---|---|
 | Star / unstar entries (S), "Starred" timeline per view | apps/desktop/layer/renderer/src/modules/command/commands/entry.tsx; apps/cli/src/commands/collection.ts | Star plus a Starred smart view | ⬜ todo (M2) |
-| Starred entries kept even if the feed is unsubscribed | — (Folo backend behaviour) | Starred entries are never purged | ⬜ todo (M1) |
+| Starred entries kept even if the feed is unsubscribed | — (Folo backend behaviour) | Retention never purges starred (✅); unsubscribing still cascades and deletes starred entries, must be fixed | ⬜ todo (M1) |
 | Action condition on "Collected" status (e.g. forward starred entries to a webhook) | wiki/Actions.md | Rule trigger "on star" | ⬜ todo (M4) |
 
 ## Search

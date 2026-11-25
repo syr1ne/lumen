@@ -20,7 +20,10 @@ tower-http.workspace = true
 utoipa.workspace = true
 lumen-core.workspace = true
 lumen-db.workspace = true
+url.workspace = true
 
 [dev-dependencies]
 http-body-util.workspace = true
 wiremock.workspace = true
+tower = { workspace = true, features = ["util"] }
+tokio = { workspace = true }

@@ -1,0 +1,528 @@
+use axum::{
+    Json,
+    extract::{Path, Query, State},
+    http::{StatusCode, header},
+    response::IntoResponse,
+};
+use lumen_core::{
+    Event, FeedPreview, ImportReport, RefreshReport, SubscribeRequest, discover::Candidate,
+};
+use lumen_db::{
+    Entry, Feed, Folder, Tree, ViewType,
+    entries::{EntryPage, EntryQuery, EntryStatePatch, MarkReadRequest, Scope, SearchHit},
+    feeds::FeedPatch,
+    folders::{DeleteMode, FolderPatch, NewFolder},
+    settings::FetchSettings,
+};
+use serde::{Deserialize, Serialize};
+use utoipa::{IntoParams, OpenApi, ToSchema};
+
+use crate::{
+    AppState,
+    error::{ApiError, ApiResult, ErrorBody},
+};
+
+#[derive(OpenApi)]
+#[openapi(
+    info(title = "Lumen API", description = "Self-hosted RSS reader API. Single user, no authentication: bind to localhost or put it behind your own auth proxy."),
+    paths(
+        health, tree, create_folder, get_folder, update_folder, delete_folder, export_folder_opml,
+        list_feeds, subscribe, feed_health, preview_feed, bulk_feeds, get_feed, update_feed, delete_feed,
+        discover, refresh, list_entries, set_entry_state, mark_read, get_entry, search,
+        get_fetch_settings, put_fetch_settings, export_opml, import_opml, vacuum, reindex,
+        crate::events,
+    ),
+    components(schemas(ErrorBody, Scope, ViewType)),
+    tags(
+        (name = "subscriptions", description = "Folders and feeds"),
+        (name = "entries", description = "Timeline, reading state and search"),
+        (name = "settings"), (name = "data"), (name = "events")
+    )
+)]
+pub struct ApiDoc;
+
+#[derive(Serialize, ToSchema)]
+pub struct Health {
+    status: &'static str,
+    version: &'static str,
+}
+
+#[utoipa::path(get, path = "/api/health", tag = "data", responses((status = 200, body = Health)))]
+pub async fn health() -> Json<Health> {
+    Json(Health {
+        status: "ok",
+        version: env!("CARGO_PKG_VERSION"),
+    })
+}
+
+// ── Subscriptions ───────────────────────────────────────────────────────────
+
+/// The full sidebar tree: nested folders, feeds and rolled-up unread counts.
+#[utoipa::path(get, path = "/api/tree", tag = "subscriptions", responses((status = 200, body = Tree)))]
+pub async fn tree(State(s): State<AppState>) -> ApiResult<Json<Tree>> {
+    Ok(Json(s.engine.db().tree().await?))
+}
+
+#[utoipa::path(post, path = "/api/folders", tag = "subscriptions", request_body = NewFolder,
+    responses((status = 201, body = Folder), (status = 404, body = ErrorBody), (status = 422, body = ErrorBody)))]
+pub async fn create_folder(
+    State(s): State<AppState>,
+    Json(body): Json<NewFolder>,
+) -> ApiResult<(StatusCode, Json<Folder>)> {
+    let f = s.engine.db().create_folder(body).await?;
+    s.engine.emit(Event::TreeChanged);
+    Ok((StatusCode::CREATED, Json(f)))
+}
+
+#[utoipa::path(get, path = "/api/folders/{id}", tag = "subscriptions", params(("id" = i64, Path)),
+    responses((status = 200, body = Folder), (status = 404, body = ErrorBody)))]
+pub async fn get_folder(State(s): State<AppState>, Path(id): Path<i64>) -> ApiResult<Json<Folder>> {
+    Ok(Json(s.engine.db().folder(id).await?))
+}
+
+/// Rename, re-style, re-parent (cycle-safe) or reorder a folder.
+#[utoipa::path(patch, path = "/api/folders/{id}", tag = "subscriptions", params(("id" = i64, Path)),
+    request_body = FolderPatch,
+    responses((status = 200, body = Folder), (status = 404, body = ErrorBody), (status = 422, body = ErrorBody)))]
+pub async fn update_folder(
+    State(s): State<AppState>,
+    Path(id): Path<i64>,
+    Json(body): Json<FolderPatch>,
+) -> ApiResult<Json<Folder>> {
+    let f = s.engine.db().update_folder(id, body).await?;
+    s.engine.emit(Event::TreeChanged);
+    Ok(Json(f))
+}
+
+#[derive(Deserialize, IntoParams)]
+pub struct DeleteFolderParams {
+    #[serde(default)]
+    mode: DeleteMode,
+}
+
+#[utoipa::path(delete, path = "/api/folders/{id}", tag = "subscriptions",
+    params(("id" = i64, Path), DeleteFolderParams),
+    responses((status = 204), (status = 404, body = ErrorBody)))]
+pub async fn delete_folder(
+    State(s): State<AppState>,
+    Path(id): Path<i64>,
+    Query(p): Query<DeleteFolderParams>,
+) -> ApiResult<StatusCode> {
+    s.engine.db().delete_folder(id, p.mode).await?;
+    s.engine.emit(Event::TreeChanged);
+    s.engine.emit(Event::UnreadChanged);
+    Ok(StatusCode::NO_CONTENT)
+}
+
+/// Export one folder subtree as OPML.
+#[utoipa::path(get, path = "/api/folders/{id}/opml", tag = "data", params(("id" = i64, Path)),
+    responses((status = 200, content_type = "text/x-opml", body = String), (status = 404, body = ErrorBody)))]
+pub async fn export_folder_opml(
+    State(s): State<AppState>,
+    Path(id): Path<i64>,
+) -> ApiResult<impl IntoResponse> {
+    let tree = s.engine.db().tree().await?;
+    fn find(nodes: &[lumen_db::FolderNode], id: i64) -> Option<&lumen_db::FolderNode> {
+        nodes.iter().find_map(|n| {
+            if n.folder.id == id {
+                Some(n)
+            } else {
+                find(&n.children, id)
+            }
+        })
+    }
+    let node = find(&tree.folders, id).ok_or_else(ApiError::not_found)?;
+    Ok(opml_response(
+        lumen_core::opml::export_folder(node),
+        &node.folder.name,
+    ))
+}
+
+#[utoipa::path(get, path = "/api/feeds", tag = "subscriptions", responses((status = 200, body = Vec<Feed>)))]
+pub async fn list_feeds(State(s): State<AppState>) -> ApiResult<Json<Vec<Feed>>> {
+    Ok(Json(s.engine.db().feeds().await?))
+}
+
+/// Subscribe to a feed URL, site URL or `rsshub://` route. Fetches it immediately.
+#[utoipa::path(post, path = "/api/feeds", tag = "subscriptions", request_body = SubscribeRequest,
+    responses((status = 201, body = Feed), (status = 409, body = ErrorBody, description = "Already subscribed"),
+        (status = 422, body = ErrorBody, description = "Not a feed"), (status = 502, body = ErrorBody)))]
+pub async fn subscribe(
+    State(s): State<AppState>,
+    Json(body): Json<SubscribeRequest>,
+) -> ApiResult<(StatusCode, Json<Feed>)> {
+    Ok((StatusCode::CREATED, Json(s.engine.subscribe(body).await?)))
+}
+
+/// Feeds whose last refresh failed, with their last error.
+#[utoipa::path(get, path = "/api/feeds/health", tag = "subscriptions", responses((status = 200, body = Vec<Feed>)))]
+pub async fn feed_health(State(s): State<AppState>) -> ApiResult<Json<Vec<Feed>>> {
+    Ok(Json(s.engine.db().broken_feeds().await?))
+}
+
+#[derive(Deserialize, ToSchema)]
+pub struct UrlBody {
+    url: String,
+}
+
+/// Fetch and parse a feed without subscribing.
+#[utoipa::path(post, path = "/api/feeds/preview", tag = "subscriptions", request_body = UrlBody,
+    responses((status = 200, body = FeedPreview), (status = 422, body = ErrorBody), (status = 502, body = ErrorBody)))]
+pub async fn preview_feed(
+    State(s): State<AppState>,
+    Json(b): Json<UrlBody>,
+) -> ApiResult<Json<FeedPreview>> {
+    Ok(Json(s.engine.preview(&b.url).await?))
+}
+
+/// Find feeds on a web page (or confirm the URL is itself a feed).
+#[utoipa::path(post, path = "/api/discover", tag = "subscriptions", request_body = UrlBody,
+    responses((status = 200, body = Vec<Candidate>), (status = 502, body = ErrorBody)))]
+pub async fn discover(
+    State(s): State<AppState>,
+    Json(b): Json<UrlBody>,
+) -> ApiResult<Json<Vec<Candidate>>> {
+    Ok(Json(s.engine.discover(&b.url).await?))
+}
+
+#[derive(Deserialize, ToSchema)]
+#[serde(tag = "op", rename_all = "snake_case")]
+pub enum BulkOp {
+    Move { folder_id: Option<i64> },
+    SetView { view_type: ViewType },
+    Pause { paused: bool },
+    Unsubscribe,
+    Refresh,
+}
+
+#[derive(Deserialize, ToSchema)]
+pub struct BulkRequest {
+    feed_ids: Vec<i64>,
+    #[serde(flatten)]
+    op: BulkOp,
+}
+
+/// Apply one operation to many feeds.
+#[utoipa::path(post, path = "/api/feeds/bulk", tag = "subscriptions", request_body = BulkRequest,
+    responses((status = 204), (status = 404, body = ErrorBody)))]
+pub async fn bulk_feeds(
+    State(s): State<AppState>,
+    Json(b): Json<BulkRequest>,
+) -> ApiResult<StatusCode> {
+    let db = s.engine.db();
+    match b.op {
+        BulkOp::Refresh => s.engine.request_refresh(&b.feed_ids).await?,
+        op => {
+            for id in &b.feed_ids {
+                match &op {
+                    BulkOp::Move { folder_id } => {
+                        db.update_feed(
+                            *id,
+                            FeedPatch {
+                                folder_id: Some(*folder_id),
+                                ..Default::default()
+                            },
+                        )
+                        .await?;
+                    }
+                    BulkOp::SetView { view_type } => {
+                        db.update_feed(
+                            *id,
+                            FeedPatch {
+                                view_type: Some(*view_type),
+                                ..Default::default()
+                            },
+                        )
+                        .await?;
+                    }
+                    BulkOp::Pause { paused } => {
+                        db.update_feed(
+                            *id,
+                            FeedPatch {
+                                paused: Some(*paused),
+                                ..Default::default()
+                            },
+                        )
+                        .await?;
+                    }
+                    BulkOp::Unsubscribe => db.delete_feed(*id).await?,
+                    BulkOp::Refresh => unreachable!(),
+                }
+            }
+            s.engine.emit(Event::TreeChanged);
+            s.engine.emit(Event::UnreadChanged);
+        }
+    }
+    Ok(StatusCode::NO_CONTENT)
+}
+
+#[utoipa::path(get, path = "/api/feeds/{id}", tag = "subscriptions", params(("id" = i64, Path)),
+    responses((status = 200, body = Feed), (status = 404, body = ErrorBody)))]
+pub async fn get_feed(State(s): State<AppState>, Path(id): Path<i64>) -> ApiResult<Json<Feed>> {
+    Ok(Json(s.engine.db().feed(id).await?))
+}
+
+/// Custom title, folder, view, refresh interval, pause and per-feed overrides.
+#[utoipa::path(patch, path = "/api/feeds/{id}", tag = "subscriptions", params(("id" = i64, Path)),
+    request_body = FeedPatch,
+    responses((status = 200, body = Feed), (status = 404, body = ErrorBody), (status = 422, body = ErrorBody)))]
+pub async fn update_feed(
+    State(s): State<AppState>,
+    Path(id): Path<i64>,
+    Json(body): Json<FeedPatch>,
+) -> ApiResult<Json<Feed>> {
+    let f = s.engine.db().update_feed(id, body).await?;
+    s.engine.emit(Event::TreeChanged);
+    Ok(Json(f))
+}
+
+#[utoipa::path(delete, path = "/api/feeds/{id}", tag = "subscriptions", params(("id" = i64, Path)),
+    responses((status = 204), (status = 404, body = ErrorBody)))]
+pub async fn delete_feed(State(s): State<AppState>, Path(id): Path<i64>) -> ApiResult<StatusCode> {
+    s.engine.db().delete_feed(id).await?;
+    s.engine.emit(Event::TreeChanged);
+    s.engine.emit(Event::UnreadChanged);
+    Ok(StatusCode::NO_CONTENT)
+}
+
+#[derive(Deserialize, ToSchema, Default)]
+pub struct RefreshRequest {
+    feed_id: Option<i64>,
+    folder_id: Option<i64>,
+    /// Wait for a single feed's refresh and return its report.
+    #[serde(default)]
+    wait: bool,
+}
+
+#[derive(Serialize, ToSchema)]
+pub struct RefreshResponse {
+    queued: usize,
+    report: Option<RefreshReport>,
+}
+
+/// Refresh one feed, a folder subtree, or everything (empty body).
+#[utoipa::path(post, path = "/api/refresh", tag = "subscriptions", request_body = RefreshRequest,
+    responses((status = 202, body = RefreshResponse), (status = 404, body = ErrorBody)))]
+pub async fn refresh(
+    State(s): State<AppState>,
+    body: Option<Json<RefreshRequest>>,
+) -> ApiResult<(StatusCode, Json<RefreshResponse>)> {
+    let req = body.map(|b| b.0).unwrap_or_default();
+    let db = s.engine.db();
+    if let (Some(id), true) = (req.feed_id, req.wait) {
+        let report = s.engine.refresh_feed(&db.feed(id).await?).await?;
+        return Ok((
+            StatusCode::OK,
+            Json(RefreshResponse {
+                queued: 0,
+                report: Some(report),
+            }),
+        ));
+    }
+    let ids = match (req.feed_id, req.folder_id) {
+        (Some(id), _) => vec![db.feed(id).await?.id],
+        (None, Some(fid)) => {
+            db.folder(fid).await?;
+            db.feed_ids_in_folder(fid).await?
+        }
+        (None, None) => db
+            .feeds()
+            .await?
+            .into_iter()
+            .filter(|f| !f.paused)
+            .map(|f| f.id)
+            .collect(),
+    };
+    s.engine.request_refresh(&ids).await?;
+    Ok((
+        StatusCode::ACCEPTED,
+        Json(RefreshResponse {
+            queued: ids.len(),
+            report: None,
+        }),
+    ))
+}
+
+// ── Entries ─────────────────────────────────────────────────────────────────
+
+/// Timeline page with keyset pagination. Scope with one of `feed_id`, `folder_id`
+/// (includes sub-folders), `inbox_id` or `view`.
+#[utoipa::path(get, path = "/api/entries", tag = "entries", params(EntryQuery),
+    responses((status = 200, body = EntryPage), (status = 422, body = ErrorBody)))]
+pub async fn list_entries(
+    State(s): State<AppState>,
+    Query(q): Query<EntryQuery>,
+) -> ApiResult<Json<EntryPage>> {
+    Ok(Json(s.engine.db().list_entries(&q).await?))
+}
+
+#[utoipa::path(get, path = "/api/entries/{id}", tag = "entries", params(("id" = i64, Path)),
+    responses((status = 200, body = Entry), (status = 404, body = ErrorBody)))]
+pub async fn get_entry(State(s): State<AppState>, Path(id): Path<i64>) -> ApiResult<Json<Entry>> {
+    Ok(Json(s.engine.db().entry(id).await?))
+}
+
+#[derive(Serialize, ToSchema)]
+pub struct Affected {
+    affected: u64,
+}
+
+/// Set read / starred / read-later on a batch of entries.
+#[utoipa::path(post, path = "/api/entries/state", tag = "entries", request_body = EntryStatePatch,
+    responses((status = 200, body = Affected)))]
+pub async fn set_entry_state(
+    State(s): State<AppState>,
+    Json(p): Json<EntryStatePatch>,
+) -> ApiResult<Json<Affected>> {
+    let affected = s.engine.db().set_entry_state(&p).await?;
+    if p.read.is_some() {
+        s.engine.emit(Event::UnreadChanged);
+    }
+    Ok(Json(Affected { affected }))
+}
+
+#[derive(Serialize, ToSchema)]
+pub struct MarkReadResponse {
+    /// Pass these back to `/api/entries/state` with `read: false` to undo.
+    ids: Vec<i64>,
+}
+
+/// Mark everything in a scope as read (optionally only older than a timestamp).
+#[utoipa::path(post, path = "/api/entries/mark-read", tag = "entries", request_body = MarkReadRequest,
+    responses((status = 200, body = MarkReadResponse)))]
+pub async fn mark_read(
+    State(s): State<AppState>,
+    Json(r): Json<MarkReadRequest>,
+) -> ApiResult<Json<MarkReadResponse>> {
+    let ids = s.engine.db().mark_scope_read(&r).await?;
+    s.engine.emit(Event::UnreadChanged);
+    Ok(Json(MarkReadResponse { ids }))
+}
+
+#[derive(Deserialize, IntoParams)]
+pub struct SearchParams {
+    q: String,
+    limit: Option<i64>,
+}
+
+/// Full-text search over titles, authors, summaries and content.
+#[utoipa::path(get, path = "/api/search", tag = "entries", params(SearchParams),
+    responses((status = 200, body = Vec<SearchHit>)))]
+pub async fn search(
+    State(s): State<AppState>,
+    Query(p): Query<SearchParams>,
+) -> ApiResult<Json<Vec<SearchHit>>> {
+    Ok(Json(
+        s.engine
+            .db()
+            .search_entries(&p.q, p.limit.unwrap_or(50))
+            .await?,
+    ))
+}
+
+// ── Settings ────────────────────────────────────────────────────────────────
+
+#[utoipa::path(get, path = "/api/settings/fetch", tag = "settings", responses((status = 200, body = FetchSettings)))]
+pub async fn get_fetch_settings(State(s): State<AppState>) -> ApiResult<Json<FetchSettings>> {
+    Ok(Json(s.engine.db().settings().await?))
+}
+
+#[utoipa::path(put, path = "/api/settings/fetch", tag = "settings", request_body = FetchSettings,
+    responses((status = 200, body = FetchSettings), (status = 422, body = ErrorBody)))]
+pub async fn put_fetch_settings(
+    State(s): State<AppState>,
+    Json(v): Json<FetchSettings>,
+) -> ApiResult<Json<FetchSettings>> {
+    if v.concurrency == 0 || v.concurrency > 256 {
+        return Err(ApiError::bad_request(
+            "concurrency must be between 1 and 256",
+        ));
+    }
+    if v.min_interval_secs < 60 || v.max_interval_secs < v.min_interval_secs {
+        return Err(ApiError::bad_request(
+            "intervals must be >= 60s and max >= min",
+        ));
+    }
+    url::Url::parse(&v.rsshub_url)
+        .map_err(|_| ApiError::bad_request("rsshub_url is not a valid URL"))?;
+    if let Some(p) = v.proxy.as_deref().filter(|p| !p.is_empty()) {
+        reqwest_proxy_check(p)?;
+    }
+    s.engine.db().save_settings(&v).await?;
+    Ok(Json(v))
+}
+
+fn reqwest_proxy_check(p: &str) -> ApiResult<()> {
+    let u = url::Url::parse(p).map_err(|_| ApiError::bad_request("proxy is not a valid URL"))?;
+    if !matches!(u.scheme(), "http" | "https" | "socks5" | "socks5h") {
+        return Err(ApiError::bad_request("proxy must be http, https or socks5"));
+    }
+    Ok(())
+}
+
+// ── Data ────────────────────────────────────────────────────────────────────
+
+fn opml_response(body: String, name: &str) -> impl IntoResponse + use<> {
+    let safe: String = name
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || c == '-' {
+                c
+            } else {
+                '_'
+            }
+        })
+        .collect();
+    (
+        [
+            (
+                header::CONTENT_TYPE,
+                "text/x-opml; charset=utf-8".to_string(),
+            ),
+            (
+                header::CONTENT_DISPOSITION,
+                format!("attachment; filename=\"{safe}.opml\""),
+            ),
+        ],
+        body,
+    )
+}
+
+#[utoipa::path(get, path = "/api/opml", tag = "data",
+    responses((status = 200, content_type = "text/x-opml", body = String)))]
+pub async fn export_opml(State(s): State<AppState>) -> ApiResult<impl IntoResponse> {
+    Ok(opml_response(
+        s.engine.export_opml().await?,
+        "lumen-subscriptions",
+    ))
+}
+
+#[derive(Deserialize, IntoParams)]
+pub struct ImportParams {
+    /// Import under this folder instead of the root.
+    folder_id: Option<i64>,
+}
+
+/// Import OPML (raw XML body). Nested folders are recreated; existing feeds are skipped.
+#[utoipa::path(post, path = "/api/opml", tag = "data", params(ImportParams),
+    request_body(content = String, content_type = "text/x-opml"),
+    responses((status = 200, body = ImportReport), (status = 422, body = ErrorBody)))]
+pub async fn import_opml(
+    State(s): State<AppState>,
+    Query(p): Query<ImportParams>,
+    body: String,
+) -> ApiResult<Json<ImportReport>> {
+    Ok(Json(s.engine.import_opml(&body, p.folder_id).await?))
+}
+
+#[utoipa::path(post, path = "/api/maintenance/vacuum", tag = "data", responses((status = 204)))]
+pub async fn vacuum(State(s): State<AppState>) -> ApiResult<StatusCode> {
+    s.engine.db().vacuum().await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+#[utoipa::path(post, path = "/api/maintenance/reindex", tag = "data", responses((status = 204)))]
+pub async fn reindex(State(s): State<AppState>) -> ApiResult<StatusCode> {
+    s.engine.db().rebuild_search_index().await?;
+    Ok(StatusCode::NO_CONTENT)
+}

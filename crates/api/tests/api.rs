@@ -1,0 +1,410 @@
+//! API integration tests: in-memory SQLite, mock upstream feeds, no network.
+
+use axum::{
+    Router,
+    body::Body,
+    http::{Request, StatusCode, header},
+};
+use http_body_util::BodyExt;
+use lumen_core::Engine;
+use lumen_db::Db;
+use serde_json::{Value, json};
+use tower::ServiceExt;
+use wiremock::{Mock, MockServer, ResponseTemplate, matchers::path};
+
+async fn app() -> (Router, Engine) {
+    let engine = Engine::new(Db::open_in_memory().await.unwrap())
+        .await
+        .unwrap();
+    (lumen_api::router(engine.clone()), engine)
+}
+
+async fn call(app: &Router, method: &str, uri: &str, body: Option<Value>) -> (StatusCode, Value) {
+    let mut req = Request::builder().method(method).uri(uri);
+    let body = match body {
+        Some(v) => {
+            req = req.header(header::CONTENT_TYPE, "application/json");
+            Body::from(v.to_string())
+        }
+        None => Body::empty(),
+    };
+    let resp = app.clone().oneshot(req.body(body).unwrap()).await.unwrap();
+    let status = resp.status();
+    let bytes = resp.into_body().collect().await.unwrap().to_bytes();
+    let v = if bytes.is_empty() {
+        Value::Null
+    } else {
+        serde_json::from_slice(&bytes)
+            .unwrap_or_else(|_| Value::String(String::from_utf8_lossy(&bytes).into()))
+    };
+    (status, v)
+}
+
+fn rss(n: usize) -> String {
+    let items: String = (0..n)
+        .map(|i| format!("<item><guid>g{i}</guid><title>Post {i} about ferris</title><link>https://s.test/{i}</link><pubDate>Mon, 0{} Jan 2025 10:00:00 GMT</pubDate></item>", i % 9 + 1))
+        .collect();
+    format!(
+        r#"<?xml version="1.0"?><rss version="2.0"><channel><title>Upstream</title><link>https://s.test/</link><description>d</description>{items}</channel></rss>"#
+    )
+}
+
+#[tokio::test]
+async fn health_and_openapi() {
+    let (app, _) = app().await;
+    let (s, v) = call(&app, "GET", "/api/health", None).await;
+    assert_eq!((s, v["status"].as_str()), (StatusCode::OK, Some("ok")));
+    let (s, spec) = call(&app, "GET", "/api/openapi.json", None).await;
+    assert_eq!(s, StatusCode::OK);
+    assert!(spec["paths"]["/api/entries"]["get"].is_object());
+    assert!(spec["paths"]["/api/folders/{id}"]["patch"].is_object());
+    assert!(spec["components"]["schemas"]["Tree"].is_object());
+}
+
+#[tokio::test]
+async fn subscribe_read_star_search_flow() {
+    let upstream = MockServer::start().await;
+    Mock::given(path("/rss"))
+        .respond_with(ResponseTemplate::new(200).set_body_string(rss(5)))
+        .mount(&upstream)
+        .await;
+    let (app, _) = app().await;
+
+    let (s, folder) = call(&app, "POST", "/api/folders", Some(json!({"name": "Rust"}))).await;
+    assert_eq!(s, StatusCode::CREATED);
+    let (s, sub) = call(
+        &app,
+        "POST",
+        "/api/folders",
+        Some(json!({"name": "Async", "parent_id": folder["id"]})),
+    )
+    .await;
+    assert_eq!(s, StatusCode::CREATED);
+
+    let url = format!("{}/rss", upstream.uri());
+    let (s, feed) = call(
+        &app,
+        "POST",
+        "/api/feeds",
+        Some(json!({"url": url, "folder_id": sub["id"], "title": "My title"})),
+    )
+    .await;
+    assert_eq!(s, StatusCode::CREATED, "{feed}");
+    assert_eq!(feed["custom_title"], "My title");
+    assert!(
+        feed.get("etag").is_none(),
+        "internal fields are not exposed"
+    );
+
+    // Duplicate subscribe → 409.
+    let (s, err) = call(&app, "POST", "/api/feeds", Some(json!({"url": url}))).await;
+    assert_eq!(
+        (s, err["error"].as_str()),
+        (StatusCode::CONFLICT, Some("conflict"))
+    );
+
+    // Tree rolls counts up to the parent folder.
+    let (_, tree) = call(&app, "GET", "/api/tree", None).await;
+    assert_eq!(tree["total_unread"], 5);
+    assert_eq!(tree["folders"][0]["unread"], 5);
+    assert_eq!(tree["folders"][0]["children"][0]["feeds"][0]["unread"], 5);
+
+    // Folder scope includes sub-folders.
+    let (_, page) = call(
+        &app,
+        "GET",
+        &format!("/api/entries?folder_id={}&limit=2", folder["id"]),
+        None,
+    )
+    .await;
+    assert_eq!(page["entries"].as_array().unwrap().len(), 2);
+    let cursor = page["next_cursor"].as_str().unwrap().to_string();
+    let (_, page2) = call(
+        &app,
+        "GET",
+        &format!(
+            "/api/entries?folder_id={}&limit=10&cursor={cursor}",
+            folder["id"]
+        ),
+        None,
+    )
+    .await;
+    assert_eq!(page2["entries"].as_array().unwrap().len(), 3);
+
+    let first = page["entries"][0]["id"].as_i64().unwrap();
+    let (s, _) = call(
+        &app,
+        "POST",
+        "/api/entries/state",
+        Some(json!({"ids": [first], "read": true, "starred": true})),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK);
+    let (_, starred) = call(&app, "GET", "/api/entries?filter=starred", None).await;
+    assert_eq!(starred["entries"][0]["id"], first);
+    let (_, unread) = call(&app, "GET", "/api/entries?filter=unread&limit=100", None).await;
+    assert_eq!(unread["entries"].as_array().unwrap().len(), 4);
+
+    let (_, entry) = call(&app, "GET", &format!("/api/entries/{first}"), None).await;
+    assert!(entry["read_at"].is_i64() && entry["starred_at"].is_i64());
+
+    // Mark folder read, then undo with the returned ids.
+    let (_, marked) = call(
+        &app,
+        "POST",
+        "/api/entries/mark-read",
+        Some(json!({"scope": {"kind": "folder", "id": folder["id"]}})),
+    )
+    .await;
+    assert_eq!(marked["ids"].as_array().unwrap().len(), 4);
+    let (_, tree) = call(&app, "GET", "/api/tree", None).await;
+    assert_eq!(tree["total_unread"], 0);
+    call(
+        &app,
+        "POST",
+        "/api/entries/state",
+        Some(json!({"ids": marked["ids"], "read": false})),
+    )
+    .await;
+    let (_, tree) = call(&app, "GET", "/api/tree", None).await;
+    assert_eq!(tree["total_unread"], 4);
+
+    let (_, hits) = call(&app, "GET", "/api/search?q=ferr", None).await;
+    assert_eq!(hits.as_array().unwrap().len(), 5);
+    assert!(hits[0]["snippet"].as_str().unwrap().contains("<mark>"));
+}
+
+#[tokio::test]
+async fn folder_reparent_cycle_is_rejected() {
+    let (app, _) = app().await;
+    let (_, a) = call(&app, "POST", "/api/folders", Some(json!({"name": "A"}))).await;
+    let (_, b) = call(
+        &app,
+        "POST",
+        "/api/folders",
+        Some(json!({"name": "B", "parent_id": a["id"]})),
+    )
+    .await;
+    let (s, err) = call(
+        &app,
+        "PATCH",
+        &format!("/api/folders/{}", a["id"]),
+        Some(json!({"parent_id": b["id"]})),
+    )
+    .await;
+    assert_eq!(
+        (s, err["error"].as_str()),
+        (StatusCode::UNPROCESSABLE_ENTITY, Some("invalid"))
+    );
+    // Explicit null moves to root.
+    let (s, moved) = call(
+        &app,
+        "PATCH",
+        &format!("/api/folders/{}", b["id"]),
+        Some(json!({"parent_id": null})),
+    )
+    .await;
+    assert_eq!(
+        (s, moved["parent_id"].clone()),
+        (StatusCode::OK, Value::Null)
+    );
+    // Absent field leaves parent alone.
+    let (_, renamed) = call(
+        &app,
+        "PATCH",
+        &format!("/api/folders/{}", b["id"]),
+        Some(json!({"name": "B2"})),
+    )
+    .await;
+    assert_eq!(
+        (renamed["name"].as_str(), renamed["parent_id"].clone()),
+        (Some("B2"), Value::Null)
+    );
+    let (s, _) = call(
+        &app,
+        "DELETE",
+        &format!("/api/folders/{}?mode=delete_feeds", a["id"]),
+        None,
+    )
+    .await;
+    assert_eq!(s, StatusCode::NO_CONTENT);
+    let (s, _) = call(&app, "GET", &format!("/api/folders/{}", a["id"]), None).await;
+    assert_eq!(s, StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
+async fn opml_import_export_over_http() {
+    let (app, _) = app().await;
+    let opml = r#"<opml version="2.0"><body><outline text="News"><outline text="World"><outline xmlUrl="https://w.test/rss" text="W"/></outline></outline></body></opml>"#;
+    let req = Request::post("/api/opml")
+        .header(header::CONTENT_TYPE, "text/x-opml")
+        .body(Body::from(opml))
+        .unwrap();
+    let resp = app.clone().oneshot(req).await.unwrap();
+    assert_eq!(resp.status(), StatusCode::OK);
+    let report: Value =
+        serde_json::from_slice(&resp.into_body().collect().await.unwrap().to_bytes()).unwrap();
+    assert_eq!(
+        (
+            report["folders_created"].as_i64(),
+            report["feeds_added"].as_i64()
+        ),
+        (Some(2), Some(1))
+    );
+
+    let resp = app
+        .clone()
+        .oneshot(Request::get("/api/opml").body(Body::empty()).unwrap())
+        .await
+        .unwrap();
+    assert!(
+        resp.headers()[header::CONTENT_TYPE]
+            .to_str()
+            .unwrap()
+            .starts_with("text/x-opml")
+    );
+    let xml = String::from_utf8(
+        resp.into_body()
+            .collect()
+            .await
+            .unwrap()
+            .to_bytes()
+            .to_vec(),
+    )
+    .unwrap();
+    let doc = lumen_core::opml::parse(&xml).unwrap();
+    assert_eq!(doc.feed_count(), 1);
+    assert!(xml.contains(r#"<outline text="World" title="World">"#));
+
+    let (s, err) = call(&app, "POST", "/api/opml", Some(json!("not xml"))).await;
+    assert_eq!(
+        (s, err["error"].as_str()),
+        (StatusCode::UNPROCESSABLE_ENTITY, Some("invalid_opml"))
+    );
+}
+
+#[tokio::test]
+async fn upstream_errors_map_to_clear_statuses() {
+    let upstream = MockServer::start().await;
+    Mock::given(path("/html"))
+        .respond_with(ResponseTemplate::new(200).set_body_string("<html>nope</html>"))
+        .mount(&upstream)
+        .await;
+    Mock::given(path("/gone"))
+        .respond_with(ResponseTemplate::new(410))
+        .mount(&upstream)
+        .await;
+    let (app, _) = app().await;
+    let (s, e) = call(
+        &app,
+        "POST",
+        "/api/feeds",
+        Some(json!({"url": format!("{}/html", upstream.uri())})),
+    )
+    .await;
+    assert_eq!(
+        (s, e["error"].as_str()),
+        (StatusCode::UNPROCESSABLE_ENTITY, Some("not_a_feed"))
+    );
+    let (s, e) = call(
+        &app,
+        "POST",
+        "/api/feeds/preview",
+        Some(json!({"url": format!("{}/gone", upstream.uri())})),
+    )
+    .await;
+    assert_eq!(
+        (s, e["error"].as_str()),
+        (StatusCode::BAD_GATEWAY, Some("fetch_failed"))
+    );
+    assert_eq!(e["message"], "HTTP 410 Gone");
+}
+
+#[tokio::test]
+async fn sse_stream_delivers_events() {
+    let (app, engine) = app().await;
+    let resp = app
+        .clone()
+        .oneshot(Request::get("/api/events").body(Body::empty()).unwrap())
+        .await
+        .unwrap();
+    assert_eq!(resp.headers()[header::CONTENT_TYPE], "text/event-stream");
+    let mut body = resp.into_body();
+    engine.emit(lumen_core::Event::UnreadChanged);
+    let frame = tokio::time::timeout(std::time::Duration::from_secs(2), body.frame())
+        .await
+        .unwrap()
+        .unwrap()
+        .unwrap();
+    let text = String::from_utf8(frame.into_data().unwrap().to_vec()).unwrap();
+    assert!(text.contains("event: unread_changed"), "{text}");
+    assert!(
+        text.contains(r#"data: {"type":"unread_changed"}"#),
+        "{text}"
+    );
+}
+
+#[tokio::test]
+async fn bulk_and_settings_validation() {
+    let (app, _) = app().await;
+    let (_, f) = call(
+        &app,
+        "POST",
+        "/api/folders",
+        Some(json!({"name": "Target"})),
+    )
+    .await;
+    let opml = r#"<opml><body><outline xmlUrl="https://1.test/rss" text="1"/><outline xmlUrl="https://2.test/rss" text="2"/></body></opml>"#;
+    let req = Request::post("/api/opml").body(Body::from(opml)).unwrap();
+    app.clone().oneshot(req).await.unwrap();
+    let (_, feeds) = call(&app, "GET", "/api/feeds", None).await;
+    let ids: Vec<i64> = feeds
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|f| f["id"].as_i64().unwrap())
+        .collect();
+    let (s, _) = call(
+        &app,
+        "POST",
+        "/api/feeds/bulk",
+        Some(json!({"feed_ids": ids, "op": "move", "folder_id": f["id"]})),
+    )
+    .await;
+    assert_eq!(s, StatusCode::NO_CONTENT);
+    let (_, tree) = call(&app, "GET", "/api/tree", None).await;
+    assert_eq!(tree["folders"][0]["feeds"].as_array().unwrap().len(), 2);
+    let (s, _) = call(
+        &app,
+        "POST",
+        "/api/feeds/bulk",
+        Some(json!({"feed_ids": ids, "op": "set_view", "view_type": "pictures"})),
+    )
+    .await;
+    assert_eq!(s, StatusCode::NO_CONTENT);
+    let (_, feed) = call(&app, "GET", &format!("/api/feeds/{}", ids[0]), None).await;
+    assert_eq!(feed["view_type"], "pictures");
+
+    let (_, mut settings) = call(&app, "GET", "/api/settings/fetch", None).await;
+    settings["concurrency"] = json!(0);
+    let (s, _) = call(&app, "PUT", "/api/settings/fetch", Some(settings.clone())).await;
+    assert_eq!(s, StatusCode::BAD_REQUEST);
+    settings["concurrency"] = json!(8);
+    let (s, saved) = call(&app, "PUT", "/api/settings/fetch", Some(settings)).await;
+    assert_eq!(
+        (s, saved["concurrency"].as_i64()),
+        (StatusCode::OK, Some(8))
+    );
+    let (s, _) = call(
+        &app,
+        "PUT",
+        "/api/settings/fetch",
+        Some(json!({"unknown_key": 1})),
+    )
+    .await;
+    assert_eq!(
+        s,
+        StatusCode::UNPROCESSABLE_ENTITY,
+        "unknown keys are rejected"
+    );
+}

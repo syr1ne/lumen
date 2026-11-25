@@ -1380,6 +1380,7 @@ dependencies = [
  "tower",
  "tower-http 0.7.1",
  "tracing",
+ "url",
  "utoipa",
  "wiremock",
 ]
@@ -1439,6 +1440,7 @@ dependencies = [
  "lumen-core",
  "lumen-db",
  "tokio",
+ "tower-http 0.7.1",
  "tracing",
  "tracing-subscriber",
 ]

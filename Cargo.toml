@@ -48,3 +48,8 @@ lto = "thin"
 codegen-units = 1
 strip = true
 opt-level = 3
+
+# Proc-macro dylibs must not be stripped (breaks dlopen on macOS).
+[profile.release.build-override]
+strip = false
+opt-level = 1
