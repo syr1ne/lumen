@@ -1,15 +1,15 @@
 # Performance budgets
 
-Budgets Lumen is held to, how each is checked, and the latest measurement. CI enforces the ones marked **CI**; the rest are checked by hand at the end of each milestone until the benchmark suite (M7) automates them.
+Budgets Lumen is held to, how each is checked, and the latest measurement. CI enforces the ones marked **CI**; the rest are checked by hand at the end of each milestone. The database budgets are timed by `cargo run --release -p lumen-db --example bench` (`crates/db/examples/bench.rs`), which fails when a budgeted median is over its budget.
 
 | What | Budget | How it's checked | Latest (2026-11-25, M6) |
 |---|---|---|---|
 | Web UI first load (WASM + JS + CSS, gzipped) | **< 1.2 MB** | **CI** (`web` job) | ≈ 1.08 MB: 1,075,604 bytes (WASM 1,047 KB, JS 13 KB, CSS 15 KB) |
 | Docker image (linux/amd64, unpacked) | **< 50 MB** | **CI** (`docker` job) | 45.4 MB: 47,580,848 bytes (arm64 build, local, M6; was 45.9 MB at M5) |
 | Server memory at idle (Docker, empty library) | < 40 MiB | by hand (`docker stats`) | ≈ 20 MiB |
-| Timeline with 100,000 entries | same scroll cost as 100 | design: virtualised list + keyset pages (ADR 0004/0005) | — |
-| Opening a list (first page of 60) | < 50 ms server time on 100k entries | by hand, M7 benchmark | — |
-| Full-text search | < 100 ms on 100k entries | by hand, M7 benchmark | — |
+| Timeline with 100,000 entries | same scroll cost as 100 | design: virtualised list + keyset pages (ADR 0004/0005); **CI** (`Benchmarks` job) times page 100 of 60, held to the 50 ms list budget | page 100: 4.6 ms (page 1: 2.8 ms); M7, Apple-silicon Mac, release build |
+| Opening a list (first page of 60) | < 50 ms server time on 100k entries | **CI** (`Benchmarks` job, `lumen-db` `bench` example) | unread, all: 2.8 ms; one feed: 0.7 ms; one folder: 0.7 ms (M7, Apple-silicon Mac, release build) |
+| Full-text search | < 100 ms on 100k entries | **CI** (`Benchmarks` job, `lumen-db` `bench` example) | common word (40k hits): 44.6 ms; two words (9.7k hits): 17.7 ms; rare word: 1.0 ms; a word in every entry ("the", not enforced): 105 ms (M7, Apple-silicon Mac, release build) |
 | End-to-end test suite | < 2 min | **CI** (`e2e` job, informational) | ≈ 36 s locally (28 tests, including the sign-in setup) |
 
 ## History
@@ -22,6 +22,7 @@ Budgets Lumen is held to, how each is checked, and the latest measurement. CI en
 
 - **M5:** the AI settings, chat panel (history, tool steps, mentions and shortcuts typeahead, attachments), summary card, translation, read aloud and semantic search took the bundle to about 1.00 MB; highlights, transcription and MCP sign-in brought it to 1.02 MB, leaving roughly 238 KB under the 1.2 MB budget. Markdown for chat and summaries is rendered on the server, so no Markdown renderer ships in the bundle. M6 (desktop) adds little UI; M7's remaining settings screens are where splitting or another budget decision may come up again.
 - **M6:** the sign-in and setup screen, Settings › Account and › Users, and the desktop bridge (menu commands, deep links, badge, Desktop settings) took the bundle to 1.08 MB, about 183 KB under the budget. Sign-in costs one Argon2id hash (default parameters: 19 MiB, 2 passes) per attempt, run off the async threads; authenticated requests cost one indexed lookup of the token's SHA-256 and at most one write a minute per session. The desktop app adds no work to the server; in local mode the same server runs in-process.
+- **M7:** the database benchmark (`crates/db/examples/bench.rs`, CI `Benchmarks` job) builds 100,000 generated entries in 200 feeds and 6 folders in a temporary WAL database, then times each query 20 times after 3 warm-up runs and reports median and p95. Its first run missed the list budget: timelines sort by `COALESCE(published_at, inserted_at), id`, which no index matched, so the All timeline and folders read and sorted all of a user's entries (unread, all: 65 ms; one folder: 61 ms; page 100: 80 ms). Migration 0011 adds `(user_id, COALESCE(published_at, inserted_at) DESC, id DESC)` and the same on `feed_id`; the per-feed index keeps the planner from walking the user index for a single feed. Afterwards: 2.8 ms, 0.7 ms and 4.6 ms. Search ranks every match, so its cost grows with the number of matches: a word in 40% of entries takes 45 ms, and a word in every entry about 105 ms, over the budget; that case is reported but not enforced. Also measured, without a budget: inserting runs at about 2,300 entries/s (dedupe lookup, insert and FTS trigger per entry), 100,000 entries take 229 MB on disk with the search index, and marking a feed of 3,276 unread entries read takes 120–220 ms.
 - **Semantic search** scans stored vectors (exact similarity). At 768 dimensions that reads about 3 KB per entry: roughly 30 MB for 10,000 indexed entries per query, well under a second on an SSD. It's measured by hand until the M7 benchmarks; ADR 0008 explains why there is no vector extension.
 
 ## How to measure
@@ -30,4 +31,5 @@ Budgets Lumen is held to, how each is checked, and the latest measurement. CI en
 (cd crates/web && trunk build --release)
 for f in crates/web/dist/*.{wasm,js,css}; do printf '%s ' "$f"; gzip -9c "$f" | wc -c; done
 docker build -t lumen . && docker image inspect lumen --format '{{.Size}}'
+cargo run --release -p lumen-db --example bench -- --entries 100000   # add --keep to keep the database for EXPLAIN QUERY PLAN
 ```

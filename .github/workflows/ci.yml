@@ -30,6 +30,18 @@ jobs:
       - run: cargo clippy --workspace --exclude lumen-desktop --all-targets -- -D warnings
       - run: cargo test --workspace --exclude lumen-desktop
 
+  bench:
+    name: Benchmarks
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      # Timings on shared runners vary; the numbers are informational, but a
+      # median over its budget fails the job (see docs/PERFORMANCE.md).
+      - name: Database benchmark (100,000 entries)
+        run: cargo run --release -p lumen-db --example bench -- --entries 100000
+
   audit:
     name: Dependency audit (RustSec, npm)
     runs-on: ubuntu-latest
