@@ -4,6 +4,7 @@
 pub mod chat;
 pub mod llm;
 pub mod mcp;
+pub mod mcp_oauth;
 pub mod reading;
 pub mod semantic;
 pub mod speech;

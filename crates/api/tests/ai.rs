@@ -1,5 +1,7 @@
 //! AI endpoints against a fake OpenAI-compatible provider.
 
+use std::collections::HashMap;
+
 use axum::{
     Router,
     body::Body,
@@ -906,4 +908,292 @@ async fn semantic_search_related_entries_and_speech() {
     assert_eq!(s, StatusCode::NO_CONTENT);
     let (_, st) = call(&app, "GET", "/api/ai/semantic/status", None).await;
     assert_eq!(st["indexed"], 0);
+}
+
+#[tokio::test]
+async fn episodes_without_a_transcript_can_be_transcribed() {
+    let provider = fake_provider(reader_answer).await;
+    Mock::given(method("POST"))
+        .and(path("/v1/audio/transcriptions"))
+        .respond_with(|req: &MockRequest| {
+            let body = String::from_utf8_lossy(&req.body);
+            assert!(body.contains("name=\"model\"") && body.contains("whisper-x"));
+            assert!(body.contains("filename=\"ep1.mp3\""));
+            ResponseTemplate::new(200).set_body_string(
+                "WEBVTT\n\n00:00:00.000 --> 00:00:02.000\nHello crabs.\n\n00:00:02.000 --> 00:00:04.000\nWelcome back.\n",
+            )
+        })
+        .mount(&provider)
+        .await;
+    let upstream = MockServer::start().await;
+    let rss = format!(
+        r#"<?xml version="1.0"?><rss version="2.0"><channel><title>Pod</title><link>https://p.test/</link><description>d</description>
+        <item><guid>e1</guid><title>Episode one</title><enclosure url="{}/ep1.mp3" length="5" type="audio/mpeg"/></item></channel></rss>"#,
+        upstream.uri()
+    );
+    Mock::given(path("/rss"))
+        .respond_with(ResponseTemplate::new(200).set_body_string(rss))
+        .mount(&upstream)
+        .await;
+    Mock::given(path("/ep1.mp3"))
+        .respond_with(ResponseTemplate::new(200).set_body_bytes(b"ID3audio".to_vec()))
+        .mount(&upstream)
+        .await;
+    let (app, _) = app().await;
+    let pid = add_provider(&app, &provider).await;
+    call(
+        &app,
+        "POST",
+        "/api/feeds",
+        Some(json!({"url": format!("{}/rss", upstream.uri())})),
+    )
+    .await;
+    let (_, page) = call(&app, "GET", "/api/entries?limit=5", None).await;
+    let id = page["entries"][0]["id"].as_i64().unwrap();
+
+    let (s, _) = call(&app, "GET", &format!("/api/entries/{id}/transcript"), None).await;
+    assert_eq!(s, StatusCode::UNPROCESSABLE_ENTITY, "no transcript yet");
+    let (s, v) = call(&app, "POST", &format!("/api/entries/{id}/transcribe"), None).await;
+    assert_eq!(
+        s,
+        StatusCode::UNPROCESSABLE_ENTITY,
+        "no transcription model: {v}"
+    );
+
+    let (_, mut settings) = call(&app, "GET", "/api/settings/ai", None).await;
+    settings["models"]["transcription"] = json!({"provider_id": pid, "model": "whisper-x"});
+    call(&app, "PUT", "/api/settings/ai", Some(settings)).await;
+    let (s, t) = call(&app, "POST", &format!("/api/entries/{id}/transcribe"), None).await;
+    assert_eq!(s, StatusCode::OK, "{t}");
+    assert_eq!(t["url"], "ai:whisper-x");
+    assert!(
+        t["cues"][0]["text"]
+            .as_str()
+            .unwrap()
+            .contains("Hello crabs.")
+    );
+    // Now it is the entry's transcript.
+    let (s, again) = call(&app, "GET", &format!("/api/entries/{id}/transcript"), None).await;
+    assert_eq!((s, &again), (StatusCode::OK, &t));
+}
+
+#[tokio::test]
+async fn highlights_with_notes() {
+    let upstream = MockServer::start().await;
+    Mock::given(path("/rss"))
+        .respond_with(ResponseTemplate::new(200).set_body_string(english_rss()))
+        .mount(&upstream)
+        .await;
+    let (app, engine) = app().await;
+    call(
+        &app,
+        "POST",
+        "/api/feeds",
+        Some(json!({"url": format!("{}/rss", upstream.uri())})),
+    )
+    .await;
+    let (_, page) = call(&app, "GET", "/api/entries?limit=5", None).await;
+    let id = page["entries"][0]["id"].as_i64().unwrap();
+    let (s, _) = call(
+        &app,
+        "POST",
+        &format!("/api/entries/{id}/highlights"),
+        Some(json!({"text": "  "})),
+    )
+    .await;
+    assert_eq!(s, StatusCode::UNPROCESSABLE_ENTITY);
+    let (s, h) = call(
+        &app,
+        "POST",
+        &format!("/api/entries/{id}/highlights"),
+        Some(json!({"text": "the long road", "prefix": "the crab and ", "suffix": " it walked", "color": "nope"})),
+    )
+    .await;
+    assert_eq!(s, StatusCode::CREATED, "{h}");
+    assert_eq!(h["color"], "yellow", "unknown colours fall back");
+    let hid = h["id"].as_i64().unwrap();
+    let (s, h) = call(
+        &app,
+        "PATCH",
+        &format!("/api/highlights/{hid}"),
+        Some(json!({"note": " Worth quoting ", "color": "green"})),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK);
+    assert_eq!(
+        (h["note"].as_str(), h["color"].as_str()),
+        (Some("Worth quoting"), Some("green"))
+    );
+    let (_, list) = call(&app, "GET", &format!("/api/entries/{id}/highlights"), None).await;
+    assert_eq!(list.as_array().unwrap().len(), 1);
+    assert_eq!(list[0]["prefix"], "the crab and ");
+    let (s, _) = call(&app, "DELETE", &format!("/api/highlights/{hid}"), None).await;
+    assert_eq!(s, StatusCode::NO_CONTENT);
+    assert!(engine.db().highlights(id).await.unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn mcp_servers_sign_in_with_oauth_and_refresh_tokens() {
+    let m = MockServer::start().await;
+    let base = m.uri();
+    // The MCP server wants a token…
+    Mock::given(method("POST"))
+        .and(path("/mcp"))
+        .respond_with({
+            let base = base.clone();
+            move |req: &MockRequest| {
+                let auth = req
+                    .headers
+                    .get("authorization")
+                    .and_then(|v| v.to_str().ok())
+                    .unwrap_or("")
+                    .to_string();
+                if auth != "Bearer tok-1" && auth != "Bearer tok-2" {
+                    return ResponseTemplate::new(401).insert_header(
+                        "www-authenticate",
+                        format!(r#"Bearer resource_metadata="{base}/.well-known/oauth-protected-resource/mcp""#).as_str(),
+                    );
+                }
+                let body: Value = serde_json::from_slice(&req.body).unwrap_or(Value::Null);
+                let result = match body["method"].as_str().unwrap_or("") {
+                    "initialize" => json!({"protocolVersion": "2025-06-18", "capabilities": {}, "serverInfo": {"name": "x"}}),
+                    "tools/list" => json!({"tools": [{"name": "echo", "inputSchema": {"type": "object"}}]}),
+                    "tools/call" => json!({"content": [{"type": "text", "text": auth}]}),
+                    _ => return ResponseTemplate::new(202),
+                };
+                ResponseTemplate::new(200).set_body_json(json!({"jsonrpc": "2.0", "id": body["id"], "result": result}))
+            }
+        })
+        .mount(&m)
+        .await;
+    // …from this authorization server.
+    Mock::given(path("/.well-known/oauth-protected-resource/mcp"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "resource": format!("{base}/mcp"), "authorization_servers": [format!("{base}/auth")], "scopes_supported": ["tools"]})))
+        .mount(&m)
+        .await;
+    Mock::given(path("/.well-known/oauth-authorization-server/auth"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "issuer": format!("{base}/auth"),
+            "authorization_endpoint": format!("{base}/auth/authorize"),
+            "token_endpoint": format!("{base}/auth/token"),
+            "registration_endpoint": format!("{base}/auth/register"),
+            "code_challenge_methods_supported": ["S256"]})))
+        .mount(&m)
+        .await;
+    Mock::given(method("POST"))
+        .and(path("/auth/register"))
+        .respond_with(|req: &MockRequest| {
+            let body: Value = serde_json::from_slice(&req.body).unwrap();
+            assert_eq!(
+                body["redirect_uris"][0],
+                "http://lumen.test/api/ai/mcp/oauth/callback"
+            );
+            ResponseTemplate::new(201).set_body_json(json!({"client_id": "lumen-client"}))
+        })
+        .mount(&m)
+        .await;
+    Mock::given(method("POST"))
+        .and(path("/auth/token"))
+        .respond_with(|req: &MockRequest| {
+            let form: HashMap<String, String> = url::form_urlencoded::parse(&req.body)
+                .into_owned()
+                .collect();
+            assert_eq!(form["client_id"], "lumen-client");
+            match form["grant_type"].as_str() {
+                "authorization_code" => {
+                    assert_eq!(form["code"], "the-code");
+                    assert!(form["code_verifier"].len() >= 43);
+                    assert!(form["resource"].ends_with("/mcp"));
+                    // Expires right away, so the next use refreshes it.
+                    ResponseTemplate::new(200).set_body_json(
+                        json!({"access_token": "tok-1", "refresh_token": "ref-1", "expires_in": 0}),
+                    )
+                }
+                _ => {
+                    assert_eq!(form["refresh_token"], "ref-1");
+                    ResponseTemplate::new(200)
+                        .set_body_json(json!({"access_token": "tok-2", "expires_in": 3600}))
+                }
+            }
+        })
+        .mount(&m)
+        .await;
+
+    let (app, engine) = app().await;
+    let (_, server) = call(
+        &app,
+        "POST",
+        "/api/ai/mcp",
+        Some(json!({"name": "Secure", "url": format!("{base}/mcp")})),
+    )
+    .await;
+    assert!(
+        server["last_error"]
+            .as_str()
+            .unwrap()
+            .contains("refused access"),
+        "{server}"
+    );
+    let id = server["id"].as_i64().unwrap();
+    let (s, start) = call(
+        &app,
+        "POST",
+        &format!("/api/ai/mcp/{id}/oauth"),
+        Some(json!({"origin": "http://lumen.test"})),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK, "{start}");
+    let auth = url::Url::parse(start["authorize_url"].as_str().unwrap()).unwrap();
+    assert_eq!(auth.path(), "/auth/authorize");
+    let q: HashMap<String, String> = auth.query_pairs().into_owned().collect();
+    assert_eq!(q["code_challenge_method"], "S256");
+    assert_eq!(q["scope"], "tools");
+    assert_eq!(
+        q["redirect_uri"],
+        "http://lumen.test/api/ai/mcp/oauth/callback"
+    );
+
+    // A wrong state is refused; the right one signs in.
+    let (_, page) = call(
+        &app,
+        "GET",
+        "/api/ai/mcp/oauth/callback?code=x&state=nope",
+        None,
+    )
+    .await;
+    assert!(page.as_str().unwrap().contains("Sign-in failed"));
+    let (_, page) = call(
+        &app,
+        "GET",
+        &format!(
+            "/api/ai/mcp/oauth/callback?code=the-code&state={}",
+            q["state"]
+        ),
+        None,
+    )
+    .await;
+    assert!(page.as_str().unwrap().contains("Signed in"), "{page}");
+    let (_, list) = call(&app, "GET", "/api/ai/mcp", None).await;
+    assert_eq!(list[0]["signed_in"], true);
+    assert_eq!(list[0]["tools"][0]["name"], "echo", "{list}");
+    assert!(
+        !list.to_string().contains("tok-"),
+        "tokens stay on the server"
+    );
+
+    // The expired token was refreshed before use.
+    let mut settings: Value = call(&app, "GET", "/api/settings/ai", None).await.1;
+    settings["mcp_enabled"] = json!(true);
+    call(&app, "PUT", "/api/settings/ai", Some(settings)).await;
+    let name = engine.mcp_tools().await.unwrap()[0].name.clone();
+    assert_eq!(
+        engine.run_mcp_tool(&name, &json!({})).await.unwrap(),
+        "Bearer tok-2"
+    );
+
+    let (s, _) = call(&app, "DELETE", &format!("/api/ai/mcp/{id}/oauth"), None).await;
+    assert_eq!(s, StatusCode::NO_CONTENT);
+    let (_, list) = call(&app, "GET", "/api/ai/mcp", None).await;
+    assert_eq!(list[0]["signed_in"], false);
 }

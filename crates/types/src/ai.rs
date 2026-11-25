@@ -68,6 +68,10 @@ impl ProviderKind {
     /// A sensible model to start with (the user can pick any other).
     pub fn suggested_model(self, task: AiTask) -> &'static str {
         match (self, task) {
+            (_, AiTask::Transcription) => match self {
+                ProviderKind::OpenAi => "gpt-4o-mini-transcribe",
+                _ => "",
+            },
             (ProviderKind::Anthropic, AiTask::Embeddings) => "",
             (ProviderKind::Anthropic, _) => "claude-opus-5-5",
             (ProviderKind::OpenAi, AiTask::Embeddings) => "text-embedding-3-small",
@@ -84,6 +88,10 @@ impl ProviderKind {
     /// Whether the provider has an embeddings endpoint.
     pub fn has_embeddings(self) -> bool {
         !matches!(self, ProviderKind::Anthropic | ProviderKind::OpenRouter)
+    }
+    /// Whether the provider has an `/audio/transcriptions` endpoint.
+    pub fn has_transcription(self) -> bool {
+        matches!(self, ProviderKind::OpenAi | ProviderKind::Compatible)
     }
 }
 
@@ -156,14 +164,17 @@ pub enum AiTask {
     Summary,
     Translation,
     Embeddings,
+    /// Speech to text (episode transcripts).
+    Transcription,
 }
 
 impl AiTask {
-    pub const ALL: [AiTask; 4] = [
+    pub const ALL: [AiTask; 5] = [
         AiTask::Chat,
         AiTask::Summary,
         AiTask::Translation,
         AiTask::Embeddings,
+        AiTask::Transcription,
     ];
     pub fn label(self) -> &'static str {
         match self {
@@ -171,6 +182,7 @@ impl AiTask {
             AiTask::Summary => "Summaries",
             AiTask::Translation => "Translation",
             AiTask::Embeddings => "Embeddings (semantic search)",
+            AiTask::Transcription => "Transcription (episodes without a transcript)",
         }
     }
 }
@@ -191,7 +203,7 @@ impl ModelRef {
 }
 
 /// The model for each task. Summary and translation fall back to the chat
-/// model when unset; embeddings have no fallback.
+/// model when unset; embeddings and transcription have no fallback.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 #[serde(default)]
@@ -200,6 +212,7 @@ pub struct AiModels {
     pub summary: ModelRef,
     pub translation: ModelRef,
     pub embeddings: ModelRef,
+    pub transcription: ModelRef,
 }
 
 impl AiModels {
@@ -209,6 +222,7 @@ impl AiModels {
             AiTask::Summary => &self.summary,
             AiTask::Translation => &self.translation,
             AiTask::Embeddings => return Some(&self.embeddings).filter(|m| m.is_set()),
+            AiTask::Transcription => return Some(&self.transcription).filter(|m| m.is_set()),
         };
         Some(pick)
             .filter(|m| m.is_set())
@@ -220,6 +234,7 @@ impl AiModels {
             AiTask::Summary => &mut self.summary,
             AiTask::Translation => &mut self.translation,
             AiTask::Embeddings => &mut self.embeddings,
+            AiTask::Transcription => &mut self.transcription,
         }
     }
 }
@@ -750,7 +765,26 @@ pub struct McpServer {
     pub last_error: Option<String>,
     pub last_used_at: Option<i64>,
     pub connected_at: Option<i64>,
+    /// Signed in with OAuth (tokens are stored, encrypted).
+    #[serde(default)]
+    pub signed_in: bool,
     pub created_at: i64,
+}
+
+/// Start signing in to an MCP server with OAuth.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct OauthStart {
+    /// The address the browser reaches Lumen at (e.g. `http://localhost:8420`);
+    /// the sign-in returns to `<origin>/api/ai/mcp/oauth/callback`.
+    pub origin: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct OauthRedirect {
+    /// Open this in a new window to sign in.
+    pub authorize_url: String,
 }
 
 /// `headers`: `None` keeps the stored ones.
@@ -953,3 +987,43 @@ mod tests {
         assert_eq!(j, r#"{"every":"weekly","weekday":0,"minute":540}"#);
     }
 }
+
+// ── Highlights ──────────────────────────────────────────────────────────────
+
+/// A highlighted passage with an optional note.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct Highlight {
+    pub id: i64,
+    pub entry_id: i64,
+    pub text: String,
+    /// A few characters before and after the passage, to find it again.
+    pub prefix: String,
+    pub suffix: String,
+    pub note: String,
+    /// `yellow`, `green`, `blue`, `pink` or `purple`.
+    pub color: String,
+    pub created_at: i64,
+    pub updated_at: i64,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(default)]
+pub struct HighlightInput {
+    pub text: String,
+    pub prefix: String,
+    pub suffix: String,
+    pub note: String,
+    pub color: String,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(default)]
+pub struct HighlightPatch {
+    pub note: Option<String>,
+    pub color: Option<String>,
+}
+
+pub const HIGHLIGHT_COLORS: [&str; 5] = ["yellow", "green", "blue", "pink", "purple"];

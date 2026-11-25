@@ -3,7 +3,7 @@
 // parameter that prefixes titles, so each test gets its own unique entries.
 //
 //   /articles.xml?seed=S&n=N   RSS with N articles
-//   /podcast.xml?seed=S        podcast with audio, cover art and a WebVTT transcript
+//   /podcast.xml?seed=S        podcast with audio, cover art and a WebVTT transcript (&transcript=0: none)
 //   /pictures.xml?seed=S       Media RSS with images of known sizes
 //   /social.xml?seed=S         short posts with images
 //   /opml?seed=S               OPML with a nested folder of two feeds
@@ -38,7 +38,7 @@ function articles(seed, n) {
   return rss(`${seed} Articles`, items);
 }
 
-function podcast(seed) {
+function podcast(seed, transcript = true) {
   const items = [1, 2].map(
     (i) => `<item><guid>${seed}-ep${i}</guid><title>${seed} episode ${i}</title>
 <link>${BASE}/ep/${seed}/${i}</link><pubDate>${new Date(now - i * DAY).toUTCString()}</pubDate>
@@ -46,7 +46,7 @@ function podcast(seed) {
 <enclosure url="${BASE}/media/tone.wav?${seed}-${i}" length="88244" type="audio/wav"/>
 <itunes:duration>0:10</itunes:duration>
 <itunes:image href="${BASE}/media/cover.png"/>
-<podcast:transcript url="${BASE}/media/tone.vtt" type="text/vtt"/></item>`,
+${transcript ? `<podcast:transcript url="${BASE}/media/tone.vtt" type="text/vtt"/>` : ""}</item>`,
   );
   return rss(
     `${seed} Podcast`,
@@ -186,6 +186,9 @@ function llm(req, res, path, body) {
     return send(res, 200, "application/json", JSON.stringify({ data, usage: { prompt_tokens: 3 } }));
   }
   if (path === "/llm/v1/audio/speech") return send(res, 200, "audio/mpeg", WAV);
+  if (path === "/llm/v1/audio/transcriptions") {
+    return send(res, 200, "text/vtt", "WEBVTT\n\n00:00:00.000 --> 00:00:03.000\nA transcript made by the fixture.\n\n00:00:03.000 --> 00:00:06.000\nSecond line.\n");
+  }
   if (path !== "/llm/v1/chat/completions") return send(res, 404, "application/json", "{}");
   const answer = chatAnswer(body);
   res.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-store" });
@@ -231,7 +234,7 @@ createServer((req, res) => {
   const seed = url.searchParams.get("seed") ?? "x";
   const p = url.pathname;
   if (p === "/articles.xml") return send(res, 200, "application/rss+xml", articles(seed, Number(url.searchParams.get("n") ?? 5)));
-  if (p === "/podcast.xml") return send(res, 200, "application/rss+xml", podcast(seed));
+  if (p === "/podcast.xml") return send(res, 200, "application/rss+xml", podcast(seed, url.searchParams.get("transcript") !== "0"));
   if (p === "/pictures.xml") return send(res, 200, "application/rss+xml", pictures(seed));
   if (p === "/social.xml") return send(res, 200, "application/rss+xml", social(seed));
   if (p === "/opml") return send(res, 200, "text/x-opml", opml(seed));

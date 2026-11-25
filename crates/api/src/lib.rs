@@ -92,6 +92,7 @@ pub fn router(engine: Engine) -> Router {
             get(routes::get_playback).put(routes::put_playback),
         )
         .route("/api/entries/{id}/transcript", get(routes::transcript))
+        .route("/api/entries/{id}/transcribe", post(routes::transcribe))
         .route("/api/feeds/{id}/refetch", post(routes::refetch_feed))
         .route(
             "/api/settings/ui",
@@ -138,6 +139,11 @@ pub fn router(engine: Engine) -> Router {
             axum::routing::put(ai::update_mcp).delete(ai::delete_mcp),
         )
         .route("/api/ai/mcp/{id}/refresh", post(ai::refresh_mcp))
+        .route(
+            "/api/ai/mcp/{id}/oauth",
+            post(ai::start_oauth).delete(ai::sign_out_oauth),
+        )
+        .route("/api/ai/mcp/oauth/callback", get(ai::oauth_callback))
         .route("/api/ai/tasks", get(ai::list_tasks).post(ai::create_task))
         .route(
             "/api/ai/tasks/{id}",
@@ -149,6 +155,14 @@ pub fn router(engine: Engine) -> Router {
         .route("/api/ai/semantic/reindex", post(ai::semantic_reindex))
         .route("/api/entries/{id}/related", get(ai::related))
         .route("/api/entries/{id}/speech", get(ai::speech))
+        .route(
+            "/api/entries/{id}/highlights",
+            get(ai::highlights).post(ai::create_highlight),
+        )
+        .route(
+            "/api/highlights/{id}",
+            axum::routing::patch(ai::update_highlight).delete(ai::delete_highlight),
+        )
         .route("/api/ai/piper/voices", get(ai::piper_voices))
         .route(
             "/api/ai/piper/voices/{key}",

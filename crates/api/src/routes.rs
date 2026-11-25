@@ -31,7 +31,7 @@ use crate::{
         discover, refresh, list_entries, set_entry_state, mark_read, get_entry, search,
         get_fetch_settings, put_fetch_settings, get_media_settings, put_media_settings, proxy_image,
         get_ui_settings, put_ui_settings, reset_settings, full_text, refetch_feed, preview_opml,
-        get_playback, put_playback, transcript, rsshub_routes, fetch_opml, scrape_preview,
+        get_playback, put_playback, transcript, transcribe, rsshub_routes, fetch_opml, scrape_preview,
         crate::rules::list_rules, crate::rules::create_rule, crate::rules::get_rule,
         crate::rules::update_rule, crate::rules::delete_rule, crate::rules::test_rule,
         crate::rules::run_rule, crate::rules::export_rules, crate::rules::import_rules,
@@ -60,7 +60,9 @@ use crate::{
         crate::ai::list_tasks, crate::ai::create_task, crate::ai::update_task, crate::ai::delete_task,
         crate::ai::run_task, crate::ai::semantic_status, crate::ai::semantic_search,
         crate::ai::semantic_reindex, crate::ai::related, crate::ai::speech, crate::ai::piper_voices,
-        crate::ai::install_voice, crate::ai::remove_voice,
+        crate::ai::install_voice, crate::ai::remove_voice, crate::ai::highlights,
+        crate::ai::create_highlight, crate::ai::update_highlight, crate::ai::delete_highlight,
+        crate::ai::start_oauth, crate::ai::sign_out_oauth, crate::ai::oauth_callback,
         crate::events,
     ),
     components(schemas(ErrorBody, Scope, ViewType)),
@@ -888,4 +890,15 @@ pub async fn transcript(
     Path(id): Path<i64>,
 ) -> ApiResult<Json<lumen_types::Transcript>> {
     Ok(Json(s.engine.transcript(id).await?))
+}
+
+/// Transcribe an episode without a transcript (speech-to-text with the
+/// transcription model). The result becomes the entry's transcript.
+#[utoipa::path(post, path = "/api/entries/{id}/transcribe", tag = "ai", params(("id" = i64, Path)),
+    responses((status = 200, body = lumen_types::Transcript), (status = 422, body = ErrorBody)))]
+pub async fn transcribe(
+    State(s): State<AppState>,
+    Path(id): Path<i64>,
+) -> ApiResult<Json<lumen_types::Transcript>> {
+    Ok(Json(s.engine.transcribe_entry(id).await?))
 }

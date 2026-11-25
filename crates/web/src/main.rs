@@ -4,6 +4,7 @@ mod ai;
 mod api;
 mod commands;
 mod components;
+mod highlights;
 mod icons;
 mod keys;
 mod media;

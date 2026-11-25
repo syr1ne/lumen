@@ -56,6 +56,17 @@ impl Db {
         }))
     }
 
+    /// A transcript made by speech-to-text (stored with an `ai:` url).
+    pub async fn generated_transcript(&self, entry_id: i64) -> DbResult<Option<Transcript>> {
+        let body: Option<String> = sqlx::query_scalar(
+            "SELECT body_json FROM transcripts WHERE entry_id = ? AND url LIKE 'ai:%'",
+        )
+        .bind(entry_id)
+        .fetch_optional(&self.pool)
+        .await?;
+        Ok(body.and_then(|b| serde_json::from_str(&b).ok()))
+    }
+
     /// A cached transcript, if it was fetched from `url`.
     pub async fn cached_transcript(
         &self,

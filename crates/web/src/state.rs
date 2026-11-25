@@ -257,6 +257,8 @@ pub struct App {
     pub list_width: RwSignal<f64>,
     /// AI settings and providers.
     pub ai: crate::ai::AiState,
+    /// Highlights of the entry open in the reader.
+    pub highlights: RwSignal<Vec<Highlight>>,
     next_toast: StoredValue<u64>,
     tree_refresh_queued: StoredValue<bool>,
     ui_save_queued: StoredValue<bool>,
@@ -316,6 +318,7 @@ impl App {
             discover_query: RwSignal::new(String::new()),
             list_width: RwSignal::new(400.0),
             ai: crate::ai::AiState::new(),
+            highlights: RwSignal::new(vec![]),
             next_toast: StoredValue::new(0),
             tree_refresh_queued: StoredValue::new(false),
             ui_save_queued: StoredValue::new(false),

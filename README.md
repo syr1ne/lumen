@@ -2,7 +2,7 @@
 
 A fast, self-hostable RSS and information reader written in Rust. Single user, no accounts, every feature included.
 
-> **Status: milestones 1–4 complete, milestone 5 (AI) shipped** (backend, reader UI, views and media, power features, AI). The web UI has:
+> **Status: milestones 1–5 complete** (backend, reader UI, views and media, power features, AI). The web UI has:
 > - a three-pane reader with a nested, drag-and-drop folder tree, six views (Articles, Social, Pictures, Videos, Audio, Notifications), a lightbox, quick look and a podcast player with transcripts
 > - automation rules (hide, star, mark read, rewrite, full text, notify, webhooks) that run on new or starred entries
 > - lists (with optional public pages), smart folders, and inboxes fed by webhook or by a mailbox (IMAP)
@@ -10,7 +10,8 @@ A fast, self-hostable RSS and information reader written in Rust. Single user, n
 > - integrations: Readwise, Instapaper, wallabag, Readeck, linkding, Karakeep, Cubox, Obsidian, Notion, Outline, Zotero, Eagle, qBittorrent, Transmission, plus your own HTTP or URL-scheme ones
 > - Discover: RSSHub routes with a parameter form and fallback instances, and turning any web page into a feed
 > - Spotlight highlighting, a feed manager, full-text search, OPML import/export, a ⌘K palette and vim-style shortcuts
-> - AI with your own key or a local model (Anthropic, OpenAI, Gemini, OpenRouter, Ollama, any OpenAI-compatible server): summaries, bilingual translation, a chat that can search and read your feeds (plus MCP tools), AI shortcuts, scheduled AI reports, sorting by relevance, read aloud and search by meaning
+> - AI with your own key or a local model (Anthropic, OpenAI, Gemini, OpenRouter, Ollama, any OpenAI-compatible server): summaries, bilingual translation, a chat that can search and read your feeds (plus MCP tools), AI shortcuts, scheduled AI reports, sorting by relevance, read aloud, transcripts for episodes without one, and search by meaning
+> - highlights with notes on any passage
 >
 > See [docs/PARITY.md](docs/PARITY.md) for what's left.
 
@@ -72,6 +73,8 @@ AI is off until you add a provider in **Settings → AI**. Lumen sends requests 
 - **Read aloud** uses the browser's voices by default. It can use a provider's speech endpoint (`/audio/speech`) instead, or [Piper](https://github.com/rhasspy/piper) for offline voices: install the `piper` program on the machine running Lumen (it isn't in the Docker image) and download voices from Settings → AI; they're kept in `DATA_DIR/piper`.
 - **Search by meaning** needs an embeddings model (for example Ollama's `nomic-embed-text`). New entries are indexed in the background.
 - **Scheduled tasks** can send their reports to any notification channel, including e-mail through your own SMTP server.
+- **Transcripts** for episodes without one need a transcription model (OpenAI's, or an OpenAI-compatible Whisper server); episodes up to 25 MB.
+- **MCP servers** with an OAuth sign-in: save the server, then use **Sign in**. The sign-in returns to `/api/ai/mcp/oauth/callback` on the address you use for Lumen.
 
 Images and media live under `GET/PUT /api/settings/media`:
 

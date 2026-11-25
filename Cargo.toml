@@ -47,7 +47,7 @@ hex = "0.4"
 bytes = "1"
 sqlx = { version = "0.9", default-features = false, features = ["runtime-tokio", "sqlite-bundled", "migrate", "macros", "derive", "chrono", "json"] }
 feed-rs = "3"
-reqwest = { version = "0.13", default-features = false, features = ["form", "rustls", "http2", "gzip", "brotli", "deflate", "json", "stream", "query", "charset", "system-proxy"] }
+reqwest = { version = "0.13", default-features = false, features = ["form", "multipart", "rustls", "http2", "gzip", "brotli", "deflate", "json", "stream", "query", "charset", "system-proxy"] }
 ammonia = "4"
 scraper = "0.29"
 quick-xml = "0.42"

@@ -46,7 +46,7 @@ Paths in the second column are relative to the root of the Folo repository (the 
 ## Summary counts
 
 <!-- SUMMARY-START -->
-Last updated: 2026-11-25 (M1–M4 complete; M5 shipped except the three rows still marked M5), against a local clone of the Folo repository.
+Last updated: 2026-11-25 (M1–M5 complete), against a local clone of the Folo repository.
 
 **Folo parity rows: 478** (every row above "Lumen additions beyond Folo"; 464 originally, plus 11 rows split out of M2 rows whose later-milestone parts moved to M3/M4/M5/M7, and 3 split out in M5: MCP OAuth sign-in, highlights, speech-to-text transcripts)
 
@@ -56,11 +56,11 @@ Last updated: 2026-11-25 (M1–M4 complete; M5 shipped except the three rows sti
 | ⬜ todo (M2) Core reader UI | 0 |
 | ⬜ todo (M3) All views & media | 0 |
 | ⬜ todo (M4) Power features | 0 |
-| ⬜ todo (M5) AI | 3 |
+| ⬜ todo (M5) AI | 0 |
 | ⬜ todo (M6) Desktop/Tauri | 28 |
 | ⬜ todo (M7) Polish & settings | 59 |
 | 🔁 intentionally replaced | 80 |
-| ✅ done | 308 |
+| ✅ done | 311 |
 
 **Lumen additions: 26 rows** (done: 24, everything planned up to M5, including smart folders, IMAP inboxes, ntfy/Gotify/Telegram, eight extra integrations, public list pages, local Ollama, Piper speech and semantic search; todo: M6: 1, M7: 1)
 
@@ -164,8 +164,8 @@ These settings have no tab of their own. Folo writes them from the UI and syncs 
 | **AI Shortcuts** list: add, edit, delete, enable/disable. Fields: name, prompt, optional custom prompt over a server default, icon, hotkey, display targets (Timeline list and/or Entry details). | apps/desktop/layer/renderer/src/modules/settings/tabs/ai/shortcuts/*; packages/internal/shared/src/settings/interface.ts (`AIShortcut`) | `ai.shortcuts[]` with the same fields (prompt templates). Lumen ships built-in defaults locally. | ✅ done (M5) |
 | Built-in default AI shortcuts: "Summarize timeline", "Recommend feeds" | packages/internal/shared/src/settings/defaults.ts (`DEFAULT_SUMMARIZE_TIMELINE_SHORTCUT_ID`, `DEFAULT_RECOMMEND_FEEDS_SHORTCUT_ID`); apps/desktop/layer/renderer/src/atoms/settings/ai.ts | Bundled shortcut presets | ✅ done (M5) |
 | **AI Tasks** (scheduled): create, edit, delete, test run, view reports. Fields: name (max 50), prompt (max 2000), schedule (Once / Daily / Weekly / Monthly, with date, time and day), quick presets (Tomorrow 9AM, Daily 6PM, Mon 9AM, 1st 9AM), email the result. Status: scheduled / paused / completed. | apps/desktop/layer/renderer/src/modules/settings/tabs/ai/tasks/TaskSchedulingSection.tsx; apps/desktop/layer/renderer/src/modules/ai-task; locales/ai/en.json (`tasks.*`, `schedule.*`) | Server-side scheduled AI jobs (cron). Results go to an "AI Reports" feed and can notify via ntfy, Gotify, Telegram or SMTP. | ✅ done (M5) |
-| **Integration › MCP Services**: enable toggle (`mcpEnabled`, default `false`). Service list fields: name, transport (`streamable-http` / `sse`), URL, headers, OAuth authorisation flow. Actions: connect, disconnect, refresh tools, edit, delete. Shows tool, resource and prompt counts, created date and last used. | apps/desktop/layer/renderer/src/modules/settings/tabs/ai/mcp/*; packages/internal/shared/src/settings/interface.ts (`MCPService`) | MCP servers (Settings → AI): Lumen is an MCP *client* for chat and task tools; Streamable HTTP and HTTP+SSE; header values encrypted; tool, resource and prompt counts, last used, connected. The OAuth sign-in flow is split out below | ✅ done (M5) |
-| MCP OAuth authorisation flow (sign in to an MCP server instead of pasting a token) | apps/desktop/layer/renderer/src/modules/settings/tabs/ai/mcp/* | OAuth 2.1 with PKCE and dynamic client registration for MCP servers | ⬜ todo (M5) |
+| **Integration › MCP Services**: enable toggle (`mcpEnabled`, default `false`). Service list fields: name, transport (`streamable-http` / `sse`), URL, headers, OAuth authorisation flow. Actions: connect, disconnect, refresh tools, edit, delete. Shows tool, resource and prompt counts, created date and last used. | apps/desktop/layer/renderer/src/modules/settings/tabs/ai/mcp/*; packages/internal/shared/src/settings/interface.ts (`MCPService`) | MCP servers (Settings → AI): Lumen is an MCP *client* for chat and task tools; Streamable HTTP and HTTP+SSE; header values encrypted; tool, resource and prompt counts, last used, connected. OAuth sign-in is the next row | ✅ done (M5) |
+| MCP OAuth authorisation flow (sign in to an MCP server instead of pasting a token) | apps/desktop/layer/renderer/src/modules/settings/tabs/ai/mcp/* | "Sign in" on an MCP server: protected-resource and authorization-server discovery, dynamic client registration, PKCE (S256) with a `resource` indicator, tokens encrypted and refreshed | ✅ done (M5) |
 | MCP presets: GitHub, Linear, Notion, Fabric, Custom | apps/desktop/layer/renderer/src/modules/settings/tabs/ai/mcp/MCPPresetSelectionModal.tsx | Preset templates (URL and auth hints) | ✅ done (M5) |
 | **BYOK** (`byok.enabled`, `byok.providers[]`). Providers: OpenAI, Google, Vercel AI Gateway, OpenRouter. Fields: base URL (optional), API key, headers. Plus-tier feature in Folo. | apps/desktop/layer/renderer/src/modules/settings/tabs/ai/byok/*; packages/internal/shared/src/settings/interface.ts (`ByokProviderName`) | AI providers are always user-supplied: OpenAI-compatible (base URL + key), Anthropic, Google, OpenRouter, Ollama. Keys are encrypted at rest. | ✅ done (M5) |
 | AI model selection (per plan: none / curated / all high-end) | locales/settings/en.json (`plan.featureValues.AI_MODEL_SELECTION.*`) | `ai.model` per task type (chat / summary / translation / embeddings), any model the provider has | ✅ done (M5) |
@@ -465,12 +465,12 @@ Folo stores integration secrets locally and never uploads them. The tab has sear
 | Media preview modal (next/previous, open original, low-quality fallback, retry) | locales/app/en.json (`media.*`) | Lightbox: ←/→ and swipe, counter, caption, open entry, open original, download, share; shows the low-quality preview / blurhash first and falls back to it with Retry if the full image fails | ✅ done (M3) |
 | Export as PDF / print (with source header) | apps/desktop/layer/renderer/src/modules/entry-content/components/EntryPrintHeader.tsx | Print stylesheet; desktop "Save as PDF" | ⬜ todo (M7) |
 | Text selection toolbar: Copy, Ask AI, Share, Share Poster | apps/desktop/layer/renderer/src/modules/entry-content/components/selection/TextSelectionToolbar.tsx | Selection toolbar: Copy, Ask AI, Save to… (integrations get the selection), Share (a link to the passage). Highlights/annotations are split out below | ✅ done (M5) |
-| Highlights and annotations on selected text | — (split from the selection toolbar row) | Highlight a passage, add a note, list highlights per entry | ⬜ todo (M5) |
+| Highlights and annotations on selected text | — (split from the selection toolbar row) | Highlight a passage from the selection bar (five colours), add a note, list an entry's highlights below the article; passages are found again by their text and a little context | ✅ done (M5) |
 | Share poster (generate an image card of a quote, toggle light/dark, copy, share to X) | apps/desktop/layer/renderer/src/modules/entry-content/components/selection/SharePosterModal.tsx | Quote-card image export | ⬜ todo (M7) |
 | Share entry (copy link, system share, social networks) | locales/app/en.json (`share.*`) | Copy link and Web Share / OS share sheet (which offers the social apps) | ✅ done (M4) |
 | Attachments list (enclosures) | apps/desktop/layer/renderer/src/modules/entry-content/components/EntryAttachments.tsx | Attachments section in the reader: name, type, size, duration; play audio in the player, play video in the lightbox, download | ✅ done (M3) |
 | Audio/video transcript tab with jump-to-time | locales/app/en.json (`entry_content.transcript.*`) | Transcript tab from `<podcast:transcript>` (WebVTT, SRT, Podcasting 2.0 JSON, HTML/text), fetched and cached server-side (`GET /api/entries/{id}/transcript`); click a line to play from there, current line highlighted and followed. Speech-to-text transcripts are split out below | ✅ done (M3) |
-| Transcripts for episodes without one (speech-to-text) | — (split from the transcript row) | Whisper-style transcription through an OpenAI-compatible `/audio/transcriptions` endpoint | ⬜ todo (M5) |
+| Transcripts for episodes without one (speech-to-text) | — (split from the transcript row) | "Transcribe with AI" on episodes without a transcript: the audio (up to 25 MB) goes to an OpenAI-compatible `/audio/transcriptions` endpoint (a transcription model per task); the result becomes the episode's transcript | ✅ done (M5) |
 | Recent readers / read history avatars on the entry | apps/desktop/layer/renderer/src/modules/entry-content/components/entry-read-history | — | 🔁 intentionally replaced — no other users |
 | AI summary block at the top of the entry | apps/desktop/layer/renderer/src/modules/entry-content/components/AISummary.tsx | AI summary card | ✅ done (M5) |
 | Smart AI sidebar in the reader ("Ask AI anything", "Get insights about this article") | locales/ai/en.json (`chat.smart_sidebar.*`) | Contextual chat panel | ✅ done (M5) |

@@ -691,3 +691,47 @@ pub async fn install_voice(key: &str) -> ApiResult<()> {
 pub async fn remove_voice(key: &str) -> ApiResult<()> {
     delete(&format!("/api/ai/piper/voices/{}", encode_component(key))).await
 }
+
+pub async fn transcribe(id: i64) -> ApiResult<Transcript> {
+    send(
+        Request::post(&format!("/api/entries/{id}/transcribe")),
+        None,
+    )
+    .await
+}
+
+pub async fn highlights(entry_id: i64) -> ApiResult<Vec<Highlight>> {
+    get(&format!("/api/entries/{entry_id}/highlights")).await
+}
+
+pub async fn create_highlight(entry_id: i64, h: &HighlightInput) -> ApiResult<Highlight> {
+    with_body(
+        Method::POST,
+        &format!("/api/entries/{entry_id}/highlights"),
+        h,
+    )
+    .await
+}
+
+pub async fn update_highlight(id: i64, p: &HighlightPatch) -> ApiResult<Highlight> {
+    with_body(Method::PATCH, &format!("/api/highlights/{id}"), p).await
+}
+
+pub async fn delete_highlight(id: i64) -> ApiResult<()> {
+    delete(&format!("/api/highlights/{id}")).await
+}
+
+pub async fn start_mcp_oauth(id: i64, origin: &str) -> ApiResult<OauthRedirect> {
+    with_body(
+        Method::POST,
+        &format!("/api/ai/mcp/{id}/oauth"),
+        &OauthStart {
+            origin: origin.to_string(),
+        },
+    )
+    .await
+}
+
+pub async fn sign_out_mcp(id: i64) -> ApiResult<()> {
+    delete(&format!("/api/ai/mcp/{id}/oauth")).await
+}

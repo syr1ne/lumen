@@ -20,9 +20,12 @@ impl Engine {
     pub async fn transcript(&self, entry_id: i64) -> EngineResult<Transcript> {
         let entry = self.db().entry(entry_id).await?;
         let Some(att) = entry.transcript().cloned() else {
-            return Err(EngineError::Invalid(
-                "this episode has no transcript".into(),
-            ));
+            return match self.db().generated_transcript(entry_id).await? {
+                Some(t) => Ok(t),
+                None => Err(EngineError::Invalid(
+                    "this episode has no transcript".into(),
+                )),
+            };
         };
         if let Some(t) = self.db().cached_transcript(entry_id, &att.url).await? {
             return Ok(t);
@@ -71,6 +74,92 @@ impl Engine {
             .map_err(|e| EngineError::Other(e.into()))?;
         if t.cues.is_empty() && t.paragraphs.is_empty() {
             return Err(EngineError::Invalid("the transcript is empty".into()));
+        }
+        self.db().save_transcript(entry_id, &t).await?;
+        Ok(t)
+    }
+}
+
+/// Audio sent for transcription at most (the common provider limit).
+const MAX_AUDIO_BYTES: usize = 25 * 1024 * 1024;
+
+impl Engine {
+    /// Transcribe an episode with the transcription model; the result is
+    /// stored as the entry's transcript.
+    pub async fn transcribe_entry(&self, entry_id: i64) -> EngineResult<Transcript> {
+        let entry = self.db().entry(entry_id).await?;
+        if entry.transcript().is_some() {
+            return Err(EngineError::Invalid(
+                "this episode already has a transcript".into(),
+            ));
+        }
+        let att = entry
+            .audio()
+            .cloned()
+            .ok_or_else(|| EngineError::Invalid("this entry has no audio".into()))?;
+        let llm = self.llm_for(lumen_types::AiTask::Transcription).await?;
+        if !llm.kind.has_transcription() {
+            return Err(EngineError::Invalid(
+                "this provider can't transcribe audio; choose an OpenAI or OpenAI-compatible one"
+                    .into(),
+            ));
+        }
+        let (_, client) = self.media_client().await?;
+        let resp = client
+            .get(&att.url)
+            .send()
+            .await
+            .map_err(|e| EngineError::Invalid(format!("couldn't download the audio: {e}")))?;
+        if !resp.status().is_success() {
+            return Err(EngineError::Invalid(format!(
+                "the audio server answered {}",
+                resp.status()
+            )));
+        }
+        if resp
+            .content_length()
+            .is_some_and(|n| n as usize > MAX_AUDIO_BYTES)
+        {
+            return Err(EngineError::Invalid(
+                "the episode is over 25 MB, too large to transcribe".into(),
+            ));
+        }
+        let mut audio = Vec::new();
+        let mut stream = resp.bytes_stream();
+        while let Some(chunk) = stream.next().await {
+            let chunk = chunk.map_err(|e| EngineError::Invalid(e.to_string()))?;
+            audio.extend_from_slice(&chunk);
+            if audio.len() > MAX_AUDIO_BYTES {
+                return Err(EngineError::Invalid(
+                    "the episode is over 25 MB, too large to transcribe".into(),
+                ));
+            }
+        }
+        let name = url::Url::parse(&att.url)
+            .ok()
+            .and_then(|u| {
+                u.path_segments()
+                    .and_then(|mut s| s.next_back().map(String::from))
+            })
+            .filter(|n| n.contains('.'))
+            .unwrap_or_else(|| "episode.mp3".into());
+        let mime = att.mime.clone().unwrap_or_else(|| "audio/mpeg".into());
+        let vtt = llm.transcribe(audio, &name, &mime).await?;
+        let url = format!("ai:{}", llm.model);
+        let t = tokio::task::spawn_blocking(move || {
+            let hint = if vtt.trim_start().starts_with("WEBVTT") {
+                Some("text/vtt")
+            } else {
+                Some("text/plain")
+            };
+            parse(&vtt, hint, url)
+        })
+        .await
+        .map_err(|e| EngineError::Other(e.into()))?;
+        if t.cues.is_empty() && t.paragraphs.is_empty() {
+            return Err(EngineError::Invalid(
+                "the transcription came back empty".into(),
+            ));
         }
         self.db().save_transcript(entry_id, &t).await?;
         Ok(t)

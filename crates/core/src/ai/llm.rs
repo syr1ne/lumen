@@ -581,6 +581,41 @@ impl Llm {
         Ok((rows.into_iter().map(|r| r.1).collect(), usage))
     }
 
+    /// Speech to text (OpenAI-compatible `/audio/transcriptions`); returns WebVTT.
+    pub async fn transcribe(
+        &self,
+        audio: Vec<u8>,
+        file_name: &str,
+        mime: &str,
+    ) -> LlmResult<String> {
+        let part = reqwest::multipart::Part::bytes(audio)
+            .file_name(file_name.to_string())
+            .mime_str(mime)
+            .map_err(|e| LlmError::Protocol(e.to_string()))?;
+        let form = reqwest::multipart::Form::new()
+            .text("model", self.model.clone())
+            .text("response_format", "vtt")
+            .part("file", part);
+        let resp = self
+            .openai_request("/audio/transcriptions")
+            .timeout(Duration::from_secs(1800))
+            .multipart(form)
+            .send()
+            .await?;
+        let status = resp.status().as_u16();
+        let body = resp.text().await?;
+        if !(200..300).contains(&status) {
+            return Err(api_error(&self.provider_name, status, &body));
+        }
+        // Some servers wrap the text in JSON even when asked for VTT.
+        if let Ok(v) = serde_json::from_str::<Value>(&body)
+            && let Some(t) = v.get("text").and_then(Value::as_str)
+        {
+            return Ok(t.to_string());
+        }
+        Ok(body)
+    }
+
     /// Text to speech (OpenAI-compatible `/audio/speech`); returns MP3 bytes.
     pub async fn speech(&self, voice: &str, text: &str) -> LlmResult<Vec<u8>> {
         let resp = self

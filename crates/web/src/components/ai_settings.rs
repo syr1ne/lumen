@@ -235,7 +235,7 @@ fn ModelPicker(task: AiTask) -> impl IntoView {
                 });
             }>
                 <option value="" selected=move || current().provider_id.is_none()>{match task { AiTask::Summary | AiTask::Translation => "Chat model", _ => "Off" }}</option>
-                {move || ai.providers.get().into_iter().filter(|p| task != AiTask::Embeddings || p.kind.has_embeddings()).map(|p| {
+                {move || ai.providers.get().into_iter().filter(|p| match task { AiTask::Embeddings => p.kind.has_embeddings(), AiTask::Transcription => p.kind.has_transcription(), _ => true }).map(|p| {
                     let id = p.id;
                     view! { <option value=id.to_string() selected=move || current().provider_id == Some(id)>{p.name}</option> }
                 }).collect_view()}
@@ -457,7 +457,23 @@ pub fn McpSection() -> impl IntoView {
             }
         })
     };
-    reload();
+    // Reload when AI settings change elsewhere (e.g. a sign-in finished).
+    Effect::new(move |_| {
+        ai.providers.track();
+        reload();
+    });
+    let sign_in = move |id: i64| {
+        let origin = window().location().origin().unwrap_or_default();
+        spawn_local(async move {
+            match api::start_mcp_oauth(id, &origin).await {
+                Ok(r) => {
+                    let _ = window().open_with_url_and_target(&r.authorize_url, "_blank");
+                    app.toast("Finish signing in in the new window");
+                }
+                Err(e) => app.error(e.message),
+            }
+        });
+    };
     view! {
         <section class="settings-section">
             <h3>"MCP servers"<button class="link" on:click=move |_| editing.set(Some(None))>"+ Add"</button></h3>
@@ -486,6 +502,7 @@ pub fn McpSection() -> impl IntoView {
                             <div class="channel-text">
                                 <span>{s.name.clone()}</span>
                                 <small>{format!("{} tools · {} resources · {} prompts", s.tools.len(), s.resource_count, s.prompt_count)}
+                                    {s.signed_in.then_some(" · signed in")}
                                     {s.last_used_at.map(|t| format!(" · used {}", relative_time(t)))}
                                     {s.last_error.clone().map(|e| view! { " · " <span class="error">{e}</span> })}</small>
                             </div>
@@ -500,6 +517,14 @@ pub fn McpSection() -> impl IntoView {
                                     reload();
                                 });
                             }>{move || if busy.get() == Some(id) { "Connecting…" } else { "Refresh" }}</button>
+                            {if s.signed_in {
+                                view! { <button class="button" title="Forget the OAuth sign-in" on:click=move |_| spawn_local(async move {
+                                    let _ = api::sign_out_mcp(id).await;
+                                    reload();
+                                })>"Sign out"</button> }.into_any()
+                            } else {
+                                view! { <button class="button" title="Sign in with OAuth" on:click=move |_| sign_in(id)>"Sign in"</button> }.into_any()
+                            }}
                             <button class="icon-btn small" title="Edit" aria-label="Edit MCP server" on:click=move |_| editing.set(Some(Some(s2.clone())))><Icon i=I::Edit size=15 /></button>
                             <button class="icon-btn small" title="Delete" aria-label="Delete MCP server" on:click=move |_| {
                                 spawn_local(async move { let _ = api::delete_mcp(id).await; reload(); });
@@ -620,7 +645,7 @@ fn McpForm(existing: Option<McpServer>, on_done: Callback<()>) -> impl IntoView 
                     </div>
                 }).collect_view())}
                 {move || (!hint.get().is_empty()).then(|| view! { <small class="muted">{hint.get()}</small> })}
-                <small class="muted">"Header values are encrypted on the server and never shown again. Servers that only offer an OAuth sign-in need a token pasted here."</small>
+                <small class="muted">"Header values are encrypted on the server and never shown again. For servers with an OAuth sign-in, save without headers and use “Sign in”."</small>
             </fieldset>
             {move || error.get().map(|e| view! { <p class="error" role="alert">{e}</p> })}
             <div class="form-actions">

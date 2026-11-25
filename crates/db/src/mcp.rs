@@ -21,6 +21,7 @@ struct McpRow {
     last_error: Option<String>,
     last_used_at: Option<i64>,
     connected_at: Option<i64>,
+    signed_in: bool,
     created_at: i64,
 }
 
@@ -40,6 +41,7 @@ impl From<McpRow> for McpServer {
             last_error: r.last_error,
             last_used_at: r.last_used_at,
             connected_at: r.connected_at,
+            signed_in: r.signed_in,
             created_at: r.created_at,
         }
     }
@@ -47,7 +49,8 @@ impl From<McpRow> for McpServer {
 
 const MCP_COLS: &str =
     "id, name, transport, url, enabled, header_names, tools_json, resource_count,
-    prompt_count, last_error, last_used_at, connected_at, created_at";
+    prompt_count, last_error, last_used_at, connected_at,
+    oauth_token_enc IS NOT NULL AS signed_in, created_at";
 
 fn transport_str(t: McpTransport) -> &'static str {
     match t {
@@ -219,6 +222,32 @@ impl Db {
     pub async fn record_mcp_error(&self, id: i64, error: &str) -> DbResult<()> {
         sqlx::query("UPDATE mcp_servers SET last_error = ? WHERE id = ?")
             .bind(error)
+            .bind(id)
+            .execute(&self.pool)
+            .await?;
+        Ok(())
+    }
+
+    /// OAuth client and endpoints (plain JSON) and the sealed tokens.
+    pub async fn mcp_oauth(&self, id: i64) -> DbResult<(Option<String>, Option<Vec<u8>>)> {
+        let row: Option<(Option<String>, Option<Vec<u8>>)> =
+            sqlx::query_as("SELECT oauth_json, oauth_token_enc FROM mcp_servers WHERE id = ?")
+                .bind(id)
+                .fetch_optional(&self.pool)
+                .await?;
+        row.ok_or(DbError::NotFound)
+    }
+
+    /// Store (or with `None`, clear) the OAuth state of a server.
+    pub async fn set_mcp_oauth(
+        &self,
+        id: i64,
+        client_json: Option<&str>,
+        tokens_enc: Option<&[u8]>,
+    ) -> DbResult<()> {
+        sqlx::query("UPDATE mcp_servers SET oauth_json = ?, oauth_token_enc = ? WHERE id = ?")
+            .bind(client_json)
+            .bind(tokens_enc)
             .bind(id)
             .execute(&self.pool)
             .await?;

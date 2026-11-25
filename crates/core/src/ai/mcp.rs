@@ -367,13 +367,19 @@ fn validate(s: &McpServerInput) -> EngineResult<()> {
 
 impl Engine {
     async fn mcp_headers(&self, id: i64) -> EngineResult<Vec<HeaderPair>> {
-        Ok(self
+        let mut headers: Vec<HeaderPair> = self
             .db()
             .mcp_headers(id)
             .await?
             .and_then(|b| self.unseal(&b))
             .and_then(|s| serde_json::from_str(&s).ok())
-            .unwrap_or_default())
+            .unwrap_or_default();
+        // A signed-in server's OAuth token replaces any pasted one.
+        if let Some(bearer) = self.mcp_bearer(id).await? {
+            headers.retain(|h| !h.name.eq_ignore_ascii_case("authorization"));
+            headers.push(bearer);
+        }
+        Ok(headers)
     }
 
     async fn mcp_session(&self, s: &McpServer) -> Result<Session, String> {

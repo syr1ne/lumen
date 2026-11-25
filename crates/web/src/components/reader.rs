@@ -195,8 +195,55 @@ pub fn Reader(#[prop(optional)] peek: bool) -> impl IntoView {
         id
     });
 
+    // Highlights of the open entry: load them, and mark them whenever the
+    // article (or its translation, or the list) changes.
+    Effect::new(move |prev: Option<Option<i64>>| {
+        let id = entry.with(|e| e.as_ref().map(|e| e.id));
+        if prev.flatten() != id {
+            app.highlights.set(vec![]);
+            if let Some(id) = id {
+                leptos::task::spawn_local(async move {
+                    if let Ok(list) = crate::api::highlights(id).await
+                        && app.selected.get_untracked() == Some(id)
+                    {
+                        app.highlights.set(list);
+                    }
+                });
+            }
+        }
+        id
+    });
+    Effect::new(move |_| {
+        let list = app.highlights.get();
+        app.show_full_text.track();
+        app.ai.translated.track();
+        app.ai.articles.track();
+        tab.track();
+        request_animation_frame(move || {
+            if let Some(root) = body.get_untracked() {
+                crate::highlights::apply(&root, &list);
+            }
+        });
+    });
+
     // Click an image in the article to open it in the gallery.
     let on_prose_click = move |ev: web_sys::MouseEvent| {
+        // A highlight: go to its note.
+        if let Some(id) = ev
+            .target()
+            .and_then(|t| t.dyn_into::<web_sys::Element>().ok())
+            .and_then(|t| t.closest("mark.hl").ok().flatten())
+            .and_then(|m| m.get_attribute("data-hl"))
+        {
+            if let Some(note) = document()
+                .get_element_by_id(&format!("hl-note-{id}"))
+                .and_then(|e| e.dyn_into::<web_sys::HtmlElement>().ok())
+            {
+                note.scroll_into_view();
+                let _ = note.focus();
+            }
+            return;
+        }
         let Some(img) = ev
             .target()
             .and_then(|t| t.dyn_into::<web_sys::HtmlImageElement>().ok())
@@ -368,7 +415,26 @@ pub fn Reader(#[prop(optional)] peek: bool) -> impl IntoView {
                             };
                             let hide_body_media = pictures && !gallery.is_empty();
                             let wide_media = pictures || video.is_some();
-                            let has_transcript = e.transcript().is_some();
+                            // A transcript from the feed, or one made by speech-to-text.
+                            let feed_transcript = e.transcript().is_some();
+                            let ai_transcript = RwSignal::new(false);
+                            let transcribing = RwSignal::new(false);
+                            if audio_view && !feed_transcript && app.ai.ready(AiTask::Transcription) {
+                                leptos::task::spawn_local(async move {
+                                    if crate::api::transcript(id).await.is_ok() { ai_transcript.try_set(true); }
+                                });
+                            }
+                            let has_transcript = move || feed_transcript || ai_transcript.get();
+                            let transcribe = move |_| {
+                                transcribing.set(true);
+                                leptos::task::spawn_local(async move {
+                                    match crate::api::transcribe(id).await {
+                                        Ok(_) => { ai_transcript.try_set(true); tab.set(1); }
+                                        Err(e) => app.error(format!("Couldn't transcribe: {}", e.message)),
+                                    }
+                                    transcribing.try_set(false);
+                                });
+                            };
                             let translation = move || {
                                 if !app.ai.translated.with(|t| t.contains(&id)) {
                                     return None;
@@ -453,18 +519,25 @@ pub fn Reader(#[prop(optional)] peek: bool) -> impl IntoView {
                                             }.into_any()
                                         }}
                                         <AiSummaryCard id=id />
-                                        {(audio_view && has_transcript).then(|| view! {
+                                        {move || (audio_view && has_transcript()).then(|| view! {
                                             <div class="tabs" role="tablist" aria-label="Episode">
                                                 <button role="tab" class:on=move || tab.get() == 0 aria-selected=move || (tab.get() == 0).to_string() on:click=move |_| tab.set(0)>"Show notes"</button>
                                                 <button role="tab" class:on=move || tab.get() == 1 aria-selected=move || (tab.get() == 1).to_string() on:click=move |_| tab.set(1)>"Transcript"</button>
                                             </div>
                                         })}
-                                        {move || if audio_view && has_transcript && tab.get() == 1 {
+                                        {move || (audio_view && !has_transcript() && app.ai.ready(AiTask::Transcription)).then(|| view! {
+                                            <p class="transcribe-row">
+                                                <button class="button" disabled=move || transcribing.get() on:click=transcribe>
+                                                    <Icon i=I::Sparkle size=15 />{move || if transcribing.get() { "Transcribing… (this can take a few minutes)" } else { "Transcribe with AI" }}
+                                                </button>
+                                            </p>
+                                        })}
+                                        {move || if audio_view && has_transcript() && tab.get() == 1 {
                                             view! { <TranscriptView entry_id=id /> }.into_any()
                                         } else {
                                             ().into_any()
                                         }}
-                                        <div class:hidden=move || audio_view && has_transcript && tab.get() == 1>
+                                        <div class:hidden=move || audio_view && has_transcript() && tab.get() == 1>
                                             {body_view}
                                             {(social && !gallery.is_empty()).then(|| view! { <MediaGrid slides=gallery /> })}
                                         </div>
@@ -472,6 +545,7 @@ pub fn Reader(#[prop(optional)] peek: bool) -> impl IntoView {
                                         {(!categories.is_empty()).then(|| view! {
                                             <ul class="tags" role="list">{categories.into_iter().map(|c| view! { <li>{c}</li> }).collect_view()}</ul>
                                         })}
+                                        <HighlightList />
                                         <RelatedEntries id=id />
                                         <div class="article-end">
                                             <button class="button" on:click=move |_| app.step_entry(1)>"Next entry"<kbd>"→"</kbd></button>
@@ -484,6 +558,80 @@ pub fn Reader(#[prop(optional)] peek: bool) -> impl IntoView {
                 }
             }}
         </section>
+    }
+}
+
+/// The open entry's highlights, with notes.
+#[component]
+fn HighlightList() -> impl IntoView {
+    let app = app();
+    let set_note = move |id: i64, note: String| {
+        leptos::task::spawn_local(async move {
+            let p = HighlightPatch {
+                note: Some(note),
+                color: None,
+            };
+            match crate::api::update_highlight(id, &p).await {
+                Ok(h) => app.highlights.update(|l| {
+                    if let Some(x) = l.iter_mut().find(|x| x.id == id) {
+                        *x = h;
+                    }
+                }),
+                Err(e) => app.error(e.message),
+            }
+        });
+    };
+    let set_color = move |id: i64, color: &'static str| {
+        leptos::task::spawn_local(async move {
+            let p = HighlightPatch {
+                note: None,
+                color: Some(color.into()),
+            };
+            if let Ok(h) = crate::api::update_highlight(id, &p).await {
+                app.highlights.update(|l| {
+                    if let Some(x) = l.iter_mut().find(|x| x.id == id) {
+                        *x = h;
+                    }
+                });
+            }
+        });
+    };
+    move || {
+        (!app.highlights.with(|h| h.is_empty())).then(|| view! {
+            <aside class="highlights" aria-label="Highlights">
+                <h3>"Highlights"</h3>
+                <ul role="list">
+                    {app.highlights.get().into_iter().map(|h| {
+                        let id = h.id;
+                        view! {
+                            <li class=format!("hl-item hl-{}", h.color)>
+                                <button class="hl-quote" title="Show in the article" on:click=move |_| {
+                                    if let Some(m) = document().query_selector(&format!("mark[data-hl=\"{id}\"]")).ok().flatten() {
+                                        m.scroll_into_view();
+                                    }
+                                }>{h.text.clone()}</button>
+                                <textarea id=format!("hl-note-{id}") rows="1" placeholder="Add a note…" aria-label="Note"
+                                    prop:value=h.note.clone() on:change=move |ev| set_note(id, event_target_value(&ev))></textarea>
+                                <div class="hl-actions">
+                                    {HIGHLIGHT_COLORS.iter().map(|c| {
+                                        let c = *c;
+                                        view! { <button class=format!("hl-dot hl-{c}") class:on=h.color == c aria-label=format!("{c} highlight") title=c
+                                            on:click=move |_| set_color(id, c)></button> }
+                                    }).collect_view()}
+                                    <button class="icon-btn small" aria-label="Delete highlight" title="Delete" on:click=move |_| {
+                                        leptos::task::spawn_local(async move {
+                                            if crate::api::delete_highlight(id).await.is_ok() {
+                                                app.highlights.update(|l| l.retain(|x| x.id != id));
+                                            }
+                                        });
+                                    }><Icon i=I::Trash size=13 /></button>
+                                </div>
+                            </li>
+                        }
+                    }).collect_view()}
+                </ul>
+            </aside>
+        })
     }
 }
 
@@ -696,6 +844,26 @@ pub fn SelectionBar() -> impl IntoView {
             view! {
                 <div class="selection-bar" role="toolbar" aria-label="Selection" style:left=format!("{x}px") style:top=format!("{top}px")>
                     <button on:click=move |_| { copy_to_clipboard(&t1); app.toast("Copied"); pos.set(None); }><Icon i=I::Link size=14 />"Copy"</button>
+                    {app.selected.get_untracked().map(|id| view! {
+                        <button on:mousedown=|ev| ev.prevent_default() on:click=move |_| {
+                            let sel = window().get_selection().ok().flatten();
+                            let range = sel.as_ref().and_then(|s| s.get_range_at(0).ok());
+                            let root = range.as_ref().and_then(|r| r.common_ancestor_container().ok())
+                                .and_then(|n| if n.node_type() == web_sys::Node::ELEMENT_NODE { n.dyn_into::<web_sys::Element>().ok() } else { n.parent_element() })
+                                .and_then(|e| e.closest(".prose").ok().flatten());
+                            let (Some(range), Some(root)) = (range, root) else { return };
+                            let (text, prefix, suffix) = crate::highlights::capture(&root, &range);
+                            pos.set(None);
+                            if let Some(s) = sel { let _ = s.remove_all_ranges(); }
+                            leptos::task::spawn_local(async move {
+                                let input = HighlightInput { text, prefix, suffix, ..Default::default() };
+                                match crate::api::create_highlight(id, &input).await {
+                                    Ok(h) => app.highlights.update(|l| l.push(h)),
+                                    Err(e) => app.error(e.message),
+                                }
+                            });
+                        }><Icon i=I::Edit size=14 />"Highlight"</button>
+                    })}
                     <button on:click=move |_| {
                         let quoted: String = t2.lines().map(|l| format!("> {l}\n")).collect();
                         let ctx = app.selected.get_untracked().map(|id| ChatContext { entry_id: Some(id), ..Default::default() });

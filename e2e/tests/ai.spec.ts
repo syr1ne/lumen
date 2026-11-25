@@ -146,3 +146,55 @@ test("AI: sort the timeline by relevance and run a scheduled task", async ({ pag
   await expect(page.locator(".chat-title")).toHaveText(`${s} digest`);
   expect((await entries(request, `feed_id=${feed.id}`)).length).toBe(4);
 });
+
+test("highlights: mark a passage, add a note, keep it after reload", async ({ page, request }) => {
+  const s = seed();
+  await subscribe(request, `/articles.xml?seed=${s}&n=1`);
+  await page.goto("/");
+  await ready(page);
+  await page.locator(".entry-row", { hasText: `${s} article 1` }).click();
+  const prose = page.locator(".reader-scroll .prose").first();
+  await expect(prose).toContainText("It mentions the word");
+  // Select "mentions the word" in the first paragraph, as a user would.
+  await prose.evaluate((root) => {
+    const p = root.querySelector("p")!;
+    const t = p.firstChild as Text;
+    const i = t.data.indexOf("mentions the word");
+    const r = document.createRange();
+    r.setStart(t, i);
+    r.setEnd(t, i + "mentions the word".length);
+    const sel = window.getSelection()!;
+    sel.removeAllRanges();
+    sel.addRange(r);
+    p.dispatchEvent(new MouseEvent("mouseup", { bubbles: true }));
+  });
+  await page.locator(".selection-bar").getByRole("button", { name: "Highlight" }).click();
+  await expect(prose.locator("mark.hl")).toHaveText("mentions the word");
+  const item = page.locator(".highlights .hl-item");
+  await expect(item).toContainText("mentions the word");
+  await item.locator("textarea").fill("Remember this");
+  await item.locator("textarea").blur();
+  await item.getByRole("button", { name: "green highlight" }).click();
+  await expect(page.locator(".highlights .hl-item.hl-green")).toBeVisible();
+  await page.reload();
+  await ready(page);
+  await expect(page.locator(".reader-scroll .prose mark.hl.hl-green")).toHaveText("mentions the word");
+  await expect(page.locator(".highlights textarea")).toHaveValue("Remember this");
+  await page.locator(".highlights").getByRole("button", { name: "Delete highlight" }).click();
+  await expect(page.locator(".reader-scroll .prose mark.hl")).toHaveCount(0);
+});
+
+test("episodes without a transcript can be transcribed", async ({ page, request }) => {
+  const s = seed();
+  const pid = await setupAi(request);
+  const st = await (await request.get("/api/settings/ai")).json();
+  st.models.transcription = { provider_id: pid, model: "fixture-stt" };
+  await request.put("/api/settings/ai", { data: st });
+  await subscribe(request, `/podcast.xml?seed=${s}&transcript=0`, { view: "audio" });
+  await page.goto("/audio");
+  await ready(page);
+  await page.locator(".entry-row", { hasText: `${s} episode 1` }).click();
+  await page.getByRole("button", { name: "Transcribe with AI" }).click();
+  await expect(page.getByRole("tab", { name: "Transcript" })).toHaveAttribute("aria-selected", "true");
+  await expect(page.locator(".transcript")).toContainText("A transcript made by the fixture.");
+});

@@ -987,3 +987,26 @@
 @layer components {
   .sc-translation { margin: 6px 0 0; padding-left: 10px; border-left: 2px solid color-mix(in srgb, var(--accent) 45%, transparent); color: var(--ink-2); font-size: 14px; white-space: pre-wrap; }
 }
+@layer components {
+  .transcribe-row { margin: 0 0 16px; }
+  .transcribe-row .button { display: inline-flex; align-items: center; gap: 6px; }
+}
+
+/* ── Milestone 5: highlights ────────────────────────────────────────── */
+@layer components {
+  .hl-yellow { --hl: #facc15; }
+  .hl-green { --hl: #4ade80; }
+  .hl-blue { --hl: #60a5fa; }
+  .hl-pink { --hl: #f472b6; }
+  .hl-purple { --hl: #c084fc; }
+  mark.hl { color: inherit; background: color-mix(in srgb, var(--hl) 38%, transparent); border-radius: 2px; cursor: pointer; }
+  .highlights { margin-top: 28px; padding-top: 14px; border-top: 1px solid var(--line); }
+  .highlights h3 { margin: 0 0 8px; font-size: 12px; font-weight: 600; letter-spacing: .04em; text-transform: uppercase; color: var(--ink-3); }
+  .hl-item { display: grid; gap: 4px; padding: 8px 0 8px 12px; border-left: 3px solid var(--hl); margin-bottom: 8px; }
+  .hl-quote { text-align: left; font-size: 14px; line-height: 1.5; color: var(--ink); }
+  .hl-item textarea { width: 100%; padding: 5px 8px; border-radius: 6px; resize: vertical; field-sizing: content; background: var(--bg); color: var(--ink); font: inherit; font-size: 13px; box-shadow: inset 0 0 0 1px var(--line); }
+  .hl-actions { display: flex; align-items: center; gap: 6px; }
+  .hl-dot { width: 14px; height: 14px; border-radius: 50%; background: var(--hl); opacity: .55; }
+  .hl-dot.on { opacity: 1; box-shadow: 0 0 0 2px var(--surface), 0 0 0 3px var(--hl); }
+  .hl-actions .icon-btn { margin-left: auto; }
+}

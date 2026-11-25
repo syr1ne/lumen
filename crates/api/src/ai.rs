@@ -499,3 +499,127 @@ pub async fn remove_voice(
     s.engine.remove_piper_voice(&key).await?;
     Ok(StatusCode::NO_CONTENT)
 }
+
+// ── Highlights ──────────────────────────────────────────────────────────────
+
+use lumen_types::{Highlight, HighlightInput, HighlightPatch};
+
+#[utoipa::path(get, path = "/api/entries/{id}/highlights", tag = "entries", params(("id" = i64, Path)),
+    responses((status = 200, body = Vec<Highlight>)))]
+pub async fn highlights(
+    State(s): State<AppState>,
+    Path(id): Path<i64>,
+) -> ApiResult<Json<Vec<Highlight>>> {
+    Ok(Json(s.engine.db().highlights(id).await?))
+}
+
+/// Highlight a passage (`prefix`/`suffix`: a few characters around it).
+#[utoipa::path(post, path = "/api/entries/{id}/highlights", tag = "entries", params(("id" = i64, Path)), request_body = HighlightInput,
+    responses((status = 201, body = Highlight), (status = 404, body = ErrorBody), (status = 422, body = ErrorBody)))]
+pub async fn create_highlight(
+    State(s): State<AppState>,
+    Path(id): Path<i64>,
+    Json(h): Json<HighlightInput>,
+) -> ApiResult<(StatusCode, Json<Highlight>)> {
+    s.engine.db().entry(id).await?;
+    Ok((
+        StatusCode::CREATED,
+        Json(s.engine.db().create_highlight(id, &h).await?),
+    ))
+}
+
+/// Change a highlight's note or colour.
+#[utoipa::path(patch, path = "/api/highlights/{id}", tag = "entries", params(("id" = i64, Path)), request_body = HighlightPatch,
+    responses((status = 200, body = Highlight), (status = 404, body = ErrorBody)))]
+pub async fn update_highlight(
+    State(s): State<AppState>,
+    Path(id): Path<i64>,
+    Json(p): Json<HighlightPatch>,
+) -> ApiResult<Json<Highlight>> {
+    Ok(Json(s.engine.db().update_highlight(id, &p).await?))
+}
+
+#[utoipa::path(delete, path = "/api/highlights/{id}", tag = "entries", params(("id" = i64, Path)),
+    responses((status = 204), (status = 404, body = ErrorBody)))]
+pub async fn delete_highlight(
+    State(s): State<AppState>,
+    Path(id): Path<i64>,
+) -> ApiResult<StatusCode> {
+    s.engine.db().delete_highlight(id).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+// ── MCP OAuth ───────────────────────────────────────────────────────────────
+
+use lumen_types::{OauthRedirect, OauthStart};
+
+/// Start signing in to an MCP server with OAuth; open `authorize_url` in a
+/// new window. The sign-in returns to `/api/ai/mcp/oauth/callback`.
+#[utoipa::path(post, path = "/api/ai/mcp/{id}/oauth", tag = "ai", params(("id" = i64, Path)), request_body = OauthStart,
+    responses((status = 200, body = OauthRedirect), (status = 422, body = ErrorBody)))]
+pub async fn start_oauth(
+    State(s): State<AppState>,
+    Path(id): Path<i64>,
+    Json(b): Json<OauthStart>,
+) -> ApiResult<Json<OauthRedirect>> {
+    Ok(Json(OauthRedirect {
+        authorize_url: s.engine.start_mcp_oauth(id, &b.origin).await?,
+    }))
+}
+
+/// Forget an MCP server's OAuth tokens.
+#[utoipa::path(delete, path = "/api/ai/mcp/{id}/oauth", tag = "ai", params(("id" = i64, Path)), responses((status = 204)))]
+pub async fn sign_out_oauth(
+    State(s): State<AppState>,
+    Path(id): Path<i64>,
+) -> ApiResult<StatusCode> {
+    s.engine.sign_out_mcp(id).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+#[derive(Deserialize, IntoParams)]
+pub struct OauthCallback {
+    code: Option<String>,
+    state: Option<String>,
+    error: Option<String>,
+    error_description: Option<String>,
+}
+
+fn escape(s: &str) -> String {
+    s.replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+        .replace('"', "&quot;")
+}
+
+/// Where the authorization server sends the browser back after sign-in.
+#[utoipa::path(get, path = "/api/ai/mcp/oauth/callback", tag = "ai", params(OauthCallback),
+    responses((status = 200, content_type = "text/html", body = String)))]
+pub async fn oauth_callback(
+    State(s): State<AppState>,
+    Query(q): Query<OauthCallback>,
+) -> axum::response::Html<String> {
+    let (title, text) = match (q.code, q.state, q.error) {
+        (_, _, Some(e)) => (
+            "Sign-in cancelled".to_string(),
+            q.error_description.unwrap_or(e),
+        ),
+        (Some(code), Some(state), None) => match s.engine.finish_mcp_oauth(&state, &code).await {
+            Ok(name) => (
+                "Signed in".to_string(),
+                format!("Lumen can now use {name}. You can close this window."),
+            ),
+            Err(e) => ("Sign-in failed".to_string(), e.to_string()),
+        },
+        _ => (
+            "Sign-in failed".to_string(),
+            "The answer was incomplete.".to_string(),
+        ),
+    };
+    axum::response::Html(format!(
+        "<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width\">\
+         <title>{t} · Lumen</title></head><body><main><h1>{t}</h1><p>{x}</p><p><a href=\"/\">Back to Lumen</a></p></main></body></html>",
+        t = escape(&title),
+        x = escape(&text)
+    ))
+}
