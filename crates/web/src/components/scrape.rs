@@ -6,7 +6,9 @@ use lumen_types::*;
 
 use crate::{
     api,
+    i18n::t,
     state::{Modal, Source, app},
+    tf,
     util::relative_time,
 };
 
@@ -22,8 +24,8 @@ pub fn ScrapeTool() -> impl IntoView {
     });
     let preview = RwSignal::new(None::<Result<ScrapePreview, String>>);
     let busy = RwSignal::new(false);
-    let field = move |label: &'static str,
-                      placeholder: &'static str,
+    let field = move |label: String,
+                      placeholder: String,
                       get: fn(&ScrapeConfig) -> String,
                       set: fn(&mut ScrapeConfig, String)| {
         view! {
@@ -59,7 +61,7 @@ pub fn ScrapeTool() -> impl IntoView {
             busy.set(false);
             match api::subscribe(&req).await {
                 Ok(f) => {
-                    app.toast("Following the page");
+                    app.toast(t("Following the page"));
                     app.reload_tree();
                     app.modal.set(Modal::None);
                     app.select_source(Source::Feed(f.id));
@@ -70,38 +72,43 @@ pub fn ScrapeTool() -> impl IntoView {
     };
     view! {
         <div class="discover-pane">
-            <p class="muted">"For sites without a feed: Lumen fetches the page on its usual schedule and turns each matching element into an entry. Use your browser's “Inspect” to find the selectors."</p>
+            <p class="muted">{t("For sites without a feed: Lumen fetches the page on its usual schedule and turns each matching element into an entry. Use your browser's “Inspect” to find the selectors.")}</p>
             <div class="add-input">
-                <input type="url" placeholder="https://example.com/news" aria-label="Page address"
+                <input type="url" placeholder="https://example.com/news" aria-label=t("Page address")
                     prop:value=move || url.get() on:input=move |ev| url.set(event_target_value(&ev)) />
             </div>
             <div class="form-grid scrape-grid">
-                {field("Each item (required)", "article, li.post, .card", |c| c.item.clone(), |c, v| c.item = v)}
-                {field("Title", "h2 (empty: the item's text)", |c| c.title.clone(), |c, v| c.title = v)}
-                {field("Title attribute", "e.g. title", |c| c.title_attr.clone(), |c, v| c.title_attr = v)}
-                {field("Link", "a (empty: the item)", |c| c.link.clone(), |c, v| c.link = v)}
-                {field("Link attribute", "href", |c| c.link_attr.clone(), |c, v| c.link_attr = v)}
-                {field("Description", "p.summary", |c| c.description.clone(), |c, v| c.description = v)}
-                {field("Date", "time", |c| c.date.clone(), |c, v| c.date = v)}
-                {field("Date attribute", "datetime", |c| c.date_attr.clone(), |c, v| c.date_attr = v)}
-                {field("Body (HTML)", ".content", |c| c.content.clone(), |c, v| c.content = v)}
-                {field("Encoding", "detect", |c| c.encoding.clone(), |c, v| c.encoding = v)}
+                {field(t("Each item (required)"), "article, li.post, .card".into(), |c| c.item.clone(), |c, v| c.item = v)}
+                {field(t("Title"), t("h2 (empty: the item's text)"), |c| c.title.clone(), |c, v| c.title = v)}
+                {field(t("Title attribute"), t("e.g. title"), |c| c.title_attr.clone(), |c, v| c.title_attr = v)}
+                {field(t("Link"), t("a (empty: the item)"), |c| c.link.clone(), |c, v| c.link = v)}
+                {field(t("Link attribute"), "href".into(), |c| c.link_attr.clone(), |c, v| c.link_attr = v)}
+                {field(t("Description"), "p.summary".into(), |c| c.description.clone(), |c, v| c.description = v)}
+                {field(t("Date"), "time".into(), |c| c.date.clone(), |c, v| c.date = v)}
+                {field(t("Date attribute"), "datetime".into(), |c| c.date_attr.clone(), |c, v| c.date_attr = v)}
+                {field(t("Body (HTML)"), ".content".into(), |c| c.content.clone(), |c, v| c.content = v)}
+                {field(t("Encoding"), t("detect"), |c| c.encoding.clone(), |c, v| c.encoding = v)}
             </div>
             {move || preview.get().map(|p| match p {
                 Ok(p) => view! {
                     <div class="test-result">
-                        <p>{format!("Found {} item{}{}", p.items.len(), if p.items.len() == 1 { "" } else { "s" }, p.title.as_ref().map(|t| format!(" on “{t}”")).unwrap_or_default())}</p>
+                        <p>{match (p.items.len(), p.title.as_ref()) {
+                            (1, Some(page)) => tf!("Found 1 item on “{page}”", page = page),
+                            (1, None) => t("Found 1 item"),
+                            (n, Some(page)) => tf!("Found {n} items on “{page}”", n = n, page = page),
+                            (n, None) => tf!("Found {n} items", n = n),
+                        }}</p>
                         <ul>{p.items.into_iter().map(|i| view! {
-                            <li>{i.title.unwrap_or_else(|| "(no title)".into())}
-                                <small class="muted">{i.url.map(|u| format!(" · {u}")).unwrap_or_default()}{i.published_at.map(|t| format!(" · {}", relative_time(t))).unwrap_or_default()}</small></li>
+                            <li>{i.title.unwrap_or_else(|| t("(no title)"))}
+                                <small class="muted">{i.url.map(|u| format!(" · {u}")).unwrap_or_default()}{i.published_at.map(|at| format!(" · {}", relative_time(at))).unwrap_or_default()}</small></li>
                         }).collect_view()}</ul>
                     </div>
                 }.into_any(),
                 Err(e) => view! { <p class="error" role="alert">{e}</p> }.into_any(),
             })}
             <div class="form-actions">
-                <button class="button" disabled=move || busy.get() || url.with(|u| u.trim().is_empty()) on:click=run_preview>"Preview"</button>
-                <button class="button primary" disabled=move || busy.get() || !preview.with(|p| matches!(p, Some(Ok(x)) if !x.items.is_empty())) on:click=follow>"Follow this page"</button>
+                <button class="button" disabled=move || busy.get() || url.with(|u| u.trim().is_empty()) on:click=run_preview>{t("Preview")}</button>
+                <button class="button primary" disabled=move || busy.get() || !preview.with(|p| matches!(p, Some(Ok(x)) if !x.items.is_empty())) on:click=follow>{t("Follow this page")}</button>
             </div>
         </div>
     }

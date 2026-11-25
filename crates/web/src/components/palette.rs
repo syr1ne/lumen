@@ -4,14 +4,19 @@ use leptos::{html, prelude::*};
 use lumen_types::ViewType;
 
 use crate::{
+    i18n::t,
     icons::{I, Icon, view_icon},
     state::{App, Modal, Source, app, folder_options},
+    tf,
 };
 
 #[derive(Clone)]
 struct Item {
     label: String,
     hint: String,
+    /// The English "label hint" when the shown text is translated, so typing
+    /// English still finds the item. Empty when it matches the shown text.
+    en: String,
     icon: I,
     keys: &'static str,
     run: std::sync::Arc<dyn Fn(App) + Send + Sync>,
@@ -33,9 +38,21 @@ fn item(
     Item {
         label: label.into(),
         hint: hint.into(),
+        en: String::new(),
         icon,
         keys,
         run: std::sync::Arc::new(run),
+    }
+}
+
+impl Item {
+    /// Remember the English label and hint for searching.
+    fn en(mut self, label: &str, hint: &str) -> Self {
+        let en = format!("{label} {hint}");
+        if en != format!("{} {}", self.label, self.hint) {
+            self.en = en;
+        }
+        self
     }
 }
 
@@ -60,82 +77,111 @@ fn commands(app: App) -> Vec<Item> {
         .map(|c| {
             let run = c.run;
             let keys = crate::shortcuts::palette_keys(c);
-            item(c.title, c.category.label(), command_icon(c.id), keys, run)
+            item(
+                t(c.title),
+                t(c.category.label()),
+                command_icon(c.id),
+                keys,
+                run,
+            )
+            .en(c.title, c.category.label())
         })
         .collect();
     for (i, view) in ViewType::ALL.into_iter().enumerate() {
         let keys: &'static str = ["1", "2", "3", "4", "5", "6"][i];
-        v.push(item(
-            format!("View: {}", view.label()),
-            "",
-            view_icon(view),
-            keys,
-            move |a| a.set_view(view),
-        ));
+        v.push(
+            item(
+                tf!("View: {view}", view = t(view.label())),
+                "",
+                view_icon(view),
+                keys,
+                move |a| a.set_view(view),
+            )
+            .en(&format!("View: {}", view.label()), ""),
+        );
     }
     // Integrations and lists, from the current data.
     for (label, run) in crate::components::integrations::targets(app) {
-        v.push(item(
-            format!("Save to {label}"),
-            "Entry",
-            I::Upload,
-            "",
-            move |a| match a.selected.get_untracked() {
-                Some(id) => run(id),
-                None => a.toast("Select an entry first"),
-            },
-        ));
+        let en = format!("Save to {label}");
+        v.push(
+            item(
+                tf!("Save to {target}", target = label),
+                t("Entry"),
+                I::Upload,
+                "",
+                move |a| match a.selected.get_untracked() {
+                    Some(id) => run(id),
+                    None => a.toast(t("Select an entry first")),
+                },
+            )
+            .en(&en, "Entry"),
+        );
     }
     for l in app.collections.with_untracked(|c| c.lists.clone()) {
         let id = l.id;
-        v.push(item(
-            format!("Go to list: {}", l.title),
-            "Lists",
-            I::Layers,
-            "",
-            move |a| a.select_source(crate::state::Source::List(id)),
-        ));
-        v.push(item(
-            format!("Edit list: {}", l.title),
-            "Lists",
-            I::Edit,
-            "",
-            move |a| a.modal.set(crate::state::Modal::EditList(Some(id))),
-        ));
-        v.push(item(
-            format!("Copy list ID: {}", l.title),
-            "Lists",
-            I::Link,
-            "",
-            move |a| {
-                crate::util::copy_to_clipboard(&id.to_string());
-                a.toast("List ID copied");
-            },
-        ));
-        if let (true, Some(slug)) = (l.is_public, l.slug.clone()) {
-            let url = crate::components::collections::public_url(&slug);
-            let url2 = url.clone();
-            v.push(item(
-                format!("Copy list URL: {}", l.title),
-                "Lists",
+        v.push(
+            item(
+                tf!("Go to list: {list}", list = l.title),
+                t("Lists"),
+                I::Layers,
+                "",
+                move |a| a.select_source(crate::state::Source::List(id)),
+            )
+            .en(&format!("Go to list: {}", l.title), "Lists"),
+        );
+        v.push(
+            item(
+                tf!("Edit list: {list}", list = l.title),
+                t("Lists"),
+                I::Edit,
+                "",
+                move |a| a.modal.set(crate::state::Modal::EditList(Some(id))),
+            )
+            .en(&format!("Edit list: {}", l.title), "Lists"),
+        );
+        v.push(
+            item(
+                tf!("Copy list ID: {list}", list = l.title),
+                t("Lists"),
                 I::Link,
                 "",
                 move |a| {
-                    crate::util::copy_to_clipboard(&url);
-                    a.toast("List link copied");
+                    crate::util::copy_to_clipboard(&id.to_string());
+                    a.toast(t("List ID copied"));
                 },
-            ));
-            v.push(item(
-                format!("Open list page: {}", l.title),
-                "Lists",
-                I::External,
-                "",
-                move |_| crate::util::open_in_new_tab(&url2),
-            ));
+            )
+            .en(&format!("Copy list ID: {}", l.title), "Lists"),
+        );
+        if let (true, Some(slug)) = (l.is_public, l.slug.clone()) {
+            let url = crate::components::collections::public_url(&slug);
+            let url2 = url.clone();
+            v.push(
+                item(
+                    tf!("Copy list URL: {list}", list = l.title),
+                    t("Lists"),
+                    I::Link,
+                    "",
+                    move |a| {
+                        crate::util::copy_to_clipboard(&url);
+                        a.toast(t("List link copied"));
+                    },
+                )
+                .en(&format!("Copy list URL: {}", l.title), "Lists"),
+            );
+            v.push(
+                item(
+                    tf!("Open list page: {list}", list = l.title),
+                    t("Lists"),
+                    I::External,
+                    "",
+                    move |_| crate::util::open_in_new_tab(&url2),
+                )
+                .en(&format!("Open list page: {}", l.title), "Lists"),
+            );
         }
     }
     // Feeds, so ⌘K finds subscriptions as well as commands and entries.
-    app.tree.with_untracked(|t| {
+    app.tree.with_untracked(|tree| {
         fn walk(nodes: &[lumen_types::FolderNode], out: &mut Vec<(i64, String)>) {
             for n in nodes {
                 out.extend(
@@ -146,41 +192,51 @@ fn commands(app: App) -> Vec<Item> {
                 walk(&n.children, out);
             }
         }
-        let mut feeds: Vec<(i64, String)> = t
+        let mut feeds: Vec<(i64, String)> = tree
             .feeds
             .iter()
             .map(|f| (f.feed.id, f.feed.display_title().to_string()))
             .collect();
-        walk(&t.folders, &mut feeds);
+        walk(&tree.folders, &mut feeds);
         for (id, name) in feeds {
-            v.push(item(
-                format!("Feed: {name}"),
-                "Go to feed",
-                I::Rss,
-                "",
-                move |a| a.select_source(crate::state::Source::Feed(id)),
-            ));
+            let en = format!("Feed: {name}");
+            v.push(
+                item(
+                    tf!("Feed: {feed}", feed = name),
+                    t("Go to feed"),
+                    I::Rss,
+                    "",
+                    move |a| a.select_source(crate::state::Source::Feed(id)),
+                )
+                .en(&en, "Go to feed"),
+            );
         }
     });
     for i in app.collections.with_untracked(|c| c.inboxes.clone()) {
         let id = i.id;
-        v.push(item(
-            format!("Go to inbox: {}", i.title),
-            "Inboxes",
-            I::Inbox,
-            "",
-            move |a| a.select_source(crate::state::Source::Inbox(id)),
-        ));
+        v.push(
+            item(
+                tf!("Go to inbox: {inbox}", inbox = i.title),
+                t("Inboxes"),
+                I::Inbox,
+                "",
+                move |a| a.select_source(crate::state::Source::Inbox(id)),
+            )
+            .en(&format!("Go to inbox: {}", i.title), "Inboxes"),
+        );
     }
     for (label, tab) in crate::components::settings::SETTINGS_INDEX {
         let tab = *tab;
-        v.push(item(
-            format!("Settings: {label}"),
-            tab.label(),
-            I::Keyboard,
-            "",
-            move |a| a.modal.set(crate::state::Modal::Settings(tab)),
-        ));
+        v.push(
+            item(
+                tf!("Settings: {name}", name = t(label)),
+                t(tab.label()),
+                I::Keyboard,
+                "",
+                move |a| a.modal.set(crate::state::Modal::Settings(tab)),
+            )
+            .en(&format!("Settings: {label}"), tab.label()),
+        );
     }
     v
 }
@@ -224,7 +280,13 @@ pub fn Palette() -> impl IntoView {
         let mut list: Vec<(usize, usize)> = vec![]; // (score, index into `all`)
         let all = all_items(app);
         for (i, it) in all.iter().enumerate() {
-            if let Some(s) = score(&q, &format!("{} {}", it.label, it.hint)) {
+            let shown = score(&q, &format!("{} {}", it.label, it.hint));
+            let english = (!it.en.is_empty()).then(|| score(&q, &it.en)).flatten();
+            let best = match (shown, english) {
+                (Some(a), Some(b)) => Some(a.min(b)),
+                (a, b) => a.or(b),
+            };
+            if let Some(s) = best {
                 list.push((s, i));
             }
         }
@@ -241,8 +303,8 @@ pub fn Palette() -> impl IntoView {
             out.insert(
                 if strong_match { 1.min(out.len()) } else { 0 },
                 item(
-                    format!("Search entries for “{text}”"),
-                    "Full-text search",
+                    tf!("Search entries for “{query}”", query = text),
+                    t("Full-text search"),
                     I::Search,
                     "/",
                     move |a| a.select_source(Source::Search(text.clone())),
@@ -265,10 +327,10 @@ pub fn Palette() -> impl IntoView {
 
     view! {
         <div class="modal-backdrop palette-backdrop" on:click=move |ev| if ev.target() == ev.current_target() { app.modal.set(Modal::None) }>
-            <div class="palette" role="dialog" aria-modal="true" aria-label="Command palette">
+            <div class="palette" role="dialog" aria-modal="true" aria-label=t("Command palette")>
                 <div class="palette-input">
                     <Icon i=I::Search />
-                    <input node_ref=input placeholder="Type a command, feed or folder…" aria-label="Command"
+                    <input node_ref=input placeholder=t("Type a command, feed or folder…") aria-label=t("Command")
                         role="combobox" aria-expanded="true" aria-controls="palette-list"
                         prop:value=move || query.get()
                         on:input=move |ev| query.set(event_target_value(&ev))
@@ -314,24 +376,33 @@ fn all_items(app: App) -> Vec<Item> {
         (folders, feeds)
     });
     for (id, name, _) in folders {
-        all.push(item(name, "Folder", I::Folder, "", move |a| {
-            a.select_source(Source::Folder(id))
-        }));
+        let en = name.clone();
+        all.push(
+            item(name, t("Folder"), I::Folder, "", move |a| {
+                a.select_source(Source::Folder(id))
+            })
+            .en(&en, "Folder"),
+        );
     }
     for f in feeds {
         let (id, view) = (f.id, f.view_type);
-        all.push(item(
-            f.display_title().to_string(),
-            format!("Feed · {}", view.label()),
-            view_icon(view),
-            "",
-            move |a| {
-                if a.view.get_untracked() != view {
-                    a.view.set(view);
-                }
-                a.select_source(Source::Feed(id));
-            },
-        ));
+        let name = f.display_title().to_string();
+        let en = name.clone();
+        all.push(
+            item(
+                name,
+                tf!("Feed · {view}", view = t(view.label())),
+                view_icon(view),
+                "",
+                move |a| {
+                    if a.view.get_untracked() != view {
+                        a.view.set(view);
+                    }
+                    a.select_source(Source::Feed(id));
+                },
+            )
+            .en(&en, &format!("Feed · {}", view.label())),
+        );
     }
     all
 }

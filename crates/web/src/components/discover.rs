@@ -8,8 +8,10 @@ use lumen_types::*;
 use crate::{
     api,
     components::overlays::ModalShell,
+    i18n::t,
     icons::{I, Icon},
     state::{Modal, app},
+    tf,
     util::open_in_new_tab,
 };
 
@@ -66,11 +68,11 @@ pub fn DiscoverDialog() -> impl IntoView {
     let app = app();
     let tab = RwSignal::new(Tab::Rsshub);
     view! {
-        <ModalShell title="Discover" wide=true>
+        <ModalShell title=t("Discover") wide=true>
             <div class="modal-body discover">
-                <nav class="segmented discover-tabs" role="tablist" aria-label="Discover">
-                    {[(Tab::Rsshub, "RSSHub routes"), (Tab::List, "Follow a list"), (Tab::Scrape, "Page to feed"), (Tab::Inbox, "Inboxes")].into_iter().map(|(t, l)| view! {
-                        <button role="tab" class:on=move || tab.get() == t aria-selected=move || (tab.get() == t).to_string() on:click=move |_| tab.set(t)>{l}</button>
+                <nav class="segmented discover-tabs" role="tablist" aria-label=t("Discover")>
+                    {[(Tab::Rsshub, t("RSSHub routes")), (Tab::List, t("Follow a list")), (Tab::Scrape, t("Page to feed")), (Tab::Inbox, t("Inboxes"))].into_iter().map(|(tb, l)| view! {
+                        <button role="tab" class:on=move || tab.get() == tb aria-selected=move || (tab.get() == tb).to_string() on:click=move |_| tab.set(tb)>{l}</button>
                     }).collect_view()}
                 </nav>
                 {move || match tab.get() {
@@ -79,14 +81,14 @@ pub fn DiscoverDialog() -> impl IntoView {
                     Tab::Scrape => view! { <crate::components::scrape::ScrapeTool /> }.into_any(),
                     Tab::Inbox => view! {
                         <div class="discover-pane">
-                            <p class="muted">"Inboxes collect entries that other services push to Lumen by webhook: newsletters through an email-to-webhook service, automations, scripts."</p>
+                            <p class="muted">{t("Inboxes collect entries that other services push to Lumen by webhook: newsletters through an email-to-webhook service, automations, scripts.")}</p>
                             <ul class="channel-list">
                                 {app.collections.with_untracked(|c| c.inboxes.clone()).into_iter().map(|i| { let id = i.id; view! {
                                     <li class="channel"><div class="channel-text"><span>{i.title.clone()}</span><small>{i.handle.clone()}</small></div>
-                                        <button class="button" on:click=move |_| app.modal.set(Modal::EditInbox(Some(id)))>"Manage"</button></li>
+                                        <button class="button" on:click=move |_| app.modal.set(Modal::EditInbox(Some(id)))>{t("Manage")}</button></li>
                                 }}).collect_view()}
                             </ul>
-                            <button class="button primary" on:click=move |_| app.modal.set(Modal::EditInbox(None))><Icon i=I::Plus size=15 />"New inbox"</button>
+                            <button class="button primary" on:click=move |_| app.modal.set(Modal::EditInbox(None))><Icon i=I::Plus size=15 />{t("New inbox")}</button>
                         </div>
                     }.into_any(),
                 }}
@@ -128,30 +130,35 @@ fn RsshubBrowser() -> impl IntoView {
     view! {
         <div class="discover-pane">
             <div class="import-tools">
-                <input class="filter" type="search" placeholder="Search sites and routes: github, youtube, bilibili…" aria-label="Search RSSHub routes"
+                <input class="filter" type="search" placeholder=t("Search sites and routes: github, youtube, bilibili…") aria-label=t("Search RSSHub routes")
                     prop:value=move || q.get() on:input=move |ev| { q.set(event_target_value(&ev)); picked.set(None); search(); } />
-                <select class="filter fm-status" aria-label="Language" on:change=move |ev| {
+                <select class="filter fm-status" aria-label=t("Language") on:change=move |ev| {
                     let v = event_target_value(&ev);
                     lang.set(v.clone());
                     app.update_ui(|u| u.discover_language = v);
                     search();
                 }>
-                    {LANGS.into_iter().map(|(v, l)| view! { <option value=v selected=move || lang.get() == v>{l}</option> }).collect_view()}
+                    {LANGS.into_iter().map(|(v, l)| view! { <option value=v selected=move || lang.get() == v>{t(l)}</option> }).collect_view()}
                 </select>
             </div>
             {move || match result.get() {
-                None => view! { <p class="muted">"Loading the route list from your RSSHub instance…"</p> }.into_any(),
-                Some(Err(e)) => view! { <p class="error">{e}</p><p class="muted">"Check the RSSHub address in Settings › Feeds. You can still subscribe to any route as rsshub://namespace/route."</p> }.into_any(),
+                None => view! { <p class="muted">{t("Loading the route list from your RSSHub instance…")}</p> }.into_any(),
+                Some(Err(e)) => view! { <p class="error">{e}</p><p class="muted">{t("Check the RSSHub address in Settings › Feeds. You can still subscribe to any route as rsshub://namespace/route.")}</p> }.into_any(),
                 Some(Ok(r)) => view! {
-                    <div class="chips" role="group" aria-label="Categories">
-                        <button class="chip" class:on=move || category.get().is_empty() on:click=move |_| { category.set(String::new()); search(); }>"All"</button>
+                    <div class="chips" role="group" aria-label=t("Categories")>
+                        <button class="chip" class:on=move || category.get().is_empty() on:click=move |_| { category.set(String::new()); search(); }>{t("All")}</button>
                         {r.categories.iter().take(24).map(|(c, n)| {
                             let c2 = c.clone();
                             let c3 = c.clone();
                             view! { <button class="chip" class:on=move || category.get() == c2 on:click=move |_| { category.set(c3.clone()); search(); }>{format!("{c} {n}")}</button> }
                         }).collect_view()}
                     </div>
-                    <p class="muted small-print">{format!("{} route{}{}", r.total, if r.total == 1 { "" } else { "s" }, if r.total > r.routes.len() { format!(", showing {}", r.routes.len()) } else { String::new() })}</p>
+                    <p class="muted small-print">{match (r.total == 1, r.total > r.routes.len()) {
+                        (true, false) => t("1 route"),
+                        (true, true) => tf!("1 route, showing {shown}", shown = r.routes.len()),
+                        (false, false) => tf!("{n} routes", n = r.total),
+                        (false, true) => tf!("{n} routes, showing {shown}", n = r.total, shown = r.routes.len()),
+                    }}</p>
                     <ul class="route-list" role="list">
                         {r.routes.into_iter().map(|route| {
                             let rt = route.clone();
@@ -203,7 +210,7 @@ fn RouteForm(route: RsshubRoute) -> impl IntoView {
                                     on:input=move |ev| { let x = event_target_value(&ev); values.update(|v| v[i].1 = x); } /> }.into_any()
                             } else {
                                 view! { <select on:change=move |ev| { let x = event_target_value(&ev); values.update(|v| v[i].1 = x); }>
-                                    <option value="">"(default)"</option>
+                                    <option value="">{t("(default)")}</option>
                                     {options.into_iter().map(|(v, l)| { let v2 = v.clone(); view! { <option value=v selected=move || values.with(|x| x[i].1 == v2)>{l}</option> } }).collect_view()}
                                 </select> }.into_any()
                             }}
@@ -212,19 +219,19 @@ fn RouteForm(route: RsshubRoute) -> impl IntoView {
                     }
                 }).collect_view()}
             </div>
-            {route.example.clone().map(|e| view! { <p class="muted small-print">"Example: "<code>{e}</code></p> })}
-            <p class="route-preview"><code>{move || built.get().unwrap_or_else(|| "fill in the required fields".into())}</code></p>
+            {route.example.clone().map(|e| view! { <p class="muted small-print">{t("Example: ")}<code>{e}</code></p> })}
+            <p class="route-preview"><code>{move || built.get().unwrap_or_else(|| t("fill in the required fields"))}</code></p>
             <div class="form-actions spread">
                 <span class="muted small-print">
-                    {(!route.maintainers.is_empty()).then(|| format!("Route by {} · ", route.maintainers.join(", ")))}
-                    <button class="link" on:click=move |_| open_in_new_tab(&docs)>"RSSHub docs"</button>
+                    {(!route.maintainers.is_empty()).then(|| tf!("Route by {names} · ", names = route.maintainers.join(", ")))}
+                    <button class="link" on:click=move |_| open_in_new_tab(&docs)>{t("RSSHub docs")}</button>
                 </span>
                 <button class="button primary" disabled=move || built.get().is_none() on:click=move |_| {
                     if let Some(u) = built.get_untracked() {
                         app.add_feed_prefill.set(Some(u));
                         app.modal.set(Modal::AddFeed);
                     }
-                }>"Preview and follow"</button>
+                }>{t("Preview and follow")}</button>
             </div>
         </div>
     }
@@ -255,11 +262,11 @@ fn FollowList() -> impl IntoView {
             busy.set(false);
             match r {
                 Ok(rep) => {
-                    app.toast(format!(
-                        "Imported {} feed{}",
-                        rep.feeds_added,
-                        if rep.feeds_added == 1 { "" } else { "s" }
-                    ));
+                    app.toast(if rep.feeds_added == 1 {
+                        t("Imported 1 feed")
+                    } else {
+                        tf!("Imported {n} feeds", n = rep.feeds_added)
+                    });
                     app.reload_tree();
                     app.modal.set(Modal::None);
                 }
@@ -280,18 +287,18 @@ fn FollowList() -> impl IntoView {
     };
     view! {
         <div class="discover-pane">
-            <p class="muted">"Paste the address of a public Lumen list (…/public/lists/name), or any OPML file."</p>
+            <p class="muted">{t("Paste the address of a public Lumen list (…/public/lists/name), or any OPML file.")}</p>
             <div class="add-input">
                 <Icon i=I::Layers />
-                <input type="url" placeholder="https://reader.example.com/public/lists/rust" aria-label="List address"
+                <input type="url" placeholder="https://reader.example.com/public/lists/rust" aria-label=t("List address")
                     prop:value=move || url.get() on:input=move |ev| url.set(event_target_value(&ev)) />
             </div>
             {move || error.get().map(|e| view! { <p class="error" role="alert">{e}</p> })}
             <div class="form-actions">
                 <button class="button" disabled=move || busy.get() || !url.with(|u| u.contains("/public/lists/")) on:click=follow_rss
-                    title="One feed with the list's latest entries">"Follow as one feed"</button>
+                    title=t("One feed with the list's latest entries")>{t("Follow as one feed")}</button>
                 <button class="button primary" disabled=move || busy.get() || url.with(|u| u.trim().is_empty()) on:click=import
-                    title="Subscribe to every feed in it">"Import its feeds"</button>
+                    title=t("Subscribe to every feed in it")>{t("Import its feeds")}</button>
             </div>
         </div>
     }

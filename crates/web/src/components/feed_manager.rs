@@ -11,7 +11,9 @@ use serde_json::json;
 use crate::{
     api,
     components::overlays::ModalShell,
+    i18n::t,
     state::{App, Modal, Source, app, folder_options},
+    tf,
     util::relative_time,
 };
 
@@ -160,7 +162,7 @@ pub fn FeedManager() -> impl IntoView {
         list
     });
 
-    let bulk = move |op: serde_json::Value, label: &'static str| {
+    let bulk = move |op: serde_json::Value, label: String| {
         let ids: Vec<i64> = selected.get_untracked().into_iter().collect();
         if ids.is_empty() {
             return;
@@ -170,11 +172,11 @@ pub fn FeedManager() -> impl IntoView {
             busy.set(false);
             match api::bulk_feeds(&ids, op).await {
                 Ok(()) => {
-                    app.toast(format!(
-                        "{label}: {} feed{}",
-                        ids.len(),
-                        if ids.len() == 1 { "" } else { "s" }
-                    ));
+                    app.toast(if ids.len() == 1 {
+                        tf!("{action}: 1 feed", action = label)
+                    } else {
+                        tf!("{action}: {n} feeds", action = label, n = ids.len())
+                    });
                     app.reload_tree();
                     load();
                 }
@@ -183,7 +185,7 @@ pub fn FeedManager() -> impl IntoView {
         });
     };
 
-    let header = move |label: &'static str, by: SortBy| {
+    let header = move |label: String, by: SortBy| {
         view! {
             <th scope="col" aria-sort=move || match sort.get() { (b, true) if b == by => "ascending", (b, false) if b == by => "descending", _ => "none" }>
                 <button class="th-sort" on:click=move |_| sort.update(|(b, asc)| { if *b == by { *asc = !*asc } else { *b = by; *asc = true } })>
@@ -194,93 +196,94 @@ pub fn FeedManager() -> impl IntoView {
     };
 
     view! {
-        <ModalShell title="Feed manager" wide=true>
+        <ModalShell title=t("Feed manager") wide=true>
             <div class="modal-body feed-manager">
                 <div class="import-tools">
-                    <input class="filter" type="search" placeholder="Filter by name, address or folder" aria-label="Filter feeds"
+                    <input class="filter" type="search" placeholder=t("Filter by name, address or folder") aria-label=t("Filter feeds")
                         prop:value=move || filter.get() on:input=move |ev| filter.set(event_target_value(&ev)) />
-                    <select class="filter fm-status" aria-label="Show" on:change=move |ev| status.set(event_target_value(&ev))>
-                        <option value="all">"All feeds"</option>
-                        <option value="failing">"Failing"</option>
-                        <option value="paused">"Paused"</option>
-                        <option value="quiet">"Quiet (under 1 a month)"</option>
+                    <select class="filter fm-status" aria-label=t("Show") on:change=move |ev| status.set(event_target_value(&ev))>
+                        <option value="all">{t("All feeds")}</option>
+                        <option value="failing">{t("Failing")}</option>
+                        <option value="paused">{t("Paused")}</option>
+                        <option value="quiet">{t("Quiet (under 1 a month)")}</option>
                         <option value="rsshub">"RSSHub"</option>
                     </select>
                 </div>
                 <div class="fm-bulk" class:active=move || selected.with(|s| !s.is_empty())>
-                    <span>{move || { let n = selected.with(|s| s.len()); if n == 0 { "Select feeds for bulk actions".to_string() } else { format!("{n} selected") } }}</span>
-                    <select aria-label="Move to folder" disabled=move || busy.get() on:change=move |ev| {
+                    <span>{move || { let n = selected.with(|s| s.len()); if n == 0 { t("Select feeds for bulk actions") } else { tf!("{n} selected", n = n) } }}</span>
+                    <select aria-label=t("Move to folder") disabled=move || busy.get() on:change=move |ev| {
                         let v = event_target_value(&ev);
                         if v.is_empty() { return; }
                         let folder: Option<i64> = if v == "root" { None } else { v.parse().ok() };
-                        bulk(json!({"op": "move", "folder_id": folder}), "Moved");
+                        bulk(json!({"op": "move", "folder_id": folder}), t("Moved"));
                     }>
-                        <option value="">"Move to…"</option>
-                        <option value="root">"Top level"</option>
+                        <option value="">{t("Move to…")}</option>
+                        <option value="root">{t("Top level")}</option>
                         {move || app.tree.with(folder_options).into_iter().map(|(id, name, depth)| view! {
                             <option value=id.to_string()>{format!("{}{}", "\u{2003}".repeat(depth), name)}</option>
                         }).collect_view()}
                     </select>
-                    <select aria-label="Change view" disabled=move || busy.get() on:change=move |ev| {
+                    <select aria-label=t("Change view") disabled=move || busy.get() on:change=move |ev| {
                         let v = event_target_value(&ev);
                         if v.is_empty() { return; }
-                        bulk(json!({"op": "set_view", "view_type": v}), "View changed");
+                        bulk(json!({"op": "set_view", "view_type": v}), t("View changed"));
                     }>
-                        <option value="">"View…"</option>
-                        {ViewType::ALL.into_iter().map(|v| view! { <option value=v.as_str()>{v.label()}</option> }).collect_view()}
+                        <option value="">{t("View…")}</option>
+                        {ViewType::ALL.into_iter().map(|v| view! { <option value=v.as_str()>{t(v.label())}</option> }).collect_view()}
                     </select>
-                    <select aria-label="Refresh interval" disabled=move || busy.get() on:change=move |ev| {
+                    <select aria-label=t("Refresh interval") disabled=move || busy.get() on:change=move |ev| {
                         let v = event_target_value(&ev);
                         if v.is_empty() { return; }
                         let secs: Option<i64> = v.parse().ok();
-                        bulk(json!({"op": "set_interval", "secs": secs}), "Interval set");
+                        bulk(json!({"op": "set_interval", "secs": secs}), t("Interval set"));
                     }>
-                        <option value="">"Refresh every…"</option>
-                        {INTERVALS.iter().map(|(l, s)| view! { <option value=s.map(|s| s.to_string()).unwrap_or_else(|| "auto".into())>{*l}</option> }).collect_view()}
+                        <option value="">{t("Refresh every…")}</option>
+                        {INTERVALS.iter().map(|(l, s)| view! { <option value=s.map(|s| s.to_string()).unwrap_or_else(|| "auto".into())>{t(l)}</option> }).collect_view()}
                     </select>
-                    <button class="button" disabled=move || busy.get() on:click=move |_| bulk(json!({"op": "refresh"}), "Refreshing")>"Refresh"</button>
-                    <button class="button" disabled=move || busy.get() on:click=move |_| bulk(json!({"op": "pause", "paused": true}), "Paused")>"Pause"</button>
-                    <button class="button" disabled=move || busy.get() on:click=move |_| bulk(json!({"op": "pause", "paused": false}), "Resumed")>"Resume"</button>
+                    <button class="button" disabled=move || busy.get() on:click=move |_| bulk(json!({"op": "refresh"}), t("Refreshing"))>{t("Refresh")}</button>
+                    <button class="button" disabled=move || busy.get() on:click=move |_| bulk(json!({"op": "pause", "paused": true}), t("Paused"))>{t("Pause")}</button>
+                    <button class="button" disabled=move || busy.get() on:click=move |_| bulk(json!({"op": "pause", "paused": false}), t("Resumed"))>{t("Resume")}</button>
                     <button class="button danger" disabled=move || busy.get() on:click=move |_| {
                         let n = selected.with_untracked(|s| s.len());
-                        if window().confirm_with_message(&format!("Unsubscribe from {n} feed{}? Starred entries are kept.", if n == 1 { "" } else { "s" })).unwrap_or(false) {
-                            bulk(json!({"op": "unsubscribe"}), "Unsubscribed");
+                        let msg = if n == 1 { t("Unsubscribe from 1 feed? Starred entries are kept.") } else { tf!("Unsubscribe from {n} feeds? Starred entries are kept.", n = n) };
+                        if window().confirm_with_message(&msg).unwrap_or(false) {
+                            bulk(json!({"op": "unsubscribe"}), t("Unsubscribed"));
                             selected.set(HashSet::new());
                         }
-                    }>"Unsubscribe"</button>
+                    }>{t("Unsubscribe")}</button>
                 </div>
                 <div class="fm-table-wrap">
                     <table class="fm-table">
                         <thead><tr>
-                            <th scope="col" class="fm-check"><input type="checkbox" aria-label="Select all shown"
+                            <th scope="col" class="fm-check"><input type="checkbox" aria-label=t("Select all shown")
                                 prop:checked=move || { let v = visible.get(); !v.is_empty() && selected.with(|s| v.iter().all(|r| s.contains(&r.feed.id))) }
                                 on:change=move |ev| {
                                     let on = event_target_checked(&ev);
                                     let ids: Vec<i64> = visible.with_untracked(|v| v.iter().map(|r| r.feed.id).collect());
                                     selected.update(|s| for id in ids { if on { s.insert(id); } else { s.remove(&id); } });
                                 } /></th>
-                            {header("Feed", SortBy::Name)}
-                            {header("Folder", SortBy::Folder)}
-                            {header("View", SortBy::View)}
-                            {header("Added", SortBy::Added)}
-                            {header("Per week", SortBy::PerWeek)}
-                            {header("Latest", SortBy::Latest)}
-                            {header("Status", SortBy::Status)}
+                            {header(t("Feed"), SortBy::Name)}
+                            {header(t("Folder"), SortBy::Folder)}
+                            {header(t("View"), SortBy::View)}
+                            {header(t("Added"), SortBy::Added)}
+                            {header(t("Per week"), SortBy::PerWeek)}
+                            {header(t("Latest"), SortBy::Latest)}
+                            {header(t("Status"), SortBy::Status)}
                         </tr></thead>
                         <tbody>
                             <For each=move || visible.get() key=|r| format!("{}-{}-{}-{}-{:?}-{}", r.feed.id, r.feed.paused, r.feed.error_count, r.feed.view_type.as_i64(), r.feed.folder_id, r.feed.display_title()) children=move |r| {
                                 let id = r.feed.id;
                                 let status = if r.feed.paused {
-                                    "Paused".to_string()
+                                    t("Paused")
                                 } else if r.feed.error_count > 0 {
-                                    format!("Failing: {}", r.feed.last_error.clone().unwrap_or_default())
+                                    tf!("Failing: {error}", error = r.feed.last_error.clone().unwrap_or_default())
                                 } else {
-                                    r.feed.last_success_at.map(|t| format!("OK · {}", relative_time(t))).unwrap_or_else(|| "Not fetched yet".into())
+                                    r.feed.last_success_at.map(|at| tf!("OK · {time}", time = relative_time(at))).unwrap_or_else(|| t("Not fetched yet"))
                                 };
                                 let failing = r.feed.error_count > 0;
                                 view! {
                                     <tr class:selected=move || selected.with(|s| s.contains(&id))>
-                                        <td class="fm-check"><input type="checkbox" aria-label=format!("Select {}", r.feed.display_title())
+                                        <td class="fm-check"><input type="checkbox" aria-label=tf!("Select {feed}", feed = r.feed.display_title())
                                             prop:checked=move || selected.with(|s| s.contains(&id))
                                             on:change=move |ev| { let on = event_target_checked(&ev); selected.update(|s| { if on { s.insert(id); } else { s.remove(&id); } }); } /></td>
                                         <td class="fm-name">
@@ -289,7 +292,7 @@ pub fn FeedManager() -> impl IntoView {
                                             <small title=r.feed.url.clone()>{r.feed.url.clone()}</small>
                                         </td>
                                         <td>{r.folder.clone()}</td>
-                                        <td>{r.feed.view_type.label()}</td>
+                                        <td>{t(r.feed.view_type.label())}</td>
                                         <td>{relative_time(r.feed.created_at)}</td>
                                         <td class="num">{r.stats.as_ref().map(|s| if s.per_week >= 10.0 { format!("{:.0}", s.per_week) } else { format!("{:.1}", s.per_week) }).unwrap_or_else(|| "0".into())}</td>
                                         <td>{r.stats.as_ref().and_then(|s| s.latest_at).map(relative_time).unwrap_or_else(|| "—".into())}</td>
@@ -300,7 +303,7 @@ pub fn FeedManager() -> impl IntoView {
                         </tbody>
                     </table>
                 </div>
-                <p class="muted small-print">{move || format!("{} of {} feeds", visible.with(|v| v.len()), stats.with(|s| rows(app, s).len()))}</p>
+                <p class="muted small-print">{move || tf!("{shown} of {total} feeds", shown = visible.with(|v| v.len()), total = stats.with(|s| rows(app, s).len()))}</p>
             </div>
         </ModalShell>
     }

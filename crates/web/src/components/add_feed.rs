@@ -6,8 +6,10 @@ use lumen_types::*;
 use crate::{
     api,
     components::overlays::ModalShell,
+    i18n::t,
     icons::{I, Icon},
     state::{Modal, Source, app, folder_options},
+    tf,
     util::{host, relative_time},
 };
 
@@ -75,9 +77,9 @@ pub fn AddFeed() -> impl IntoView {
             match api::discover(&u).await {
                 Ok(c) if c.is_empty() => {
                     busy.set(false);
-                    error.set(Some(
-                        "No feed found on that page. Try the feed's own URL.".into(),
-                    ));
+                    error.set(Some(t(
+                        "No feed found on that page. Try the feed's own URL.",
+                    )));
                 }
                 Ok(c) if c.len() == 1 => load_preview(c[0].url.clone()),
                 Ok(c) => {
@@ -117,7 +119,7 @@ pub fn AddFeed() -> impl IntoView {
                     app.reload_tree();
                     app.view.set(f.view_type);
                     app.select_source(Source::Feed(f.id));
-                    app.toast(format!("Following {}", f.display_title()));
+                    app.toast(tf!("Following {feed}", feed = f.display_title()));
                 }
                 Err(e) => {
                     busy.set(false);
@@ -128,26 +130,26 @@ pub fn AddFeed() -> impl IntoView {
     };
 
     view! {
-        <ModalShell title="Add a feed">
+        <ModalShell title=t("Add a feed")>
             <div class="modal-body">
                 <form class="add-input" on:submit=move |ev| { ev.prevent_default(); step.set(Step::Input); find(); }>
                     <Icon i=I::Rss />
-                    <input node_ref=input type="text" inputmode="url" placeholder="Site, feed URL or rsshub://route"
-                        aria-label="Feed or site address" autocomplete="off" spellcheck="false"
+                    <input node_ref=input type="text" inputmode="url" placeholder=t("Site, feed URL or rsshub://route")
+                        aria-label=t("Feed or site address") autocomplete="off" spellcheck="false"
                         prop:value=move || url.get() on:input=move |ev| url.set(event_target_value(&ev)) />
                     <button class="button primary" type="submit" disabled=move || busy.get() || url.with(|u| u.trim().is_empty())>
-                        {move || if busy.get() && matches!(step.get(), Step::Input) { "Looking…" } else { "Find" }}
+                        {move || if busy.get() && matches!(step.get(), Step::Input) { t("Looking…") } else { t("Find") }}
                     </button>
                 </form>
                 {move || error.get().map(|e| view! { <p class="error" role="alert">{e}</p> })}
 
                 {move || match step.get() {
                     Step::Input => view! {
-                        <p class="muted small">"Paste a website (Lumen finds its feed), a feed URL (RSS, Atom, JSON Feed) or an RSSHub route like "<code>"rsshub://github/issue/rust-lang/rust"</code>". Type a word to search RSSHub."</p>
-                        <p class="muted small">"No feed? "<button class="link" on:click=move |_| app.modal.set(Modal::Discover)>"Discover"</button>" can browse RSSHub routes, follow a shared list or turn a web page into a feed."</p>
+                        <p class="muted small">{t("Paste a website (Lumen finds its feed), a feed URL (RSS, Atom, JSON Feed) or an RSSHub route like ")}<code>"rsshub://github/issue/rust-lang/rust"</code>{t(". Type a word to search RSSHub.")}</p>
+                        <p class="muted small">{t("No feed? ")}<button class="link" on:click=move |_| app.modal.set(Modal::Discover)>{t("Discover")}</button>{t(" can browse RSSHub routes, follow a shared list or turn a web page into a feed.")}</p>
                     }.into_any(),
                     Step::Choose(cands) => view! {
-                        <p class="muted">"This site has several feeds:"</p>
+                        <p class="muted">{t("This site has several feeds:")}</p>
                         <ul class="choices" role="list">
                             {cands.into_iter().map(|c| {
                                 let u = c.url.clone();
@@ -170,31 +172,31 @@ pub fn AddFeed() -> impl IntoView {
                                     {p.image.clone().map(|i| view! { <img class="preview-img" src=crate::util::proxied(&i, true) alt="" /> })}
                                     <div>
                                         <h3>{p.title.clone().unwrap_or_else(|| host(&p.url))}</h3>
-                                        <p class="muted small">{p.site_url.clone().map(|s| host(&s)).unwrap_or_else(|| host(&p.url))}" · "{p.entry_count}" entries"
-                                            {p.updates_per_week.map(|w| format!(" · about {} a week", if w >= 10.0 { format!("{w:.0}") } else { format!("{w:.1}") }))}</p>
+                                        <p class="muted small">{p.site_url.clone().map(|s| host(&s)).unwrap_or_else(|| host(&p.url))}" · "{tf!("{n} entries", n = p.entry_count)}
+                                            {p.updates_per_week.map(|w| tf!(" · about {n} a week", n = if w >= 10.0 { format!("{w:.0}") } else { format!("{w:.1}") }))}</p>
                                     </div>
                                 </div>
                                 {p.description.clone().map(|d| view! { <p class="preview-desc">{d}</p> })}
                                 <ul class="preview-recent" role="list">
                                     {p.recent.iter().map(|r| view! {
-                                        <li><span>{r.title.clone().unwrap_or_else(|| "Untitled".into())}</span>
-                                        {r.published_at.map(|t| view! { <time class="muted">{relative_time(t)}</time> })}</li>
+                                        <li><span>{r.title.clone().unwrap_or_else(|| t("Untitled"))}</span>
+                                        {r.published_at.map(|at| view! { <time class="muted">{relative_time(at)}</time> })}</li>
                                     }).collect_view()}
                                 </ul>
                                 {match already {
                                     Some(id) => view! {
                                         <div class="form-actions">
-                                            <p class="muted">"You already follow this feed."</p>
-                                            <button class="button" on:click=move |_| { app.modal.set(Modal::None); app.select_source(Source::Feed(id)); }>"Open it"</button>
+                                            <p class="muted">{t("You already follow this feed.")}</p>
+                                            <button class="button" on:click=move |_| { app.modal.set(Modal::None); app.select_source(Source::Feed(id)); }>{t("Open it")}</button>
                                         </div>
                                     }.into_any(),
                                     None => view! {
                                         <div class="form-grid">
-                                            <label>"Name"<input type="text" placeholder=p.title.clone().unwrap_or_default()
+                                            <label>{t("Name")}<input type="text" placeholder=p.title.clone().unwrap_or_default()
                                                 prop:value=move || title.get() on:input=move |ev| title.set(event_target_value(&ev)) /></label>
-                                            <label>"Folder"
+                                            <label>{t("Folder")}
                                                 <select on:change=move |ev| folder.set(event_target_value(&ev).parse().ok())>
-                                                    <option value="" selected=move || folder.get().is_none()>"No folder"</option>
+                                                    <option value="" selected=move || folder.get().is_none()>{t("No folder")}</option>
                                                     {move || app.tree.with(folder_options).into_iter().map(|(id, name, depth)| view! {
                                                         <option value=id.to_string() selected=move || folder.get() == Some(id)>
                                                             {format!("{}{}", "\u{2003}".repeat(depth), name)}
@@ -202,21 +204,21 @@ pub fn AddFeed() -> impl IntoView {
                                                     }).collect_view()}
                                                 </select>
                                             </label>
-                                            <label>"View"
+                                            <label>{t("View")}
                                                 <select on:change=move |ev| view_type.set(ViewType::from_i64(event_target_value(&ev).parse().unwrap_or(0)))>
                                                     {ViewType::ALL.into_iter().map(|v| view! {
-                                                        <option value=v.as_i64().to_string() selected=move || view_type.get() == v>{v.label()}</option>
+                                                        <option value=v.as_i64().to_string() selected=move || view_type.get() == v>{t(v.label())}</option>
                                                     }).collect_view()}
                                                 </select>
                                             </label>
                                         </div>
                                         <label class="setting">
-                                            <span class="setting-text"><span>"Hide from the All timeline"</span><small>"Still shown when you open the feed."</small></span>
+                                            <span class="setting-text"><span>{t("Hide from the All timeline")}</span><small>{t("Still shown when you open the feed.")}</small></span>
                                             <input type="checkbox" class="switch" prop:checked=move || hide.get() on:change=move |ev| hide.set(event_target_checked(&ev)) />
                                         </label>
                                         <div class="form-actions">
                                             <button class="button primary" disabled=move || busy.get() on:click=move |_| follow(p_follow.clone())>
-                                                {move || if busy.get() { "Following…" } else { "Follow" }}
+                                                {move || if busy.get() { t("Following…") } else { t("Follow") }}
                                             </button>
                                         </div>
                                     }.into_any(),

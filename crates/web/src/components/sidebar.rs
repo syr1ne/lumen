@@ -6,10 +6,12 @@ use lumen_types::*;
 
 use crate::{
     api,
+    i18n::t,
     icons::{I, Icon, view_icon},
     state::{
         App, MenuState, Modal, Pane, Source, TreeKey, TreeRow, app, unread_by_view, visible_rows,
     },
+    tf,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -34,7 +36,7 @@ pub fn Sidebar() -> impl IntoView {
     let new_folder = move |_| {
         spawn_local(async move {
             match api::create_folder(&NewFolder {
-                name: "New folder".into(),
+                name: t("New folder"),
                 ..Default::default()
             })
             .await
@@ -43,28 +45,28 @@ pub fn Sidebar() -> impl IntoView {
                     app.reload_tree();
                     app.renaming.set(Some(TreeKey::Folder(f.id)));
                 }
-                Err(e) => app.error(format!("Couldn't create folder: {e}")),
+                Err(e) => app.error(tf!("Couldn't create folder: {error}", error = e)),
             }
         });
     };
 
     view! {
-        <nav class="sidebar" aria-label="Subscriptions" on:click=move |_| app.focus.set(Pane::Sidebar)>
+        <nav class="sidebar" aria-label=t("Subscriptions") on:click=move |_| app.focus.set(Pane::Sidebar)>
             <header class="sidebar-head">
                 <div class="brand"><span class="brand-mark" aria-hidden="true"></span>"Lumen"</div>
                 <div class="head-actions">
-                    <button class="icon-btn" title="Search and commands (⌘K)" aria-label="Search and commands"
+                    <button class="icon-btn" title=t("Search and commands (⌘K)") aria-label=t("Search and commands")
                         on:click=move |_| app.modal.set(Modal::Palette)>
                         <Icon i=I::Search />
                     </button>
-                    <button class="icon-btn" title="Add feed (⌘N)" aria-label="Add feed"
+                    <button class="icon-btn" title=t("Add feed (⌘N)") aria-label=t("Add feed")
                         on:click=move |_| app.modal.set(Modal::AddFeed)>
                         <Icon i=I::Plus />
                     </button>
                 </div>
             </header>
 
-            <div class="views" role="tablist" aria-label="Views"
+            <div class="views" role="tablist" aria-label=t("Views")
                 style=move || format!("grid-template-columns:repeat({}, 1fr)", app.ui.with(|u| u.visible_views().len()))>
                 {move || app.ui.with(|u| u.visible_views()).into_iter().enumerate().map(|(i, v)| {
                     let count = move || by_view.with(|m| m.get(&v).copied().unwrap_or(0));
@@ -72,42 +74,42 @@ pub fn Sidebar() -> impl IntoView {
                         <button role="tab" class="view-tab"
                             class:active=move || app.view.get() == v
                             aria-selected=move || (app.view.get() == v).to_string()
-                            title=format!("{} ({})", v.label(), i + 1)
+                            title=format!("{} ({})", t(v.label()), i + 1)
                             on:click=move |_| app.set_view(v)>
                             <Icon i=view_icon(v) />
                             <Show when=move || { count() > 0 }>
-                                <span class="dot" aria-label=move || format!("{} unread", count())></span>
+                                <span class="dot" aria-label=move || tf!("{count} unread", count = count())></span>
                             </Show>
                         </button>
                     }
                 }).collect_view()}
             </div>
-            <div class="view-name">{move || app.view.get().label()}</div>
+            <div class="view-name">{move || t(app.view.get().label())}</div>
 
             <ul class="collections" role="list">
-                <CollectionItem label="All" icon=I::Layers source=Source::All
+                <CollectionItem label=t("All") icon=I::Layers source=Source::All
                     count=Signal::derive(move || by_view.with(|m| m.get(&app.view.get()).copied().unwrap_or(0))) />
-                <CollectionItem label="Starred" icon=I::Star source=Source::Starred count=Signal::derive(|| 0) />
-                <CollectionItem label="Read later" icon=I::Bookmark source=Source::ReadLater count=Signal::derive(|| 0) />
-                <CollectionItem label="History" icon=I::History source=Source::History count=Signal::derive(|| 0) />
-                <CollectionItem label="Everything" icon=I::Inbox source=Source::Everything
+                <CollectionItem label=t("Starred") icon=I::Star source=Source::Starred count=Signal::derive(|| 0) />
+                <CollectionItem label=t("Read later") icon=I::Bookmark source=Source::ReadLater count=Signal::derive(|| 0) />
+                <CollectionItem label=t("History") icon=I::History source=Source::History count=Signal::derive(|| 0) />
+                <CollectionItem label=t("Everything") icon=I::Inbox source=Source::Everything
                     count=Signal::derive(move || app.tree.with(|t| t.total_unread)) />
             </ul>
 
             <div class="section-head">
-                <span>"Subscriptions"</span>
+                <span>{t("Subscriptions")}</span>
                 <div class="head-actions">
-                    <button class="icon-btn small" title="New folder" aria-label="New folder" on:click=new_folder>
+                    <button class="icon-btn small" title=t("New folder") aria-label=t("New folder") on:click=new_folder>
                         <Icon i=I::Folder size=16 />
                     </button>
-                    <button class="icon-btn small" title="Collapse all folders (Shift+C)" aria-label="Collapse all folders"
+                    <button class="icon-btn small" title=t("Collapse all folders (Shift+C)") aria-label=t("Collapse all folders")
                         on:click=move |_| app.set_all_collapsed(true)>
                         <Icon i=I::Chevron size=16 />
                     </button>
                 </div>
             </div>
 
-            <ul class="tree" role="tree" aria-label="Feeds and folders">
+            <ul class="tree" role="tree" aria-label=t("Feeds and folders")>
                 <For
                     each=move || rows.get()
                     key=|row| format!("{row:?}")
@@ -119,9 +121,9 @@ pub fn Sidebar() -> impl IntoView {
             </ul>
             <Show when=move || rows.with(|r| r.is_empty()) && app.tree.with(|t| t.folders.is_empty() && t.feeds.is_empty())>
                 <div class="empty-hint">
-                    <p>"No subscriptions yet."</p>
-                    <p><kbd>"⌘K"</kbd>" or "<button class="link" on:click=move |_| app.modal.set(Modal::AddFeed)>"add a feed"</button>
-                    ", or "<button class="link" on:click=move |_| app.modal.set(Modal::Data)>"import OPML"</button>"."</p>
+                    <p>{t("No subscriptions yet.")}</p>
+                    <p><kbd>"⌘K"</kbd>{t(" or ")}<button class="link" on:click=move |_| app.modal.set(Modal::AddFeed)>{t("add a feed")}</button>
+                    {t(", or ")}<button class="link" on:click=move |_| app.modal.set(Modal::Data)>{t("import OPML")}</button>"."</p>
                 </div>
             </Show>
             <div class="root-drop"
@@ -137,7 +139,7 @@ pub fn Sidebar() -> impl IntoView {
                     }
                     dragging.set(vec![]);
                 }>
-                "Drop here to move to the top level"
+                {t("Drop here to move to the top level")}
             </div>
             <crate::components::collections::CollectionsSidebar />
         </nav>
@@ -145,12 +147,7 @@ pub fn Sidebar() -> impl IntoView {
 }
 
 #[component]
-fn CollectionItem(
-    label: &'static str,
-    icon: I,
-    source: Source,
-    count: Signal<i64>,
-) -> impl IntoView {
+fn CollectionItem(label: String, icon: I, source: Source, count: Signal<i64>) -> impl IntoView {
     let app = app();
     let s1 = source.clone();
     let s2 = source.clone();
@@ -207,8 +204,12 @@ fn TreeItem(
                 .clone()
                 .filter(|_| feed.error_count > 0)
                 .map(|e| match feed.error_since {
-                    Some(t) => format!("Failing since {} ago: {e}", crate::util::relative_time(t)),
-                    None => format!("Last refresh failed: {e}"),
+                    Some(since) => tf!(
+                        "Failing since {time} ago: {error}",
+                        time = crate::util::relative_time(since),
+                        error = e
+                    ),
+                    None => tf!("Last refresh failed: {error}", error = e),
                 }),
             feed.site_url
                 .as_deref()
@@ -323,7 +324,7 @@ fn TreeItem(
                 {if is_folder {
                     view! {
                         <button class="chevron" class:open=!collapsed class:hidden=!has_children
-                            aria-label=if collapsed { "Expand" } else { "Collapse" }
+                            aria-label=if collapsed { t("Expand") } else { t("Collapse") }
                             tabindex="-1" on:click=toggle>
                             <Icon i=I::Chevron size=14 />
                         </button>
@@ -344,7 +345,7 @@ fn TreeItem(
                 } else {
                     view! { <span class="row-label">{label_clone.clone()}</span> }.into_any()
                 }}
-                {error.is_some().then(|| view! { <span class="err-dot" aria-label="Refresh failing"></span> })}
+                {error.is_some().then(|| view! { <span class="err-dot" aria-label=t("Refresh failing")></span> })}
                 {move || (unread > 0 && show_counts()).then(|| view! { <span class="count">{unread}</span> })}
             </div>
         </li>
@@ -372,7 +373,7 @@ fn GroupRow(row: TreeRow) -> impl IntoView {
         unreachable!()
     };
     let id2 = id.clone();
-    let title = format!("{count} feeds from {host}");
+    let title = tf!("{count} feeds from {host}", count = count, host = host);
     view! {
         <li role="treeitem" class="tree-item" aria-expanded=(!collapsed).to_string()>
             <div class="row group-row" style:padding-left=format!("{}px", 10 + depth * 14)
@@ -464,12 +465,12 @@ fn RenameInput(target: TreeKey, initial: String) -> impl IntoView {
             };
             match result {
                 Ok(()) => app.reload_tree(),
-                Err(e) => app.error(format!("Couldn't rename: {e}")),
+                Err(e) => app.error(tf!("Couldn't rename: {error}", error = e)),
             }
         });
     };
     view! {
-        <input class="rename" node_ref=input value=initial aria-label="New name"
+        <input class="rename" node_ref=input value=initial aria-label=t("New name")
             on:click=|ev| ev.stop_propagation()
             on:keydown=move |ev| match ev.key().as_str() {
                 "Enter" => commit(),
@@ -540,7 +541,7 @@ fn perform_drop(app: App, items: &[TreeKey], target: TreeKey, zone: Zone) {
             }
             (TreeKey::Folder(id), Zone::Into, TreeKey::Folder(fid)) => {
                 if tree_contains(&tree, id, fid) {
-                    app.error("A folder can't be moved into itself or its sub-folders");
+                    app.error(t("A folder can't be moved into itself or its sub-folders"));
                 } else {
                     app.move_folder(id, Some(fid), None)
                 }
@@ -556,7 +557,7 @@ fn perform_drop(app: App, items: &[TreeKey], target: TreeKey, zone: Zone) {
             }
             (TreeKey::Folder(id), z, TreeKey::Folder(_)) => {
                 if target_parent.is_some_and(|p| tree_contains(&tree, id, p)) {
-                    app.error("A folder can't be moved into itself or its sub-folders");
+                    app.error(t("A folder can't be moved into itself or its sub-folders"));
                     continue;
                 }
                 let sort = neighbour_sort(
@@ -570,7 +571,7 @@ fn perform_drop(app: App, items: &[TreeKey], target: TreeKey, zone: Zone) {
             (TreeKey::Feed(id), _, TreeKey::Folder(_)) => app.move_feed(id, target_parent, None),
             (TreeKey::Folder(id), _, TreeKey::Feed(_)) => {
                 if target_parent.is_some_and(|p| tree_contains(&tree, id, p)) {
-                    app.error("A folder can't be moved into itself or its sub-folders");
+                    app.error(t("A folder can't be moved into itself or its sub-folders"));
                 } else {
                     app.move_folder(id, target_parent, None)
                 }
