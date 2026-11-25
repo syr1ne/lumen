@@ -19,6 +19,61 @@ pub struct Inbox {
     pub created_at: i64,
     #[serde(default)]
     pub unread: i64,
+    /// Read newsletters from a mailbox (the password is never returned).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub imap: Option<ImapConfig>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub imap_status: Option<ImapStatus>,
+}
+
+/// A mailbox an inbox polls.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(default)]
+pub struct ImapConfig {
+    pub host: String,
+    pub port: u16,
+    pub username: String,
+    /// Mailbox folder, e.g. `INBOX` or `Newsletters`.
+    pub folder: String,
+    /// Implicit TLS (port 993). Plain connections are only allowed to localhost.
+    pub tls: bool,
+    /// Flag fetched messages as read in the mailbox.
+    pub mark_seen: bool,
+    /// The address mail is sent to (shown and copied; optional).
+    pub address: Option<String>,
+}
+
+impl Default for ImapConfig {
+    fn default() -> Self {
+        ImapConfig {
+            host: String::new(),
+            port: 993,
+            username: String::new(),
+            folder: "INBOX".into(),
+            tls: true,
+            mark_seen: false,
+            address: None,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct ImapStatus {
+    pub has_password: bool,
+    pub last_checked_at: Option<i64>,
+    pub last_error: Option<String>,
+}
+
+/// Set (or remove, with `imap: null`) an inbox's mailbox. `password`:
+/// absent keeps the stored one.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct ImapInput {
+    pub imap: Option<ImapConfig>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub password: Option<String>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]

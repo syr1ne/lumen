@@ -1100,3 +1100,44 @@ async fn rsshub_fallback_instances_and_route_catalogue() {
     assert_eq!(st, StatusCode::OK);
     assert!(opml.as_str().unwrap().contains("xmlUrl"));
 }
+
+#[tokio::test]
+async fn inbox_mailbox_settings_hide_the_password() {
+    let (app, _) = app().await;
+    let (_, inbox) = call(
+        &app,
+        "POST",
+        "/api/inboxes",
+        Some(json!({"handle": "mail", "title": "Mail"})),
+    )
+    .await;
+    let id = inbox["id"].as_i64().unwrap();
+    let (st, _) = call(
+        &app,
+        "PUT",
+        &format!("/api/inboxes/{id}/imap"),
+        Some(json!({"imap": {"host": "imap.example.com", "username": "me", "tls": false}})),
+    )
+    .await;
+    assert_eq!(
+        st,
+        StatusCode::UNPROCESSABLE_ENTITY,
+        "plain IMAP to a remote host is refused"
+    );
+    let (st, saved) = call(&app, "PUT", &format!("/api/inboxes/{id}/imap"),
+        Some(json!({"imap": {"host": "imap.example.com", "username": "me", "address": "news@example.com"}, "password": "pw123"}))).await;
+    assert_eq!(st, StatusCode::OK, "{saved}");
+    assert_eq!(saved["imap"]["folder"], "INBOX");
+    assert_eq!(saved["imap_status"]["has_password"], true);
+    assert!(!saved.to_string().contains("pw123"));
+    let (st, _) = call(
+        &app,
+        "PUT",
+        &format!("/api/inboxes/{id}/imap"),
+        Some(json!({"imap": null})),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+    let (_, list) = call(&app, "GET", "/api/inboxes", None).await;
+    assert!(list[0]["imap"].is_null());
+}

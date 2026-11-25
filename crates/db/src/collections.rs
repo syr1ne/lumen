@@ -23,11 +23,25 @@ struct InboxRow {
     view_type: i64,
     created_at: i64,
     unread: i64,
+    imap_json: Option<String>,
+    has_imap_password: bool,
+    imap_checked_at: Option<i64>,
+    imap_error: Option<String>,
 }
 
 impl From<InboxRow> for Inbox {
     fn from(r: InboxRow) -> Self {
+        let imap: Option<lumen_types::ImapConfig> = r
+            .imap_json
+            .as_deref()
+            .and_then(|j| serde_json::from_str(j).ok());
         Inbox {
+            imap_status: imap.as_ref().map(|_| lumen_types::ImapStatus {
+                has_password: r.has_imap_password,
+                last_checked_at: r.imap_checked_at,
+                last_error: r.imap_error.clone(),
+            }),
+            imap,
             id: r.id,
             handle: r.handle,
             title: r.title,
@@ -40,8 +54,19 @@ impl From<InboxRow> for Inbox {
 }
 
 const INBOX_SELECT: &str = "SELECT i.id, i.handle, i.title, i.webhook_secret, i.view_type, i.created_at,
-    (SELECT COUNT(*) FROM entries e WHERE e.inbox_id = i.id AND e.read_at IS NULL AND e.hidden = 0) AS unread
+    (SELECT COUNT(*) FROM entries e WHERE e.inbox_id = i.id AND e.read_at IS NULL AND e.hidden = 0) AS unread,
+    i.imap_json, i.imap_secret IS NOT NULL AS has_imap_password, i.imap_checked_at, i.imap_error
     FROM inboxes i";
+
+/// An inbox with a mailbox to poll.
+#[derive(Debug, Clone)]
+pub struct ImapJob {
+    pub inbox: Inbox,
+    pub config: lumen_types::ImapConfig,
+    pub password_enc: Option<Vec<u8>>,
+    pub uid_validity: Option<u32>,
+    pub last_uid: Option<u32>,
+}
 
 #[derive(sqlx::FromRow)]
 struct ListRow {
@@ -171,6 +196,88 @@ impl Db {
                 .await?;
         }
         self.inbox(id).await
+    }
+
+    /// Set or remove an inbox's mailbox. `password`: `None` keeps it.
+    pub async fn set_inbox_imap(
+        &self,
+        id: i64,
+        config: Option<&lumen_types::ImapConfig>,
+        password_enc: Option<Vec<u8>>,
+    ) -> DbResult<Inbox> {
+        self.inbox(id).await?;
+        match config {
+            Some(c) => {
+                sqlx::query("UPDATE inboxes SET imap_json = ?, imap_error = NULL WHERE id = ?")
+                    .bind(serde_json::to_string(c)?)
+                    .bind(id)
+                    .execute(&self.pool)
+                    .await?;
+                if let Some(p) = password_enc {
+                    sqlx::query("UPDATE inboxes SET imap_secret = ? WHERE id = ?")
+                        .bind(p)
+                        .bind(id)
+                        .execute(&self.pool)
+                        .await?;
+                }
+            }
+            None => {
+                sqlx::query(
+                    "UPDATE inboxes SET imap_json = NULL, imap_secret = NULL, imap_uid_validity = NULL,
+                        imap_last_uid = NULL, imap_checked_at = NULL, imap_error = NULL WHERE id = ?",
+                )
+                .bind(id)
+                .execute(&self.pool)
+                .await?;
+            }
+        }
+        self.inbox(id).await
+    }
+
+    pub async fn imap_jobs(&self) -> DbResult<Vec<ImapJob>> {
+        // (id, sealed password, UIDVALIDITY, last UID)
+        type Row = (i64, Option<Vec<u8>>, Option<i64>, Option<i64>);
+        let rows: Vec<Row> = sqlx::query_as(
+            "SELECT id, imap_secret, imap_uid_validity, imap_last_uid FROM inboxes WHERE imap_json IS NOT NULL",
+        )
+        .fetch_all(&self.pool)
+        .await?;
+        let mut out = vec![];
+        for (id, password_enc, validity, last) in rows {
+            let inbox = self.inbox(id).await?;
+            if let Some(config) = inbox.imap.clone() {
+                out.push(ImapJob {
+                    inbox,
+                    config,
+                    password_enc,
+                    uid_validity: validity.map(|v| v as u32),
+                    last_uid: last.map(|v| v as u32),
+                });
+            }
+        }
+        Ok(out)
+    }
+
+    /// Record a mailbox check: the newest UID seen, or an error.
+    pub async fn record_imap(
+        &self,
+        id: i64,
+        uid_validity: Option<u32>,
+        last_uid: Option<u32>,
+        error: Option<&str>,
+    ) -> DbResult<()> {
+        sqlx::query(
+            "UPDATE inboxes SET imap_checked_at = ?, imap_error = ?,
+                imap_uid_validity = COALESCE(?, imap_uid_validity), imap_last_uid = COALESCE(?, imap_last_uid) WHERE id = ?",
+        )
+        .bind(now_ms())
+        .bind(error)
+        .bind(uid_validity.map(i64::from))
+        .bind(last_uid.map(i64::from))
+        .bind(id)
+        .execute(&self.pool)
+        .await?;
+        Ok(())
     }
 
     pub async fn rotate_inbox_secret(&self, id: i64) -> DbResult<Inbox> {

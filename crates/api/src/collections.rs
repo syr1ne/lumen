@@ -471,3 +471,33 @@ ul{{list-style:none;padding:0;margin:0}}li{{padding:14px 0;border-bottom:1px sol
         n = feeds.len(),
     )
 }
+
+/// Set up (or remove, with `imap: null`) an inbox's mailbox.
+#[utoipa::path(put, path = "/api/inboxes/{id}/imap", tag = "collections", params(("id" = i64, Path)), request_body = lumen_types::ImapInput,
+    responses((status = 200, body = Inbox), (status = 404, body = ErrorBody), (status = 422, body = ErrorBody)))]
+pub async fn set_inbox_imap(
+    State(s): State<AppState>,
+    Path(id): Path<i64>,
+    Json(i): Json<lumen_types::ImapInput>,
+) -> ApiResult<Json<Inbox>> {
+    let inbox = s.engine.set_inbox_imap(id, &i).await?;
+    s.engine.emit(lumen_core::Event::CollectionsChanged);
+    Ok(Json(inbox))
+}
+
+#[derive(Serialize, ToSchema)]
+pub struct MailChecked {
+    added: usize,
+}
+
+/// Check an inbox's mailbox now.
+#[utoipa::path(post, path = "/api/inboxes/{id}/imap/check", tag = "collections", params(("id" = i64, Path)),
+    responses((status = 200, body = MailChecked), (status = 404, body = ErrorBody), (status = 422, body = ErrorBody)))]
+pub async fn check_inbox_mail(
+    State(s): State<AppState>,
+    Path(id): Path<i64>,
+) -> ApiResult<Json<MailChecked>> {
+    Ok(Json(MailChecked {
+        added: s.engine.check_inbox_mail(id).await?,
+    }))
+}

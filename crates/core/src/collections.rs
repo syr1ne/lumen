@@ -168,6 +168,18 @@ impl Engine {
         if items.is_empty() || items.len() > 100 {
             return Err(EngineError::Invalid("send between 1 and 100 items".into()));
         }
+        self.store_inbox_items(&inbox, items).await
+    }
+
+    /// Store items in an inbox (webhook or mailbox), running new-entry rules.
+    pub(crate) async fn store_inbox_items(
+        &self,
+        inbox: &Inbox,
+        items: &[InboxItem],
+    ) -> EngineResult<Vec<i64>> {
+        if items.is_empty() {
+            return Ok(vec![]);
+        }
         let mut entries = items
             .iter()
             .enumerate()
@@ -176,7 +188,7 @@ impl Engine {
                     .map_err(|e| EngineError::Invalid(format!("item {}: {e}", i + 1)))
             })
             .collect::<Result<Vec<_>, _>>()?;
-        let src = Self::inbox_ctx(&inbox);
+        let src = Self::inbox_ctx(inbox);
         self.rewrite_incoming(&src, &mut entries).await?;
         let out = self.db().insert_inbox_entries(inbox.id, &entries).await?;
         self.enqueue_media_probes(&out.inserted).await?;

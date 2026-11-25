@@ -486,3 +486,15 @@ pub async fn scrape_preview(url: &str, config: &ScrapeConfig) -> ApiResult<Scrap
     )
     .await
 }
+
+pub async fn set_inbox_imap(id: i64, i: &ImapInput) -> ApiResult<Inbox> {
+    with_body(Method::PUT, &format!("/api/inboxes/{id}/imap"), i).await
+}
+
+pub async fn check_inbox_mail(id: i64) -> ApiResult<serde_json::Value> {
+    send(
+        Request::post(&format!("/api/inboxes/{id}/imap/check")),
+        None,
+    )
+    .await
+}

@@ -151,6 +151,14 @@ pub fn router(engine: Engine) -> Router {
             post(collections::inbox_webhook),
         )
         .route(
+            "/api/inboxes/{id}/imap",
+            axum::routing::put(collections::set_inbox_imap),
+        )
+        .route(
+            "/api/inboxes/{id}/imap/check",
+            post(collections::check_inbox_mail),
+        )
+        .route(
             "/api/lists",
             get(collections::list_lists).post(collections::create_list),
         )

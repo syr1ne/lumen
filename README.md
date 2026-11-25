@@ -62,7 +62,7 @@ cd crates/web && trunk serve    # live-reloading UI on :8080; it proxies /api to
 | `LUMEN_SECRET_KEY` | (unset) | Base64 32-byte key used instead of `DATA_DIR/secret.key`, e.g. from a secrets manager. |
 | `LUMEN_VAPID_SUBJECT` | `mailto:lumen@localhost` | Contact sent to browser push services with Web Push notifications. |
 
-Notification channels (ntfy, Gotify, Telegram, webhooks, browser push) are configured under Settings › Notifications; their tokens are stored encrypted with that key and are never sent back to the browser.
+Notification channels (ntfy, Gotify, Telegram, webhooks, browser push), integrations and inbox mailboxes (IMAP) are configured in the app; their tokens and passwords are stored encrypted with that key and are never sent back to the browser. Mailboxes are checked every 5 minutes over TLS (plain IMAP only to localhost).
 
 Images and media live under `GET/PUT /api/settings/media`:
 

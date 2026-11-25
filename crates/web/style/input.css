@@ -841,3 +841,8 @@
   .scrape-grid { grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); }
   .scrape-grid label:first-child { grid-column: auto; }
 }
+@layer components {
+  .mailbox summary { cursor: pointer; list-style: none; }
+  .mailbox summary h3 { display: inline-flex; }
+  .mailbox[open] { gap: 8px; }
+}

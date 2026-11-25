@@ -45,7 +45,7 @@ use crate::{
         crate::rules::delete_channel, crate::rules::test_channel, crate::rules::vapid_key,
         crate::collections::list_inboxes, crate::collections::create_inbox, crate::collections::update_inbox,
         crate::collections::rotate_inbox_secret, crate::collections::delete_inbox, crate::collections::inbox_webhook,
-        crate::collections::delete_entry, crate::collections::list_lists, crate::collections::create_list,
+        crate::collections::delete_entry, crate::collections::set_inbox_imap, crate::collections::check_inbox_mail, crate::collections::list_lists, crate::collections::create_list,
         crate::collections::get_list, crate::collections::update_list, crate::collections::patch_list_feeds,
         crate::collections::delete_list, crate::collections::list_smart, crate::collections::create_smart,
         crate::collections::update_smart, crate::collections::delete_smart,

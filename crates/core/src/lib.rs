@@ -7,6 +7,7 @@ pub mod collections;
 pub mod discover;
 pub mod fetch;
 pub mod fulltext;
+pub mod imap;
 pub mod integrations;
 mod jobs;
 pub mod media;

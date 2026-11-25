@@ -560,6 +560,7 @@ pub fn InboxDialog(id: Option<i64>) -> impl IntoView {
                             <p class="muted">"POST JSON (one item or an array) with the secret in the "<code>"X-Lumen-Secret"</code>" header. Fields: guid, title, url, content (HTML), author, publishedAt, media. Expose only this path if Lumen sits behind a proxy; see the README."</p>
                             <pre class="example">{example}</pre>
                         </div>
+                        <MailboxForm inbox=i.clone() on_saved=Callback::new(move |i: Inbox| existing.set(Some(i))) />
                     }
                 })}
             </div>
@@ -650,5 +651,99 @@ pub fn SmartDialog(id: Option<i64>) -> impl IntoView {
                 </div>
             </div>
         </ModalShell>
+    }
+}
+
+/// Read newsletters from a mailbox over IMAP.
+#[component]
+fn MailboxForm(inbox: Inbox, on_saved: Callback<Inbox>) -> impl IntoView {
+    let app = app();
+    let id = inbox.id;
+    let cfg = RwSignal::new(inbox.imap.clone().unwrap_or_default());
+    let password = RwSignal::new(String::new());
+    let status = inbox.imap_status.clone();
+    let has = inbox.imap.is_some();
+    let busy = RwSignal::new(false);
+    let text = move |label: &'static str,
+                     placeholder: &'static str,
+                     get: fn(&ImapConfig) -> String,
+                     set: fn(&mut ImapConfig, String)| {
+        view! {
+            <label>{label}<input type="text" placeholder=placeholder prop:value=move || cfg.with(get)
+                on:input=move |ev| { let v = event_target_value(&ev); cfg.update(|c| set(c, v)); } /></label>
+        }
+    };
+    let save = move |remove: bool| {
+        busy.set(true);
+        let input = ImapInput {
+            imap: (!remove).then(|| cfg.get_untracked()),
+            password: Some(password.get_untracked()).filter(|p| !p.is_empty()),
+        };
+        spawn_local(async move {
+            busy.set(false);
+            match api::set_inbox_imap(id, &input).await {
+                Ok(i) => {
+                    app.toast(if remove {
+                        "Mailbox removed"
+                    } else {
+                        "Mailbox saved; it's checked every 5 minutes"
+                    });
+                    password.set(String::new());
+                    on_saved.run(i);
+                    app.reload_collections();
+                }
+                Err(e) => app.error(e.message),
+            }
+        });
+    };
+    let check = move |_| {
+        busy.set(true);
+        spawn_local(async move {
+            busy.set(false);
+            match api::check_inbox_mail(id).await {
+                Ok(v) => {
+                    let n = v.get("added").and_then(|n| n.as_u64()).unwrap_or(0);
+                    app.toast(format!("{n} new message{}", if n == 1 { "" } else { "s" }));
+                    app.reload_collections();
+                }
+                Err(e) => app.error(format!("Mailbox check failed: {}", e.message)),
+            }
+        });
+    };
+    view! {
+        <details class="data-block mailbox" open=has>
+            <summary><h3>"Email (IMAP)"</h3></summary>
+            <p class="muted">"Point newsletters at a mailbox (or a folder of one) and Lumen reads new messages into this inbox. A dedicated address or folder is best."</p>
+            {status.map(|s| view! {
+                <p class="muted small-print">
+                    {s.last_checked_at.map(|t| format!("Last checked {}. ", crate::util::relative_time(t))).unwrap_or_else(|| "Not checked yet. ".into())}
+                    {s.last_error.map(|e| view! { <span class="error">{e}</span> })}
+                </p>
+            })}
+            {inbox.imap.as_ref().and_then(|c| c.address.clone()).map(|a| {
+                let a2 = a.clone();
+                view! { <div class="copy-row"><code>{a}</code><button class="button" on:click=move |_| { copy_to_clipboard(&a2); app.toast("Address copied"); }>"Copy email address"</button></div> }
+            })}
+            <div class="form-grid scrape-grid">
+                {text("Mail server", "imap.example.com", |c| c.host.clone(), |c, v| c.host = v.trim().to_string())}
+                <label>"Port"<input type="number" prop:value=move || cfg.with(|c| c.port.to_string())
+                    on:input=move |ev| { if let Ok(p) = event_target_value(&ev).parse() { cfg.update(|c| c.port = p); } } /></label>
+                {text("Username", "you@example.com", |c| c.username.clone(), |c, v| c.username = v)}
+                <label>"Password"<input type="password" autocomplete="off"
+                    placeholder=if inbox.imap_status.as_ref().is_some_and(|s| s.has_password) { "saved (type to replace)" } else { "app password" }
+                    prop:value=move || password.get() on:input=move |ev| password.set(event_target_value(&ev)) /></label>
+                {text("Folder", "INBOX", |c| c.folder.clone(), |c, v| c.folder = v)}
+                {text("Address (to copy)", "newsletters@example.com", |c| c.address.clone().unwrap_or_default(), |c, v| c.address = (!v.trim().is_empty()).then(|| v.trim().to_string()))}
+            </div>
+            <label class="op"><input type="checkbox" prop:checked=move || cfg.with(|c| c.tls) on:change=move |ev| { let v = event_target_checked(&ev); cfg.update(|c| c.tls = v); } />"TLS (port 993)"</label>
+            <label class="op"><input type="checkbox" prop:checked=move || cfg.with(|c| c.mark_seen) on:change=move |ev| { let v = event_target_checked(&ev); cfg.update(|c| c.mark_seen = v); } />"Mark messages as read in the mailbox"</label>
+            <div class="form-actions">
+                {has.then(|| view! {
+                    <button class="button danger" disabled=move || busy.get() on:click=move |_| save(true)>"Remove"</button>
+                    <button class="button" disabled=move || busy.get() on:click=check>"Check now"</button>
+                })}
+                <button class="button primary" disabled=move || busy.get() on:click=move |_| save(false)>"Save mailbox"</button>
+            </div>
+        </details>
     }
 }

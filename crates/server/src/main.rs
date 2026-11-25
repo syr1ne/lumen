@@ -123,6 +123,7 @@ async fn main() -> anyhow::Result<()> {
     let engine = Engine::with_cache_dir(db, Some(cfg.data_dir.join("cache"))).await?;
     let scheduler = tokio::spawn(engine.clone().run_scheduler());
     let jobs = tokio::spawn(engine.clone().run_jobs());
+    let mail = tokio::spawn(engine.clone().run_imap());
 
     let app = app(engine, &cfg.web_dir);
     let addr = SocketAddr::new(cfg.bind, cfg.port);
@@ -144,6 +145,7 @@ async fn main() -> anyhow::Result<()> {
         .await?;
     scheduler.abort();
     jobs.abort();
+    mail.abort();
     Ok(())
 }
 
