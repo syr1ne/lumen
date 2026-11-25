@@ -52,7 +52,7 @@ The rules editor and the collection dialogs pushed the first-load bundle past th
 - **RSSHub instances:** the primary instance plus an ordered list of fallbacks, each with an optional access key. RSSHub feeds are stored by route, so subscribing and every refresh try the instances in order. Addresses with credentials, a query or a fragment are refused (the key has its own field).
 - **Route catalogue:** downloaded from the primary instance's `/api/namespace`, parsed into a flat list (parameters from the path plus their metadata), cached in memory for 12 hours and searched on the server, because the full list is several megabytes.
 - **Page to feed** stores its CSS selectors in the feed's settings and runs them on every refresh in place of the feed parser. Charset comes from the setting, the `Content-Type` or the page's `<meta charset>`.
-- **Email inboxes** poll IMAP over TLS (rustls with the platform certificate store) every 5 minutes, fetching by UID with UIDVALIDITY tracked. Messages go through the same path as webhook items. Plain IMAP is only allowed to localhost. A built-in SMTP listener was not built: it would expose a port to the internet and run a mail server inside Lumen.
+- **Email inboxes** poll IMAP over TLS (rustls with the platform certificate store) every 5 minutes, fetching by UID with UIDVALIDITY tracked. Messages go through the same path as webhook items. Plain IMAP is only allowed to localhost. A built-in SMTP listener is deliberately out of scope (decided with the project owner on 2026-11-25): it would expose a port to the internet and run a mail server inside Lumen. Mailbox polling covers newsletters; anyone who wants push delivery can point an email-to-webhook service at an inbox webhook.
 
 ## Spotlight and the feed manager
 
