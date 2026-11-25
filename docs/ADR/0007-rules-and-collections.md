@@ -61,4 +61,4 @@ The rules editor and the collection dialogs pushed the first-load bundle past th
 
 ## Bundle size
 
-M4's screens took the first-load bundle to about 793 KB gzipped, just under the 800 KB budget (CI allows 819,200 bytes). M5 (AI chat, summaries, translation UI) will not fit without code splitting; see docs/PERFORMANCE.md.
+M4's screens took the first-load bundle to about 793 KB gzipped, just under the 800 KB budget (CI allows 819,200 bytes). Before M5 the budget was raised to 1.2 MB (the alternative was code splitting with Leptos `#[lazy]`); see docs/PERFORMANCE.md.

@@ -4,7 +4,7 @@ Budgets Lumen is held to, how each is checked, and the latest measurement. CI en
 
 | What | Budget | How it's checked | Latest (2026-11-25, end of M4) |
 |---|---|---|---|
-| Web UI first load (WASM + JS + CSS, gzipped) | **< 800 KB** | **CI** (`web` job) | ≈ 793 KB (WASM 768 KB, JS 11 KB, CSS 13 KB) |
+| Web UI first load (WASM + JS + CSS, gzipped) | **< 1.2 MB** | **CI** (`web` job) | ≈ 793 KB (WASM 768 KB, JS 11 KB, CSS 13 KB) |
 | Docker image (linux/amd64, unpacked) | **< 50 MB** | **CI** (`docker` job) | 40.4 MB (arm64 build, local) |
 | Server memory at idle (Docker, empty library) | < 40 MiB | by hand (`docker stats`) | ≈ 20 MiB |
 | Timeline with 100,000 entries | same scroll cost as 100 | design: virtualised list + keyset pages (ADR 0004/0005) | — |
@@ -18,7 +18,7 @@ Budgets Lumen is held to, how each is checked, and the latest measurement. CI en
 - **M3:** the new views pushed the bundle to 652 KB; building with `--cfg erase_components` brought it back to 540 KB (ADR 0005).
 - **M4 (start):** the rules editor took it to 592 KB, and the remaining M4 screens (lists, inboxes, integrations, feed manager, Spotlight) don't fit under 600 KB. `wasm-opt -Oz --converge` gained nothing. Options were raising the budget, code-splitting with cargo-leptos (replacing trunk), or a separate management bundle. The budget was raised to **800 KB**: Lumen is self-hosted, the bundle is cached after the first visit, and splitting can be revisited in M7 when the tooling allows it without changing the build tool.
 
-- **M4 (end):** lists, inboxes, integrations, notifications, Spotlight, the feed manager and Discover brought it to about 793 KB, with roughly 26 KB of headroom. M5 needs code splitting (or another budget decision) before its UI lands.
+- **M4 (end):** lists, inboxes, integrations, notifications, Spotlight, the feed manager and Discover brought it to about 793 KB, with roughly 26 KB of headroom. The options for M5 were code splitting with Leptos `#[lazy]` (via a wasm-split build step or cargo-leptos) or a higher budget; the budget was raised to **1.2 MB** (1,258,291 bytes in CI), keeping one trunk bundle. Splitting can be revisited in M7.
 
 ## How to measure
 
