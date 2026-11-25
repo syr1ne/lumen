@@ -297,7 +297,6 @@ fn TreeItem(
     let label_clone = label.clone();
     view! {
         <li role="treeitem"
-            attr:aria-level=(depth + 1).to_string()
             aria-expanded=is_folder.then(|| (!collapsed).to_string())
             aria-selected=move || selected.get().to_string()
             class="tree-item"
@@ -349,6 +348,11 @@ fn TreeItem(
             </div>
         </li>
     }
+    // `aria-level` has no typed attribute in Leptos.
+    .add_any_attr(leptos::tachys::html::attribute::custom::custom_attribute(
+        "aria-level",
+        (depth + 1).to_string(),
+    ))
 }
 
 /// A virtual "same website" group inside a folder (`group_by_site`).
@@ -369,7 +373,7 @@ fn GroupRow(row: TreeRow) -> impl IntoView {
     let id2 = id.clone();
     let title = format!("{count} feeds from {host}");
     view! {
-        <li role="treeitem" class="tree-item" attr:aria-level=(depth + 1).to_string() aria-expanded=(!collapsed).to_string()>
+        <li role="treeitem" class="tree-item" aria-expanded=(!collapsed).to_string()>
             <div class="row group-row" style:padding-left=format!("{}px", 10 + depth * 14)
                 title=title
                 on:click=move |ev| {
@@ -384,6 +388,11 @@ fn GroupRow(row: TreeRow) -> impl IntoView {
             </div>
         </li>
     }
+    // `aria-level` has no typed attribute in Leptos.
+    .add_any_attr(leptos::tachys::html::attribute::custom::custom_attribute(
+        "aria-level",
+        (depth + 1).to_string(),
+    ))
 }
 
 /// Site favicon with a neutral fallback glyph when it fails to load.

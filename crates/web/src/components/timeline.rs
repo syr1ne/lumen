@@ -695,9 +695,9 @@ fn EntryRow(top: f64, entry: EntrySummary) -> impl IntoView {
                 app.proxy_images.get_untracked(),
             )
         });
-    let snippet = app
-        .snippets
-        .with_untracked(|s| s.get(&id).map(|s| safe_snippet(s)));
+    // Reactive: search results can reuse a row that was rendered before the
+    // snippets arrived (same entry, same position).
+    let snippet = move || app.snippets.with(|s| s.get(&id).map(|s| safe_snippet(s)));
     let read = entry.read_at.is_some();
     let starred = entry.starred_at.is_some();
     let later = entry.read_later_at.is_some();
@@ -759,9 +759,9 @@ fn EntryRow(top: f64, entry: EntrySummary) -> impl IntoView {
                     {later.then(|| view! { <span class="flag later" title="Read later"><Icon i=I::BookmarkFilled size=12 /></span> })}
                 </div>
                 <h2 class="entry-title">{title}</h2>
-                {match snippet {
+                {move || match snippet() {
                     Some(s) => view! { <p class="entry-excerpt" inner_html=s></p> }.into_any(),
-                    None => view! { <p class="entry-excerpt">{excerpt}</p> }.into_any(),
+                    None => view! { <p class="entry-excerpt">{excerpt.clone()}</p> }.into_any(),
                 }}
             </div>
             {thumb.map(|src| view! { <img class="thumb" src=src alt="" loading="lazy" decoding="async"

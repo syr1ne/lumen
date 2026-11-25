@@ -482,7 +482,7 @@ fn EpisodeCard(entry: Entry) -> impl IntoView {
                             "Resume".to_string()
                         } else {
                             match resume {
-                                Some(r) if r > 5.0 => format!("Resume from {}", clock(r)),
+                                Some(r) if r > 1.0 => format!("Resume from {}", clock(r)),
                                 _ => "Play episode".to_string(),
                             }
                         };

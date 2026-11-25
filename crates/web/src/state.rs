@@ -699,6 +699,12 @@ impl App {
         self.cursor.set(None);
         self.loading.set(true);
         let generation = self.list_gen.get_untracked();
+        // Search highlights belong to search results only.
+        if !matches!(self.source.get_untracked(), Source::Search(_))
+            && self.snippets.with_untracked(|s| !s.is_empty())
+        {
+            self.snippets.set(HashMap::new());
+        }
         let this = *self;
         spawn_local(async move {
             let result = match this.source.get_untracked() {
