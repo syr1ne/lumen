@@ -41,6 +41,9 @@ export async function entries(request: APIRequestContext, query: string) {
 /** Put the reader preferences back to their defaults. */
 export async function resetUi(request: APIRequestContext) {
   await request.post("/api/settings/ui/reset");
+  // Defaults include "welcome tour not shown yet": keep it out of the way.
+  const ui = await (await request.get("/api/settings/ui")).json();
+  await request.put("/api/settings/ui", { data: { ...ui, onboarded: true } });
 }
 
 /** The sidebar tree row for a feed or folder, by its visible name. */
