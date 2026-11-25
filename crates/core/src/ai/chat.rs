@@ -634,8 +634,8 @@ impl Engine {
             "{}\n\nToday is {today} (UTC). Use the tools to look things up in the user's feeds \
              instead of guessing, and read an entry before summarising it. Link entries as \
              Markdown links to `/entry/ID`, e.g. [Title](/entry/42). Answer in the user's \
-             language unless they ask otherwise. Use Markdown; for diagrams use a ```mermaid \
-             code block. Only subscribe, mark read or star when the user asks for it.",
+             language unless they ask otherwise. Use Markdown. Only subscribe, mark read or \
+             star when the user asks for it.",
             self.base_system_prompt().await
         );
         let stored = self.db().chat_messages(session_id).await?;

@@ -171,7 +171,7 @@ function chatAnswer(body) {
   if (m && (body.tools ?? []).some((t) => t.function?.name === "search_entries")) {
     return { tool: { name: "search_entries", args: { query: m[1] } } };
   }
-  return { text: `You said: ${text}\n\n\`\`\`mermaid\ngraph TD; A-->B;\n\`\`\`` };
+  return { text: `You said: ${text}` };
 }
 
 function llm(req, res, path, body) {

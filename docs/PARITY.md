@@ -46,7 +46,7 @@ Paths in the second column are relative to the root of the Folo repository (the 
 ## Summary counts
 
 <!-- SUMMARY-START -->
-Last updated: 2026-11-25 (M1–M4 complete; M5 shipped except the four rows still marked M5), against a local clone of the Folo repository.
+Last updated: 2026-11-25 (M1–M4 complete; M5 shipped except the three rows still marked M5), against a local clone of the Folo repository.
 
 **Folo parity rows: 478** (every row above "Lumen additions beyond Folo"; 464 originally, plus 11 rows split out of M2 rows whose later-milestone parts moved to M3/M4/M5/M7, and 3 split out in M5: MCP OAuth sign-in, highlights, speech-to-text transcripts)
 
@@ -56,10 +56,10 @@ Last updated: 2026-11-25 (M1–M4 complete; M5 shipped except the four rows stil
 | ⬜ todo (M2) Core reader UI | 0 |
 | ⬜ todo (M3) All views & media | 0 |
 | ⬜ todo (M4) Power features | 0 |
-| ⬜ todo (M5) AI | 4 |
+| ⬜ todo (M5) AI | 3 |
 | ⬜ todo (M6) Desktop/Tauri | 28 |
 | ⬜ todo (M7) Polish & settings | 59 |
-| 🔁 intentionally replaced | 79 |
+| 🔁 intentionally replaced | 80 |
 | ✅ done | 308 |
 
 **Lumen additions: 26 rows** (done: 24, everything planned up to M5, including smart folders, IMAP inboxes, ntfy/Gotify/Telegram, eight extra integrations, public list pages, local Ollama, Piper speech and semantic search; todo: M6: 1, M7: 1)
@@ -504,7 +504,7 @@ Folo stores integration secrets locally and never uploads them. The tab has sear
 | /-shortcut typeahead in the chat editor | apps/desktop/layer/renderer/src/modules/ai-chat/editor/plugins/shortcut | Slash commands for AI shortcuts | ✅ done (M5) |
 | File attachments in chat (images, PDFs, text; size limits; drag and drop) | apps/desktop/layer/renderer/src/modules/ai-chat/editor/plugins/file-upload; locales/ai/en.json (`chat.file.*`) | Attachments (model permitting) | ✅ done (M5) |
 | Tool calling with a reasoning / chain-of-thought display (calling tool X, arguments, result) | apps/desktop/layer/renderer/src/modules/ai-chat/components/displays/AIChainOfThought.tsx; apps/desktop/layer/renderer/src/modules/ai-chat/components/displays/AIReasoningPart.tsx | Lumen tools (search entries, read entry, list feeds, subscribe, mark read, …) plus MCP tools, with a tool-call display | ✅ done (M5) |
-| Generated flow charts (Mermaid-like) with full-screen preview | locales/ai/en.json (`chat.flow_chart.*`) | Mermaid rendering in chat. Pending a decision: rendering needs a vendored JS library (Mermaid); until then diagrams show as code | ⬜ todo (M5) |
+| Generated flow charts (Mermaid-like) with full-screen preview | locales/ai/en.json (`chat.flow_chart.*`) | No diagram rendering: the chat doesn't ask for diagrams, and any a model writes anyway show as a code block | 🔁 intentionally replaced — no diagram rendering in chat (decided 2026-11-25, to keep a ~2.5 MB JavaScript library out of the app) |
 | Chat history (recent chats, unread, delete, auto or manual title generation), task-session tab | apps/desktop/layer/renderer/src/modules/ai-chat-session; locales/ai/en.json (`chat.history.*`, `common.generate_title`) | Chat sessions stored server-side | ✅ done (M5) |
 | Edit message / copy message / stop generating / retry interrupted session | locales/ai/en.json (`chat.message.*`, `session.interrupted.*`) | Same | ✅ done (M5) |
 | Share chat | apps/desktop/layer/renderer/src/modules/ai-chat/components/displays/share.tsx | Export chat as Markdown | ✅ done (M5) |
