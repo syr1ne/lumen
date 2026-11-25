@@ -1,0 +1,306 @@
+//! Feed repository.
+
+use serde::Deserialize;
+use utoipa::ToSchema;
+
+use sqlx::AssertSqlSafe;
+
+use crate::{Db, DbError, DbResult, Feed, FeedSettings, ViewType, folders::double_option, now_ms};
+
+const FEED_COLS: &str = "id, url, site_url, title, custom_title, description, image, language,
+    folder_id, sort_order, view_type, etag, last_modified, ttl, refresh_interval_override,
+    next_check_at, error_count, last_error, last_checked_at, last_success_at, is_rsshub,
+    rsshub_route, websub_hub, paused, settings_json AS settings, created_at";
+
+#[derive(Debug, Clone, Default)]
+pub struct NewFeed {
+    pub url: String,
+    pub site_url: Option<String>,
+    pub title: Option<String>,
+    pub custom_title: Option<String>,
+    pub description: Option<String>,
+    pub image: Option<String>,
+    pub language: Option<String>,
+    pub folder_id: Option<i64>,
+    pub view_type: ViewType,
+    pub is_rsshub: bool,
+    pub rsshub_route: Option<String>,
+}
+
+/// Partial update from the UI.
+#[derive(Debug, Clone, Default, Deserialize, ToSchema)]
+pub struct FeedPatch {
+    #[serde(default, with = "double_option")]
+    #[schema(value_type = Option<String>)]
+    pub custom_title: Option<Option<String>>,
+    #[serde(default, with = "double_option")]
+    #[schema(value_type = Option<i64>)]
+    pub folder_id: Option<Option<i64>>,
+    pub sort_order: Option<f64>,
+    pub view_type: Option<ViewType>,
+    /// Seconds. `null` clears the override.
+    #[serde(default, with = "double_option")]
+    #[schema(value_type = Option<i64>)]
+    pub refresh_interval_override: Option<Option<i64>>,
+    pub paused: Option<bool>,
+    pub settings: Option<FeedSettings>,
+}
+
+/// Metadata learned from a successful fetch.
+#[derive(Debug, Clone, Default)]
+pub struct FeedFetchMeta {
+    pub title: Option<String>,
+    pub site_url: Option<String>,
+    pub description: Option<String>,
+    pub image: Option<String>,
+    pub language: Option<String>,
+    pub ttl: Option<i64>,
+    pub websub_hub: Option<String>,
+    pub websub_topic: Option<String>,
+    pub etag: Option<String>,
+    pub last_modified: Option<String>,
+}
+
+impl Db {
+    pub async fn feeds(&self) -> DbResult<Vec<Feed>> {
+        Ok(sqlx::query_as::<_, Feed>(AssertSqlSafe(format!(
+            "SELECT {FEED_COLS} FROM feeds ORDER BY sort_order, COALESCE(custom_title, title, url) COLLATE NOCASE"
+        )))
+        .fetch_all(&self.pool)
+        .await?)
+    }
+
+    pub async fn feed(&self, id: i64) -> DbResult<Feed> {
+        sqlx::query_as::<_, Feed>(AssertSqlSafe(format!("SELECT {FEED_COLS} FROM feeds WHERE id = ?")))
+            .bind(id)
+            .fetch_optional(&self.pool)
+            .await?
+            .ok_or(DbError::NotFound)
+    }
+
+    pub async fn feed_by_url(&self, url: &str) -> DbResult<Option<Feed>> {
+        Ok(sqlx::query_as::<_, Feed>(AssertSqlSafe(format!("SELECT {FEED_COLS} FROM feeds WHERE url = ?")))
+            .bind(url)
+            .fetch_optional(&self.pool)
+            .await?)
+    }
+
+    /// Feeds due for a refresh, oldest-due first.
+    pub async fn due_feeds(&self, now: i64, limit: i64) -> DbResult<Vec<Feed>> {
+        Ok(sqlx::query_as::<_, Feed>(AssertSqlSafe(format!(
+            "SELECT {FEED_COLS} FROM feeds WHERE paused = 0 AND next_check_at <= ?
+             ORDER BY next_check_at LIMIT ?"
+        )))
+        .bind(now)
+        .bind(limit)
+        .fetch_all(&self.pool)
+        .await?)
+    }
+
+    /// Feeds with errors, for the feed-health view.
+    pub async fn broken_feeds(&self) -> DbResult<Vec<Feed>> {
+        Ok(sqlx::query_as::<_, Feed>(AssertSqlSafe(format!(
+            "SELECT {FEED_COLS} FROM feeds WHERE error_count > 0 ORDER BY error_count DESC, last_checked_at DESC"
+        )))
+        .fetch_all(&self.pool)
+        .await?)
+    }
+
+    /// Feed ids inside a folder subtree.
+    pub async fn feed_ids_in_folder(&self, folder_id: i64) -> DbResult<Vec<i64>> {
+        Ok(sqlx::query_scalar(
+            "WITH RECURSIVE sub(id) AS (
+                 SELECT ?1 UNION ALL SELECT f.id FROM folders f JOIN sub ON f.parent_id = sub.id
+             ) SELECT id FROM feeds WHERE folder_id IN (SELECT id FROM sub)",
+        )
+        .bind(folder_id)
+        .fetch_all(&self.pool)
+        .await?)
+    }
+
+    pub async fn insert_feed(&self, f: NewFeed) -> DbResult<Feed> {
+        if self.feed_by_url(&f.url).await?.is_some() {
+            return Err(DbError::Conflict(format!("already subscribed to {}", f.url)));
+        }
+        if let Some(folder) = f.folder_id {
+            self.folder(folder).await?;
+        }
+        let next: f64 = sqlx::query_scalar(
+            "SELECT COALESCE(MAX(sort_order), 0.0) + 1.0 FROM feeds WHERE folder_id IS ?",
+        )
+        .bind(f.folder_id)
+        .fetch_one(&self.pool)
+        .await?;
+        let id = sqlx::query(
+            "INSERT INTO feeds (url, site_url, title, custom_title, description, image, language,
+                 folder_id, sort_order, view_type, is_rsshub, rsshub_route, created_at)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        )
+        .bind(&f.url)
+        .bind(f.site_url)
+        .bind(f.title)
+        .bind(f.custom_title)
+        .bind(f.description)
+        .bind(f.image)
+        .bind(f.language)
+        .bind(f.folder_id)
+        .bind(next)
+        .bind(f.view_type.as_i64())
+        .bind(f.is_rsshub)
+        .bind(f.rsshub_route)
+        .bind(now_ms())
+        .execute(&self.pool)
+        .await?
+        .last_insert_rowid();
+        self.feed(id).await
+    }
+
+    pub async fn update_feed(&self, id: i64, p: FeedPatch) -> DbResult<Feed> {
+        let cur = self.feed(id).await?;
+        if let Some(Some(folder)) = p.folder_id {
+            self.folder(folder).await?;
+        }
+        let folder_id = p.folder_id.unwrap_or(cur.folder_id);
+        let sort_order = match p.sort_order {
+            Some(s) => s,
+            None if folder_id != cur.folder_id => {
+                sqlx::query_scalar(
+                    "SELECT COALESCE(MAX(sort_order), 0.0) + 1.0 FROM feeds WHERE folder_id IS ?",
+                )
+                .bind(folder_id)
+                .fetch_one(&self.pool)
+                .await?
+            }
+            None => cur.sort_order,
+        };
+        let interval = p.refresh_interval_override.unwrap_or(cur.refresh_interval_override);
+        if matches!(interval, Some(s) if s < 60) {
+            return Err(DbError::Invalid("refresh interval must be at least 60 seconds".into()));
+        }
+        let custom_title = p
+            .custom_title
+            .unwrap_or(cur.custom_title)
+            .map(|t| t.trim().to_string())
+            .filter(|t| !t.is_empty());
+        sqlx::query(
+            "UPDATE feeds SET custom_title = ?, folder_id = ?, sort_order = ?, view_type = ?,
+                 refresh_interval_override = ?, paused = ?, settings_json = ? WHERE id = ?",
+        )
+        .bind(custom_title)
+        .bind(folder_id)
+        .bind(sort_order)
+        .bind(p.view_type.unwrap_or(cur.view_type).as_i64())
+        .bind(interval)
+        .bind(p.paused.unwrap_or(cur.paused))
+        .bind(serde_json::to_string(&p.settings.unwrap_or(cur.settings))?)
+        .bind(id)
+        .execute(&self.pool)
+        .await?;
+        self.feed(id).await
+    }
+
+    pub async fn delete_feed(&self, id: i64) -> DbResult<()> {
+        let n = sqlx::query("DELETE FROM feeds WHERE id = ?").bind(id).execute(&self.pool).await?;
+        if n.rows_affected() == 0 {
+            return Err(DbError::NotFound);
+        }
+        Ok(())
+    }
+
+    /// Record a successful fetch and schedule the next one.
+    pub async fn record_fetch_success(
+        &self,
+        id: i64,
+        meta: FeedFetchMeta,
+        next_check_at: i64,
+    ) -> DbResult<()> {
+        let now = now_ms();
+        sqlx::query(
+            "UPDATE feeds SET
+                 title = COALESCE(?, title), site_url = COALESCE(?, site_url),
+                 description = COALESCE(?, description), image = COALESCE(?, image),
+                 language = COALESCE(?, language), ttl = ?, websub_hub = COALESCE(?, websub_hub),
+                 websub_topic = COALESCE(?, websub_topic),
+                 etag = ?, last_modified = ?, error_count = 0, last_error = NULL,
+                 last_checked_at = ?, last_success_at = ?, next_check_at = ?
+             WHERE id = ?",
+        )
+        .bind(meta.title)
+        .bind(meta.site_url)
+        .bind(meta.description)
+        .bind(meta.image)
+        .bind(meta.language)
+        .bind(meta.ttl)
+        .bind(meta.websub_hub)
+        .bind(meta.websub_topic)
+        .bind(meta.etag)
+        .bind(meta.last_modified)
+        .bind(now)
+        .bind(now)
+        .bind(next_check_at)
+        .bind(id)
+        .execute(&self.pool)
+        .await?;
+        Ok(())
+    }
+
+    /// Record a 304 Not Modified.
+    pub async fn record_not_modified(&self, id: i64, next_check_at: i64) -> DbResult<()> {
+        let now = now_ms();
+        sqlx::query(
+            "UPDATE feeds SET error_count = 0, last_error = NULL, last_checked_at = ?,
+                 last_success_at = ?, next_check_at = ? WHERE id = ?",
+        )
+        .bind(now)
+        .bind(now)
+        .bind(next_check_at)
+        .bind(id)
+        .execute(&self.pool)
+        .await?;
+        Ok(())
+    }
+
+    /// Record a failed fetch. Returns the new error count.
+    pub async fn record_fetch_error(
+        &self,
+        id: i64,
+        error: &str,
+        next_check_at: i64,
+    ) -> DbResult<i64> {
+        Ok(sqlx::query_scalar(
+            "UPDATE feeds SET error_count = error_count + 1, last_error = ?, last_checked_at = ?,
+                 next_check_at = ? WHERE id = ? RETURNING error_count",
+        )
+        .bind(error)
+        .bind(now_ms())
+        .bind(next_check_at)
+        .bind(id)
+        .fetch_one(&self.pool)
+        .await?)
+    }
+
+    /// Make feeds due immediately (manual refresh).
+    pub async fn mark_feeds_due(&self, ids: &[i64]) -> DbResult<()> {
+        let mut tx = self.pool.begin().await?;
+        for id in ids {
+            sqlx::query("UPDATE feeds SET next_check_at = 0 WHERE id = ?")
+                .bind(id)
+                .execute(&mut *tx)
+                .await?;
+        }
+        tx.commit().await?;
+        Ok(())
+    }
+
+    /// Publication timestamps of the newest entries of a feed (for adaptive refresh).
+    pub async fn recent_publish_times(&self, feed_id: i64, n: i64) -> DbResult<Vec<i64>> {
+        Ok(sqlx::query_scalar(
+            "SELECT COALESCE(published_at, inserted_at) FROM entries WHERE feed_id = ?
+             ORDER BY COALESCE(published_at, inserted_at) DESC LIMIT ?",
+        )
+        .bind(feed_id)
+        .bind(n)
+        .fetch_all(&self.pool)
+        .await?)
+    }
+}

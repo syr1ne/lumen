@@ -1,0 +1,455 @@
+//! Entry repository: dedupe-on-insert, timeline queries with keyset pagination,
+//! read/star/read-later state, scoped mark-as-read, and FTS5 search.
+
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+use sqlx::{AssertSqlSafe, QueryBuilder, Sqlite};
+use utoipa::{IntoParams, ToSchema};
+
+use crate::{Db, DbError, DbResult, Entry, EntrySummary, NewEntry, SortOrder, ViewType, now_ms};
+
+const SUMMARY_COLS: &str = "e.id, e.feed_id, e.inbox_id, e.url, e.title, e.author, e.description,
+    e.published_at, e.inserted_at, e.media_json AS media, e.read_at, e.starred_at, e.read_later_at";
+
+const ENTRY_COLS: &str = "id, feed_id, inbox_id, guid, url, title, author, description,
+    content_html, content_readable, published_at, inserted_at, media_json AS media,
+    attachments_json AS attachments, categories_json AS categories, read_at, starred_at,
+    read_later_at, hidden, ai_summary, extracted_at";
+
+/// Which entries a timeline shows.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, ToSchema)]
+#[serde(tag = "kind", content = "id", rename_all = "snake_case")]
+pub enum Scope {
+    #[default]
+    All,
+    Feed(i64),
+    /// A folder and all of its sub-folders.
+    Folder(i64),
+    Inbox(i64),
+    View(ViewType),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum Filter {
+    #[default]
+    All,
+    Unread,
+    Starred,
+    ReadLater,
+    /// Recently read, newest read first.
+    History,
+}
+
+/// Query-string parameters for `GET /api/entries`.
+#[derive(Debug, Clone, Default, Deserialize, IntoParams, ToSchema)]
+#[into_params(parameter_in = Query)]
+pub struct EntryQuery {
+    pub feed_id: Option<i64>,
+    pub folder_id: Option<i64>,
+    pub inbox_id: Option<i64>,
+    pub view: Option<ViewType>,
+    #[serde(default)]
+    pub filter: Filter,
+    #[serde(default)]
+    pub sort: SortOrder,
+    /// Opaque cursor returned as `next_cursor` by the previous page.
+    pub cursor: Option<String>,
+    pub limit: Option<i64>,
+}
+
+impl EntryQuery {
+    pub fn scope(&self) -> Scope {
+        if let Some(id) = self.feed_id {
+            Scope::Feed(id)
+        } else if let Some(id) = self.folder_id {
+            Scope::Folder(id)
+        } else if let Some(id) = self.inbox_id {
+            Scope::Inbox(id)
+        } else if let Some(v) = self.view {
+            Scope::View(v)
+        } else {
+            Scope::All
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct EntryPage {
+    pub entries: Vec<EntrySummary>,
+    pub next_cursor: Option<String>,
+}
+
+/// State changes applied to a set of entries.
+#[derive(Debug, Clone, Default, Deserialize, ToSchema)]
+pub struct EntryStatePatch {
+    pub ids: Vec<i64>,
+    pub read: Option<bool>,
+    pub starred: Option<bool>,
+    pub read_later: Option<bool>,
+}
+
+#[derive(Debug, Clone, Default, Deserialize, ToSchema)]
+pub struct MarkReadRequest {
+    #[serde(default)]
+    pub scope: Scope,
+    /// Only entries published before this unix-ms timestamp.
+    pub older_than: Option<i64>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct SearchHit {
+    #[serde(flatten)]
+    pub entry: EntrySummary,
+    /// Snippet with matches wrapped in `<mark>`…`</mark>`.
+    pub snippet: String,
+}
+
+#[derive(Debug, Clone, Serialize, sqlx::FromRow)]
+struct SearchRow {
+    #[sqlx(flatten)]
+    entry: EntrySummary,
+    snippet: String,
+}
+
+/// Result of inserting a batch of parsed entries.
+#[derive(Debug, Clone, Default)]
+pub struct InsertOutcome {
+    pub inserted: Vec<i64>,
+    pub updated: usize,
+}
+
+pub fn dedupe_hash(url: Option<&str>, title: Option<&str>) -> String {
+    let mut h = Sha256::new();
+    h.update(url.unwrap_or("").trim().as_bytes());
+    h.update([0u8]);
+    h.update(title.unwrap_or("").trim().as_bytes());
+    hex::encode(h.finalize())
+}
+
+fn encode_cursor(ts: i64, id: i64) -> String {
+    format!("{ts}_{id}")
+}
+fn decode_cursor(s: &str) -> DbResult<(i64, i64)> {
+    let (a, b) = s.split_once('_').ok_or_else(|| DbError::Invalid("bad cursor".into()))?;
+    Ok((
+        a.parse().map_err(|_| DbError::Invalid("bad cursor".into()))?,
+        b.parse().map_err(|_| DbError::Invalid("bad cursor".into()))?,
+    ))
+}
+
+/// Appends `AND <scope condition>` for a query aliased `e` (entries) joined to `f` (feeds).
+fn push_scope(qb: &mut QueryBuilder<Sqlite>, scope: Scope) {
+    match scope {
+        Scope::All => {}
+        Scope::Feed(id) => {
+            qb.push(" AND e.feed_id = ").push_bind(id);
+        }
+        Scope::Inbox(id) => {
+            qb.push(" AND e.inbox_id = ").push_bind(id);
+        }
+        Scope::Folder(id) => {
+            qb.push(
+                " AND e.feed_id IN (SELECT fd.id FROM feeds fd WHERE fd.folder_id IN (
+                    WITH RECURSIVE sub(id) AS (SELECT ",
+            )
+            .push_bind(id)
+            .push(
+                " UNION ALL SELECT fo.id FROM folders fo JOIN sub ON fo.parent_id = sub.id)
+                  SELECT id FROM sub))",
+            );
+        }
+        Scope::View(v) => {
+            qb.push(" AND COALESCE(f.view_type, i.view_type) = ").push_bind(v.as_i64());
+        }
+    }
+}
+
+impl Db {
+    /// Insert parsed entries for a feed, skipping duplicates by GUID and by
+    /// URL+title hash. Existing entries whose content changed are updated in place
+    /// (read/star state is preserved).
+    pub async fn insert_feed_entries(
+        &self,
+        feed_id: i64,
+        entries: &[NewEntry],
+    ) -> DbResult<InsertOutcome> {
+        self.insert_entries(Some(feed_id), None, entries).await
+    }
+
+    pub async fn insert_inbox_entries(
+        &self,
+        inbox_id: i64,
+        entries: &[NewEntry],
+    ) -> DbResult<InsertOutcome> {
+        self.insert_entries(None, Some(inbox_id), entries).await
+    }
+
+    async fn insert_entries(
+        &self,
+        feed_id: Option<i64>,
+        inbox_id: Option<i64>,
+        entries: &[NewEntry],
+    ) -> DbResult<InsertOutcome> {
+        let now = now_ms();
+        let mut out = InsertOutcome::default();
+        let mut tx = self.pool.begin().await?;
+        for e in entries {
+            let hash = dedupe_hash(e.url.as_deref(), e.title.as_deref());
+            let existing: Option<(i64, Option<String>, Option<String>)> = sqlx::query_as(
+                "SELECT id, title, content_html FROM entries
+                 WHERE feed_id IS ?1 AND inbox_id IS ?2 AND (guid = ?3 OR dedupe_hash = ?4)
+                 LIMIT 1",
+            )
+            .bind(feed_id)
+            .bind(inbox_id)
+            .bind(&e.guid)
+            .bind(&hash)
+            .fetch_optional(&mut *tx)
+            .await?;
+            match existing {
+                Some((id, title, content)) => {
+                    if title != e.title || (e.content_html.is_some() && content != e.content_html) {
+                        sqlx::query(
+                            "UPDATE entries SET title = ?, description = ?, content_html = ?,
+                                 author = COALESCE(?, author), media_json = ?, attachments_json = ?
+                             WHERE id = ?",
+                        )
+                        .bind(&e.title)
+                        .bind(&e.description)
+                        .bind(&e.content_html)
+                        .bind(&e.author)
+                        .bind(serde_json::to_string(&e.media)?)
+                        .bind(serde_json::to_string(&e.attachments)?)
+                        .bind(id)
+                        .execute(&mut *tx)
+                        .await?;
+                        out.updated += 1;
+                    }
+                }
+                None => {
+                    let id = sqlx::query(
+                        "INSERT INTO entries (feed_id, inbox_id, guid, dedupe_hash, url, title,
+                             author, description, content_html, published_at, inserted_at,
+                             media_json, attachments_json, categories_json)
+                         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                    )
+                    .bind(feed_id)
+                    .bind(inbox_id)
+                    .bind(&e.guid)
+                    .bind(&hash)
+                    .bind(&e.url)
+                    .bind(&e.title)
+                    .bind(&e.author)
+                    .bind(&e.description)
+                    .bind(&e.content_html)
+                    .bind(e.published_at)
+                    .bind(now)
+                    .bind(serde_json::to_string(&e.media)?)
+                    .bind(serde_json::to_string(&e.attachments)?)
+                    .bind(serde_json::to_string(&e.categories)?)
+                    .execute(&mut *tx)
+                    .await?
+                    .last_insert_rowid();
+                    out.inserted.push(id);
+                }
+            }
+        }
+        tx.commit().await?;
+        Ok(out)
+    }
+
+    pub async fn entry(&self, id: i64) -> DbResult<Entry> {
+        sqlx::query_as::<_, Entry>(AssertSqlSafe(format!("SELECT {ENTRY_COLS} FROM entries WHERE id = ?")))
+            .bind(id)
+            .fetch_optional(&self.pool)
+            .await?
+            .ok_or(DbError::NotFound)
+    }
+
+    /// Timeline page. Uses keyset pagination on (sort timestamp, id) so deep
+    /// pages stay O(log n).
+    pub async fn list_entries(&self, q: &EntryQuery) -> DbResult<EntryPage> {
+        let limit = q.limit.unwrap_or(50).clamp(1, 500);
+        let ts_expr = match q.filter {
+            Filter::Starred => "e.starred_at",
+            Filter::ReadLater => "e.read_later_at",
+            Filter::History => "e.read_at",
+            _ => "COALESCE(e.published_at, e.inserted_at)",
+        };
+        // History is always newest-read first; otherwise honour the requested sort.
+        let desc = q.filter == Filter::History || q.sort == SortOrder::Newest;
+
+        let mut qb: QueryBuilder<Sqlite> = QueryBuilder::new(format!(
+            "SELECT {SUMMARY_COLS}, {ts_expr} AS sort_ts FROM entries e
+             LEFT JOIN feeds f ON f.id = e.feed_id
+             LEFT JOIN inboxes i ON i.id = e.inbox_id
+             WHERE e.hidden = 0"
+        ));
+        push_scope(&mut qb, q.scope());
+        match q.filter {
+            Filter::All => {
+                // Feeds flagged "hide from timeline" only appear when browsed directly.
+                if !matches!(q.scope(), Scope::Feed(_)) {
+                    qb.push(
+                        " AND (f.id IS NULL OR json_extract(f.settings_json, '$.hide_from_timeline') IS NOT 1)",
+                    );
+                }
+            }
+            Filter::Unread => {
+                qb.push(" AND e.read_at IS NULL");
+                if !matches!(q.scope(), Scope::Feed(_)) {
+                    qb.push(
+                        " AND (f.id IS NULL OR json_extract(f.settings_json, '$.hide_from_timeline') IS NOT 1)",
+                    );
+                }
+            }
+            Filter::Starred => {
+                qb.push(" AND e.starred_at IS NOT NULL");
+            }
+            Filter::ReadLater => {
+                qb.push(" AND e.read_later_at IS NOT NULL");
+            }
+            Filter::History => {
+                qb.push(" AND e.read_at IS NOT NULL");
+            }
+        }
+        if let Some(c) = &q.cursor {
+            let (ts, id) = decode_cursor(c)?;
+            let op = if desc { "<" } else { ">" };
+            qb.push(format!(" AND ({ts_expr}, e.id) {op} ("))
+                .push_bind(ts)
+                .push(", ")
+                .push_bind(id)
+                .push(")");
+        }
+        let dir = if desc { "DESC" } else { "ASC" };
+        qb.push(format!(" ORDER BY sort_ts {dir}, e.id {dir} LIMIT "))
+            .push_bind(limit + 1);
+
+        #[derive(sqlx::FromRow)]
+        struct Row {
+            #[sqlx(flatten)]
+            entry: EntrySummary,
+            sort_ts: i64,
+        }
+        let mut rows: Vec<Row> = qb.build_query_as().fetch_all(&self.pool).await?;
+        let next_cursor = if rows.len() as i64 > limit {
+            rows.truncate(limit as usize);
+            rows.last().map(|r| encode_cursor(r.sort_ts, r.entry.id))
+        } else {
+            None
+        };
+        Ok(EntryPage { entries: rows.into_iter().map(|r| r.entry).collect(), next_cursor })
+    }
+
+    /// Apply read / star / read-later changes. Returns the number of rows touched.
+    pub async fn set_entry_state(&self, p: &EntryStatePatch) -> DbResult<u64> {
+        if p.ids.is_empty() {
+            return Ok(0);
+        }
+        let now = now_ms();
+        let mut total = 0;
+        let mut tx = self.pool.begin().await?;
+        for (col, val) in [("read_at", p.read), ("starred_at", p.starred), ("read_later_at", p.read_later)] {
+            let Some(on) = val else { continue };
+            let mut qb: QueryBuilder<Sqlite> = QueryBuilder::new(format!("UPDATE entries SET {col} = "));
+            if on {
+                qb.push(format!("COALESCE({col}, ")).push_bind(now).push(")");
+            } else {
+                qb.push("NULL");
+            }
+            qb.push(" WHERE id IN (");
+            let mut sep = qb.separated(", ");
+            for id in &p.ids {
+                sep.push_bind(*id);
+            }
+            qb.push(")");
+            total = total.max(qb.build().execute(&mut *tx).await?.rows_affected());
+        }
+        tx.commit().await?;
+        Ok(total)
+    }
+
+    /// Mark everything unread in `scope` as read. Returns the affected ids so the
+    /// caller can offer an undo.
+    pub async fn mark_scope_read(&self, req: &MarkReadRequest) -> DbResult<Vec<i64>> {
+        let mut qb: QueryBuilder<Sqlite> = QueryBuilder::new(
+            "SELECT e.id FROM entries e LEFT JOIN feeds f ON f.id = e.feed_id
+             LEFT JOIN inboxes i ON i.id = e.inbox_id
+             WHERE e.read_at IS NULL AND e.hidden = 0",
+        );
+        push_scope(&mut qb, req.scope);
+        if let Some(t) = req.older_than {
+            qb.push(" AND COALESCE(e.published_at, e.inserted_at) < ").push_bind(t);
+        }
+        let ids: Vec<i64> = qb.build_query_scalar().fetch_all(&self.pool).await?;
+        for chunk in ids.chunks(500) {
+            self.set_entry_state(&EntryStatePatch {
+                ids: chunk.to_vec(),
+                read: Some(true),
+                ..Default::default()
+            })
+            .await?;
+        }
+        Ok(ids)
+    }
+
+    pub async fn set_readable_content(&self, id: i64, html: &str) -> DbResult<()> {
+        sqlx::query("UPDATE entries SET content_readable = ?, extracted_at = ? WHERE id = ?")
+            .bind(html)
+            .bind(now_ms())
+            .bind(id)
+            .execute(&self.pool)
+            .await?;
+        Ok(())
+    }
+
+    /// Full-text search. `query` is user text; it is turned into a safe FTS5
+    /// prefix query (each term quoted, last term prefix-matched).
+    pub async fn search_entries(&self, query: &str, limit: i64) -> DbResult<Vec<SearchHit>> {
+        let Some(fts) = to_fts_query(query) else { return Ok(vec![]) };
+        let rows: Vec<SearchRow> = sqlx::query_as(AssertSqlSafe(format!(
+            "SELECT {SUMMARY_COLS},
+                    snippet(entries_fts, -1, '<mark>', '</mark>', '…', 24) AS snippet
+             FROM entries_fts JOIN entries e ON e.id = entries_fts.rowid
+             WHERE entries_fts MATCH ? AND e.hidden = 0
+             ORDER BY bm25(entries_fts, 10.0, 2.0, 4.0, 1.0, 3.0) LIMIT ?"
+        )))
+        .bind(fts)
+        .bind(limit.clamp(1, 200))
+        .fetch_all(&self.pool)
+        .await?;
+        Ok(rows.into_iter().map(|r| SearchHit { entry: r.entry, snippet: r.snippet }).collect())
+    }
+
+    /// Delete read, unstarred, non-read-later entries older than `cutoff_ms`.
+    pub async fn purge_read_entries(&self, cutoff_ms: i64) -> DbResult<u64> {
+        Ok(sqlx::query(
+            "DELETE FROM entries WHERE read_at IS NOT NULL AND starred_at IS NULL
+                 AND read_later_at IS NULL AND COALESCE(published_at, inserted_at) < ?",
+        )
+        .bind(cutoff_ms)
+        .execute(&self.pool)
+        .await?
+        .rows_affected())
+    }
+}
+
+/// Convert free text into a safe FTS5 query: every token is double-quoted
+/// (so FTS syntax characters can't inject operators) and the last one gets a
+/// prefix `*` for search-as-you-type.
+pub fn to_fts_query(input: &str) -> Option<String> {
+    let terms: Vec<String> = input
+        .split_whitespace()
+        .map(|t| t.chars().filter(|c| c.is_alphanumeric()).collect::<String>())
+        .filter(|t| !t.is_empty())
+        .map(|t| format!("\"{t}\""))
+        .collect();
+    if terms.is_empty() {
+        return None;
+    }
+    let mut q = terms.join(" ");
+    q.push('*');
+    Some(q)
+}

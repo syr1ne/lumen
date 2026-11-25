@@ -1,0 +1,233 @@
+use lumen_db::{
+    Db, DbError, NewEntry,
+    entries::{EntryQuery, EntryStatePatch, Filter, MarkReadRequest, Scope},
+    feeds::NewFeed,
+    folders::{DeleteMode, FolderPatch, NewFolder},
+    settings::FetchSettings,
+};
+
+async fn db() -> Db {
+    Db::open_in_memory().await.unwrap()
+}
+
+async fn folder(db: &Db, name: &str, parent: Option<i64>) -> i64 {
+    db.create_folder(NewFolder { name: name.into(), parent_id: parent, ..Default::default() })
+        .await
+        .unwrap()
+        .id
+}
+
+async fn feed(db: &Db, url: &str, folder: Option<i64>) -> i64 {
+    db.insert_feed(NewFeed { url: url.into(), folder_id: folder, ..Default::default() })
+        .await
+        .unwrap()
+        .id
+}
+
+fn entries(n: usize, prefix: &str) -> Vec<NewEntry> {
+    (0..n)
+        .map(|i| NewEntry {
+            guid: format!("{prefix}-{i}"),
+            url: Some(format!("https://example.com/{prefix}/{i}")),
+            title: Some(format!("{prefix} entry {i}")),
+            description: Some(format!("about {prefix} number {i}")),
+            published_at: Some(1_700_000_000_000 + i as i64 * 1000),
+            ..Default::default()
+        })
+        .collect()
+}
+
+#[tokio::test]
+async fn nested_folders_roll_up_unread_counts() {
+    let db = db().await;
+    let tech = folder(&db, "Tech", None).await;
+    let rust = folder(&db, "Rust", Some(tech)).await;
+    let wasm = folder(&db, "WASM", Some(rust)).await;
+    let f1 = feed(&db, "https://a.test/feed", Some(wasm)).await;
+    let f2 = feed(&db, "https://b.test/feed", Some(tech)).await;
+    let f3 = feed(&db, "https://c.test/feed", None).await;
+    db.insert_feed_entries(f1, &entries(3, "a")).await.unwrap();
+    db.insert_feed_entries(f2, &entries(2, "b")).await.unwrap();
+    db.insert_feed_entries(f3, &entries(4, "c")).await.unwrap();
+
+    let tree = db.tree().await.unwrap();
+    assert_eq!(tree.total_unread, 9);
+    assert_eq!(tree.feeds.len(), 1);
+    let tech_node = &tree.folders[0];
+    assert_eq!(tech_node.unread, 5);
+    assert_eq!(tech_node.children[0].unread, 3); // Rust
+    assert_eq!(tech_node.children[0].children[0].unread, 3); // WASM
+
+    // Marking the Tech folder read is recursive.
+    let ids = db
+        .mark_scope_read(&MarkReadRequest { scope: Scope::Folder(tech), older_than: None })
+        .await
+        .unwrap();
+    assert_eq!(ids.len(), 5);
+    let tree = db.tree().await.unwrap();
+    assert_eq!(tree.folders[0].unread, 0);
+    assert_eq!(tree.total_unread, 4);
+
+    // Undo.
+    db.set_entry_state(&EntryStatePatch { ids, read: Some(false), ..Default::default() })
+        .await
+        .unwrap();
+    assert_eq!(db.tree().await.unwrap().total_unread, 9);
+}
+
+#[tokio::test]
+async fn reparenting_prevents_cycles() {
+    let db = db().await;
+    let a = folder(&db, "A", None).await;
+    let b = folder(&db, "B", Some(a)).await;
+    let c = folder(&db, "C", Some(b)).await;
+
+    for target in [a, b, c] {
+        let err = db
+            .update_folder(a, FolderPatch { parent_id: Some(Some(target)), ..Default::default() })
+            .await
+            .unwrap_err();
+        assert!(matches!(err, DbError::Invalid(_)), "moving A under {target} must fail");
+    }
+    // Moving C to the root, then A under C, is fine.
+    db.update_folder(c, FolderPatch { parent_id: Some(None), ..Default::default() })
+        .await
+        .unwrap();
+    let moved = db
+        .update_folder(a, FolderPatch { parent_id: Some(Some(c)), ..Default::default() })
+        .await
+        .unwrap();
+    assert_eq!(moved.parent_id, Some(c));
+    assert_eq!(db.folder_subtree_ids(c).await.unwrap().len(), 3);
+}
+
+#[tokio::test]
+async fn delete_folder_modes() {
+    let db = db().await;
+    let root = folder(&db, "Root", None).await;
+    let mid = folder(&db, "Mid", Some(root)).await;
+    let leaf = folder(&db, "Leaf", Some(mid)).await;
+    let f_mid = feed(&db, "https://mid.test/feed", Some(mid)).await;
+    let f_leaf = feed(&db, "https://leaf.test/feed", Some(leaf)).await;
+
+    db.delete_folder(mid, DeleteMode::MoveChildrenUp).await.unwrap();
+    assert_eq!(db.folder(leaf).await.unwrap().parent_id, Some(root));
+    assert_eq!(db.feed(f_mid).await.unwrap().folder_id, Some(root));
+
+    db.delete_folder(root, DeleteMode::DeleteFeeds).await.unwrap();
+    assert!(matches!(db.feed(f_leaf).await, Err(DbError::NotFound)));
+    assert!(matches!(db.feed(f_mid).await, Err(DbError::NotFound)));
+    assert!(db.folders().await.unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn entries_dedupe_by_guid_and_hash() {
+    let db = db().await;
+    let f = feed(&db, "https://d.test/feed", None).await;
+    let batch = entries(5, "d");
+    assert_eq!(db.insert_feed_entries(f, &batch).await.unwrap().inserted.len(), 5);
+    // Same batch again: nothing new.
+    assert_eq!(db.insert_feed_entries(f, &batch).await.unwrap().inserted.len(), 0);
+    // Different GUID, same URL+title: still a duplicate.
+    let mut dup = batch[0].clone();
+    dup.guid = "changed-guid".into();
+    assert_eq!(db.insert_feed_entries(f, &[dup]).await.unwrap().inserted.len(), 0);
+    // Same GUID with a new title updates in place and keeps state.
+    let id = db.list_entries(&EntryQuery::default()).await.unwrap().entries[4].id;
+    db.set_entry_state(&EntryStatePatch { ids: vec![id], starred: Some(true), ..Default::default() })
+        .await
+        .unwrap();
+    let mut edited = batch[0].clone();
+    edited.title = Some("Edited".into());
+    let out = db.insert_feed_entries(f, &[edited]).await.unwrap();
+    assert_eq!((out.inserted.len(), out.updated), (0, 1));
+    let e = db.entry(id).await.unwrap();
+    assert_eq!(e.title.as_deref(), Some("Edited"));
+    assert!(e.starred_at.is_some());
+}
+
+#[tokio::test]
+async fn keyset_pagination_and_filters() {
+    let db = db().await;
+    let f = feed(&db, "https://p.test/feed", None).await;
+    db.insert_feed_entries(f, &entries(120, "p")).await.unwrap();
+
+    let mut seen = vec![];
+    let mut cursor = None;
+    loop {
+        let page = db
+            .list_entries(&EntryQuery { cursor: cursor.clone(), limit: Some(50), ..Default::default() })
+            .await
+            .unwrap();
+        seen.extend(page.entries.iter().map(|e| e.published_at.unwrap()));
+        cursor = page.next_cursor;
+        if cursor.is_none() {
+            break;
+        }
+    }
+    assert_eq!(seen.len(), 120);
+    assert!(seen.windows(2).all(|w| w[0] > w[1]), "newest first, no duplicates");
+
+    let first3: Vec<i64> = db
+        .list_entries(&EntryQuery { limit: Some(3), ..Default::default() })
+        .await
+        .unwrap()
+        .entries
+        .iter()
+        .map(|e| e.id)
+        .collect();
+    db.set_entry_state(&EntryStatePatch {
+        ids: first3.clone(),
+        read: Some(true),
+        starred: Some(true),
+        ..Default::default()
+    })
+    .await
+    .unwrap();
+    let unread = db
+        .list_entries(&EntryQuery { filter: Filter::Unread, limit: Some(500), ..Default::default() })
+        .await
+        .unwrap();
+    assert_eq!(unread.entries.len(), 117);
+    let starred = db
+        .list_entries(&EntryQuery { filter: Filter::Starred, ..Default::default() })
+        .await
+        .unwrap();
+    assert_eq!(starred.entries.len(), 3);
+}
+
+#[tokio::test]
+async fn full_text_search_is_injection_safe() {
+    let db = db().await;
+    let f = feed(&db, "https://s.test/feed", None).await;
+    db.insert_feed_entries(
+        f,
+        &[NewEntry {
+            guid: "1".into(),
+            title: Some("Ferris the crab learns async".into()),
+            description: Some("Tokio and futures explained".into()),
+            ..Default::default()
+        }],
+    )
+    .await
+    .unwrap();
+    let hits = db.search_entries("ferr", 10).await.unwrap();
+    assert_eq!(hits.len(), 1);
+    assert!(hits[0].snippet.contains("<mark>"));
+    // FTS operators in user input must not error.
+    for q in ["\"", "NEAR(", "a OR", "*", "title:x", "-tokio", "(("] {
+        db.search_entries(q, 10).await.unwrap();
+    }
+}
+
+#[tokio::test]
+async fn settings_round_trip() {
+    let db = db().await;
+    let mut s: FetchSettings = db.settings().await.unwrap();
+    assert_eq!(s, FetchSettings::default());
+    s.concurrency = 4;
+    db.save_settings(&s).await.unwrap();
+    assert_eq!(db.settings::<FetchSettings>().await.unwrap().concurrency, 4);
+    db.reset_settings::<FetchSettings>().await.unwrap();
+    assert_eq!(db.settings::<FetchSettings>().await.unwrap(), FetchSettings::default());
+}

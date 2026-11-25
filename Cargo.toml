@@ -1,0 +1,50 @@
+[workspace]
+resolver = "3"
+members = ["crates/core", "crates/db", "crates/api", "crates/server"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+license = "MIT OR Apache-2.0"
+rust-version = "1.88"
+repository = "https://github.com/lumen-reader/lumen"
+
+[workspace.dependencies]
+lumen-core = { path = "crates/core" }
+lumen-db = { path = "crates/db" }
+lumen-api = { path = "crates/api" }
+
+anyhow = "1"
+thiserror = "2"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+chrono = { version = "0.4", features = ["serde"] }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time", "signal", "net"] }
+tokio-stream = { version = "0.1", features = ["sync"] }
+futures = "0.3"
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter", "fmt"] }
+url = { version = "2", features = ["serde"] }
+sha2 = "0.11"
+hex = "0.4"
+bytes = "1"
+sqlx = { version = "0.9", default-features = false, features = ["runtime-tokio", "sqlite-bundled", "migrate", "macros", "derive", "chrono", "json"] }
+feed-rs = "3"
+reqwest = { version = "0.13", default-features = false, features = ["rustls", "http2", "gzip", "brotli", "deflate", "json", "stream", "query", "charset", "system-proxy"] }
+ammonia = "4"
+scraper = "0.29"
+quick-xml = "0.42"
+encoding_rs = "0.8"
+axum = { version = "0.8", features = ["macros"] }
+tower = "0.5"
+tower-http = { version = "0.7", features = ["compression-gzip", "compression-br", "fs", "trace", "cors", "set-header", "timeout", "limit"] }
+utoipa = { version = "6", features = ["chrono", "axum_extras"] }
+http-body-util = "0.1"
+wiremock = "0.6"
+tempfile = "3"
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+strip = true
+opt-level = 3
