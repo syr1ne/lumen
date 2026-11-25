@@ -406,3 +406,120 @@ fn fields_str(f: TranslateFields) -> &'static str {
         TranslateFields::Content => "content",
     }
 }
+
+// ── Embeddings ──────────────────────────────────────────────────────────────
+
+/// Little-endian f32 bytes.
+pub fn vector_bytes(v: &[f32]) -> Vec<u8> {
+    v.iter().flat_map(|x| x.to_le_bytes()).collect()
+}
+
+pub fn vector_from(b: &[u8]) -> Vec<f32> {
+    b.chunks_exact(4)
+        .map(|c| f32::from_le_bytes([c[0], c[1], c[2], c[3]]))
+        .collect()
+}
+
+/// Text to embed for an entry.
+pub struct EmbedCandidate {
+    pub id: i64,
+    pub title: Option<String>,
+    pub description: Option<String>,
+    pub content: Option<String>,
+}
+
+impl Db {
+    /// Newest entries without an embedding for `model`.
+    pub async fn entries_to_embed(&self, model: &str, limit: i64) -> DbResult<Vec<EmbedCandidate>> {
+        type Row = (i64, Option<String>, Option<String>, Option<String>);
+        let rows: Vec<Row> = sqlx::query_as(
+            "SELECT e.id, e.title, e.description, COALESCE(e.content_readable, e.content_html)
+             FROM entries e LEFT JOIN entry_embeddings v ON v.entry_id = e.id AND v.model = ?
+             WHERE v.entry_id IS NULL AND e.hidden = 0
+             ORDER BY e.id DESC LIMIT ?",
+        )
+        .bind(model)
+        .bind(limit)
+        .fetch_all(&self.pool)
+        .await?;
+        Ok(rows
+            .into_iter()
+            .map(|(id, title, description, content)| EmbedCandidate {
+                id,
+                title,
+                description,
+                content,
+            })
+            .collect())
+    }
+
+    pub async fn save_embeddings(&self, model: &str, rows: &[(i64, Vec<f32>)]) -> DbResult<()> {
+        let mut tx = self.pool.begin().await?;
+        let now = now_ms();
+        for (id, v) in rows {
+            sqlx::query(
+                "INSERT INTO entry_embeddings (entry_id, model, dim, vector, created_at) VALUES (?, ?, ?, ?, ?)
+                 ON CONFLICT(entry_id) DO UPDATE SET model = excluded.model, dim = excluded.dim,
+                    vector = excluded.vector, created_at = excluded.created_at",
+            )
+            .bind(id)
+            .bind(model)
+            .bind(v.len() as i64)
+            .bind(vector_bytes(v))
+            .bind(now)
+            .execute(&mut *tx)
+            .await?;
+        }
+        tx.commit().await?;
+        Ok(())
+    }
+
+    pub async fn entry_embedding(&self, id: i64, model: &str) -> DbResult<Option<Vec<f32>>> {
+        let b: Option<Vec<u8>> = sqlx::query_scalar(
+            "SELECT vector FROM entry_embeddings WHERE entry_id = ? AND model = ?",
+        )
+        .bind(id)
+        .bind(model)
+        .fetch_optional(&self.pool)
+        .await?;
+        Ok(b.map(|b| vector_from(&b)))
+    }
+
+    /// A page of (entry id, vector) for `model`, by entry id after `after`.
+    pub async fn embeddings_page(
+        &self,
+        model: &str,
+        after: i64,
+        limit: i64,
+    ) -> DbResult<Vec<(i64, Vec<u8>)>> {
+        Ok(sqlx::query_as(
+            "SELECT v.entry_id, v.vector FROM entry_embeddings v JOIN entries e ON e.id = v.entry_id
+             WHERE v.model = ? AND v.entry_id > ? AND e.hidden = 0 ORDER BY v.entry_id LIMIT ?",
+        )
+        .bind(model)
+        .bind(after)
+        .bind(limit)
+        .fetch_all(&self.pool)
+        .await?)
+    }
+
+    /// (indexed for `model`, all visible entries).
+    pub async fn embedding_counts(&self, model: &str) -> DbResult<(i64, i64)> {
+        let indexed: i64 =
+            sqlx::query_scalar("SELECT COUNT(*) FROM entry_embeddings WHERE model = ?")
+                .bind(model)
+                .fetch_one(&self.pool)
+                .await?;
+        let total: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM entries WHERE hidden = 0")
+            .fetch_one(&self.pool)
+            .await?;
+        Ok((indexed, total))
+    }
+
+    pub async fn clear_embeddings(&self) -> DbResult<()> {
+        sqlx::query("DELETE FROM entry_embeddings")
+            .execute(&self.pool)
+            .await?;
+        Ok(())
+    }
+}

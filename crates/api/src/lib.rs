@@ -144,6 +144,16 @@ pub fn router(engine: Engine) -> Router {
             axum::routing::put(ai::update_task).delete(ai::delete_task),
         )
         .route("/api/ai/tasks/{id}/run", post(ai::run_task))
+        .route("/api/ai/semantic/status", get(ai::semantic_status))
+        .route("/api/ai/semantic/search", get(ai::semantic_search))
+        .route("/api/ai/semantic/reindex", post(ai::semantic_reindex))
+        .route("/api/entries/{id}/related", get(ai::related))
+        .route("/api/entries/{id}/speech", get(ai::speech))
+        .route("/api/ai/piper/voices", get(ai::piper_voices))
+        .route(
+            "/api/ai/piper/voices/{key}",
+            post(ai::install_voice).delete(ai::remove_voice),
+        )
         .route("/api/maintenance/vacuum", post(routes::vacuum))
         .route("/api/maintenance/reindex", post(routes::reindex))
         .route("/api/integrations", get(integrations::list))

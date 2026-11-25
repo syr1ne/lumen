@@ -86,6 +86,8 @@ fn Root() -> impl IntoView {
             class:sidebar-hidden=move || app.ui.with(|u| u.sidebar_collapsed)
             class:wide=move || app.is_wide()
             class:has-player=move || app.player.track.with(|t| t.is_some())
+            class:chat-fixed=move || app.ai.chat.get() == ai::ChatView::Panel && app.ai.settings.with(|s| s.panel_style == lumen_types::PanelStyle::Fixed)
+            style:--chat-w=move || format!("{}px", app.ai.settings.with(|s| s.panel_width))
             data-pane=move || match app.focus.get() { Pane::Sidebar => "sidebar", Pane::List => "list", Pane::Reader => "reader" }
             style:--sidebar-w=move || format!("{}px", sidebar_w.get())
             style:--list-w=move || format!("{}px", list_w.get())>
@@ -119,6 +121,8 @@ fn Root() -> impl IntoView {
             Modal::FeedManager => view! { <components::feed_manager::FeedManager /> }.into_any(),
             Modal::Discover => view! { <components::discover::DiscoverDialog /> }.into_any(),
         }}
+        <components::chat::ChatPanel />
+        <components::reader::SelectionBar />
         <components::integrations::SaveMenu />
         <CornerPlayer />
         <ExpandedPlayer />

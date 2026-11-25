@@ -216,6 +216,32 @@ impl Player {
         }
     }
 
+    /// Play any audio for an entry (e.g. it read aloud).
+    pub fn play_url(&self, app: App, track: Track) {
+        let Some(a) = audio() else { return };
+        if self
+            .track
+            .with_untracked(|t| t.as_ref().is_some_and(|t| t.url == track.url))
+        {
+            self.toggle();
+            return;
+        }
+        if self.track.with_untracked(|t| t.is_some()) {
+            self.save(app, false);
+        }
+        self.position.set(0.0);
+        self.duration.set(0.0);
+        self.last_saved.set_value(0.0);
+        self.pending_seek.set_value(None);
+        self.buffering.set(true);
+        a.set_src(&track.url);
+        let rate = app.ui.with_untracked(|u| u.player_rate);
+        a.set_playback_rate(if rate > 0.0 { rate } else { 1.0 });
+        set_session_metadata(&track);
+        self.track.set(Some(track));
+        let _ = a.play();
+    }
+
     pub fn toggle(&self) {
         let Some(a) = audio() else { return };
         if self.track.with_untracked(|t| t.is_none()) {

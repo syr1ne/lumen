@@ -290,6 +290,11 @@ pub fn Reader(#[prop(optional)] peek: bool) -> impl IntoView {
                                         on:click=move |_| app.ai.summarize(app, id, app.ai.summaries.with_untracked(|s| matches!(s.get(&id), Some(Pending::Ready(_)))), false)>
                                         <Icon i=I::Sparkle />
                                     </button>
+                                </Show>
+                                <button class="icon-btn" title="Read aloud (⇧⌘V)" aria-label="Read aloud" on:click=move |_| app.ai.read_aloud(app, id)>
+                                    <Icon i=I::Speak />
+                                </button>
+                                <Show when=move || app.ai.ready(AiTask::Chat)>
                                     <button class="icon-btn" class:on=move || app.ai.translated.with(|t| t.contains(&id)) title="Translate (Shift+T)" aria-label="Translate"
                                         aria-pressed=move || app.ai.translated.with(|t| t.contains(&id)).to_string()
                                         on:click=move |_| app.ai.toggle_translation(app, id)>
@@ -467,6 +472,7 @@ pub fn Reader(#[prop(optional)] peek: bool) -> impl IntoView {
                                         {(!categories.is_empty()).then(|| view! {
                                             <ul class="tags" role="list">{categories.into_iter().map(|c| view! { <li>{c}</li> }).collect_view()}</ul>
                                         })}
+                                        <RelatedEntries id=id />
                                         <div class="article-end">
                                             <button class="button" on:click=move |_| app.step_entry(1)>"Next entry"<kbd>"→"</kbd></button>
                                         </div>
@@ -478,6 +484,38 @@ pub fn Reader(#[prop(optional)] peek: bool) -> impl IntoView {
                 }
             }}
         </section>
+    }
+}
+
+/// Similar entries (semantic search), below the article.
+#[component]
+fn RelatedEntries(id: i64) -> impl IntoView {
+    let app = app();
+    let items = RwSignal::new(Vec::<SemanticHit>::new());
+    if app.ai.semantic_ready() {
+        leptos::task::spawn_local(async move {
+            if let Ok(r) = crate::api::related(id).await {
+                items.set(r.into_iter().filter(|h| h.score > 0.3).collect());
+            }
+        });
+    }
+    move || {
+        (!items.with(|i| i.is_empty())).then(|| view! {
+            <aside class="related" aria-label="Related entries">
+                <h3>"Related"</h3>
+                <ul role="list">
+                    {items.get().into_iter().map(|h| {
+                        let eid = h.entry.id;
+                        let feed = h.entry.feed_id.and_then(|f| app.feed(f)).map(|f| f.display_title().to_string()).unwrap_or_default();
+                        view! {
+                            <li><button class="link" on:click=move |_| { app.ensure_cached(eid); app.activate_entry(eid); }>
+                                {h.entry.title.clone().unwrap_or_else(|| "Untitled".into())}</button>
+                                <small class="muted">{feed}</small></li>
+                        }
+                    }).collect_view()}
+                </ul>
+            </aside>
+        })
     }
 }
 
@@ -590,11 +628,101 @@ fn EpisodeCard(entry: Entry) -> impl IntoView {
 
 #[component]
 fn ReaderEmpty() -> impl IntoView {
+    let app = app();
+    let ready = move || app.ai.ready(AiTask::Chat);
     view! {
         <div class="reader-empty">
             <div class="mark" aria-hidden="true"></div>
             <p>"Pick something to read."</p>
             <p class="hint"><kbd>"j"</kbd>" / "<kbd>"k"</kbd>" move · "<kbd>"s"</kbd>" star · "<kbd>"⌘K"</kbd>" commands · "<kbd>"?"</kbd>" shortcuts"</p>
+            <div class="ai-actions">
+                <Show when=ready fallback=move || view! {
+                    <button class="starter" on:click=move |_| app.modal.set(Modal::Settings(crate::state::SettingsTab::Ai))><Icon i=I::Sparkle size=15 />"Set up AI (your own key or a local model)"</button>
+                }>
+                    <button class="starter" on:click=move |_| commands::run(app, "ai.summarize_timeline")><Icon i=I::Sparkle size=15 />"Summarize this timeline"</button>
+                    <button class="starter" on:click=move |_| commands::run(app, "timeline.ai_rank")><Icon i=I::Sparkle size=15 />"Sort by importance"</button>
+                    <button class="starter" on:click=move |_| crate::components::chat::ask(app, "Look at what I follow and recommend a few new feeds I'd likely enjoy. Explain each pick in one line and offer to subscribe.".into(), None, true)><Icon i=I::Plus size=15 />"Suggest feeds"</button>
+                    <button class="starter" on:click=move |_| app.modal.set(Modal::Settings(crate::state::SettingsTab::Ai))><Icon i=I::Edit size=15 />"Personalize AI"</button>
+                </Show>
+            </div>
         </div>
+    }
+}
+
+/// The toolbar shown over a text selection in the reader.
+#[component]
+pub fn SelectionBar() -> impl IntoView {
+    let app = app();
+    let pos = RwSignal::new(None::<(f64, f64, String)>);
+    let _ = window_event_listener(leptos::ev::mouseup, move |ev| {
+        let in_prose = ev
+            .target()
+            .and_then(|t| t.dyn_into::<web_sys::Element>().ok())
+            .and_then(|t| t.closest(".reader .prose, .peek .prose").ok().flatten())
+            .is_some();
+        let on_bar = ev
+            .target()
+            .and_then(|t| t.dyn_into::<web_sys::Element>().ok())
+            .and_then(|t| t.closest(".selection-bar").ok().flatten())
+            .is_some();
+        if on_bar {
+            return;
+        }
+        let sel = window().get_selection().ok().flatten();
+        let text = sel
+            .as_ref()
+            .and_then(|s| s.to_string().as_string())
+            .unwrap_or_default();
+        if !in_prose || text.trim().chars().count() < 2 {
+            pos.set(None);
+            return;
+        }
+        let rect = sel
+            .and_then(|s| s.get_range_at(0).ok())
+            .map(|r| r.get_bounding_client_rect());
+        if let Some(r) = rect {
+            pos.set(Some((
+                r.left() + r.width() / 2.0,
+                r.top(),
+                text.trim().to_string(),
+            )));
+        }
+    });
+    move || {
+        pos.get().map(|(x, y, text)| {
+            let t1 = text.clone();
+            let t2 = text.clone();
+            let top = (y - 44.0).max(8.0);
+            view! {
+                <div class="selection-bar" role="toolbar" aria-label="Selection" style:left=format!("{x}px") style:top=format!("{top}px")>
+                    <button on:click=move |_| { copy_to_clipboard(&t1); app.toast("Copied"); pos.set(None); }><Icon i=I::Link size=14 />"Copy"</button>
+                    <button on:click=move |_| {
+                        let quoted: String = t2.lines().map(|l| format!("> {l}\n")).collect();
+                        let ctx = app.selected.get_untracked().map(|id| ChatContext { entry_id: Some(id), ..Default::default() });
+                        crate::components::chat::ask(app, format!("{quoted}\n"), ctx, false);
+                        pos.set(None);
+                    }><Icon i=I::Sparkle size=14 />"Ask AI"</button>
+                    {app.selected.get_untracked().map(|id| view! {
+                        <button on:mousedown=|ev| ev.prevent_default() on:click=move |_| {
+                            app.save_menu.set(Some((id, (x - 100.0).max(8.0), top + 40.0)));
+                            pos.set(None);
+                        }><Icon i=I::Bookmark size=14 />"Save to…"</button>
+                    })}
+                    {app.selected.get_untracked().map(|id| {
+                        let t3 = text.clone();
+                        view! {
+                            <button on:click=move |_| {
+                                if let Some(u) = app.cache.with_untracked(|c| c.get(&id).and_then(|e| e.url.clone())) {
+                                    let link = format!("{u}#:~:text={}", js_sys::encode_uri_component(&t3.chars().take(80).collect::<String>()));
+                                    copy_to_clipboard(&link);
+                                    app.toast("Link to this passage copied");
+                                }
+                                pos.set(None);
+                            }><Icon i=I::Upload size=14 />"Share"</button>
+                        }
+                    })}
+                </div>
+            }
+        })
     }
 }

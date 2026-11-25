@@ -1,6 +1,7 @@
 pub mod add_feed;
 pub mod ai_settings;
 pub mod channels;
+pub mod chat;
 pub mod collections;
 pub mod dialogs;
 pub mod discover;

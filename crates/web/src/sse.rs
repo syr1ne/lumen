@@ -36,6 +36,9 @@ pub fn connect(app: App) {
         "notification",
         "inbox_updated",
         "collections_changed",
+        "chat_message",
+        "chat_sessions_changed",
+        "ai_changed",
         "resync",
     ] {
         let _ = es.add_event_listener_with_callback(kind, on_message.as_ref().unchecked_ref());
@@ -106,7 +109,8 @@ fn handle(app: App, event: Event) {
             crate::notifications::show(app, entry_id, &title, body.as_deref());
         }
         Event::AiChanged => app.ai.load(),
-        Event::ChatMessage { .. } | Event::ChatSessionsChanged => {}
+        Event::ChatMessage { message } => app.ai.on_message(*message),
+        Event::ChatSessionsChanged => app.ai.reload_sessions(),
     }
 }
 

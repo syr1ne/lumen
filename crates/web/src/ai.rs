@@ -6,7 +6,17 @@ use std::collections::{HashMap, HashSet};
 use leptos::{prelude::*, task::spawn_local};
 use lumen_types::*;
 
+use wasm_bindgen::JsCast;
+
 use crate::{api, state::App};
+
+/// Where the chat is shown.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ChatView {
+    Closed,
+    Panel,
+    Full,
+}
 
 /// A result that may still be on its way.
 #[derive(Debug, Clone, PartialEq)]
@@ -33,6 +43,18 @@ pub struct AiState {
     pub ranking: RwSignal<bool>,
     list_asked: StoredValue<HashSet<i64>>,
     save_queued: StoredValue<bool>,
+    // Chat.
+    pub chat: RwSignal<ChatView>,
+    pub sessions: RwSignal<Vec<ChatSession>>,
+    pub session: RwSignal<Option<i64>>,
+    pub messages: RwSignal<Vec<ChatMessage>>,
+    /// Text to put in the composer (Ask AI, shortcuts).
+    pub composer: RwSignal<String>,
+    /// Context for the next message instead of the current view's.
+    pub forced_context: RwSignal<Option<ChatContext>>,
+    /// The user message being edited.
+    pub editing: RwSignal<Option<i64>>,
+    sessions_queued: StoredValue<bool>,
 }
 
 impl Default for AiState {
@@ -54,6 +76,14 @@ impl AiState {
             ranking: RwSignal::new(false),
             list_asked: StoredValue::new(Default::default()),
             save_queued: StoredValue::new(false),
+            chat: RwSignal::new(ChatView::Closed),
+            sessions: RwSignal::new(vec![]),
+            session: RwSignal::new(None),
+            messages: RwSignal::new(vec![]),
+            composer: RwSignal::new(String::new()),
+            forced_context: RwSignal::new(None),
+            editing: RwSignal::new(None),
+            sessions_queued: StoredValue::new(false),
         }
     }
 
@@ -290,6 +320,171 @@ impl AiState {
         self.list.update(|m| m.clear());
         self.articles.update(|m| m.clear());
         self.list_asked.update_value(|a| a.clear());
+    }
+
+    // ── Chat ────────────────────────────────────────────────────────────
+
+    pub fn reload_sessions(&self) {
+        if self.sessions_queued.get_value() {
+            return;
+        }
+        self.sessions_queued.set_value(true);
+        let this = *self;
+        set_timeout(
+            move || {
+                this.sessions_queued.set_value(false);
+                spawn_local(async move {
+                    if let Ok(s) = api::chats().await {
+                        this.sessions.set(s);
+                    }
+                });
+            },
+            std::time::Duration::from_millis(150),
+        );
+    }
+
+    /// Show a session's messages.
+    pub fn open_session(&self, id: i64) {
+        self.session.set(Some(id));
+        let this = *self;
+        spawn_local(async move {
+            if let Ok(t) = api::chat(id).await
+                && this.session.get_untracked() == Some(id)
+            {
+                this.messages.set(t.messages);
+            }
+            this.reload_sessions();
+        });
+    }
+
+    pub fn new_session(&self) {
+        self.session.set(None);
+        self.messages.set(vec![]);
+        self.editing.set(None);
+    }
+
+    /// A message arrived over the event stream.
+    pub fn on_message(&self, m: ChatMessage) {
+        if self.session.get_untracked() != Some(m.session_id) {
+            self.reload_sessions();
+            return;
+        }
+        self.messages
+            .update(|list| match list.iter_mut().find(|x| x.id == m.id) {
+                Some(x) => *x = m,
+                None => {
+                    list.push(m);
+                    list.sort_by_key(|x| x.id);
+                }
+            });
+    }
+
+    /// Show a thread returned by the server without losing newer updates
+    /// that already arrived as events (a fast answer can finish before the
+    /// request that started it returns).
+    pub fn set_thread(&self, t: ChatThread) {
+        if self.session.get_untracked() != Some(t.session.id) {
+            return;
+        }
+        self.messages.update(|local| {
+            let merged: Vec<ChatMessage> = t
+                .messages
+                .into_iter()
+                .map(|m| match local.iter().find(|x| x.id == m.id) {
+                    Some(l)
+                        if m.status == MessageStatus::Streaming
+                            && (l.status != MessageStatus::Streaming
+                                || l.parts.len() > m.parts.len()) =>
+                    {
+                        l.clone()
+                    }
+                    _ => m,
+                })
+                .collect();
+            *local = merged;
+        });
+    }
+
+    pub fn streaming(&self) -> bool {
+        self.messages.with(|m| {
+            m.last()
+                .is_some_and(|x| x.status == MessageStatus::Streaming)
+        })
+    }
+
+    pub fn has_unread(&self) -> bool {
+        self.sessions.with(|s| s.iter().any(|x| x.unread))
+    }
+
+    /// Searches use embeddings.
+    pub fn semantic_ready(&self) -> bool {
+        self.settings
+            .with_untracked(|s| s.semantic_index && s.models.for_task(AiTask::Embeddings).is_some())
+    }
+
+    /// Read an entry aloud (again: stop).
+    pub fn read_aloud(&self, app: App, id: i64) {
+        let tts = self.settings.with_untracked(|s| s.tts.clone());
+        let Some(e) = app.cache.with_untracked(|c| c.get(&id).cloned()) else {
+            app.ensure_cached(id);
+            app.toast("Loading the entry…");
+            return;
+        };
+        if tts.engine != TtsEngine::Browser {
+            let feed = e
+                .feed_id
+                .and_then(|f| app.feed(f))
+                .map(|f| f.display_title().to_string());
+            app.player.play_url(
+                app,
+                crate::player::Track {
+                    entry_id: id,
+                    url: format!("/api/entries/{id}/speech"),
+                    title: e.title.clone().unwrap_or_else(|| "Untitled".into()),
+                    feed,
+                    image: None,
+                },
+            );
+            app.toast("Preparing audio…");
+            return;
+        }
+        let Some(synth) = web_sys::window().and_then(|w| w.speech_synthesis().ok()) else {
+            app.error("This browser can't read text aloud");
+            return;
+        };
+        if synth.speaking() {
+            synth.cancel();
+            return;
+        }
+        let html = e
+            .content_readable
+            .clone()
+            .or(e.content_html.clone())
+            .or(e.description.clone())
+            .unwrap_or_default();
+        let text = format!(
+            "{}. {}",
+            e.title.clone().unwrap_or_default(),
+            crate::util::html_text(&html)
+        );
+        let Ok(u) = web_sys::SpeechSynthesisUtterance::new_with_text(&text) else {
+            return;
+        };
+        if !tts.voice.is_empty()
+            && let Some(v) = synth
+                .get_voices()
+                .iter()
+                .filter_map(|v| v.dyn_into::<web_sys::SpeechSynthesisVoice>().ok())
+                .find(|v| v.name() == tts.voice)
+        {
+            u.set_voice(Some(&v));
+        }
+        if let Some(lang) = e.language.as_deref() {
+            u.set_lang(lang);
+        }
+        let rate = app.ui.with_untracked(|u| u.player_rate);
+        u.set_rate(if rate > 0.0 { rate as f32 } else { 1.0 });
+        synth.speak(&u);
     }
 
     pub fn bilingual(&self) -> bool {

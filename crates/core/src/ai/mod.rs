@@ -5,6 +5,8 @@ pub mod chat;
 pub mod llm;
 pub mod mcp;
 pub mod reading;
+pub mod semantic;
+pub mod speech;
 pub mod tasks;
 pub mod tools;
 

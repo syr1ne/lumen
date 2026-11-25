@@ -78,10 +78,29 @@ pub fn install(app: App) {
             return;
         }
 
+        // AI shortcut hotkeys (user-defined, e.g. Alt+K).
+        if let Some(sc) = app.ai.settings.with_untracked(|s| {
+            s.shortcuts
+                .iter()
+                .find(|x| x.enabled && hotkey_matches(&x.hotkey, &ev))
+                .cloned()
+        }) {
+            ev.prevent_default();
+            let entry = if sc.targets.entry {
+                app.selected.get_untracked()
+            } else {
+                None
+            };
+            crate::components::chat::run_shortcut(app, &sc, entry);
+            return;
+        }
+
         // ⌘ chords.
         if meta {
             let id = match (key.to_ascii_lowercase().as_str(), shift, ev.alt_key()) {
                 ("z", false, _) => Some("app.undo"),
+                ("i", false, _) => Some("ai.toggle_chat"),
+                ("v", true, _) => Some("entry.tts"),
                 ("b", false, _) => Some("layout.sidebar"),
                 ("o", false, _) => Some("sub.open_site"),
                 ("backspace", _, _) => Some("sub.unsubscribe"),
@@ -274,4 +293,41 @@ fn expand_cursor(app: App, expand: bool) {
     {
         app.toggle_folder(id);
     }
+}
+
+/// Whether a key event matches a hotkey like `Alt+K`, `Ctrl+Shift+S` or `⌘J`.
+pub fn hotkey_matches(spec: &str, ev: &web_sys::KeyboardEvent) -> bool {
+    let spec = spec.trim();
+    if spec.is_empty() {
+        return false;
+    }
+    let parts: Vec<String> = spec
+        .split('+')
+        .map(|p| p.trim().to_lowercase())
+        .filter(|p| !p.is_empty())
+        .collect();
+    let Some((key, mods)) = parts.split_last() else {
+        return false;
+    };
+    let has = |names: &[&str]| mods.iter().any(|m| names.contains(&m.as_str()));
+    let (alt, ctrl, shift, meta) = (
+        has(&["alt", "option", "opt", "⌥"]),
+        has(&["ctrl", "control", "⌃"]),
+        has(&["shift", "⇧"]),
+        has(&["cmd", "meta", "⌘", "command", "super"]),
+    );
+    if alt != ev.alt_key()
+        || ctrl != ev.ctrl_key()
+        || shift != ev.shift_key()
+        || meta != ev.meta_key()
+    {
+        return false;
+    }
+    // With Alt, macOS changes `key` (Alt+K = "˚"), so compare the physical key too.
+    let code = ev.code().to_lowercase();
+    let code_key = code
+        .strip_prefix("key")
+        .or_else(|| code.strip_prefix("digit"))
+        .unwrap_or(&code);
+    ev.key().to_lowercase() == *key || code_key == key
 }

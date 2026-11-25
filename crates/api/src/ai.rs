@@ -8,8 +8,9 @@ use axum::{
 };
 use lumen_types::{
     AiProvider, AiProviderInput, AiSettings, AiSummary, AiTaskDef, AiTaskInput, ChatInput,
-    ChatSession, ChatThread, EntryTranslation, McpServer, McpServerInput, NewChat, ProviderTest,
-    RankRequest, SummaryRequest, TranslateRequest, UploadedFile, UsageRow,
+    ChatSession, ChatThread, EntryTranslation, McpServer, McpServerInput, NewChat, PiperVoice,
+    ProviderTest, RankRequest, SemanticHit, SemanticStatus, SummaryRequest, TranslateRequest,
+    UploadedFile, UsageRow,
 };
 use serde::Deserialize;
 use utoipa::IntoParams;
@@ -396,4 +397,105 @@ pub async fn run_task(State(s): State<AppState>, Path(id): Path<i64>) -> ApiResu
     Ok(Json(TaskRun {
         session_id: s.engine.run_ai_task(id, false).await?,
     }))
+}
+
+// ── Semantic search ─────────────────────────────────────────────────────────
+
+#[utoipa::path(get, path = "/api/ai/semantic/status", tag = "ai", responses((status = 200, body = SemanticStatus)))]
+pub async fn semantic_status(State(s): State<AppState>) -> ApiResult<Json<SemanticStatus>> {
+    Ok(Json(s.engine.semantic_status().await?))
+}
+
+#[derive(Deserialize, IntoParams)]
+pub struct SemanticQuery {
+    q: String,
+    /// Results (default 30).
+    limit: Option<usize>,
+}
+
+/// Natural-language search: meaning (embeddings) and words (full text) combined.
+#[utoipa::path(get, path = "/api/ai/semantic/search", tag = "ai", params(SemanticQuery),
+    responses((status = 200, body = Vec<SemanticHit>), (status = 422, body = ErrorBody)))]
+pub async fn semantic_search(
+    State(s): State<AppState>,
+    Query(q): Query<SemanticQuery>,
+) -> ApiResult<Json<Vec<SemanticHit>>> {
+    Ok(Json(
+        s.engine
+            .semantic_search(&q.q, q.limit.unwrap_or(30))
+            .await?,
+    ))
+}
+
+/// Forget every embedding and index again (after changing the model).
+#[utoipa::path(post, path = "/api/ai/semantic/reindex", tag = "ai", responses((status = 204)))]
+pub async fn semantic_reindex(State(s): State<AppState>) -> ApiResult<StatusCode> {
+    s.engine.db().clear_embeddings().await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+#[derive(Deserialize, IntoParams)]
+pub struct RelatedQuery {
+    limit: Option<usize>,
+}
+
+/// Entries similar to this one.
+#[utoipa::path(get, path = "/api/entries/{id}/related", tag = "ai", params(("id" = i64, Path), RelatedQuery),
+    responses((status = 200, body = Vec<SemanticHit>), (status = 422, body = ErrorBody)))]
+pub async fn related(
+    State(s): State<AppState>,
+    Path(id): Path<i64>,
+    Query(q): Query<RelatedQuery>,
+) -> ApiResult<Json<Vec<SemanticHit>>> {
+    Ok(Json(
+        s.engine.related_entries(id, q.limit.unwrap_or(6)).await?,
+    ))
+}
+
+// ── Speech ──────────────────────────────────────────────────────────────────
+
+/// The entry read aloud (MP3 from a provider, or WAV from Piper). Made once
+/// and cached.
+#[utoipa::path(get, path = "/api/entries/{id}/speech", tag = "ai", params(("id" = i64, Path)),
+    responses((status = 200, content_type = "audio/mpeg", body = Vec<u8>), (status = 422, body = ErrorBody)))]
+pub async fn speech(
+    State(s): State<AppState>,
+    Path(id): Path<i64>,
+) -> ApiResult<axum::response::Response> {
+    use axum::response::IntoResponse;
+    let sp = s.engine.entry_speech(id).await?;
+    Ok((
+        [
+            (axum::http::header::CONTENT_TYPE, sp.mime),
+            (axum::http::header::CACHE_CONTROL, "private, max-age=3600"),
+        ],
+        sp.bytes,
+    )
+        .into_response())
+}
+
+#[utoipa::path(get, path = "/api/ai/piper/voices", tag = "ai", responses((status = 200, body = Vec<PiperVoice>), (status = 422, body = ErrorBody)))]
+pub async fn piper_voices(State(s): State<AppState>) -> ApiResult<Json<Vec<PiperVoice>>> {
+    Ok(Json(s.engine.piper_voices().await?))
+}
+
+/// Download a Piper voice into the data folder.
+#[utoipa::path(post, path = "/api/ai/piper/voices/{key}", tag = "ai", params(("key" = String, Path)),
+    responses((status = 204), (status = 422, body = ErrorBody)))]
+pub async fn install_voice(
+    State(s): State<AppState>,
+    Path(key): Path<String>,
+) -> ApiResult<StatusCode> {
+    s.engine.install_piper_voice(&key).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+#[utoipa::path(delete, path = "/api/ai/piper/voices/{key}", tag = "ai", params(("key" = String, Path)),
+    responses((status = 204), (status = 422, body = ErrorBody)))]
+pub async fn remove_voice(
+    State(s): State<AppState>,
+    Path(key): Path<String>,
+) -> ApiResult<StatusCode> {
+    s.engine.remove_piper_voice(&key).await?;
+    Ok(StatusCode::NO_CONTENT)
 }

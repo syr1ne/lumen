@@ -112,7 +112,20 @@ fn apply(app: App, path: &str) {
 pub fn install(app: App) {
     let applying = StoredValue::new(true);
     let initial = window().location().pathname().unwrap_or_default();
-    apply(app, &initial);
+    // `/ai` and `/ai/{session}`: the full-page chat (links in AI reports).
+    if let Some(rest) = initial
+        .strip_prefix("/ai")
+        .filter(|r| r.is_empty() || r.starts_with('/'))
+    {
+        app.ai.chat.set(crate::ai::ChatView::Full);
+        app.ai.reload_sessions();
+        if let Ok(id) = rest.trim_matches('/').parse::<i64>() {
+            app.ai.open_session(id);
+        }
+        apply(app, "/");
+    } else {
+        apply(app, &initial);
+    }
     applying.set_value(false);
 
     // State → URL.

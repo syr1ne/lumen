@@ -133,6 +133,7 @@ async fn main() -> anyhow::Result<()> {
         _ => {}
     }
     let ai_tasks = tokio::spawn(engine.clone().run_ai_tasks());
+    let semantic = tokio::spawn(engine.clone().run_semantic_index());
 
     let app = app(engine, &cfg.web_dir);
     let addr = SocketAddr::new(cfg.bind, cfg.port);
@@ -156,6 +157,7 @@ async fn main() -> anyhow::Result<()> {
     jobs.abort();
     mail.abort();
     ai_tasks.abort();
+    semantic.abort();
     Ok(())
 }
 

@@ -122,6 +122,26 @@ pub fn open_in_new_tab(url: &str) {
     }
 }
 
+/// Plain text of an HTML fragment. Parsed in an inert `<template>`, so
+/// nothing in it loads or runs.
+pub fn html_text(html: &str) -> String {
+    use wasm_bindgen::JsCast;
+    let Some(t) = leptos::prelude::document()
+        .create_element("template")
+        .ok()
+        .and_then(|e| e.dyn_into::<web_sys::HtmlTemplateElement>().ok())
+    else {
+        return String::new();
+    };
+    t.set_inner_html(html);
+    t.content()
+        .text_content()
+        .unwrap_or_default()
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

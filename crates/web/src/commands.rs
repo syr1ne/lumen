@@ -256,6 +256,24 @@ pub static COMMANDS: &[Command] = &[
         }
     ),
     cmd!("entry.share", "Share", Entry, "Alt+⌘S", true, share),
+    cmd!("ai.toggle_chat", "AI chat", App, "⌘I", true, |a| {
+        crate::components::chat::toggle(a)
+    }),
+    cmd!(
+        "ai.summarize_timeline",
+        "Summarize this timeline with AI",
+        Timeline,
+        "",
+        true,
+        |a| {
+            crate::components::chat::ask(
+            a,
+            "Summarize the entries in this timeline. Group related stories, lead with what matters most, and link each point to its entry.".into(),
+            Some(crate::components::chat::timeline_context(a)),
+            true
+        )
+        }
+    ),
     cmd!(
         "entry.translate",
         "Translate with AI",
@@ -264,6 +282,9 @@ pub static COMMANDS: &[Command] = &[
         true,
         |a| with_selected(a, |a, id| a.ai.toggle_translation(a, id))
     ),
+    cmd!("entry.tts", "Read aloud", Entry, "⇧⌘V", true, |a| {
+        with_selected(a, |a, id| a.ai.read_aloud(a, id))
+    }),
     cmd!(
         "entry.summarize",
         "Summarize with AI",

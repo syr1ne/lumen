@@ -436,7 +436,11 @@ pub fn SocialCard(entry: EntrySummary) -> impl IntoView {
                     {(!read).then(|| view! { <span class="sc-unread" aria-label="Unread"></span> })}
                 </header>
                 <div class="sc-content" node_ref=body class:clamped=move || long && !expanded.get() class:hide-media=has_media
+                    class:hidden=move || !app.ai.bilingual() && app.ai.list.with(|m| m.get(&id).is_some_and(|t| t.description.is_some()))
                     inner_html=content on:click=intercept_links></div>
+                {move || app.ai.list.with(|m| m.get(&id).and_then(|t| t.description.clone())).map(|t| view! {
+                    <p class="sc-translation" lang=app.ai.output_language()>{t}</p>
+                })}
                 {long.then(|| view! {
                     <button class="link sc-more" on:click=move |ev| { ev.stop_propagation(); expanded.update(|e| *e = !*e); }>
                         {move || if expanded.get() { "Show less" } else { "Show more" }}

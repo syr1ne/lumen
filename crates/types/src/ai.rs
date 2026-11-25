@@ -897,6 +897,7 @@ pub struct SemanticStatus {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 pub struct SemanticHit {
+    #[serde(flatten)]
     pub entry: crate::EntrySummary,
     pub score: f32,
 }

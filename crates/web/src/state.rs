@@ -856,17 +856,30 @@ impl App {
         let this = *self;
         spawn_local(async move {
             let result = match this.source.get_untracked() {
-                Source::Search(q) => api::search(&q).await.map(|hits| {
-                    let snippets = hits
-                        .iter()
-                        .map(|h| (h.entry.id, h.snippet.clone()))
-                        .collect();
-                    this.snippets.set(snippets);
-                    EntryPage {
-                        entries: hits.into_iter().map(|h| h.entry).collect(),
-                        next_cursor: None,
-                    }
-                }),
+                Source::Search(q) => {
+                    // With semantic search on, results are ranked by meaning
+                    // and words together; snippets still come from the words.
+                    let semantic = if this.ai.semantic_ready() {
+                        api::semantic_search(&q).await.ok()
+                    } else {
+                        None
+                    };
+                    api::search(&q).await.map(|hits| {
+                        let snippets = hits
+                            .iter()
+                            .map(|h| (h.entry.id, h.snippet.clone()))
+                            .collect();
+                        this.snippets.set(snippets);
+                        let entries = match semantic {
+                            Some(s) if !s.is_empty() => s.into_iter().map(|h| h.entry).collect(),
+                            _ => hits.into_iter().map(|h| h.entry).collect(),
+                        };
+                        EntryPage {
+                            entries,
+                            next_cursor: None,
+                        }
+                    })
+                }
                 _ => api::entries(&this.query(None)).await,
             };
             if this.list_gen.get_untracked() != generation {

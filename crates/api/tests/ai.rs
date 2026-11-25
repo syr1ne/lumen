@@ -794,3 +794,116 @@ async fn email_channels_are_validated() {
     assert_eq!(s, StatusCode::CREATED, "{v}");
     assert_eq!(v["has_secret"], true);
 }
+
+#[tokio::test]
+async fn semantic_search_related_entries_and_speech() {
+    let provider = fake_provider(reader_answer).await;
+    Mock::given(method("POST"))
+        .and(path("/v1/embeddings"))
+        .respond_with(|req: &MockRequest| {
+            let body: Value = serde_json::from_slice(&req.body).unwrap();
+            // Bag of letters: similar text, similar vector.
+            let data: Vec<Value> = body["input"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .enumerate()
+                .map(|(i, t)| {
+                    let mut v = vec![0.0f32; 26];
+                    for c in t.as_str().unwrap().to_lowercase().chars() {
+                        if c.is_ascii_lowercase() {
+                            v[(c as u8 - b'a') as usize] += 1.0;
+                        }
+                    }
+                    json!({"index": i, "embedding": v})
+                })
+                .collect();
+            ResponseTemplate::new(200)
+                .set_body_json(json!({"data": data, "usage": {"prompt_tokens": 4}}))
+        })
+        .mount(&provider)
+        .await;
+    Mock::given(method("POST"))
+        .and(path("/v1/audio/speech"))
+        .respond_with(ResponseTemplate::new(200).set_body_bytes(b"ID3fake-mp3".to_vec()))
+        .mount(&provider)
+        .await;
+    let upstream = MockServer::start().await;
+    Mock::given(path("/rss"))
+        .respond_with(ResponseTemplate::new(200).set_body_string(english_rss()))
+        .mount(&upstream)
+        .await;
+    let (app, engine) = app().await;
+    let pid = add_provider(&app, &provider).await;
+    call(
+        &app,
+        "POST",
+        "/api/feeds",
+        Some(json!({"url": format!("{}/rss", upstream.uri())})),
+    )
+    .await;
+
+    let (_, mut settings) = call(&app, "GET", "/api/settings/ai", None).await;
+    settings["models"]["embeddings"] = json!({"provider_id": pid, "model": "fake-embed"});
+    settings["semantic_index"] = json!(true);
+    settings["tts"] = json!({"engine": "provider", "voice": "alloy", "provider": {"provider_id": pid, "model": "tts-1"}});
+    call(&app, "PUT", "/api/settings/ai", Some(settings)).await;
+
+    let (_, st) = call(&app, "GET", "/api/ai/semantic/status", None).await;
+    assert_eq!(
+        (st["indexed"].as_i64(), st["total"].as_i64()),
+        (Some(0), Some(3))
+    );
+    while engine.index_embeddings_once().await.unwrap() > 0 {}
+    let (_, st) = call(&app, "GET", "/api/ai/semantic/status", None).await;
+    assert_eq!(st["indexed"], 3);
+    assert_eq!(st["model"], "fake-embed");
+
+    let (s, hits) = call(&app, "GET", "/api/ai/semantic/search?q=crab%20trick", None).await;
+    assert_eq!(s, StatusCode::OK, "{hits}");
+    assert_eq!(hits.as_array().unwrap().len(), 3);
+    assert!(hits[0]["score"].as_f64().unwrap() > 0.5);
+    let id = hits[0]["id"].as_i64().unwrap();
+    let (s, rel) = call(
+        &app,
+        "GET",
+        &format!("/api/entries/{id}/related?limit=5"),
+        None,
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK, "{rel}");
+    assert_eq!(
+        rel.as_array().unwrap().len(),
+        2,
+        "every other entry, not itself"
+    );
+    assert!(rel.as_array().unwrap().iter().all(|h| h["id"] != id));
+
+    // Speech is generated once, then served from the cache.
+    for _ in 0..2 {
+        let resp = app
+            .clone()
+            .oneshot(
+                Request::get(format!("/api/entries/{id}/speech"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(resp.status(), StatusCode::OK);
+        assert_eq!(resp.headers()["content-type"], "audio/mpeg");
+    }
+    let speech_calls = provider
+        .received_requests()
+        .await
+        .unwrap()
+        .iter()
+        .filter(|r| r.url.path() == "/v1/audio/speech")
+        .count();
+    assert!(speech_calls >= 1);
+
+    let (s, _) = call(&app, "POST", "/api/ai/semantic/reindex", None).await;
+    assert_eq!(s, StatusCode::NO_CONTENT);
+    let (_, st) = call(&app, "GET", "/api/ai/semantic/status", None).await;
+    assert_eq!(st["indexed"], 0);
+}

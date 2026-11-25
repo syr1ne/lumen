@@ -2,7 +2,7 @@
 
 A fast, self-hostable RSS and information reader written in Rust. Single user, no accounts, every feature included.
 
-> **Status: milestones 1–4 complete** (backend, reader UI, views and media, power features). The web UI has:
+> **Status: milestones 1–4 complete, milestone 5 (AI) shipped** (backend, reader UI, views and media, power features, AI). The web UI has:
 > - a three-pane reader with a nested, drag-and-drop folder tree, six views (Articles, Social, Pictures, Videos, Audio, Notifications), a lightbox, quick look and a podcast player with transcripts
 > - automation rules (hide, star, mark read, rewrite, full text, notify, webhooks) that run on new or starred entries
 > - lists (with optional public pages), smart folders, and inboxes fed by webhook or by a mailbox (IMAP)
@@ -10,6 +10,7 @@ A fast, self-hostable RSS and information reader written in Rust. Single user, n
 > - integrations: Readwise, Instapaper, wallabag, Readeck, linkding, Karakeep, Cubox, Obsidian, Notion, Outline, Zotero, Eagle, qBittorrent, Transmission, plus your own HTTP or URL-scheme ones
 > - Discover: RSSHub routes with a parameter form and fallback instances, and turning any web page into a feed
 > - Spotlight highlighting, a feed manager, full-text search, OPML import/export, a ⌘K palette and vim-style shortcuts
+> - AI with your own key or a local model (Anthropic, OpenAI, Gemini, OpenRouter, Ollama, any OpenAI-compatible server): summaries, bilingual translation, a chat that can search and read your feeds (plus MCP tools), AI shortcuts, scheduled AI reports, sorting by relevance, read aloud and search by meaning
 >
 > See [docs/PARITY.md](docs/PARITY.md) for what's left.
 
@@ -54,14 +55,23 @@ cd crates/web && trunk serve    # live-reloading UI on :8080; it proxies /api to
 |---|---|---|
 | `APP_BIND` | `127.0.0.1` | Address to listen on. The Docker image sets `0.0.0.0` inside the container, and compose publishes the port on `127.0.0.1` only. |
 | `APP_PORT` | `8420` | Port. |
-| `DATA_DIR` | `./data` (`/data` in Docker) | Holds `lumen.db` (SQLite in WAL mode), `secret.key` (encrypts stored tokens) and `cache/` (proxied images, safe to delete). Back up `lumen.db` **and** `secret.key`: without the key, saved channel and integration tokens can't be decrypted and must be entered again. |
+| `DATA_DIR` | `./data` (`/data` in Docker) | Holds `lumen.db` (SQLite in WAL mode), `secret.key` (encrypts stored tokens) and `cache/` (proxied images and generated speech, safe to delete) and, if you use Piper, `piper/` (downloaded voices). Back up `lumen.db` **and** `secret.key`: without the key, saved channel and integration tokens can't be decrypted and must be entered again. |
 | `WEB_DIR` | `./crates/web/dist` (`/web` in Docker) | Built web UI. If it's missing, a status page is served. |
 | `RSSHUB_URL` | `https://rsshub.app` | RSSHub instance for `rsshub://` routes. It only seeds the setting on first run; after that, change it in settings or with `PUT /api/settings/fetch`. |
 | `RUST_LOG` | `info,sqlx=warn` | Log filter. |
 | `LUMEN_SECRET_KEY` | (unset) | Base64 32-byte key used instead of `DATA_DIR/secret.key`, e.g. from a secrets manager. |
 | `LUMEN_VAPID_SUBJECT` | `mailto:lumen@localhost` | Contact sent to browser push services with Web Push notifications. |
 
-Notification channels (ntfy, Gotify, Telegram, webhooks, browser push), integrations and inbox mailboxes (IMAP) are configured in the app; their tokens and passwords are stored encrypted with that key and are never sent back to the browser. Mailboxes are checked every 5 minutes over TLS (plain IMAP only to localhost).
+Notification channels (ntfy, Gotify, Telegram, webhooks, e-mail, browser push), integrations, AI providers, MCP servers and inbox mailboxes (IMAP) are configured in the app; their tokens and passwords are stored encrypted with that key and are never sent back to the browser. Mailboxes are checked every 5 minutes over TLS (plain IMAP only to localhost).
+
+### AI
+
+AI is off until you add a provider in **Settings → AI**. Lumen sends requests straight from the server to that provider with your key (stored encrypted, like other tokens); there's no Lumen service in between and no usage limit other than your provider's. Using a provider means the text of the entries you summarise, translate or chat about is sent to it; choose **Ollama** to keep everything on your machine. From Docker, reach an Ollama on the host at `http://host.docker.internal:11434/v1` (Docker Desktop) or the host's LAN address, not `localhost`.
+
+- **Models per task:** chat (also shortcuts and scheduled tasks), summaries, translation and embeddings. A small, fast model works well for summaries and translation.
+- **Read aloud** uses the browser's voices by default. It can use a provider's speech endpoint (`/audio/speech`) instead, or [Piper](https://github.com/rhasspy/piper) for offline voices: install the `piper` program on the machine running Lumen (it isn't in the Docker image) and download voices from Settings → AI; they're kept in `DATA_DIR/piper`.
+- **Search by meaning** needs an embeddings model (for example Ollama's `nomic-embed-text`). New entries are indexed in the background.
+- **Scheduled tasks** can send their reports to any notification channel, including e-mail through your own SMTP server.
 
 Images and media live under `GET/PUT /api/settings/media`:
 

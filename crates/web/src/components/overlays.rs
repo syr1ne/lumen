@@ -23,14 +23,14 @@ fn menu_pos(x: f64, y: f64, h: f64) -> (f64, f64) {
 fn MenuItem(
     icon: I,
     label: String,
-    #[prop(optional)] keys: &'static str,
+    #[prop(optional, into)] keys: String,
     #[prop(optional)] danger: bool,
     on: Callback<()>,
 ) -> impl IntoView {
     view! {
         <button role="menuitem" class="menu-item" class:danger=danger on:click=move |_| on.run(())>
             <Icon i=icon size=16 /><span class="menu-label">{label}</span>
-            {(!keys.is_empty()).then(|| view! { <kbd class="menu-kbd">{keys}</kbd> })}
+            {(!keys.is_empty()).then(|| view! { <kbd class="menu-kbd">{keys.clone()}</kbd> })}
         </button>
     }
 }
@@ -217,6 +217,18 @@ pub fn EntryMenu() -> impl IntoView {
                             app.entry_menu.set(None);
                             app.save_menu.set(Some((id, mx, my)));
                         }) />
+                        {app.ai.ready(lumen_types::AiTask::Chat).then(|| {
+                            let shortcuts: Vec<lumen_types::AiShortcut> = app.ai.settings.with_untracked(|s| s.shortcuts.iter().filter(|x| x.enabled && x.targets.entry).cloned().collect());
+                            view! {
+                                <div class="menu-sep"></div>
+                                <MenuItem icon=I::Sparkle label="Summarize with AI".into() on=run(|a, id| { a.activate_entry(id); a.ai.summarize(a, id, false, false); }) />
+                                <MenuItem icon=I::Translate label="Translate with AI".into() keys="⇧T" on=run(|a, id| { a.activate_entry(id); a.ai.toggle_translation(a, id); }) />
+                                {shortcuts.into_iter().map(|sc| {
+                                    let label = format!("{} {}", sc.icon, sc.name);
+                                    view! { <MenuItem icon=I::Sparkle label=label keys=sc.hotkey.clone() on=Callback::new(move |_| { app.entry_menu.set(None); crate::components::chat::run_shortcut(app, &sc, Some(id)); }) /> }
+                                }).collect_view()}
+                            }
+                        })}
                         <div class="menu-sep"></div>
                         <MenuItem icon=I::CheckAll label="Mark above as read".into() on=run(|a, id| a.mark_relative(id, true)) />
                         <MenuItem icon=I::CheckAll label="Mark below as read".into() on=run(|a, id| a.mark_relative(id, false)) />

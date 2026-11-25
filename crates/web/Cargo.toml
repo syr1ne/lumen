@@ -30,5 +30,6 @@ web-sys = { version = "0.3", features = [
   "HtmlMediaElement", "HtmlAudioElement", "HtmlVideoElement", "HtmlCanvasElement",
   "CanvasRenderingContext2d", "ImageData", "ResizeObserver", "ResizeObserverEntry",
   "Request", "RequestInit", "Response", "Notification", "NotificationOptions",
-  "NotificationPermission", "Selection",
+  "NotificationPermission", "Selection", "Range", "SpeechSynthesis", "SpeechSynthesisUtterance",
+  "SpeechSynthesisVoice", "HtmlTemplateElement", "DocumentFragment",
 ] }

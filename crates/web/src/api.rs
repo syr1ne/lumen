@@ -551,3 +551,143 @@ pub async fn rank(ids: &[i64]) -> ApiResult<Vec<i64>> {
     )
     .await
 }
+
+pub async fn chats() -> ApiResult<Vec<ChatSession>> {
+    get("/api/ai/chats").await
+}
+
+pub async fn create_chat() -> ApiResult<ChatSession> {
+    with_body(Method::POST, "/api/ai/chats", &NewChat::default()).await
+}
+
+pub async fn chat(id: i64) -> ApiResult<ChatThread> {
+    get(&format!("/api/ai/chats/{id}")).await
+}
+
+pub async fn delete_chat(id: i64) -> ApiResult<()> {
+    delete(&format!("/api/ai/chats/{id}")).await
+}
+
+pub async fn send_chat(id: i64, input: &ChatInput) -> ApiResult<ChatThread> {
+    with_body(Method::POST, &format!("/api/ai/chats/{id}/messages"), input).await
+}
+
+pub async fn retry_chat(id: i64) -> ApiResult<ChatThread> {
+    send(Request::post(&format!("/api/ai/chats/{id}/retry")), None).await
+}
+
+pub async fn stop_chat(id: i64) -> ApiResult<()> {
+    send::<serde_json::Value>(Request::post(&format!("/api/ai/chats/{id}/stop")), None)
+        .await
+        .map(|_| ())
+}
+
+/// Upload a file for a chat message (the browser's `File`).
+pub async fn upload_chat_file(file: &web_sys::File) -> ApiResult<UploadedFile> {
+    let url = format!("/api/ai/files?name={}", encode_component(&file.name()));
+    let mime = file.type_();
+    let req = Request::post(&url)
+        .header(
+            "content-type",
+            if mime.is_empty() {
+                "application/octet-stream"
+            } else {
+                &mime
+            },
+        )
+        .body(wasm_bindgen::JsValue::from(file.clone()))
+        .map_err(net)?;
+    let resp = req.send().await.map_err(net)?;
+    let status = resp.status();
+    let text = resp.text().await.map_err(net)?;
+    if !(200..300).contains(&status) {
+        let message = serde_json::from_str::<serde_json::Value>(&text)
+            .ok()
+            .and_then(|v| v.get("message").and_then(|m| m.as_str()).map(String::from))
+            .unwrap_or_else(|| format!("HTTP {status}"));
+        return Err(ApiError { status, message });
+    }
+    serde_json::from_str(&text).map_err(|e| ApiError {
+        status,
+        message: e.to_string(),
+    })
+}
+
+pub async fn mcp_servers() -> ApiResult<Vec<McpServer>> {
+    get("/api/ai/mcp").await
+}
+
+pub async fn create_mcp(m: &McpServerInput) -> ApiResult<McpServer> {
+    with_body(Method::POST, "/api/ai/mcp", m).await
+}
+
+pub async fn update_mcp(id: i64, m: &McpServerInput) -> ApiResult<McpServer> {
+    with_body(Method::PUT, &format!("/api/ai/mcp/{id}"), m).await
+}
+
+pub async fn delete_mcp(id: i64) -> ApiResult<()> {
+    delete(&format!("/api/ai/mcp/{id}")).await
+}
+
+pub async fn refresh_mcp(id: i64) -> ApiResult<McpServer> {
+    send(Request::post(&format!("/api/ai/mcp/{id}/refresh")), None).await
+}
+
+pub async fn ai_tasks() -> ApiResult<Vec<AiTaskDef>> {
+    get("/api/ai/tasks").await
+}
+
+pub async fn create_ai_task(t: &AiTaskInput) -> ApiResult<AiTaskDef> {
+    with_body(Method::POST, "/api/ai/tasks", t).await
+}
+
+pub async fn update_ai_task(id: i64, t: &AiTaskInput) -> ApiResult<AiTaskDef> {
+    with_body(Method::PUT, &format!("/api/ai/tasks/{id}"), t).await
+}
+
+pub async fn delete_ai_task(id: i64) -> ApiResult<()> {
+    delete(&format!("/api/ai/tasks/{id}")).await
+}
+
+pub async fn run_ai_task(id: i64) -> ApiResult<serde_json::Value> {
+    send(Request::post(&format!("/api/ai/tasks/{id}/run")), None).await
+}
+
+pub async fn semantic_search(q: &str) -> ApiResult<Vec<SemanticHit>> {
+    get(&format!(
+        "/api/ai/semantic/search?limit=100&q={}",
+        encode_component(q)
+    ))
+    .await
+}
+
+pub async fn semantic_status() -> ApiResult<SemanticStatus> {
+    get("/api/ai/semantic/status").await
+}
+
+pub async fn semantic_reindex() -> ApiResult<()> {
+    send::<serde_json::Value>(Request::post("/api/ai/semantic/reindex"), None)
+        .await
+        .map(|_| ())
+}
+
+pub async fn related(id: i64) -> ApiResult<Vec<SemanticHit>> {
+    get(&format!("/api/entries/{id}/related?limit=6")).await
+}
+
+pub async fn piper_voices() -> ApiResult<Vec<PiperVoice>> {
+    get("/api/ai/piper/voices").await
+}
+
+pub async fn install_voice(key: &str) -> ApiResult<()> {
+    send::<serde_json::Value>(
+        Request::post(&format!("/api/ai/piper/voices/{}", encode_component(key))),
+        None,
+    )
+    .await
+    .map(|_| ())
+}
+
+pub async fn remove_voice(key: &str) -> ApiResult<()> {
+    delete(&format!("/api/ai/piper/voices/{}", encode_component(key))).await
+}
