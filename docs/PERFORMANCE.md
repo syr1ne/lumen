@@ -2,6 +2,16 @@
 
 Budgets Lumen is held to, how each is checked, and the latest measurement. CI enforces the ones marked **CI**; the rest are checked by hand at the end of each milestone. The database budgets are timed by `cargo run --release -p lumen-db --example bench` (`crates/db/examples/bench.rs`), which fails when a budgeted median is over its budget.
 
+## Rebuild (`apps/`, ADR 0014)
+
+| What | Budget | How it's checked | Latest (2026-11-26, Phase 0 scaffold) |
+|---|---|---|---|
+| Web client initial JS (scripts `index.html` loads, gzipped) | **≤ 200 KB** | **CI** (`web.yml`, `pnpm check:size`) | 4.4 KB: 4,527 bytes (placeholder page) |
+| First paint from cache | ≤ 300 ms | by hand, from Phase 2 | — |
+| Timeline scrolling at 10,000 entries | 60 fps | by hand, from Phase 2 | — |
+
+## Legacy build (tag `legacy-v0`)
+
 | What | Budget | How it's checked | Latest (2026-11-26, after M7) |
 |---|---|---|---|
 | Web UI first load (WASM + JS + CSS, gzipped) | **< 1.5 MB** | **CI** (`web` job) | ≈ 1.17 MB: 1,169,508 bytes (one bundle; translations load separately; +2.7 KB for the iPhone touch fixes) |

@@ -1,5 +1,19 @@
 # Lumen
 
+> **This is the `rebuild` branch.** Lumen is being rebuilt from a new layout
+> (`apps/server`, `apps/web`, `apps/desktop`): PostgreSQL, a TypeScript +
+> SolidJS web client, a thin Tauri desktop shell, and native mobile apps later.
+> See [ADR 0014](docs/ADR/0014-rebuild-architecture.md) and the
+> [blueprint](docs/REBUILD-BLUEPRINT.md). The new apps are scaffolds for now;
+> the rest of this README describes the legacy build (tag `legacy-v0`), whose
+> code stays under `crates/` as a reference until it is ported.
+>
+> | Folder | Checks |
+> |---|---|
+> | `apps/server` | `cargo fmt --check && cargo clippy --all-targets -- -D warnings && cargo test` |
+> | `apps/web` | `pnpm install && pnpm typecheck && pnpm lint && pnpm test && pnpm check:locales && pnpm build && pnpm check:size` |
+> | `apps/desktop` | same as the server (needs `apps/web/dist`: run `pnpm build` in `apps/web` first) |
+
 A fast, self-hostable RSS and information reader written in Rust, for you or a small group. Sign in with email and password; every feature is included and nothing costs money.
 
 > **Status: milestones 1–7 complete** (backend, reader UI, views and media, power features, AI, accounts and the desktop app, polish). Lumen has:

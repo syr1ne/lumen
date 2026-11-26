@@ -1,6 +1,6 @@
 # ADR 0010: Desktop app (Tauri 2): local and remote modes
 
-- Status: accepted
+- Status: superseded by [ADR 0014](0014-rebuild-architecture.md) (rebuild architecture)
 - Date: 2026-11-25
 
 ## Context

@@ -1,6 +1,6 @@
 # ADR 0011: iPhone app (Tauri 2 iOS)
 
-- Status: accepted
+- Status: superseded by [ADR 0014](0014-rebuild-architecture.md) (rebuild architecture)
 - Date: 2026-11-25
 - Changes: PARITY's "no native mobile app in scope" (Native mobile apps row)
 

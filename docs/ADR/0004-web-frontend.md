@@ -1,6 +1,6 @@
 # ADR 0004: Web frontend
 
-- Status: accepted
+- Status: superseded by [ADR 0014](0014-rebuild-architecture.md) (rebuild architecture)
 - Date: 2026-11-25
 
 ## Decisions

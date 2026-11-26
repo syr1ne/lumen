@@ -1,6 +1,6 @@
 # ADR 0002: No authentication; network-level protection
 
-- Status: superseded by [ADR 0009](0009-accounts.md) (accounts, sign-in always required). The other protections here (localhost by default, sanitising, CSP, per-inbox webhook secrets) still apply.
+- Status: superseded by [ADR 0009](0009-accounts.md) (accounts, sign-in always required). The other protections here (localhost by default, sanitising, CSP, per-inbox webhook secrets) still apply; [ADR 0014](0014-rebuild-architecture.md) (rebuild architecture) supersedes the rest.
 - Date: 2026-11-25
 
 ## Decision
