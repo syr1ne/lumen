@@ -211,6 +211,18 @@ impl Engine {
         id: i64,
         q: &EntryQuery,
     ) -> EngineResult<EntryPage> {
+        self.smart_page(uid, id, q, None).await
+    }
+
+    /// A page of a smart folder, only with entries matching `search` when
+    /// given.
+    pub(crate) async fn smart_page(
+        &self,
+        uid: i64,
+        id: i64,
+        q: &EntryQuery,
+        search: Option<&str>,
+    ) -> EngineResult<EntryPage> {
         self.db().owns("smart_folders", id, uid).await?;
         let folder = self.db().smart_folder(id).await?;
         let rule = CompiledRule::compile(Rule {
@@ -231,7 +243,8 @@ impl Engine {
             Some(c) => Some(decode_cursor(c)?),
             None => None,
         };
-        let unread = q.filter == Filter::Unread;
+        let mut query = folder.query;
+        query.unread_only |= q.filter == Filter::Unread;
         let mut out = vec![];
         let mut cache = HashMap::new();
         let mut scanned = 0;
@@ -239,7 +252,7 @@ impl Engine {
         while out.len() < limit && scanned < SMART_SCAN_LIMIT {
             let batch = self
                 .db()
-                .smart_candidates(uid, &folder.query, unread, q.sort, cursor, 200)
+                .smart_candidates(uid, &query, search, q.sort, cursor, 200)
                 .await?;
             if batch.is_empty() {
                 exhausted = true;

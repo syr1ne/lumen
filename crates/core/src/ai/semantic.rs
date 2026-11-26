@@ -9,13 +9,17 @@
 
 use std::{cmp::Ordering, collections::HashMap, time::Duration};
 
-use lumen_db::ai::{EmbedCandidate, vector_from};
+use lumen_db::{
+    ai::{EmbedCandidate, vector_from},
+    entries::{EntryQuery, SearchScope},
+};
 use lumen_types::{AiTask, SemanticHit, SemanticStatus};
 
 use super::Llm;
 use crate::{
     Engine, EngineError, EngineResult,
     sanitize::{html_to_text, truncate},
+    search::search_text,
 };
 
 /// Entries embedded per request.
@@ -161,11 +165,12 @@ impl Engine {
         }
     }
 
-    /// The `k` entries most similar to a vector.
+    /// The `k` entries in `scope` most similar to a vector.
     async fn nearest(
         &self,
         uid: i64,
         model: &str,
+        scope: &SearchScope,
         q: &[f32],
         k: usize,
         skip: Option<i64>,
@@ -173,7 +178,10 @@ impl Engine {
         let mut best: Vec<(i64, f32)> = vec![];
         let mut after = 0;
         loop {
-            let page = self.db().embeddings_page(uid, model, after, PAGE).await?;
+            let page = self
+                .db()
+                .embeddings_page(uid, model, scope, after, PAGE)
+                .await?;
             let Some(last) = page.last().map(|r| r.0) else {
                 break;
             };
@@ -190,26 +198,34 @@ impl Engine {
         Ok(best)
     }
 
-    /// Natural-language search: vector similarity fused with full-text rank.
+    /// Natural-language search: vector similarity fused with full-text rank,
+    /// within the entries `scope` lists (see [`Engine::search_entries`]).
+    /// `scope.limit` defaults to 30, at most 100.
     pub async fn semantic_search(
         &self,
         uid: i64,
         query: &str,
-        limit: usize,
+        scope: &EntryQuery,
     ) -> EngineResult<Vec<SemanticHit>> {
-        let q = query.trim();
+        let q = search_text(query)?;
         if q.is_empty() {
             return Err(invalid("type something to search for"));
         }
-        let limit = limit.clamp(1, 100);
+        let limit = scope.limit.unwrap_or(30).clamp(1, 100) as usize;
         let llm = self.embedder(uid).await?;
         let (mut v, usage) = llm.embed(&[q.to_string()]).await?;
         self.record_usage(&llm, "embeddings", usage).await;
         let qv = normalize(v.pop().unwrap_or_default());
-        let near = self.nearest(uid, &llm.model, &qv, 50, None).await?;
+        let within = self.search_scope(uid, scope, None).await?;
+        let near = self
+            .nearest(uid, &llm.model, &within, &qv, 50, None)
+            .await?;
+        let words = EntryQuery {
+            limit: Some(50),
+            ..scope.clone()
+        };
         let fts: Vec<i64> = self
-            .db()
-            .search_entries(uid, q, 50)
+            .search_entries(uid, q, &words)
             .await
             .unwrap_or_default()
             .into_iter()
@@ -258,7 +274,14 @@ impl Engine {
             }
         };
         let near = self
-            .nearest(uid, &llm.model, &v, limit.clamp(1, 50), Some(id))
+            .nearest(
+                uid,
+                &llm.model,
+                &SearchScope::Library,
+                &v,
+                limit.clamp(1, 50),
+                Some(id),
+            )
             .await?;
         let mut out = vec![];
         for (eid, score) in near {

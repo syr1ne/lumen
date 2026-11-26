@@ -737,7 +737,16 @@ pub struct EntryQuery {
     pub hide_shorts: bool,
 }
 
+/// Longest search text accepted, in characters.
+pub const MAX_SEARCH_CHARS: usize = 500;
+
 impl EntryQuery {
+    /// Whether this picks out part of the library (a source or a filter).
+    /// A search with a query that doesn't narrow covers the whole library.
+    pub fn narrows(&self) -> bool {
+        self.scope() != Scope::All || self.smart_id.is_some() || self.filter != Filter::All
+    }
+
     pub fn scope(&self) -> Scope {
         if let Some(id) = self.feed_id {
             Scope::Feed(id)
@@ -814,6 +823,29 @@ pub fn encode_component(s: &str) -> String {
         }
     }
     out
+}
+
+/// Reverses percent-encoding (such as [`encode_component`]'s). `None` when
+/// an escape is malformed or the result isn't UTF-8, like JavaScript's
+/// `decodeURIComponent`.
+pub fn decode_component(s: &str) -> Option<String> {
+    let bytes = s.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'%' {
+            let hex = bytes.get(i + 1..i + 3)?;
+            if !hex.iter().all(u8::is_ascii_hexdigit) {
+                return None;
+            }
+            out.push(u8::from_str_radix(std::str::from_utf8(hex).ok()?, 16).ok()?);
+            i += 3;
+        } else {
+            out.push(bytes[i]);
+            i += 1;
+        }
+    }
+    String::from_utf8(out).ok()
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -1570,6 +1602,16 @@ mod tests {
             "folder_id=3&filter=unread&sort=newest&cursor=1_2"
         );
         assert_eq!(encode_component("a b/é"), "a%20b%2F%C3%A9");
+        for s in ["a b/é", "", "100% & “quotes” 🦀"] {
+            assert_eq!(decode_component(&encode_component(s)).as_deref(), Some(s));
+        }
+        assert_eq!(
+            decode_component("caf%c3%a9.mp3").as_deref(),
+            Some("café.mp3")
+        );
+        for bad in ["%", "%2", "%zz", "%+1", "%C3"] {
+            assert_eq!(decode_component(bad), None, "{bad}");
+        }
         let shorts = EntryQuery {
             view: Some(ViewType::Videos),
             hide_shorts: true,

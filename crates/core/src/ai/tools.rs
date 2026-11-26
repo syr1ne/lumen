@@ -174,7 +174,11 @@ impl Engine {
                     return Err("give some words to search for".into());
                 }
                 let limit = input["limit"].as_i64().unwrap_or(10).clamp(1, 30);
-                let hits = self.db().search_entries(uid, q, limit).await.map_err(d)?;
+                let all = lumen_db::entries::EntryQuery {
+                    limit: Some(limit),
+                    ..Default::default()
+                };
+                let hits = self.search_entries(uid, q, &all).await.map_err(s)?;
                 let mut rows = vec![];
                 for h in hits {
                     rows.push(json!({

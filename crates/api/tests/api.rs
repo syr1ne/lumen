@@ -1172,3 +1172,78 @@ async fn inbox_mailbox_settings_hide_the_password() {
     let (_, list) = call(&app, "GET", "/api/inboxes", None).await;
     assert!(list[0]["imap"].is_null());
 }
+
+#[tokio::test]
+async fn search_covers_only_the_list_it_is_in() {
+    let server = MockServer::start().await;
+    Mock::given(path("/a.xml"))
+        .respond_with(ResponseTemplate::new(200).set_body_string(rss(3)))
+        .mount(&server)
+        .await;
+    Mock::given(path("/b.xml"))
+        .respond_with(ResponseTemplate::new(200).set_body_string(rss(2).replace("ferris", "crabs")))
+        .mount(&server)
+        .await;
+    let (app, _) = app().await;
+    let mut feeds = vec![];
+    for name in ["a", "b"] {
+        let url = format!("{}/{name}.xml", server.uri());
+        let (_, feed) = call(&app, "POST", "/api/feeds", Some(json!({"url": url}))).await;
+        feeds.push(feed["id"].as_i64().unwrap());
+    }
+    let (a, b) = (feeds[0], feeds[1]);
+    let hits = |query: String| {
+        let app = app.clone();
+        async move {
+            let (s, hits) = call(&app, "GET", &format!("/api/search?q=post{query}"), None).await;
+            assert_eq!(s, StatusCode::OK, "{hits}");
+            hits.as_array().unwrap().len()
+        }
+    };
+
+    // No narrowing: the whole library, as before.
+    assert_eq!(hits(String::new()).await, 5);
+    assert_eq!(hits("&view=articles".into()).await, 5);
+    assert_eq!(hits(format!("&feed_id={a}")).await, 3);
+    assert_eq!(hits(format!("&feed_id={b}")).await, 2);
+    assert_eq!(hits(format!("&feed_id={a}&limit=1")).await, 1);
+
+    let (_, list) = call(
+        &app,
+        "POST",
+        "/api/lists",
+        Some(json!({"title": "A", "feed_ids": [a]})),
+    )
+    .await;
+    assert_eq!(hits(format!("&list_id={}", list["id"])).await, 3);
+
+    // Starred covers starred entries only.
+    let (_, page) = call(&app, "GET", &format!("/api/entries?feed_id={b}"), None).await;
+    let first = page["entries"][0]["id"].clone();
+    call(
+        &app,
+        "POST",
+        "/api/entries/state",
+        Some(json!({"ids": [first], "starred": true})),
+    )
+    .await;
+    assert_eq!(hits("&filter=starred".into()).await, 1);
+
+    // Smart folders are evaluated by the rules engine.
+    let (_, smart) = call(&app, "POST", "/api/smart-folders", Some(json!({"name": "Crabs", "query": {"conditions": {"any": [[{"field": "entry_title", "op": "contains", "value": "crabs"}]]}}}))).await;
+    let sid = smart["id"].as_i64().unwrap();
+    assert_eq!(hits(format!("&smart_id={sid}")).await, 2);
+    let (_, none) = call(
+        &app,
+        "GET",
+        &format!("/api/search?q=ferris&smart_id={sid}"),
+        None,
+    )
+    .await;
+    assert_eq!(none.as_array().unwrap().len(), 0);
+
+    // Too long a search is refused.
+    let long = "a".repeat(lumen_types::MAX_SEARCH_CHARS + 1);
+    let (s, _) = call(&app, "GET", &format!("/api/search?q={long}"), None).await;
+    assert_eq!(s, StatusCode::UNPROCESSABLE_ENTITY);
+}

@@ -547,26 +547,28 @@ pub async fn mark_read(
     Ok(Json(MarkReadResponse { ids }))
 }
 
+/// The words of a search; the other parameters are an [`EntryQuery`].
 #[derive(Deserialize, IntoParams)]
+#[into_params(parameter_in = Query)]
 pub struct SearchParams {
-    q: String,
-    limit: Option<i64>,
+    /// Words to search for.
+    pub q: String,
 }
 
-/// Full-text search over titles, authors, summaries and content.
-#[utoipa::path(get, path = "/api/search", tag = "entries", params(SearchParams),
-    responses((status = 200, body = Vec<SearchHit>)))]
+/// Full-text search over titles, authors, summaries and content, best match
+/// first. Takes the narrowing of `GET /api/entries` (`feed_id`, `folder_id`,
+/// `view`, `list_id`, `inbox_id`, `smart_id`, `filter`) to search one list,
+/// else searches the whole library. `limit` defaults to 50, at most 200;
+/// paging and sort don't apply.
+#[utoipa::path(get, path = "/api/search", tag = "entries", params(SearchParams, EntryQuery),
+    responses((status = 200, body = Vec<SearchHit>), (status = 422, body = ErrorBody)))]
 pub async fn search(
     State(s): State<AppState>,
     u: CurrentUser,
     Query(p): Query<SearchParams>,
+    Query(scope): Query<EntryQuery>,
 ) -> ApiResult<Json<Vec<SearchHit>>> {
-    Ok(Json(
-        s.engine
-            .db()
-            .search_entries(u.id, &p.q, p.limit.unwrap_or(50))
-            .await?,
-    ))
+    Ok(Json(s.engine.search_entries(u.id, &p.q, &scope).await?))
 }
 
 // ── Settings ────────────────────────────────────────────────────────────────

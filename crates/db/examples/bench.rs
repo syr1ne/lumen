@@ -16,7 +16,7 @@ use std::time::{Duration, Instant};
 
 use lumen_db::{
     Db, NewEntry,
-    entries::{EntryQuery, Filter, MarkReadRequest, Scope},
+    entries::{EntryQuery, Filter, MarkReadRequest, Scope, SearchScope},
     feeds::NewFeed,
     folders::NewFolder,
 };
@@ -507,9 +507,12 @@ async fn main() -> anyhow::Result<()> {
                 .bind(&fts)
                 .fetch_one(&db.pool)
                 .await?;
-        let rows = db.search_entries(uid, term, SEARCH_LIMIT).await?.len();
+        let rows = db
+            .search_entries(uid, term, &SearchScope::Library, SEARCH_LIMIT)
+            .await?
+            .len();
         let stats = measure(runs, || async {
-            db.search_entries(uid, term, SEARCH_LIMIT)
+            db.search_entries(uid, term, &SearchScope::Library, SEARCH_LIMIT)
                 .await
                 .unwrap()
                 .len()

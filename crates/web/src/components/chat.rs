@@ -659,12 +659,16 @@ fn Composer() -> impl IntoView {
                             return;
                         }
                         spawn_local(async move {
-                            if let Ok(hits) = api::search(&q).await
+                            // Any entry can be mentioned, not only the list's.
+                            let all = EntryQuery {
+                                limit: Some(6),
+                                ..Default::default()
+                            };
+                            if let Ok(hits) = api::search(&q, all).await
                                 && search_gen.get_value() == g
                             {
                                 entry_hits.set(
                                     hits.into_iter()
-                                        .take(6)
                                         .map(|h| Mention::Entry {
                                             id: h.entry.id,
                                             label: h.entry.title.unwrap_or_else(|| t("Untitled")),

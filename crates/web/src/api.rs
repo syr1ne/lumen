@@ -283,8 +283,23 @@ pub async fn mark_read(r: &MarkReadRequest) -> ApiResult<MarkReadResponse> {
     with_body(Method::POST, "/api/entries/mark-read", r).await
 }
 
-pub async fn search(q: &str) -> ApiResult<Vec<SearchHit>> {
-    get(&format!("/api/search?limit=200&q={}", encode_component(q))).await
+/// `{endpoint}?q=…` narrowed to what `scope` lists, with up to `scope.limit`
+/// (else `limit`) results.
+fn search_url(endpoint: &str, q: &str, limit: i64, scope: EntryQuery) -> String {
+    let scope = EntryQuery {
+        limit: scope.limit.or(Some(limit)),
+        ..scope
+    };
+    format!(
+        "{endpoint}?q={}&{}",
+        encode_component(q),
+        scope.to_query_string()
+    )
+}
+
+/// Full-text search within what `scope` lists (all of it if it doesn't narrow).
+pub async fn search(q: &str, scope: EntryQuery) -> ApiResult<Vec<SearchHit>> {
+    get(&search_url("/api/search", q, 200, scope)).await
 }
 
 // ── Data & settings ─────────────────────────────────────────────────────────
@@ -787,12 +802,9 @@ pub async fn run_ai_task(id: i64) -> ApiResult<serde_json::Value> {
     send(Request::post(&format!("/api/ai/tasks/{id}/run")), None).await
 }
 
-pub async fn semantic_search(q: &str) -> ApiResult<Vec<SemanticHit>> {
-    get(&format!(
-        "/api/ai/semantic/search?limit=100&q={}",
-        encode_component(q)
-    ))
-    .await
+/// Search by meaning within what `scope` lists (see [`search`]).
+pub async fn semantic_search(q: &str, scope: EntryQuery) -> ApiResult<Vec<SemanticHit>> {
+    get(&search_url("/api/ai/semantic/search", q, 100, scope)).await
 }
 
 pub async fn semantic_status() -> ApiResult<SemanticStatus> {

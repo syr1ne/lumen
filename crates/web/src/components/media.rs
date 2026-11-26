@@ -430,9 +430,7 @@ pub fn VideoPoster(src: VideoSrc, caption: Option<String>, entry_id: i64) -> imp
 fn file_name(url: &str) -> String {
     let path = url.split(['?', '#']).next().unwrap_or(url);
     let name = path.rsplit('/').next().unwrap_or(path);
-    js_sys::decode_uri_component(name)
-        .ok()
-        .and_then(|v| v.as_string())
+    lumen_types::decode_component(name)
         .filter(|n| !n.is_empty())
         .unwrap_or_else(|| t("file"))
 }
