@@ -489,10 +489,10 @@ pub fn quote_card(app: App, quote: String, source: String) {
     else {
         return;
     };
-    let dark = document()
-        .document_element()
-        .and_then(|e| e.get_attribute("data-theme"))
-        .is_some_and(|t| t == "dark");
+    let dark = app
+        .theme
+        .get_untracked()
+        .is_dark(app.system_dark.get_untracked());
     let (bg, ink, muted) = if dark {
         ("#171715", "#ecebe6", "#908b82")
     } else {

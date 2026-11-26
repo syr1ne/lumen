@@ -71,10 +71,15 @@
   .link { color: var(--accent); text-decoration: underline; text-underline-offset: 2px; }
 
   /* ── Layout ─────────────────────────────────────────────────────────── */
+  /* One row, capped at the window: without the cap an implicit `auto` row
+     grows to the tallest pane's content (a long article), and the panes'
+     own scroll areas never overflow. */
   .app {
     display: grid; height: 100dvh;
+    grid-template-rows: minmax(0, 1fr);
     grid-template-columns: var(--sidebar-w, 272px) 1px var(--list-w, 400px) 1px minmax(0, 1fr);
   }
+  .app > * { min-height: 0; }
   .app.sidebar-hidden { grid-template-columns: 0 0 var(--list-w, 400px) 1px minmax(0, 1fr); }
   .app.sidebar-hidden > .sidebar, .app.sidebar-hidden > .resizer:first-of-type { visibility: hidden; overflow: hidden; }
   .desktop-only { display: inline-grid; }

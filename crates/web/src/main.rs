@@ -39,7 +39,7 @@ use crate::{
         timeline::Timeline,
     },
     i18n::t,
-    state::{App, Modal, Pane, Theme},
+    state::{App, Modal, Pane},
     util::{load_pref, save_pref},
 };
 
@@ -100,6 +100,14 @@ fn MainApp() -> impl IntoView {
         }
         save_pref("theme", t.as_str());
     });
+    // Follow the device's light/dark switch while the app is open.
+    if let Ok(Some(mq)) = window().match_media("(prefers-color-scheme: dark)") {
+        use wasm_bindgen::{JsCast, closure::Closure};
+        let on_change =
+            Closure::<dyn Fn()>::new(move || app.system_dark.set(state::system_prefers_dark()));
+        let _ = mq.add_event_listener_with_callback("change", on_change.as_ref().unchecked_ref());
+        on_change.forget();
+    }
 
     // Initial load, live updates, shortcuts.
     app.reload_tree();
@@ -257,11 +265,8 @@ fn Resizer(
 #[component]
 fn ThemeToggle() -> impl IntoView {
     let app = state::app();
-    let next = move || match app.theme.get() {
-        Theme::System => Theme::Dark,
-        Theme::Dark => Theme::Light,
-        Theme::Light => Theme::System,
-    };
+    let next = move || app.theme.get().toggled(app.system_dark.get());
+    let dark = move || app.theme.get().is_dark(app.system_dark.get());
     view! {
         <div class="corner">
             <button class="icon-btn small" title=t("Rules") aria-label=t("Rules")
@@ -273,8 +278,9 @@ fn ThemeToggle() -> impl IntoView {
                 <icons::Icon i=icons::I::Upload size=15 />
             </button>
             <button class="icon-btn small" title=move || tf!("Theme: {theme} (click to change)", theme = t(app.theme.get().as_str()))
-                aria-label=t("Change theme") on:click=move |_| app.theme.set(next())>
-                {move || view! { <icons::Icon i=if app.theme.get() == Theme::Light { icons::I::Sun } else { icons::I::Moon } size=15 /> }}
+                aria-label=move || if dark() { t("Switch to light theme") } else { t("Switch to dark theme") }
+                on:click=move |_| app.theme.set(next())>
+                {move || view! { <icons::Icon i=if dark() { icons::I::Moon } else { icons::I::Sun } size=15 /> }}
             </button>
             <button class="icon-btn small" title=t("Keyboard shortcuts (?)") aria-label=t("Keyboard shortcuts")
                 on:click=move |_| app.modal.set(Modal::Help)>

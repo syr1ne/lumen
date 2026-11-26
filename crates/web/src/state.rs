@@ -147,6 +147,39 @@ impl Theme {
             Theme::Dark => "dark",
         }
     }
+
+    /// Whether the page looks dark with this choice.
+    pub fn is_dark(self, system_dark: bool) -> bool {
+        match self {
+            Theme::System => system_dark,
+            Theme::Light => false,
+            Theme::Dark => true,
+        }
+    }
+
+    /// The theme button's next choice: always the opposite of what is on
+    /// screen, and "match system" whenever that is what the device shows
+    /// anyway. (A system → dark → light cycle needs two clicks to change
+    /// anything when the device is already dark.)
+    pub fn toggled(self, system_dark: bool) -> Theme {
+        let want_dark = !self.is_dark(system_dark);
+        if want_dark == system_dark {
+            Theme::System
+        } else if want_dark {
+            Theme::Dark
+        } else {
+            Theme::Light
+        }
+    }
+}
+
+/// Whether the device prefers a dark appearance right now.
+pub fn system_prefers_dark() -> bool {
+    window()
+        .match_media("(prefers-color-scheme: dark)")
+        .ok()
+        .flatten()
+        .is_some_and(|m| m.matches())
 }
 
 /// A deferred action (toast button / undo). A plain `Arc`, not a Leptos
@@ -255,6 +288,8 @@ pub struct App {
     /// Entry whose original page is embedded in the reader.
     pub show_website: RwSignal<Option<i64>>,
     pub theme: RwSignal<Theme>,
+    /// The device's light/dark preference, kept current (see `main.rs`).
+    pub system_dark: RwSignal<bool>,
     pub connected: RwSignal<bool>,
     pub player: Player,
     pub lightbox: RwSignal<Option<Lightbox>>,
@@ -323,6 +358,7 @@ impl App {
                     _ => Theme::System,
                 }
             })),
+            system_dark: RwSignal::new(system_prefers_dark()),
             connected: RwSignal::new(true),
             player: Player::new(),
             lightbox: RwSignal::new(None),
@@ -1849,4 +1885,35 @@ pub fn folder_options(t: &Tree) -> Vec<(i64, String, usize)> {
 pub fn is_within(t: &Tree, ancestor: i64, id: i64) -> bool {
     find_folder(&t.folders, ancestor)
         .is_some_and(|n| n.folder.id == id || find_folder(&n.children, id).is_some())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Theme;
+
+    #[test]
+    fn theme_button_changes_what_is_on_screen_every_click() {
+        for system_dark in [false, true] {
+            for start in [Theme::System, Theme::Light, Theme::Dark] {
+                let mut t = start;
+                for _ in 0..4 {
+                    let next = t.toggled(system_dark);
+                    assert_ne!(
+                        next.is_dark(system_dark),
+                        t.is_dark(system_dark),
+                        "{start:?} on a {} device",
+                        if system_dark { "dark" } else { "light" }
+                    );
+                    t = next;
+                }
+            }
+        }
+        // Dark device: system (dark) → light → system.
+        assert_eq!(Theme::System.toggled(true), Theme::Light);
+        assert_eq!(Theme::Light.toggled(true), Theme::System);
+        assert_eq!(Theme::Dark.toggled(true), Theme::Light);
+        // Light device: system (light) → dark → system.
+        assert_eq!(Theme::System.toggled(false), Theme::Dark);
+        assert_eq!(Theme::Dark.toggled(false), Theme::System);
+    }
 }
