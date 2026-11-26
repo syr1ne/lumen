@@ -71,7 +71,9 @@ pub fn config_path_with(os: Os, env: &dyn Fn(&str) -> Option<String>) -> Option<
         Os::MacOs => PathBuf::from(get("HOME")?).join("Library/Application Support"),
         Os::Unix => match get("XDG_CONFIG_HOME") {
             // The XDG spec says relative paths are invalid and must be ignored.
-            Some(x) if Path::new(&x).is_absolute() => PathBuf::from(x),
+            // Unix rules, not the host's: `Path::is_absolute` says no to
+            // `/cfg` on Windows, where these paths are only ever simulated.
+            Some(x) if x.starts_with('/') => PathBuf::from(x),
             _ => PathBuf::from(get("HOME")?).join(".config"),
         },
     };
