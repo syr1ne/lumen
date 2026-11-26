@@ -103,7 +103,10 @@ fn is_hashed(path: &str) -> bool {
 /// Static files: hashed build files are cached for a year; everything else
 /// (index.html, sw.js, translations) is revalidated on each load so an
 /// upgrade takes effect at once. API responses set their own headers.
-async fn cache_control(req: axum::extract::Request, next: axum::middleware::Next) -> axum::response::Response {
+async fn cache_control(
+    req: axum::extract::Request,
+    next: axum::middleware::Next,
+) -> axum::response::Response {
     let path = req.uri().path().to_string();
     let mut resp = next.run(req).await;
     if path.starts_with("/api/") || resp.headers().contains_key(header::CACHE_CONTROL) {
