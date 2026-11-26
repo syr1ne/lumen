@@ -47,6 +47,29 @@ pub async fn invoke<T: DeserializeOwned>(cmd: &str, args: serde_json::Value) -> 
     serde_json::from_str(&json).map_err(|e| e.to_string())
 }
 
+/// The address of a clicked link to another site (web links only), if the
+/// click wasn't already handled by the page.
+fn external_link(ev: &web_sys::Event) -> Option<String> {
+    if ev.default_prevented() {
+        return None;
+    }
+    let anchor = ev
+        .target()?
+        .dyn_into::<web_sys::Element>()
+        .ok()?
+        .closest("a[href]")
+        .ok()??
+        .dyn_into::<web_sys::HtmlAnchorElement>()
+        .ok()?;
+    if anchor.has_attribute("download") {
+        return None;
+    }
+    let href = anchor.href();
+    let here = window().location().origin().ok()?;
+    let u = web_sys::Url::new(&href).ok()?;
+    (matches!(u.protocol().as_str(), "http:" | "https:") && u.origin() != here).then_some(href)
+}
+
 /// Call a shell command and ignore the answer.
 pub fn fire(cmd: &'static str, args: serde_json::Value) {
     if !is_desktop() {
@@ -67,12 +90,26 @@ pub enum DeepLink {
 #[derive(Debug, Clone, Deserialize)]
 pub struct DesktopInfo {
     pub version: String,
+    /// `desktop`, `ios` or `android` (older desktop builds don't send it).
+    #[serde(default = "desktop_platform")]
+    pub platform: String,
     pub mode: Option<String>,
     pub server_url: Option<String>,
     pub close_to_tray: bool,
     pub launch_at_login: bool,
     pub updater: bool,
     pub pending_link: Option<DeepLink>,
+}
+
+fn desktop_platform() -> String {
+    "desktop".into()
+}
+
+impl DesktopInfo {
+    /// The iPhone (or another phone) app: no tray, login item or updater.
+    pub fn is_phone(&self) -> bool {
+        self.platform != "desktop"
+    }
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -152,6 +189,16 @@ pub fn install(app: App) {
             open_link(app, l);
         }
     });
+    // Links to other sites open in the system browser. iOS has no second
+    // window for `target=_blank`, so catch those clicks here instead of
+    // relying on the shell's new-window handler.
+    let _ = window_event_listener_untyped("click", move |ev| {
+        let Some(href) = external_link(&ev) else {
+            return;
+        };
+        ev.prevent_default();
+        fire("open_external", serde_json::json!({ "url": href }));
+    });
     // Unread count on the dock badge and in the tray.
     Effect::new(move |_| {
         let show = app.ui.with(|u| u.dock_badge);
@@ -200,9 +247,11 @@ pub fn DesktopSection() -> impl IntoView {
                 (Some("remote"), Some(u)) => tf!("Connected to {url}", url = u),
                 _ => t("Lumen runs on this computer"),
             };
+            let phone = i.is_phone();
             view! {
                 <section class="settings-section">
-                    <h3>{t("Desktop app")}</h3>
+                    <h3>{if phone { t("iPhone app") } else { t("Desktop app") }}</h3>
+                    {(!phone).then(|| view! {
                     <label class="setting">
                         <span class="setting-text"><span>{t("Open at login")}</span><small>{t("Starts in the tray, ready with new entries.")}</small></span>
                         <input type="checkbox" class="switch" role="switch" prop:checked=i.launch_at_login
@@ -213,6 +262,7 @@ pub fn DesktopSection() -> impl IntoView {
                         <input type="checkbox" class="switch" role="switch" prop:checked=i.close_to_tray
                             on:change=move |ev| set("close_to_tray", event_target_checked(&ev)) />
                     </label>
+                    })}
                     <label class="setting">
                         <span class="setting-text"><span>{t("Unread count on the app icon")}</span></span>
                         <input type="checkbox" class="switch" role="switch" prop:checked=move || app.ui.with(|u| u.dock_badge)
@@ -224,7 +274,7 @@ pub fn DesktopSection() -> impl IntoView {
                     </div>
                     <div class="setting">
                         <span class="setting-text"><span>{format!("Lumen {}", i.version)}</span>
-                            <small>{if i.updater { t("Updates come from GitHub Releases.") } else { t("This build doesn't update itself.") }}</small></span>
+                            <small>{if phone { t("Updates come through the App Store or TestFlight.") } else if i.updater { t("Updates come from GitHub Releases.") } else { t("This build doesn't update itself.") }}</small></span>
                         {i.updater.then(|| view! {
                             <button class="button" on:click=move |_| check_updates(app, true)>{t("Check for updates")}</button>
                         })}

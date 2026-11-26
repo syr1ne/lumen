@@ -799,7 +799,7 @@ fn EntryRow(top: f64, entry: EntrySummary) -> impl IntoView {
     // Hover-to-read: only if the pointer stays on the row long enough.
     let hover_token = StoredValue::new(0u32);
     let on_enter = move |_| {
-        if read || !app.ui.with_untracked(|u| u.mark_read_on_hover) {
+        if read || !app.ui.with_untracked(|u| u.mark_read_on_hover) || !crate::util::has_hover() {
             return;
         }
         let token = hover_token.get_value().wrapping_add(1);

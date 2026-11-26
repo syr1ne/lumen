@@ -195,7 +195,10 @@
   .sort-glyph.flip { transform: rotate(180deg); }
   .thumb { flex: none; width: 64px; height: 64px; border-radius: 8px; object-fit: cover; background: var(--bg); box-shadow: inset 0 0 0 1px var(--line); }
   .row-actions { position: absolute; right: 10px; top: 6px; display: flex; gap: 2px; padding: 2px; border-radius: 8px; background: var(--surface); box-shadow: 0 0 0 1px var(--line), var(--shadow); opacity: 0; transform: translateY(-2px); transition: opacity var(--fast) var(--ease), transform var(--fast) var(--ease); }
-  .entry-row:hover .row-actions, .row-actions:focus-within { opacity: 1; transform: none; }
+  .row-actions:focus-within { opacity: 1; transform: none; }
+  /* Only where there is real hover: on touch screens a :hover that reveals
+     buttons makes iOS spend the first tap on hovering. */
+  @media (hover: hover) { .entry-row:hover .row-actions { opacity: 1; transform: none; } }
   .new-pill { position: absolute; top: 98px; left: 50%; transform: translateX(-50%); z-index: 3; padding: 6px 14px; border-radius: 999px; background: var(--accent); color: var(--accent-ink); font-size: 12.5px; font-weight: 600; box-shadow: var(--shadow); animation: drop-in 180ms var(--ease); }
   .empty { padding: 48px 32px; text-align: center; color: var(--ink-3); }
   .skeletons { position: absolute; inset: 0; }
@@ -486,9 +489,11 @@
   .count-badge { position: absolute; left: 8px; bottom: 8px; display: inline-flex; align-items: center; gap: 3px; padding: 2px 7px; border-radius: 999px; background: rgb(0 0 0 / 0.6); color: #fff; font-size: 11px; font-weight: 600; }
   .duration { position: absolute; right: 8px; bottom: 8px; padding: 1px 6px; border-radius: 5px; background: rgb(0 0 0 / 0.72); color: #fff; font-size: 11.5px; font-weight: 600; font-variant-numeric: tabular-nums; }
   .video-thumb .play-badge { opacity: 0; transition: opacity var(--fast) var(--ease); }
-  .video-thumb:hover .play-badge { opacity: 1; }
+  @media (hover: hover) { .video-thumb:hover .play-badge { opacity: 1; } }
+  @media (hover: none) { .video-thumb .play-badge { opacity: 1; } }
   .tile-actions { position: absolute; top: 6px; right: 6px; display: flex; gap: 2px; padding: 2px; border-radius: 8px; background: var(--surface); box-shadow: 0 0 0 1px var(--line), var(--shadow); opacity: 0; transition: opacity var(--fast) var(--ease); }
-  .tile:hover .tile-actions, .tile-actions:focus-within { opacity: 1; }
+  .tile-actions:focus-within { opacity: 1; }
+  @media (hover: hover) { .tile:hover .tile-actions { opacity: 1; } }
 
   /* Audio rows */
   .audio-row { align-items: flex-start; }
@@ -535,7 +540,8 @@
   .hide-media img, .hide-media video, .hide-media picture, .hide-media figure:has(img) { display: none !important; }
   .sc-more { margin-top: 2px; font-size: 13px; text-decoration: none; }
   .sc-actions { display: flex; gap: 2px; margin: 4px 0 0 -6px; opacity: 0.55; transition: opacity var(--fast) var(--ease); }
-  .social-card:hover .sc-actions, .sc-actions:focus-within { opacity: 1; }
+  .sc-actions:focus-within { opacity: 1; }
+  @media (hover: hover) { .social-card:hover .sc-actions { opacity: 1; } }
   .dim-read .social-card.read .sc-content { color: var(--ink-2); }
 
   /* Media grid (multi-image posts) */
@@ -920,7 +926,8 @@
   .msg.user .msg-text { max-width: 88%; padding: 8px 12px; border-radius: 14px 14px 4px 14px; background: var(--accent-soft); white-space: pre-wrap; overflow-wrap: anywhere; }
   .msg-chips { display: flex; flex-wrap: wrap; gap: 4px; justify-content: flex-end; }
   .msg-actions { display: flex; gap: 2px; opacity: 0; transition: opacity var(--fast); }
-  .msg.user:hover .msg-actions, .msg.user:focus-within .msg-actions { opacity: 1; }
+  .msg.user:focus-within .msg-actions { opacity: 1; }
+  @media (hover: hover) { .msg.user:hover .msg-actions { opacity: 1; } }
   .msg.assistant .msg-body { font-size: 14px; line-height: 1.6; }
   .msg.assistant .msg-body > :first-child { margin-top: 0; }
   .msg.assistant .msg-body > :last-child { margin-bottom: 0; }
@@ -1188,3 +1195,32 @@
   .settings .menu { z-index: 45; }
 }
 @keyframes cue-in { from { opacity: 0; transform: translateY(8px); } }
+
+/* ── Phones: the iPhone app and home-screen web apps ─────────────────── */
+@layer components {
+  /* Keep clear of the notch, the rounded corners and the home indicator
+     (the insets are 0 everywhere else; index.html sets viewport-fit). */
+  .app, .lightbox {
+    padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
+  }
+  .toasts { bottom: calc(18px + env(safe-area-inset-bottom)); }
+  /* iOS zooms the page into any field with text under 16px and stays
+     zoomed; touch screens get 16px fields (desktop sizes are unchanged). */
+  @media (pointer: coarse) {
+    input:not([type=checkbox]):not([type=radio]):not([type=range]), select, textarea { font-size: max(16px, 1em) !important; }
+  }
+  .chat.fixed, .chat.full { padding-bottom: env(safe-area-inset-bottom); }
+  /* Tapped buttons keep :hover on touch screens; don't leave them shaded. */
+  @media (hover: none) {
+    .icon-btn:hover:not(.on) { background: transparent; color: var(--ink-2); }
+    .row:hover:not(.selected), .entry-row:hover:not(.selected) { background: transparent; }
+  }
+  @media (max-width: 720px) {
+    /* More buttons than a phone is wide: the toolbar scrolls sideways. */
+    .reader-bar { overflow-x: auto; scrollbar-width: none; gap: 4px; }
+    .reader-bar::-webkit-scrollbar { display: none; }
+    .reader-bar .bar-group { flex: none; }
+    .corner-player, .app.sidebar-hidden ~ .corner-player { bottom: calc(8px + env(safe-area-inset-bottom)); }
+    .peek { padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left); }
+  }
+}

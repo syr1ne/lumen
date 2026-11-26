@@ -17,6 +17,13 @@ pub fn save_pref(key: &str, value: &str) {
     }
 }
 
+/// The main pointer can hover (a mouse or trackpad, not a touch screen).
+pub fn has_hover() -> bool {
+    web_sys::window()
+        .and_then(|w| w.match_media("(hover: hover)").ok().flatten())
+        .is_some_and(|m| m.matches())
+}
+
 pub fn now_ms() -> f64 {
     js_sys::Date::now()
 }
@@ -140,6 +147,11 @@ pub fn copy_to_clipboard(text: &str) {
 }
 
 pub fn open_in_new_tab(url: &str) {
+    // In the app shell, the system browser (iOS has no second window).
+    if crate::desktop::is_desktop() {
+        crate::desktop::fire("open_external", serde_json::json!({ "url": url }));
+        return;
+    }
     if let Some(w) = web_sys::window() {
         let _ = w.open_with_url_and_target_and_features(url, "_blank", "noopener,noreferrer");
     }

@@ -294,7 +294,7 @@ pub fn VideoCard(rect: Rect, entry: EntrySummary) -> impl IntoView {
             on:click=move |ev| { ev.stop_propagation(); app.activate_entry(id); }>
             <div class="tile-media video-thumb" on:click=play
                 on:mouseenter=move |_| {
-                    if direct.is_none() || !app.ui.with_untracked(|u| u.autoplay_video) { return; }
+                    if direct.is_none() || !app.ui.with_untracked(|u| u.autoplay_video) || !crate::util::has_hover() { return; }
                     let t = hover_token.get_value().wrapping_add(1);
                     hover_token.set_value(t);
                     set_timeout(move || if hover_token.try_get_value() == Some(t) { hovering.try_set(true); },
