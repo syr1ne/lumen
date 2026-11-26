@@ -89,6 +89,10 @@ fn Root() -> impl IntoView {
 
 #[component]
 fn MainApp() -> impl IntoView {
+    // Whose saved answers may be shown (see `offline::cached`).
+    let me = expect_context::<auth::Session>().user.get_untracked().id;
+    offline::claim_owner(me);
+    spawn_local(offline::claim_cache(me));
     let app = App::new();
     provide_context(app);
 

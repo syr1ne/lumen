@@ -66,6 +66,28 @@ async fn get<T: DeserializeOwned>(path: &str) -> ApiResult<T> {
     send(Request::get(path), None).await
 }
 
+/// Stale-while-revalidate: `on_cached` gets the answer saved on this device
+/// (if there is one and the network hasn't answered first), then this
+/// returns the network's answer as usual.
+async fn get_swr<T: DeserializeOwned + 'static>(
+    path: &str,
+    on_cached: impl FnOnce(T) + 'static,
+) -> ApiResult<T> {
+    let done = std::rc::Rc::new(std::cell::Cell::new(false));
+    let early = done.clone();
+    let cache_path = path.to_string();
+    leptos::task::spawn_local(async move {
+        if let Some(v) = crate::offline::cached::<T>(&cache_path).await
+            && !early.get()
+        {
+            on_cached(v);
+        }
+    });
+    let r = get(path).await;
+    done.set(true);
+    r
+}
+
 async fn with_body<B: Serialize, T: DeserializeOwned>(
     method: Method,
     path: &str,
@@ -172,6 +194,10 @@ pub async fn save_server_settings(s: &ServerSettings) -> ApiResult<ServerSetting
 
 // ── Subscriptions ───────────────────────────────────────────────────────────
 
+pub async fn tree_swr(on_cached: impl FnOnce(Tree) + 'static) -> ApiResult<Tree> {
+    get_swr("/api/tree", on_cached).await
+}
+
 pub async fn tree() -> ApiResult<Tree> {
     get("/api/tree").await
 }
@@ -238,8 +264,15 @@ pub async fn entries(q: &EntryQuery) -> ApiResult<EntryPage> {
     get(&format!("/api/entries?{}", q.to_query_string())).await
 }
 
-pub async fn entry(id: i64) -> ApiResult<Entry> {
-    get(&format!("/api/entries/{id}")).await
+pub async fn entries_swr(
+    q: &EntryQuery,
+    on_cached: impl FnOnce(EntryPage) + 'static,
+) -> ApiResult<EntryPage> {
+    get_swr(&format!("/api/entries?{}", q.to_query_string()), on_cached).await
+}
+
+pub async fn entry_swr(id: i64, on_cached: impl FnOnce(Entry) + 'static) -> ApiResult<Entry> {
+    get_swr(&format!("/api/entries/{id}"), on_cached).await
 }
 
 pub async fn set_state(p: &EntryStatePatch) -> ApiResult<serde_json::Value> {
@@ -262,6 +295,12 @@ pub async fn media_settings() -> ApiResult<MediaSettings> {
 
 pub async fn ui_settings() -> ApiResult<UiSettings> {
     get("/api/settings/ui").await
+}
+
+pub async fn ui_settings_swr(
+    on_cached: impl FnOnce(UiSettings) + 'static,
+) -> ApiResult<UiSettings> {
+    get_swr("/api/settings/ui", on_cached).await
 }
 
 pub async fn save_ui_settings(s: &UiSettings) -> ApiResult<UiSettings> {

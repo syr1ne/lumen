@@ -4,13 +4,22 @@
 //   API answers (subscriptions, lists, opened entries, settings), always
 //   network-first; read/star changes made offline are queued and sent when
 //   the connection is back.
+// - instant first paint: the page reads this same API cache to show the
+//   last known tree, list and article at once, then refreshes them from the
+//   network (stale-while-revalidate; see `offline.rs`). The cache is capped
+//   by size and entry count, oldest answers dropped first.
 // Cached API data is cleared on sign-in and sign-out (the page posts
-// "clear-api"), so a shared browser never shows one account's data to another.
+// "clear-api") and on a 401, and the page only reads answers stored under
+// its own account marker (`/__lumen/owner`), so a shared browser never shows
+// one account's data to another.
 
 const SHELL = "lumen-shell-v1";
 const API = "lumen-api-v1";
 const QUEUE = "lumen-queue-v1";
-const API_LIMIT = 400;
+const API_LIMIT = 600;
+// Size cap for cached API answers; single answers above ITEM_LIMIT aren't kept.
+const API_BYTES = 32 * 1024 * 1024;
+const ITEM_LIMIT = 4 * 1024 * 1024;
 
 // Read-only API answers worth keeping for offline reading.
 const CACHEABLE = [
@@ -46,9 +55,46 @@ function offlineJson(message, status = 503) {
   });
 }
 
-async function trim(cache, limit) {
-  const keys = await cache.keys();
-  for (let i = 0; i < keys.length - limit; i++) await cache.delete(keys[i]);
+const isMarker = (req) => new URL(req.url).pathname.startsWith("/__lumen/");
+
+// Store an answer with its size and time; re-storing moves it to the end, so
+// the oldest answers come first when trimming.
+async function putSized(cache, request, response) {
+  const body = await response.arrayBuffer();
+  if (body.byteLength > ITEM_LIMIT) return;
+  const headers = new Headers(response.headers);
+  headers.set("x-lumen-bytes", String(body.byteLength));
+  headers.set("x-lumen-at", String(Date.now()));
+  await cache.delete(request);
+  await cache.put(request, new Response(body, { status: response.status, statusText: response.statusText, headers }));
+}
+
+// Drop the oldest answers until the cache is under both limits.
+async function trim(cache, limit, bytes) {
+  const keys = (await cache.keys()).filter((k) => !isMarker(k));
+  const sizes = [];
+  let total = 0;
+  for (const k of keys) {
+    const hit = bytes ? await cache.match(k) : null;
+    const n = (hit && Number(hit.headers.get("x-lumen-bytes"))) || 0;
+    sizes.push(n);
+    total += n;
+  }
+  let count = keys.length;
+  for (let i = 0; i < keys.length && (count > limit || (bytes && total > bytes)); i++) {
+    await cache.delete(keys[i]);
+    total -= sizes[i];
+    count--;
+  }
+}
+
+let trimTimer = null;
+function trimSoon(cache, limit, bytes) {
+  if (trimTimer) return;
+  trimTimer = setTimeout(() => {
+    trimTimer = null;
+    trim(cache, limit, bytes).catch(() => {});
+  }, 2000);
 }
 
 async function networkFirst(request, cacheName, limit) {
@@ -62,8 +108,14 @@ async function networkFirst(request, cacheName, limit) {
       return response;
     }
     if (response.ok && response.status === 200) {
-      await cache.put(request, response.clone());
-      if (limit) trim(cache, limit);
+      if (cacheName === API) {
+        // Stored in the background: the page gets the answer straight away.
+        putSized(cache, request, response.clone())
+          .then(() => trimSoon(cache, limit, API_BYTES))
+          .catch(() => {});
+      } else {
+        await cache.put(request, response.clone());
+      }
       replay();
     }
     return response;

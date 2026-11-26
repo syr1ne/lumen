@@ -507,9 +507,24 @@ impl App {
     pub fn load_ui(&self) {
         let this = *self;
         spawn_local(async move {
-            if let Ok(ui) = api::ui_settings().await {
+            // Saved copy first (layout, theme bits, filters), then the server's.
+            let early = move |ui: UiSettings| {
+                if this.ui_save_queued.get_value() {
+                    return;
+                }
                 let changed_filter = ui.unread_only != this.unread_only.get_untracked()
-                    || ui.sort != this.ui.with_untracked(|u| u.sort);
+                    || ui.sort != this.ui.with_untracked(|u| u.sort)
+                    || ui.show_shorts != this.ui.with_untracked(|u| u.show_shorts);
+                this.unread_only.set(ui.unread_only);
+                this.ui.set(ui);
+                if changed_filter {
+                    this.reload_entries();
+                }
+            };
+            if let Ok(ui) = api::ui_settings_swr(early).await {
+                let changed_filter = ui.unread_only != this.unread_only.get_untracked()
+                    || ui.sort != this.ui.with_untracked(|u| u.sort)
+                    || ui.show_shorts != this.ui.with_untracked(|u| u.show_shorts);
                 this.unread_only.set(ui.unread_only);
                 this.ui.set(ui);
                 crate::about::after_ui_loaded(this);
@@ -667,7 +682,16 @@ impl App {
         self.reload_collections();
         let this = *self;
         spawn_local(async move {
-            match api::tree().await {
+            // Show the saved tree straight away on the first load.
+            let first = this
+                .tree
+                .with_untracked(|t| t.folders.is_empty() && t.feeds.is_empty());
+            let early = move |t: Tree| {
+                if first {
+                    this.tree.set(t);
+                }
+            };
+            match api::tree_swr(early).await {
                 Ok(t) => {
                     this.tree.set(t);
                     this.connected.set(true);
@@ -968,7 +992,20 @@ impl App {
                         }
                     })
                 }
-                _ => api::entries(&this.query(None)).await,
+                _ => {
+                    // The saved first page renders at once; the fresh one
+                    // replaces it (same ids, so the selection stays).
+                    let early = move |page: EntryPage| {
+                        if this.list_gen.get_untracked() == generation
+                            && this.loading.get_untracked()
+                        {
+                            this.entries.set(page.entries);
+                            this.cursor.set(page.next_cursor);
+                            this.loaded_once.set(true);
+                        }
+                    };
+                    api::entries_swr(&this.query(None), early).await
+                }
             };
             if this.list_gen.get_untracked() != generation {
                 return;
@@ -1209,7 +1246,13 @@ impl App {
         }
         let this = *self;
         spawn_local(async move {
-            match api::entry(id).await {
+            // A saved copy shows the article at once; the fresh one follows.
+            let early = move |e: Entry| {
+                this.cache.update(|c| {
+                    c.entry(id).or_insert(e);
+                });
+            };
+            match api::entry_swr(id, early).await {
                 Ok(e) => {
                     this.cache.update(|c| {
                         // Keep the cache bounded.
