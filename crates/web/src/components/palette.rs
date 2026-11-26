@@ -1,9 +1,11 @@
-//! ⌘K command palette: every action, feed and folder, plus full-text search.
+//! ⌘K command palette: every action, feed and folder, plus full-text search
+//! of the list on screen or of everything.
 
 use leptos::{html, prelude::*};
 use lumen_types::ViewType;
 
 use crate::{
+    components::timeline::source_title,
     i18n::t,
     icons::{I, Icon, view_icon},
     state::{App, Modal, Source, app, folder_options},
@@ -299,17 +301,33 @@ pub fn Palette() -> impl IntoView {
             .collect();
         if !q.is_empty() {
             let text = query.get().trim().to_string();
-            // Full-text search leads unless a command/feed/folder matched well.
-            out.insert(
-                if strong_match { 1.min(out.len()) } else { 0 },
-                item(
-                    tf!("Search entries for “{query}”", query = text),
+            // Searching the list on screen comes first, as in its search box.
+            let mut searches = vec![];
+            let here = app.source.get() != Source::Everything;
+            if here {
+                let text = text.clone();
+                searches.push(item(
+                    tf!(
+                        "Search {list} for “{query}”",
+                        list = source_title(app),
+                        query = text
+                    ),
                     t("Full-text search"),
                     I::Search,
                     "/",
-                    move |a| a.select_source(Source::Search(text.clone())),
-                ),
-            );
+                    move |a| a.run_search(&text),
+                ));
+            }
+            searches.push(item(
+                tf!("Search everything for “{query}”", query = text),
+                t("Full-text search"),
+                I::Search,
+                if here { "" } else { "/" },
+                move |a| a.show_list(Source::Everything, Some(text.clone())),
+            ));
+            // Full-text search leads unless a command/feed/folder matched well.
+            let at = if strong_match { 1.min(out.len()) } else { 0 };
+            out.splice(at..at, searches);
         }
         out
     });

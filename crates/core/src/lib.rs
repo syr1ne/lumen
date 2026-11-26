@@ -23,6 +23,7 @@ pub mod rules;
 pub mod sanitize;
 pub mod schedule;
 pub mod scrape;
+pub mod search;
 pub mod secrets;
 pub mod sites;
 pub mod transcript;

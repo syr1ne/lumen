@@ -8,9 +8,9 @@ use axum::{
 };
 use lumen_types::{
     AiProvider, AiProviderInput, AiSettings, AiSummary, AiTaskDef, AiTaskInput, ChatInput,
-    ChatSession, ChatThread, EntryTranslation, McpServer, McpServerInput, NewChat, PiperVoice,
-    ProviderTest, RankRequest, SemanticHit, SemanticStatus, SummaryRequest, TranslateRequest,
-    UploadedFile, UsageRow,
+    ChatSession, ChatThread, EntryQuery, EntryTranslation, McpServer, McpServerInput, NewChat,
+    PiperVoice, ProviderTest, RankRequest, SemanticHit, SemanticStatus, SummaryRequest,
+    TranslateRequest, UploadedFile, UsageRow,
 };
 use serde::Deserialize;
 use utoipa::IntoParams;
@@ -20,6 +20,7 @@ use crate::{
     auth::{Admin, CurrentUser},
     error::ApiResult,
     error::ErrorBody,
+    routes::SearchParams,
 };
 
 #[utoipa::path(get, path = "/api/settings/ai", tag = "ai", responses((status = 200, body = AiSettings)))]
@@ -482,26 +483,18 @@ pub async fn semantic_status(
     Ok(Json(s.engine.semantic_status(u.id).await?))
 }
 
-#[derive(Deserialize, IntoParams)]
-pub struct SemanticQuery {
-    q: String,
-    /// Results (default 30).
-    limit: Option<usize>,
-}
-
-/// Natural-language search: meaning (embeddings) and words (full text) combined.
-#[utoipa::path(get, path = "/api/ai/semantic/search", tag = "ai", params(SemanticQuery),
+/// Natural-language search: meaning (embeddings) and words (full text)
+/// combined. Narrowed like `GET /api/search`; `limit` defaults to 30, at
+/// most 100.
+#[utoipa::path(get, path = "/api/ai/semantic/search", tag = "ai", params(SearchParams, EntryQuery),
     responses((status = 200, body = Vec<SemanticHit>), (status = 422, body = ErrorBody)))]
 pub async fn semantic_search(
     State(s): State<AppState>,
     u: CurrentUser,
-    Query(q): Query<SemanticQuery>,
+    Query(p): Query<SearchParams>,
+    Query(scope): Query<EntryQuery>,
 ) -> ApiResult<Json<Vec<SemanticHit>>> {
-    Ok(Json(
-        s.engine
-            .semantic_search(u.id, &q.q, q.limit.unwrap_or(30))
-            .await?,
-    ))
+    Ok(Json(s.engine.semantic_search(u.id, &p.q, &scope).await?))
 }
 
 /// Forget every embedding and index again (after changing the model).

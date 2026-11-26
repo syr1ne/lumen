@@ -31,6 +31,54 @@ const SUMMARY_COLS: &str = "e.id, e.feed_id, e.inbox_id, e.url, e.title, e.autho
 /// Joined wherever `SUMMARY_COLS` is selected.
 const PLAYBACK_JOIN: &str = "LEFT JOIN playback pb ON pb.entry_id = e.id";
 
+/// The entry's feed (`f`) and inbox (`i`), which listing conditions read.
+const SOURCE_JOINS: &str =
+    "LEFT JOIN feeds f ON f.id = e.feed_id LEFT JOIN inboxes i ON i.id = e.inbox_id";
+
+/// Which entries a search may return.
+#[derive(Debug, Clone, PartialEq)]
+pub enum SearchScope {
+    /// Every visible entry the user has.
+    Library,
+    /// The entries [`Db::list_entries`] lists for this query (its paging and
+    /// sort don't apply). Smart folders are resolved by the engine into
+    /// [`SearchScope::Among`].
+    Listing(EntryQuery),
+    /// Only these entries.
+    Among(Vec<i64>),
+}
+
+impl SearchScope {
+    pub(crate) fn joins(&self) -> &'static str {
+        match self {
+            Self::Listing(_) => SOURCE_JOINS,
+            Self::Library | Self::Among(_) => "",
+        }
+    }
+}
+
+/// Appends `AND <col> IN <entries matching text>`, if the text has any terms.
+fn push_fts_match(qb: &mut QueryBuilder<Sqlite>, col: &str, text: &str) {
+    if let Some(fts) = to_fts_query(text) {
+        qb.push(format!(
+            " AND {col} IN (SELECT rowid FROM entries_fts WHERE entries_fts MATCH "
+        ))
+        .push_bind(fts)
+        .push(")");
+    }
+}
+
+/// Appends `AND e.id IN (ids)`; `ids` must not be empty.
+fn push_ids(qb: &mut QueryBuilder<Sqlite>, ids: &[i64]) {
+    debug_assert!(!ids.is_empty());
+    qb.push(" AND e.id IN (");
+    let mut sep = qb.separated(", ");
+    for id in ids {
+        sep.push_bind(*id);
+    }
+    qb.push(")");
+}
+
 const ENTRY_COLS: &str = "id, feed_id, inbox_id, guid, url, title, author, author_url,
     author_avatar, language, description,
     content_html, content_readable, published_at, inserted_at, media_json AS media,
@@ -279,12 +327,13 @@ impl Db {
 
     /// Candidate entries for a smart folder, in timeline order after `cursor`.
     /// Rule conditions are applied by the caller; this narrows by unread,
-    /// age, view, folder and full-text search. Returns (entry, sort ts).
+    /// age, view, folder and full-text search (the folder's words and also
+    /// `search`, when given). Returns (entry, sort ts).
     pub async fn smart_candidates(
         &self,
         uid: i64,
         sq: &lumen_types::SmartQuery,
-        unread_only: bool,
+        search: Option<&str>,
         sort: SortOrder,
         cursor: Option<(i64, i64)>,
         limit: i64,
@@ -298,7 +347,7 @@ impl Db {
              AND entries.user_id = "
         ));
         qb.push_bind(uid);
-        if unread_only || sq.unread_only {
+        if sq.unread_only {
             qb.push(" AND entries.read_at IS NULL");
         }
         if let Some(days) = sq.max_age_days {
@@ -320,10 +369,8 @@ impl Db {
             .push_bind(fid)
             .push(" UNION ALL SELECT fo.id FROM folders fo JOIN sub ON fo.parent_id = sub.id) SELECT id FROM sub))");
         }
-        if let Some(fts) = sq.search.as_deref().and_then(to_fts_query) {
-            qb.push(" AND entries.id IN (SELECT rowid FROM entries_fts WHERE entries_fts MATCH ")
-                .push_bind(fts)
-                .push(")");
+        for text in [sq.search.as_deref(), search].into_iter().flatten() {
+            push_fts_match(&mut qb, "entries.id", text);
         }
         if let Some((cts, cid)) = cursor {
             let op = if desc { "<" } else { ">" };
@@ -350,6 +397,76 @@ impl Db {
         Ok(rows.into_iter().map(|r| (r.entry, r.sort_ts)).collect())
     }
 
+    /// Appends the conditions that pick the entries `q` lists: its source,
+    /// view, shorts and filter. The query is aliased `e` with `SOURCE_JOINS`.
+    async fn push_listing(
+        &self,
+        qb: &mut QueryBuilder<Sqlite>,
+        uid: i64,
+        q: &EntryQuery,
+    ) -> DbResult<()> {
+        let scope = q.scope();
+        push_scope(qb, scope);
+        // A view combined with a feed/folder scope narrows that scope further.
+        if let (Some(v), false) = (q.view, matches!(scope, Scope::View(_))) {
+            qb.push(" AND COALESCE(f.view_type, i.view_type) = ")
+                .push_bind(v.as_i64());
+        }
+        if q.hide_shorts {
+            qb.push(SHORTS_SQL);
+        }
+        match q.filter {
+            Filter::All | Filter::Unread => {
+                if q.filter == Filter::Unread {
+                    qb.push(" AND e.read_at IS NULL");
+                }
+                if !matches!(scope, Scope::Feed(_)) {
+                    qb.push(" AND (f.id IS NULL OR f.unsubscribed_at IS NULL)");
+                }
+                // "Hide from timeline" (feed or inherited from a folder) applies to
+                // the All timeline; opening the feed or folder still shows them.
+                if matches!(scope, Scope::All | Scope::View(_)) {
+                    let hidden = self.timeline_hidden_feed_ids(uid).await?;
+                    if !hidden.is_empty() {
+                        qb.push(" AND (e.feed_id IS NULL OR e.feed_id NOT IN (");
+                        let mut sep = qb.separated(", ");
+                        for id in hidden {
+                            sep.push_bind(id);
+                        }
+                        qb.push("))");
+                    }
+                }
+            }
+            Filter::Starred => {
+                qb.push(" AND e.starred_at IS NOT NULL");
+            }
+            Filter::ReadLater => {
+                qb.push(" AND e.read_later_at IS NOT NULL");
+            }
+            Filter::History => {
+                qb.push(" AND e.read_at IS NOT NULL");
+            }
+        }
+        Ok(())
+    }
+
+    /// Appends the conditions of a search scope, for a query aliased `e`
+    /// with `scope.joins()`. Returns `false` if the scope is empty.
+    pub(crate) async fn push_search_scope(
+        &self,
+        qb: &mut QueryBuilder<Sqlite>,
+        uid: i64,
+        scope: &SearchScope,
+    ) -> DbResult<bool> {
+        match scope {
+            SearchScope::Library => {}
+            SearchScope::Listing(q) => self.push_listing(qb, uid, q).await?,
+            SearchScope::Among(ids) if ids.is_empty() => return Ok(false),
+            SearchScope::Among(ids) => push_ids(qb, ids),
+        }
+        Ok(true)
+    }
+
     /// Timeline page. Uses keyset pagination on (sort timestamp, id) so deep
     /// pages stay O(log n).
     pub async fn list_entries(&self, uid: i64, q: &EntryQuery) -> DbResult<EntryPage> {
@@ -373,53 +490,11 @@ impl Db {
         };
         let mut qb: QueryBuilder<Sqlite> = QueryBuilder::new(format!(
             "SELECT {cols}, {ts_expr} AS sort_ts FROM entries e
-             {PLAYBACK_JOIN}
-             LEFT JOIN feeds f ON f.id = e.feed_id
-             LEFT JOIN inboxes i ON i.id = e.inbox_id
+             {PLAYBACK_JOIN} {SOURCE_JOINS}
              WHERE e.hidden = 0 AND e.user_id = "
         ));
         qb.push_bind(uid);
-        push_scope(&mut qb, q.scope());
-        // A view combined with a feed/folder scope narrows that scope further.
-        if let (Some(v), false) = (q.view, matches!(q.scope(), Scope::View(_))) {
-            qb.push(" AND COALESCE(f.view_type, i.view_type) = ")
-                .push_bind(v.as_i64());
-        }
-        if q.hide_shorts {
-            qb.push(SHORTS_SQL);
-        }
-        match q.filter {
-            Filter::All | Filter::Unread => {
-                if q.filter == Filter::Unread {
-                    qb.push(" AND e.read_at IS NULL");
-                }
-                if !matches!(q.scope(), Scope::Feed(_)) {
-                    qb.push(" AND (f.id IS NULL OR f.unsubscribed_at IS NULL)");
-                }
-                // "Hide from timeline" (feed or inherited from a folder) applies to
-                // the All timeline; opening the feed or folder still shows them.
-                if matches!(q.scope(), Scope::All | Scope::View(_)) {
-                    let hidden = self.timeline_hidden_feed_ids(uid).await?;
-                    if !hidden.is_empty() {
-                        qb.push(" AND (e.feed_id IS NULL OR e.feed_id NOT IN (");
-                        let mut sep = qb.separated(", ");
-                        for id in hidden {
-                            sep.push_bind(id);
-                        }
-                        qb.push("))");
-                    }
-                }
-            }
-            Filter::Starred => {
-                qb.push(" AND e.starred_at IS NOT NULL");
-            }
-            Filter::ReadLater => {
-                qb.push(" AND e.read_later_at IS NOT NULL");
-            }
-            Filter::History => {
-                qb.push(" AND e.read_at IS NOT NULL");
-            }
-        }
+        self.push_listing(&mut qb, uid, q).await?;
         if let Some(c) = &q.cursor {
             let (ts, id) = decode_cursor(c)?;
             let op = if desc { "<" } else { ">" };
@@ -481,11 +556,10 @@ impl Db {
     /// Mark everything unread in `scope` as read. Returns the affected ids so the
     /// caller can offer an undo.
     pub async fn mark_scope_read(&self, uid: i64, req: &MarkReadRequest) -> DbResult<Vec<i64>> {
-        let mut qb: QueryBuilder<Sqlite> = QueryBuilder::new(
-            "SELECT e.id FROM entries e LEFT JOIN feeds f ON f.id = e.feed_id
-             LEFT JOIN inboxes i ON i.id = e.inbox_id
-             WHERE e.read_at IS NULL AND e.hidden = 0 AND e.user_id = ",
-        );
+        let mut qb: QueryBuilder<Sqlite> = QueryBuilder::new(format!(
+            "SELECT e.id FROM entries e {SOURCE_JOINS}
+             WHERE e.read_at IS NULL AND e.hidden = 0 AND e.user_id = "
+        ));
         qb.push_bind(uid);
         push_scope(&mut qb, req.scope);
         if let Some(t) = req.older_than {
@@ -518,30 +592,36 @@ impl Db {
         Ok(())
     }
 
-    /// Full-text search. `query` is user text; it is turned into a safe FTS5
-    /// prefix query (each term quoted, last term prefix-matched).
+    /// Full-text search within `scope`, best match first. `query` is user
+    /// text; it is turned into a safe FTS5 prefix query (each term quoted,
+    /// last term prefix-matched).
     pub async fn search_entries(
         &self,
         uid: i64,
         query: &str,
+        scope: &SearchScope,
         limit: i64,
     ) -> DbResult<Vec<SearchHit>> {
         let Some(fts) = to_fts_query(query) else {
             return Ok(vec![]);
         };
-        let rows: Vec<SearchRow> = sqlx::query_as(AssertSqlSafe(format!(
+        let mut qb: QueryBuilder<Sqlite> = QueryBuilder::new(format!(
             "SELECT {SUMMARY_COLS},
                     snippet(entries_fts, -1, '<mark>', '</mark>', '…', 24) AS snippet
              FROM entries_fts JOIN entries e ON e.id = entries_fts.rowid
-             {PLAYBACK_JOIN}
-             WHERE entries_fts MATCH ? AND e.hidden = 0 AND e.user_id = ?
-             ORDER BY bm25(entries_fts, 10.0, 2.0, 4.0, 1.0, 3.0) LIMIT ?"
-        )))
-        .bind(fts)
-        .bind(uid)
-        .bind(limit.clamp(1, 200))
-        .fetch_all(&self.pool)
-        .await?;
+             {PLAYBACK_JOIN} {}
+             WHERE entries_fts MATCH ",
+            scope.joins()
+        ));
+        qb.push_bind(fts)
+            .push(" AND e.hidden = 0 AND e.user_id = ")
+            .push_bind(uid);
+        if !self.push_search_scope(&mut qb, uid, scope).await? {
+            return Ok(vec![]);
+        }
+        qb.push(" ORDER BY bm25(entries_fts, 10.0, 2.0, 4.0, 1.0, 3.0) LIMIT ")
+            .push_bind(limit.clamp(1, 200));
+        let rows: Vec<SearchRow> = qb.build_query_as().fetch_all(&self.pool).await?;
         Ok(rows
             .into_iter()
             .map(|r| SearchHit {

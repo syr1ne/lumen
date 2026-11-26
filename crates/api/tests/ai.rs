@@ -896,6 +896,29 @@ async fn semantic_search_related_entries_and_speech() {
     assert_eq!(hits.as_array().unwrap().len(), 3);
     assert!(hits[0]["score"].as_f64().unwrap() > 0.5);
     let id = hits[0]["id"].as_i64().unwrap();
+    // Narrowed, both meaning and words stay within the list.
+    call(
+        &app,
+        "POST",
+        "/api/entries/state",
+        Some(json!({"ids": [id], "starred": true})),
+    )
+    .await;
+    let (s, starred) = call(
+        &app,
+        "GET",
+        "/api/ai/semantic/search?q=crab%20trick&filter=starred",
+        None,
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK, "{starred}");
+    let starred: Vec<i64> = starred
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|h| h["id"].as_i64())
+        .collect();
+    assert_eq!(starred, [id]);
     let (s, rel) = call(
         &app,
         "GET",

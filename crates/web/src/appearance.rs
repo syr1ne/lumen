@@ -3,7 +3,7 @@
 //! and the date format.
 
 use leptos::prelude::*;
-use lumen_types::UiSettings;
+use lumen_types::{ReaderWidth, UiSettings};
 use wasm_bindgen::JsCast;
 
 use crate::state::App;
@@ -114,6 +114,16 @@ fn apply(u: &UiSettings) {
     set("--read", font_stack(&u.reader_font, "Georgia, serif"));
     set("--read-size", Some(format!("{}px", u.reader_font_size)));
     set("--read-lh", Some(format!("{}", u.reader_line_height)));
+    // Article column width, with the title growing a little alongside so
+    // the header keeps its proportions. Phones override both in CSS.
+    let (measure, title) = match u.reader_width {
+        ReaderWidth::Standard => (None, None),
+        ReaderWidth::Wide => (Some("84ch"), Some("34px")),
+        ReaderWidth::Wider => (Some("100ch"), Some("36px")),
+        ReaderWidth::Full => (Some("100%"), Some("38px")),
+    };
+    set("--measure", measure.map(Into::into));
+    set("--title-size", title.map(Into::into));
     let attr = |k: &str, on: bool, v: &str| {
         let _ = if on {
             root.set_attribute(k, v)

@@ -303,6 +303,11 @@ fn TypeAndColour() -> impl IntoView {
                 options=vec![("1.25", "Tight"), ("1.4", "Snug"), ("1.55", "Normal"), ("1.68", "Relaxed (default)"), ("2", "Loose")]
                 get=Signal::derive(move || { let v = app.ui.with(|u| u.reader_line_height); [1.25, 1.4, 1.55, 1.68, 2.0].into_iter().min_by(|a, b| (a - v).abs().total_cmp(&(b - v).abs())).map(|x| if x == 2.0 { "2".to_string() } else { x.to_string() }).unwrap_or_default() })
                 set=Callback::new(move |v: String| { let v: f64 = v.parse().unwrap_or(1.68); app.update_ui(move |u| u.reader_line_height = v) }) />
+            <Choice label=t("Reading width")
+                hint=t("How wide articles are in the reader; the title, images and text all follow. Small windows and phones always fit the screen.")
+                options=vec![("standard", "Standard (default)"), ("wide", "Wide"), ("wider", "Wider"), ("full", "Full width")]
+                get=Signal::derive(move || app.ui.with(|u| u.reader_width.as_str().to_string()))
+                set=Callback::new(move |v: String| app.update_ui(move |u| u.reader_width = ReaderWidth::parse(&v))) />
             <Choice label=t("Text colour")
                 options=vec![("default", "Default"), ("high_contrast", "High contrast"), ("soft", "Soft"), ("warm", "Warm")]
                 get=text(|u| u.reader_text_color.clone())

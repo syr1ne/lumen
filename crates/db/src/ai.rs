@@ -5,9 +5,12 @@ pub use lumen_types::{
     TranslateFields,
 };
 
+use sqlx::{QueryBuilder, Sqlite};
+
 use crate::{
     Db, DbError, DbResult,
     channels::SecretChange,
+    entries::SearchScope,
     now_ms,
     settings::{SettingsGroup, UserSettings},
 };
@@ -505,24 +508,31 @@ impl Db {
         Ok(b.map(|b| vector_from(&b)))
     }
 
-    /// A page of (entry id, vector) for `model`, by entry id after `after`.
+    /// A page of (entry id, vector) for `model` within `scope`, by entry id
+    /// after `after`.
     pub async fn embeddings_page(
         &self,
         uid: i64,
         model: &str,
+        scope: &SearchScope,
         after: i64,
         limit: i64,
     ) -> DbResult<Vec<(i64, Vec<u8>)>> {
-        Ok(sqlx::query_as(
-            "SELECT v.entry_id, v.vector FROM entry_embeddings v JOIN entries e ON e.id = v.entry_id
-             WHERE v.model = ? AND e.user_id = ? AND v.entry_id > ? AND e.hidden = 0 ORDER BY v.entry_id LIMIT ?",
-        )
-        .bind(model)
-        .bind(uid)
-        .bind(after)
-        .bind(limit)
-        .fetch_all(&self.pool)
-        .await?)
+        let mut qb: QueryBuilder<Sqlite> = QueryBuilder::new(format!(
+            "SELECT v.entry_id, v.vector FROM entry_embeddings v JOIN entries e ON e.id = v.entry_id {}
+             WHERE v.model = ",
+            scope.joins()
+        ));
+        qb.push_bind(model.to_owned())
+            .push(" AND e.hidden = 0 AND e.user_id = ")
+            .push_bind(uid)
+            .push(" AND v.entry_id > ")
+            .push_bind(after);
+        if !self.push_search_scope(&mut qb, uid, scope).await? {
+            return Ok(vec![]);
+        }
+        qb.push(" ORDER BY v.entry_id LIMIT ").push_bind(limit);
+        Ok(qb.build_query_as().fetch_all(&self.pool).await?)
     }
 
     /// (indexed for `model`, all visible entries).

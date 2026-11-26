@@ -98,7 +98,9 @@ fn handle(app: App, event: Event) {
         Event::RefreshFinished { .. } => app.reload_tree_soon(),
         Event::InboxUpdated { inbox_id } => {
             app.reload_collections();
-            if app.source.get_untracked() == Source::Inbox(inbox_id) {
+            if app.source.get_untracked() == Source::Inbox(inbox_id)
+                && app.search.with_untracked(Option::is_none)
+            {
                 app.pending_new.update(|n| *n += 1);
             }
         }
@@ -117,7 +119,12 @@ fn handle(app: App, event: Event) {
     }
 }
 
+/// Whether new entries of this feed belong in the list on screen (search
+/// results take no new entries).
 fn belongs_to_current_list(app: App, feed_id: i64) -> bool {
+    if app.search.with_untracked(Option::is_some) {
+        return false;
+    }
     let Some(feed) = app.feed(feed_id) else {
         return true;
     };

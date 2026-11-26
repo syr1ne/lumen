@@ -42,10 +42,10 @@ test("add a feed, read an entry, star it and find it with search", async ({ page
   await page.keyboard.press("j");
   await expect(page.locator(".article-title")).toHaveText(`${s} article 2`);
 
-  // Full-text search highlights matches.
+  // Full-text search of the open feed highlights matches.
   await page.locator("#search").fill(`quokka${s}`);
   await page.locator("#search").press("Enter");
-  await expect(page).toHaveURL(new RegExp(`/search/quokka${s}`));
+  await expect(page).toHaveURL(new RegExp(`/articles/feed/\\d+/search/quokka${s}$`));
   await expect(page.locator(".entry-row")).toHaveCount(5);
   await expect(page.locator(".entry-excerpt mark").first()).toBeVisible();
 

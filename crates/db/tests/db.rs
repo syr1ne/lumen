@@ -1,6 +1,6 @@
 use lumen_db::{
     Db, DbError, NewEntry, Playback,
-    entries::{EntryQuery, EntryStatePatch, Filter, MarkReadRequest, Scope},
+    entries::{EntryQuery, EntryStatePatch, Filter, MarkReadRequest, Scope, SearchScope},
     feeds::NewFeed,
     folders::{DeleteMode, FolderPatch, NewFolder},
     settings::{FetchSettings, UiSettings},
@@ -331,13 +331,110 @@ async fn full_text_search_is_injection_safe() {
     )
     .await
     .unwrap();
-    let hits = db.search_entries(uid, "ferr", 10).await.unwrap();
+    let hits = db
+        .search_entries(uid, "ferr", &SearchScope::Library, 10)
+        .await
+        .unwrap();
     assert_eq!(hits.len(), 1);
     assert!(hits[0].snippet.contains("<mark>"));
     // FTS operators in user input must not error.
     for q in ["\"", "NEAR(", "a OR", "*", "title:x", "-tokio", "(("] {
-        db.search_entries(uid, q, 10).await.unwrap();
+        db.search_entries(uid, q, &SearchScope::Library, 10)
+            .await
+            .unwrap();
     }
+}
+
+#[tokio::test]
+async fn search_stays_within_its_scope() {
+    let (db, uid) = db().await;
+    let tech = folder(&db, uid, "Tech", None).await;
+    let rust = folder(&db, uid, "Rust", Some(tech)).await;
+    let a = feed(&db, uid, "https://a.test/feed", Some(rust)).await;
+    let b = feed(&db, uid, "https://b.test/feed", None).await;
+    db.insert_feed_entries(a, &entries(3, "alpha"))
+        .await
+        .unwrap();
+    db.insert_feed_entries(b, &entries(2, "beta"))
+        .await
+        .unwrap();
+    // Another user's matching entries never show up.
+    let other = db
+        .create_user("o@example.com", "O", "x", false)
+        .await
+        .unwrap();
+    let c = feed(&db, other.id, "https://c.test/feed", None).await;
+    db.insert_feed_entries(c, &entries(4, "gamma"))
+        .await
+        .unwrap();
+
+    let search = |scope: SearchScope| {
+        let db = db.clone();
+        async move {
+            let mut titles: Vec<String> = db
+                .search_entries(uid, "entry", &scope, 50)
+                .await
+                .unwrap()
+                .into_iter()
+                .filter_map(|h| h.entry.title)
+                .collect();
+            titles.sort();
+            titles
+        }
+    };
+    let listing = |q: EntryQuery| SearchScope::Listing(q);
+    assert_eq!(search(SearchScope::Library).await.len(), 5);
+    let in_b = search(listing(EntryQuery {
+        feed_id: Some(b),
+        ..Default::default()
+    }))
+    .await;
+    assert_eq!(in_b, ["beta entry 0", "beta entry 1"]);
+    // A folder covers its sub-folders.
+    let in_tech = search(listing(EntryQuery {
+        folder_id: Some(tech),
+        ..Default::default()
+    }))
+    .await;
+    assert_eq!(in_tech.len(), 3);
+    assert!(in_tech.iter().all(|t| t.starts_with("alpha")));
+
+    // Starred covers only starred entries, wherever they come from.
+    let beta: Vec<i64> = db
+        .list_entries(
+            uid,
+            &EntryQuery {
+                feed_id: Some(b),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap()
+        .entries
+        .iter()
+        .map(|e| e.id)
+        .collect();
+    db.set_entry_state(
+        uid,
+        &EntryStatePatch {
+            ids: vec![beta[0]],
+            starred: Some(true),
+            ..Default::default()
+        },
+    )
+    .await
+    .unwrap();
+    let starred = search(listing(EntryQuery {
+        filter: Filter::Starred,
+        ..Default::default()
+    }))
+    .await;
+    assert_eq!(starred.len(), 1);
+    assert!(starred[0].starts_with("beta"));
+
+    // An explicit set of entries, and an empty one.
+    assert_eq!(search(SearchScope::Among(beta.clone())).await.len(), 2);
+    assert!(search(SearchScope::Among(vec![])).await.is_empty());
 }
 
 #[tokio::test]

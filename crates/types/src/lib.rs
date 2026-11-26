@@ -138,6 +138,39 @@ impl LayoutSide {
     }
 }
 
+/// How wide articles are in the reader. Narrower windows (and phones) always
+/// fit the column to the screen; this only lets it grow on wide screens.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum ReaderWidth {
+    #[default]
+    Standard,
+    Wide,
+    Wider,
+    Full,
+}
+
+impl ReaderWidth {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            ReaderWidth::Standard => "standard",
+            ReaderWidth::Wide => "wide",
+            ReaderWidth::Wider => "wider",
+            ReaderWidth::Full => "full",
+        }
+    }
+
+    pub fn parse(s: &str) -> Self {
+        match s {
+            "wide" => ReaderWidth::Wide,
+            "wider" => ReaderWidth::Wider,
+            "full" => ReaderWidth::Full,
+            _ => ReaderWidth::Standard,
+        }
+    }
+}
+
 /// How an episode transcript is shown.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
@@ -704,7 +737,16 @@ pub struct EntryQuery {
     pub hide_shorts: bool,
 }
 
+/// Longest search text accepted, in characters.
+pub const MAX_SEARCH_CHARS: usize = 500;
+
 impl EntryQuery {
+    /// Whether this picks out part of the library (a source or a filter).
+    /// A search with a query that doesn't narrow covers the whole library.
+    pub fn narrows(&self) -> bool {
+        self.scope() != Scope::All || self.smart_id.is_some() || self.filter != Filter::All
+    }
+
     pub fn scope(&self) -> Scope {
         if let Some(id) = self.feed_id {
             Scope::Feed(id)
@@ -781,6 +823,29 @@ pub fn encode_component(s: &str) -> String {
         }
     }
     out
+}
+
+/// Reverses percent-encoding (such as [`encode_component`]'s). `None` when
+/// an escape is malformed or the result isn't UTF-8, like JavaScript's
+/// `decodeURIComponent`.
+pub fn decode_component(s: &str) -> Option<String> {
+    let bytes = s.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'%' {
+            let hex = bytes.get(i + 1..i + 3)?;
+            if !hex.iter().all(u8::is_ascii_hexdigit) {
+                return None;
+            }
+            out.push(u8::from_str_radix(std::str::from_utf8(hex).ok()?, 16).ok()?);
+            i += 3;
+        } else {
+            out.push(bytes[i]);
+            i += 1;
+        }
+    }
+    String::from_utf8(out).ok()
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -1362,6 +1427,8 @@ pub struct UiSettings {
     pub reader_font_size: u32,
     /// Article line height.
     pub reader_line_height: f64,
+    /// Width of the article column; the title, images and text all follow it.
+    pub reader_width: ReaderWidth,
     /// Article text colour: `default`, `high_contrast`, `soft` or `warm`.
     pub reader_text_color: String,
     /// Dates: empty for relative and local formats, or `ymd`, `dmy`, `mdy`.
@@ -1483,6 +1550,7 @@ impl Default for UiSettings {
             reader_font: String::new(),
             reader_font_size: 18,
             reader_line_height: 1.68,
+            reader_width: ReaderWidth::Standard,
             reader_text_color: "default".into(),
             date_format: String::new(),
             reduce_motion: false,
@@ -1534,6 +1602,16 @@ mod tests {
             "folder_id=3&filter=unread&sort=newest&cursor=1_2"
         );
         assert_eq!(encode_component("a b/é"), "a%20b%2F%C3%A9");
+        for s in ["a b/é", "", "100% & “quotes” 🦀"] {
+            assert_eq!(decode_component(&encode_component(s)).as_deref(), Some(s));
+        }
+        assert_eq!(
+            decode_component("caf%c3%a9.mp3").as_deref(),
+            Some("café.mp3")
+        );
+        for bad in ["%", "%2", "%zz", "%+1", "%C3"] {
+            assert_eq!(decode_component(bad), None, "{bad}");
+        }
         let shorts = EntryQuery {
             view: Some(ViewType::Videos),
             hide_shorts: true,
@@ -1577,13 +1655,17 @@ mod tests {
         assert_eq!(d.layout_side, LayoutSide::Right);
         assert!(!d.show_shorts);
         assert_eq!(d.transcript_mode, TranscriptMode::Line);
+        assert_eq!(d.reader_width, ReaderWidth::Standard);
         // Settings saved before these fields existed still parse.
         let old: UiSettings = serde_json::from_str(r#"{"wide_mode":true}"#).unwrap();
         assert!(old.wide_mode);
         assert_eq!(old.layout_side, LayoutSide::Right);
+        assert_eq!(old.reader_width, ReaderWidth::Standard);
         let left: UiSettings =
             serde_json::from_str(r#"{"layout_side":"left","transcript_mode":"full"}"#).unwrap();
         assert_eq!(left.layout_side, LayoutSide::Left);
         assert_eq!(left.transcript_mode, TranscriptMode::Full);
+        let wider: UiSettings = serde_json::from_str(r#"{"reader_width":"wider"}"#).unwrap();
+        assert_eq!(wider.reader_width, ReaderWidth::Wider);
     }
 }

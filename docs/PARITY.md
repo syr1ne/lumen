@@ -433,7 +433,7 @@ Folo stores integration secrets locally and never uploads them. The tab has sear
 
 | Folo feature / setting | Where in Folo (file path, relative to repo root) | Lumen equivalent | Status |
 |---|---|---|---|
-| Timeline routes: by view, by feed, by folder, by list, by inbox (`view-`, `folder-`, `list-`, `inbox-` prefixes) | apps/desktop/layer/renderer/src/constants (ROUTE_* constants); apps/desktop/layer/renderer/src/pages/(main)/(layer)/timeline/* | History-API routes `/{view}`, `/{view}/feed/:id`, `/{view}/folder/:id` (recursive), `/starred`, `/later`, `/history`, `/everything`, `/search/:q`, each with optional `/entry/:id`. List, inbox and smart-folder routes are split out to M4 | ✅ done (M2) |
+| Timeline routes: by view, by feed, by folder, by list, by inbox (`view-`, `folder-`, `list-`, `inbox-` prefixes) | apps/desktop/layer/renderer/src/constants (ROUTE_* constants); apps/desktop/layer/renderer/src/pages/(main)/(layer)/timeline/* | History-API routes `/{view}`, `/{view}/feed/:id`, `/{view}/folder/:id` (recursive), `/starred`, `/later`, `/history`, `/everything`, each with an optional `/search/:q` (a search of that list) and `/entry/:id`. List, inbox and smart-folder routes are split out to M4 | ✅ done (M2) |
 | Timeline routes for lists, inboxes and smart folders | apps/desktop/layer/renderer/src/router.tsx | `/list/:id`, `/inbox/:id`, `/smart/:id` | ✅ done (M4) |
 | Infinite scroll with pagination, skeletons, scroll reset on refresh | apps/desktop/layer/renderer/src/modules/entry-column/list.tsx; apps/desktop/layer/renderer/src/modules/entry-column/next-page.ts | Virtualised infinite list | ✅ done (M2) |
 | Header: Refresh / Refetch (R), unread-only toggle (U), sort newest / oldest-unread first | apps/desktop/layer/renderer/src/modules/entry-column/layouts/EntryListHeader.tsx | List header controls | ✅ done (M2) |
@@ -594,8 +594,8 @@ Folo calls a rule an "action". Each rule has a name, an enabled flag, a conditio
 
 | Folo feature / setting | Where in Folo (file path, relative to repo root) | Lumen equivalent | Status |
 |---|---|---|---|
-| Quick search panel (⌘K) over entries and feeds; search type All / Entry / Feed | apps/desktop/layer/renderer/src/modules/command/commands/global.tsx; locales/app/en.json (`search.*`) | ⌘K finds commands, feeds, lists, inboxes and settings, and searches entries (server-side FTS) | ✅ done (M4) |
-| Local-mode search notice (searches locally cached data) | locales/app/en.json (`search.result_count_local_mode`, `search.tooltip.local_search`) | Not needed: search always runs server-side over the whole archive (SQLite FTS5) | ✅ done (M4) |
+| Quick search panel (⌘K) over entries and feeds; search type All / Entry / Feed | apps/desktop/layer/renderer/src/modules/command/commands/global.tsx; locales/app/en.json (`search.*`) | ⌘K finds commands, feeds, lists, inboxes and settings, and searches entries in the list on screen or everywhere (server-side FTS) | ✅ done (M4) |
+| Local-mode search notice (searches locally cached data) | locales/app/en.json (`search.result_count_local_mode`, `search.tooltip.local_search`) | Not needed: search always runs server-side (SQLite FTS5), over the list on screen, or the whole archive from Everything (ADR 0013) | ✅ done (M4) |
 | Discover search for feeds and lists | apps/desktop/layer/renderer/src/modules/discover | Discover: RSSHub catalogue search and following lists by URL | ✅ done (M4) |
 | Find in page (Electron find bar: next/previous match) | apps/desktop/layer/main/src/manager/find-bar.ts; locales/native/en.json (`findBar.*`) | Find in page (⌘F) in the desktop app, next/previous match; browsers use their own | ✅ done (M7) |
 | CLI search (feeds, lists, trending) | apps/cli/src/commands/search.ts | `lumen search` | ✅ done (M7) |

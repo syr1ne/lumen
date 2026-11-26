@@ -28,7 +28,6 @@ pub enum Source {
     History,
     /// Every entry from every view.
     Everything,
-    Search(String),
     List(i64),
     Inbox(i64),
     /// A smart folder (saved search).
@@ -255,6 +254,8 @@ pub struct App {
     pub tree: RwSignal<Tree>,
     pub view: RwSignal<ViewType>,
     pub source: RwSignal<Source>,
+    /// Search words narrowing `source` to its best matches.
+    pub search: RwSignal<Option<String>>,
     pub unread_only: RwSignal<bool>,
 
     pub entries: RwSignal<Vec<EntrySummary>>,
@@ -331,6 +332,7 @@ impl App {
             tree: RwSignal::new(Tree::default()),
             view: RwSignal::new(ViewType::Articles),
             source: RwSignal::new(Source::All),
+            search: RwSignal::new(None),
             unread_only: RwSignal::new(false),
             entries: RwSignal::new(vec![]),
             snippets: RwSignal::new(HashMap::new()),
@@ -812,9 +814,12 @@ impl App {
 
     // ── Timeline ────────────────────────────────────────────────────────────
 
-    /// The view whose layout the list uses. Collections, search and
+    /// The view whose layout the list uses. Collections, search results and
     /// Everything mix views, so they always use the article list.
     pub fn list_view(&self) -> ViewType {
+        if self.search.with(Option::is_some) {
+            return ViewType::Articles;
+        }
         match self.source.get() {
             Source::All | Source::Feed(_) | Source::Folder(_) => self.view.get(),
             Source::List(id) => self
@@ -919,37 +924,45 @@ impl App {
         }
     }
 
-    fn query(&self, cursor: Option<String>) -> EntryQuery {
-        let view = self.view.get_untracked();
-        let unread = self.unread_only.get_untracked();
-        let base_filter = if unread { Filter::Unread } else { Filter::All };
-        let mut q = EntryQuery {
-            cursor,
-            limit: Some(60),
-            filter: base_filter,
-            sort: self.effective_sort(),
-            include_content: self.list_view_untracked() == ViewType::Social,
-            hide_shorts: self.list_view_untracked() == ViewType::Videos
-                && !self.ui.with_untracked(|u| u.show_shorts),
-            ..Default::default()
-        };
+    /// The entries the current source covers, without the list's own
+    /// filter, paging and display options. Searches use it as their scope:
+    /// Everything doesn't narrow, so it searches the whole library.
+    fn source_query(&self) -> EntryQuery {
+        let view = Some(self.view.get_untracked());
+        let mut q = EntryQuery::default();
         match self.source.get_untracked() {
-            Source::All => q.view = Some(view),
+            Source::All => q.view = view,
             Source::Feed(id) => q.feed_id = Some(id),
             Source::Folder(id) => {
                 q.folder_id = Some(id);
-                q.view = Some(view);
+                q.view = view;
             }
             Source::Starred => q.filter = Filter::Starred,
             Source::ReadLater => q.filter = Filter::ReadLater,
             Source::History => q.filter = Filter::History,
             Source::Everything => {}
-            Source::Search(_) => {}
             Source::List(id) => q.list_id = Some(id),
             Source::Inbox(id) => q.inbox_id = Some(id),
             Source::Smart(id) => q.smart_id = Some(id),
         }
         q
+    }
+
+    fn query(&self, cursor: Option<String>) -> EntryQuery {
+        let mut q = self.source_query();
+        if q.filter == Filter::All && self.unread_only.get_untracked() {
+            q.filter = Filter::Unread;
+        }
+        let list_view = self.list_view_untracked();
+        EntryQuery {
+            cursor,
+            limit: Some(60),
+            sort: self.effective_sort(),
+            include_content: list_view == ViewType::Social,
+            hide_shorts: list_view == ViewType::Videos
+                && !self.ui.with_untracked(|u| u.show_shorts),
+            ..q
+        }
     }
 
     /// Reset and load the first page for the current source/view/filter.
@@ -959,24 +972,27 @@ impl App {
         self.cursor.set(None);
         self.loading.set(true);
         let generation = self.list_gen.get_untracked();
+        // A search covers what the list covers, as it is now.
+        let search = self
+            .search
+            .get_untracked()
+            .map(|q| (q, self.source_query()));
         // Search highlights belong to search results only.
-        if !matches!(self.source.get_untracked(), Source::Search(_))
-            && self.snippets.with_untracked(|s| !s.is_empty())
-        {
+        if search.is_none() && self.snippets.with_untracked(|s| !s.is_empty()) {
             self.snippets.set(HashMap::new());
         }
         let this = *self;
         spawn_local(async move {
-            let result = match this.source.get_untracked() {
-                Source::Search(q) => {
+            let result = match search {
+                Some((q, scope)) => {
                     // With semantic search on, results are ranked by meaning
                     // and words together; snippets still come from the words.
                     let semantic = if this.ai.semantic_ready() {
-                        api::semantic_search(&q).await.ok()
+                        api::semantic_search(&q, scope.clone()).await.ok()
                     } else {
                         None
                     };
-                    api::search(&q).await.map(|hits| {
+                    api::search(&q, scope).await.map(|hits| {
                         let snippets = hits
                             .iter()
                             .map(|h| (h.entry.id, h.snippet.clone()))
@@ -992,7 +1008,7 @@ impl App {
                         }
                     })
                 }
-                _ => {
+                None => {
                     // The saved first page renders at once; the fresh one
                     // replaces it (same ids, so the selection stays).
                     let early = move |page: EntryPage| {
@@ -1055,8 +1071,27 @@ impl App {
     }
 
     pub fn select_source(&self, s: Source) {
-        if self.source.get_untracked() != s {
-            self.source.set(s);
+        self.show_list(s, None);
+    }
+
+    /// Search the current list (an empty search shows the whole list).
+    pub fn run_search(&self, q: &str) {
+        self.show_list(self.source.get_untracked(), Some(q.to_string()));
+    }
+
+    /// Show `source`, narrowed to entries matching `search` when given, and
+    /// load it (again, if it's already showing).
+    pub fn show_list(&self, source: Source, search: Option<String>) {
+        let search = search.as_deref().and_then(normalize_search);
+        let new_source = self.source.get_untracked() != source;
+        let new_search = self.search.get_untracked() != search;
+        if new_source {
+            self.source.set(source);
+        }
+        if new_search {
+            self.search.set(search);
+        }
+        if new_source || new_search {
             self.selected.set(None);
         }
         self.reload_entries();
@@ -1070,12 +1105,16 @@ impl App {
         if self.modal.get_untracked() == Modal::Peek {
             self.modal.set(Modal::None);
         }
-        // Feed/folder selections belong to the previous view's sidebar.
-        if matches!(
-            self.source.get_untracked(),
-            Source::Feed(_) | Source::Folder(_)
-        ) {
+        // Feed/folder selections belong to the previous view's sidebar, and
+        // a search of a view's list ends with it.
+        let source = self.source.get_untracked();
+        if matches!(source, Source::Feed(_) | Source::Folder(_)) {
             self.source.set(Source::All);
+        }
+        if matches!(source, Source::All | Source::Feed(_) | Source::Folder(_))
+            && self.search.with_untracked(Option::is_some)
+        {
+            self.search.set(None);
         }
         self.selected.set(None);
         self.reload_entries();
@@ -1314,8 +1353,11 @@ impl App {
     }
 
     pub fn mark_all_read(&self) {
-        // Smart folders are computed lists: mark what's loaded.
-        if matches!(self.source.get_untracked(), Source::Smart(_)) {
+        // Smart folders and search results are computed lists: mark what's
+        // loaded.
+        if matches!(self.source.get_untracked(), Source::Smart(_))
+            || self.search.with_untracked(Option::is_some)
+        {
             let ids: Vec<i64> = self.entries.with_untracked(|l| {
                 l.iter()
                     .filter(|e| e.read_at.is_none())
@@ -1960,6 +2002,13 @@ pub fn folder_options(t: &Tree) -> Vec<(i64, String, usize)> {
     out
 }
 
+/// Search words as searched: trimmed, at most `MAX_SEARCH_CHARS`
+/// characters, and `None` when there are none.
+pub fn normalize_search(q: &str) -> Option<String> {
+    let q = q.trim();
+    (!q.is_empty()).then(|| q.chars().take(MAX_SEARCH_CHARS).collect())
+}
+
 /// Is `ancestor` the folder `id` or one of its ancestors?
 pub fn is_within(t: &Tree, ancestor: i64, id: i64) -> bool {
     find_folder(&t.folders, ancestor)
@@ -1968,7 +2017,21 @@ pub fn is_within(t: &Tree, ancestor: i64, id: i64) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::Theme;
+    use super::{Theme, normalize_search};
+
+    #[test]
+    fn search_words_are_trimmed_and_capped() {
+        assert_eq!(normalize_search("  "), None);
+        assert_eq!(
+            normalize_search(" rust  async "),
+            Some("rust  async".into())
+        );
+        let long = "é".repeat(lumen_types::MAX_SEARCH_CHARS + 9);
+        assert_eq!(
+            normalize_search(&long).map(|q| q.chars().count()),
+            Some(lumen_types::MAX_SEARCH_CHARS)
+        );
+    }
 
     #[test]
     fn theme_button_changes_what_is_on_screen_every_click() {

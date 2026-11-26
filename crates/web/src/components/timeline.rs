@@ -42,7 +42,8 @@ const OVERSCAN_PX: f64 = 700.0;
 const PAD: f64 = 14.0;
 const GAP: f64 = 12.0;
 
-fn source_title(app: App) -> String {
+/// The name of the list being shown (without any search).
+pub fn source_title(app: App) -> String {
     match app.source.get() {
         Source::All => match app.view.get() {
             ViewType::Articles => t("All articles"),
@@ -64,7 +65,6 @@ fn source_title(app: App) -> String {
         Source::ReadLater => t("Read later"),
         Source::History => t("History"),
         Source::Everything => t("Everything"),
-        Source::Search(q) => tf!("“{query}”", query = q),
         Source::List(id) => app
             .collections
             .with(|c| c.lists.iter().find(|l| l.id == id).map(|l| l.title.clone()))
@@ -82,6 +82,22 @@ fn source_title(app: App) -> String {
             .collections
             .with(|c| c.smart.iter().find(|l| l.id == id).map(|l| l.name.clone()))
             .unwrap_or_else(|| t("Smart folder")),
+    }
+}
+
+/// The heading: the list, or the search and the list it searches.
+fn list_title(app: App) -> String {
+    match app.search.get() {
+        Some(q) => tf!("“{query}” in {list}", query = q, list = source_title(app)),
+        None => source_title(app),
+    }
+}
+
+/// What the search box searches.
+fn search_placeholder(app: App) -> String {
+    match app.source.get() {
+        Source::Everything => t("Search everything"),
+        _ => tf!("Search in {list}", list = source_title(app)),
     }
 }
 
@@ -393,7 +409,7 @@ pub fn Timeline() -> impl IntoView {
         let m = mode.get();
         let group = matches!(m, Mode::Rows(..))
             && app.ui.with(|u| u.group_by_date)
-            && !matches!(app.source.get(), Source::Search(_));
+            && app.search.with(Option::is_none);
         let width = app.list_width.get();
         app.entries.with(|l| compute_layout(m, l, width, group))
     });
@@ -578,10 +594,11 @@ pub fn Timeline() -> impl IntoView {
     };
 
     let is_collection = move || {
-        matches!(
-            app.source.get(),
-            Source::Starred | Source::ReadLater | Source::History | Source::Search(_)
-        )
+        app.search.with(Option::is_some)
+            || matches!(
+                app.source.get(),
+                Source::Starred | Source::ReadLater | Source::History
+            )
     };
     let oldest_first = move || {
         app.ui.track();
@@ -605,7 +622,7 @@ pub fn Timeline() -> impl IntoView {
                         <Icon i=I::Layers />
                     </button>
                 </Show>
-                <h1 class="pane-title" title=move || source_title(app)>{move || source_title(app)}</h1>
+                <h1 class="pane-title" title=move || list_title(app)>{move || list_title(app)}</h1>
                 <div class="head-actions">
                     <Show when=pictures>
                         <button class="icon-btn" title=move || if app.pictures_masonry() { t("Masonry layout (click for grid)") } else { t("Grid layout (click for masonry)") }
@@ -655,19 +672,22 @@ pub fn Timeline() -> impl IntoView {
                     </Show>
                 </div>
             </header>
+            // Searches the list on screen; Everything searches the whole library.
             <form class="search" role="search" on:submit=move |ev| {
                 ev.prevent_default();
                 let q = search_input.get_untracked().map(|i| i.value()).unwrap_or_default();
-                let q = q.trim().to_string();
-                if q.is_empty() { app.select_source(Source::All) } else { app.select_source(Source::Search(q)) }
+                app.run_search(&q);
             }>
                 <Icon i=I::Search size=16 />
-                <input id="search" node_ref=search_input type="search" placeholder=t("Search everything") aria-label=t("Search entries")
-                    autocomplete="off"
+                <input id="search" node_ref=search_input type="search"
+                    placeholder=move || search_placeholder(app) aria-label=move || search_placeholder(app)
+                    prop:value=move || app.search.get().unwrap_or_default()
+                    maxlength=MAX_SEARCH_CHARS autocomplete="off"
                     on:keydown=move |ev| {
                         if ev.key() == "Escape" {
                             if let Some(i) = search_input.get_untracked() { i.set_value(""); let _ = i.blur(); }
-                            if matches!(app.source.get_untracked(), Source::Search(_)) { app.select_source(Source::All); }
+                            // Back to the whole list that was searched.
+                            if app.search.with_untracked(Option::is_some) { app.run_search(""); }
                         }
                     } />
                 <kbd>"/"</kbd>
@@ -877,11 +897,20 @@ fn EntryRow(top: f64, entry: EntrySummary) -> impl IntoView {
 #[component]
 fn EmptyList() -> impl IntoView {
     let app = app();
+    // A search that found nothing in a list can be widened to everything.
+    let widen = move || {
+        app.search
+            .get()
+            .filter(|_| app.source.get() != Source::Everything)
+    };
     let message = move || match app.source.get() {
+        Source::Everything if app.search.with(Option::is_some) => t("No matches."),
+        _ if app.search.with(Option::is_some) => {
+            tf!("No matches in {list}.", list = source_title(app))
+        }
         Source::Starred => t("Nothing starred yet. Press S on an entry to keep it here."),
         Source::ReadLater => t("Nothing saved for later. Press B on an entry to queue it."),
         Source::History => t("Entries you read show up here."),
-        Source::Search(_) => t("No matches."),
         _ if app.unread_only.get() => t("All caught up."),
         _ if app
             .tree
@@ -891,7 +920,16 @@ fn EmptyList() -> impl IntoView {
         }
         _ => t("No entries here yet."),
     };
-    view! { <div class="empty"><p>{message}</p></div> }
+    view! {
+        <div class="empty">
+            <p>{message}</p>
+            {move || widen().map(|q| view! {
+                <button class="button" on:click=move |_| app.show_list(Source::Everything, Some(q.clone()))>
+                    {t("Search everything")}
+                </button>
+            })}
+        </div>
+    }
 }
 
 #[cfg(test)]
