@@ -1093,3 +1093,65 @@ async fn notification_channels_deliver_with_their_secrets() {
         e.vapid().await.unwrap().public_b64()
     );
 }
+
+#[tokio::test]
+async fn popular_sites_map_to_feeds_and_explain_refusals() {
+    let server = MockServer::start().await;
+    // The instance refuses X (like the public one does) but serves Threads.
+    Mock::given(method("GET"))
+        .and(path("/twitter/user/NASA"))
+        .respond_with(ResponseTemplate::new(404))
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/threads/zuck"))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .insert_header("content-type", "application/rss+xml")
+                .set_body_string(rss(&[("t1", "Post")])),
+        )
+        .mount(&server)
+        .await;
+    let (e, uid) = engine().await;
+    e.db()
+        .save_settings(&lumen_db::settings::FetchSettings {
+            rsshub_url: server.uri(),
+            ..Default::default()
+        })
+        .await
+        .unwrap();
+
+    // Discovery offers the route instead of scraping the sign-in wall.
+    let found = e.discover("https://x.com/NASA").await.unwrap();
+    assert_eq!(found.len(), 1);
+    assert_eq!(found[0].url, "rsshub://twitter/user/NASA");
+
+    let err = e
+        .preview(uid, "https://x.com/NASA")
+        .await
+        .unwrap_err()
+        .to_string();
+    assert!(err.contains("X credentials"), "{err}");
+    assert!(err.contains("404"), "{err}");
+
+    // A working route subscribes, stored by route.
+    let feed = e
+        .subscribe(
+            uid,
+            SubscribeRequest {
+                url: "https://www.threads.net/@zuck".into(),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(feed.url, "rsshub://threads/zuck");
+    assert!(feed.is_rsshub);
+
+    let err = e
+        .discover("https://www.facebook.com/nasa")
+        .await
+        .unwrap_err()
+        .to_string();
+    assert!(err.contains("Facebook can't be followed"), "{err}");
+}

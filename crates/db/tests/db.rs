@@ -649,3 +649,55 @@ async fn playback_positions_and_social_content() {
         Err(DbError::NotFound)
     ));
 }
+
+#[tokio::test]
+async fn hide_shorts_leaves_out_short_vertical_videos() {
+    use lumen_db::{Media, MediaKind};
+    let (db, uid) = db().await;
+    let f = feed(&db, uid, "https://yt.test/feed", None).await;
+    let video = |w, h, d| Media {
+        kind: MediaKind::Video,
+        url: "https://v.test/v.mp4".into(),
+        mime: None,
+        width: Some(w),
+        height: Some(h),
+        preview_url: None,
+        duration_secs: d,
+        blurhash: None,
+    };
+    let mut es = entries(5, "v");
+    es[0].url = Some("https://www.youtube.com/shorts/abc".into());
+    es[1].url = Some("https://www.youtube.com/watch?v=def".into());
+    es[1].media = vec![video(640, 390, None)];
+    es[2].media = vec![video(1080, 1920, Some(40))]; // vertical, short
+    es[3].media = vec![video(1080, 1920, Some(900))]; // vertical, long
+    es[4].url = None;
+    db.insert_feed_entries(f, &es).await.unwrap();
+    let titles = |hide| {
+        let db = db.clone();
+        async move {
+            let mut t: Vec<String> = db
+                .list_entries(
+                    uid,
+                    &EntryQuery {
+                        hide_shorts: hide,
+                        ..Default::default()
+                    },
+                )
+                .await
+                .unwrap()
+                .entries
+                .into_iter()
+                .filter_map(|e| e.title)
+                .collect();
+            t.sort();
+            t
+        }
+    };
+    assert_eq!(titles(false).await.len(), 5);
+    assert_eq!(
+        titles(true).await,
+        ["v entry 1", "v entry 3", "v entry 4"],
+        "the /shorts/ link and the 40 s vertical video are hidden"
+    );
+}

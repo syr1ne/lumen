@@ -24,6 +24,7 @@ pub mod sanitize;
 pub mod schedule;
 pub mod scrape;
 pub mod secrets;
+pub mod sites;
 pub mod transcript;
 pub mod webpush;
 
@@ -214,24 +215,48 @@ impl Engine {
     }
 
     /// Resolve user input to a fetchable URL (+ RSSHub route if any).
-    fn resolve_input(input: &str, settings: &FetchSettings) -> (String, Option<String>) {
-        match rsshub::parse_shorthand(input) {
+    /// Profile addresses on popular sites without RSS map to the site's own
+    /// feed or an RSSHub route (see `sites`).
+    fn resolve_input(
+        input: &str,
+        settings: &FetchSettings,
+    ) -> EngineResult<(String, Option<String>)> {
+        let mapped = match sites::map(input) {
+            Some(sites::SiteFeed::Unsupported { site }) => {
+                return Err(EngineError::Invalid(sites::SiteFeed::unsupported_message(
+                    site,
+                )));
+            }
+            Some(m) => m.address(),
+            None => None,
+        };
+        let input = mapped.as_deref().unwrap_or(input);
+        Ok(match rsshub::parse_shorthand(input) {
             Some(route) => (rsshub::route_url(&settings.rsshub_url, &route), Some(route)),
             None => (input.trim().to_string(), None),
-        }
+        })
     }
 
     /// Find feeds for a page/URL.
     pub async fn discover(&self, input: &str) -> EngineResult<Vec<discover::Candidate>> {
         let (settings, client) = self.client().await?;
         if rsshub::parse_shorthand(input).is_some() {
-            let (url, _) = Self::resolve_input(input, &settings);
+            let (url, _) = Self::resolve_input(input, &settings)?;
             return Ok(vec![discover::Candidate {
                 url: input.trim().into(),
                 title: Some(url),
             }]);
         }
-        Ok(discover::discover(&client, input).await?)
+        match sites::map(input) {
+            Some(sites::SiteFeed::Unsupported { site }) => Err(EngineError::Invalid(
+                sites::SiteFeed::unsupported_message(site),
+            )),
+            Some(m) => Ok(vec![discover::Candidate {
+                url: m.address().unwrap_or_default(),
+                title: Some(m.label()),
+            }]),
+            None => Ok(discover::discover(&client, input).await?),
+        }
     }
 
     async fn fetch_parsed(
@@ -240,7 +265,7 @@ impl Engine {
         scrape_cfg: Option<&lumen_types::ScrapeConfig>,
     ) -> EngineResult<(String, Option<String>, ParsedFeed, fetch::Fetched)> {
         let (settings, client) = self.client().await?;
-        let (url, route) = Self::resolve_input(input, &settings);
+        let (url, route) = Self::resolve_input(input, &settings)?;
         // RSSHub routes try the primary instance, then the fallbacks.
         let candidates = match &route {
             Some(r) => rsshub::candidate_urls(&settings, r),
@@ -271,18 +296,25 @@ impl Engine {
                 Err(e) => last_err = Some(e),
             }
         }
-        Err(last_err
-            .map(EngineError::from)
-            .unwrap_or_else(|| EngineError::Invalid("nothing to fetch".into())))
+        Err(match (last_err, &route) {
+            // Explain RSSHub refusals (X and Instagram need credentials on the
+            // instance; the public one won't serve them).
+            (Some(e), Some(r)) => EngineError::Invalid(sites::rsshub_failure(
+                r,
+                &settings.rsshub_url,
+                &e.to_string(),
+            )),
+            (Some(e), None) => EngineError::from(e),
+            (None, _) => EngineError::Invalid("nothing to fetch".into()),
+        })
     }
 
     /// Fetch and parse a feed URL for the subscribe dialog, without saving.
     pub async fn preview(&self, uid: i64, input: &str) -> EngineResult<FeedPreview> {
         let (url, route, parsed, _) = self.fetch_parsed(input, None).await?;
-        let stored_url = if route.is_some() {
-            input.trim().to_string()
-        } else {
-            url.clone()
+        let stored_url = match &route {
+            Some(r) => format!("rsshub://{r}"),
+            None => url.clone(),
         };
         let already = self
             .0
@@ -319,10 +351,9 @@ impl Engine {
         let (url, route, parsed, fetched) =
             self.fetch_parsed(&req.url, req.scrape.as_ref()).await?;
         // RSSHub feeds are stored by route so changing the instance keeps working.
-        let stored_url = if route.is_some() {
-            req.url.trim().to_string()
-        } else {
-            url
+        let stored_url = match &route {
+            Some(r) => format!("rsshub://{r}"),
+            None => url,
         };
         let view_type = match (req.view_type, req.folder_id) {
             (Some(v), _) => v,

@@ -118,6 +118,61 @@ pub enum SortOrder {
     Oldest,
 }
 
+/// Which side of the window the app chrome sits on (sidebar, toolbars,
+/// corner tools). Text stays left-to-right either way.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum LayoutSide {
+    #[default]
+    Right,
+    Left,
+}
+
+impl LayoutSide {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            LayoutSide::Right => "right",
+            LayoutSide::Left => "left",
+        }
+    }
+}
+
+/// How an episode transcript is shown.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum TranscriptMode {
+    /// Only the line being spoken, following playback.
+    #[default]
+    Line,
+    /// Every line, the current one highlighted.
+    Full,
+}
+
+/// Whether an entry is a short vertical video (a YouTube Short).
+///
+/// YouTube's own channel feeds link Shorts as `youtube.com/shorts/<id>` (the
+/// feeds carry no duration, and every video claims 640×390), so the address
+/// decides for YouTube. Other feeds count as short when they give a vertical
+/// video of three minutes or less. Keep in step with `SHORTS_SQL` in
+/// `lumen-db`.
+pub fn is_short_video(url: Option<&str>, media: &[Media]) -> bool {
+    let shorts_url = url.is_some_and(|u| {
+        let u = u.to_ascii_lowercase();
+        u.contains("youtube.com/shorts/") || u.contains("youtu.be/shorts/")
+    });
+    shorts_url
+        || media.iter().any(|m| {
+            m.kind == MediaKind::Video
+                && matches!((m.width, m.height), (Some(w), Some(h)) if h > w)
+                && m.duration_secs.is_some_and(|d| d <= SHORT_VIDEO_MAX_SECS)
+        })
+}
+
+/// The longest a vertical video can be and still count as a Short.
+pub const SHORT_VIDEO_MAX_SECS: u64 = 180;
+
 // ── Folders & feeds ─────────────────────────────────────────────────────────
 
 /// Settings a folder passes down to its descendants unless they override them.
@@ -644,6 +699,9 @@ pub struct EntryQuery {
     /// normally only need titles and excerpts.
     #[serde(default)]
     pub include_content: bool,
+    /// Leave out short vertical videos (see [`is_short_video`]).
+    #[serde(default)]
+    pub hide_shorts: bool,
 }
 
 impl EntryQuery {
@@ -703,6 +761,9 @@ impl EntryQuery {
         }
         if self.include_content {
             push("include_content", "true".into());
+        }
+        if self.hide_shorts {
+            push("hide_shorts", "true".into());
         }
         parts.join("&")
     }
@@ -1253,6 +1314,8 @@ pub struct UiSettings {
     /// Group feeds from the same website inside a folder.
     pub group_by_site: bool,
     pub sidebar_collapsed: bool,
+    /// Which side the sidebar, toolbars and corner tools sit on.
+    pub layout_side: LayoutSide,
     // Views & media
     /// View tabs in display order. Views missing from the list are appended.
     pub view_order: Vec<ViewType>,
@@ -1265,6 +1328,10 @@ pub struct UiSettings {
     pub auto_expand_long_social: bool,
     /// Play video previews on hover and start players automatically.
     pub autoplay_video: bool,
+    /// Videos view: list YouTube Shorts too (hidden by default).
+    pub show_shorts: bool,
+    /// Episode transcripts: the current line only, or the whole text.
+    pub transcript_mode: TranscriptMode,
     /// Social and Pictures: mark items read once they have been on screen.
     pub mark_read_on_render: bool,
     /// Pictures view: masonry (`true`) or a square grid. Folders can override.
@@ -1395,11 +1462,14 @@ impl Default for UiSettings {
             subscription_sort: SubscriptionSort::Manual,
             group_by_site: false,
             sidebar_collapsed: false,
+            layout_side: LayoutSide::Right,
             view_order: vec![],
             hidden_views: vec![],
             wide_mode: false,
             auto_expand_long_social: false,
             autoplay_video: true,
+            show_shorts: false,
+            transcript_mode: TranscriptMode::Line,
             mark_read_on_render: false,
             pictures_masonry: true,
             pictures_image_only: false,
@@ -1464,5 +1534,56 @@ mod tests {
             "folder_id=3&filter=unread&sort=newest&cursor=1_2"
         );
         assert_eq!(encode_component("a b/é"), "a%20b%2F%C3%A9");
+        let shorts = EntryQuery {
+            view: Some(ViewType::Videos),
+            hide_shorts: true,
+            ..Default::default()
+        };
+        assert!(shorts.to_query_string().ends_with("&hide_shorts=true"));
+    }
+
+    #[test]
+    fn short_videos() {
+        let video = |w, h, d| Media {
+            kind: MediaKind::Video,
+            url: "https://example.com/v.mp4".into(),
+            mime: None,
+            width: Some(w),
+            height: Some(h),
+            preview_url: None,
+            duration_secs: d,
+            blurhash: None,
+        };
+        assert!(is_short_video(
+            Some("https://www.youtube.com/shorts/abc123"),
+            &[]
+        ));
+        assert!(is_short_video(Some("https://YouTube.com/Shorts/abc"), &[]));
+        // YouTube feeds claim 640×390 for everything; the address decides.
+        assert!(!is_short_video(
+            Some("https://www.youtube.com/watch?v=abc"),
+            &[video(640, 390, None)]
+        ));
+        // Elsewhere: vertical and at most three minutes.
+        assert!(is_short_video(None, &[video(1080, 1920, Some(45))]));
+        assert!(!is_short_video(None, &[video(1080, 1920, Some(600))]));
+        assert!(!is_short_video(None, &[video(1080, 1920, None)]));
+        assert!(!is_short_video(None, &[video(1920, 1080, Some(30))]));
+    }
+
+    #[test]
+    fn new_ui_settings_default_and_old_settings_still_load() {
+        let d = UiSettings::default();
+        assert_eq!(d.layout_side, LayoutSide::Right);
+        assert!(!d.show_shorts);
+        assert_eq!(d.transcript_mode, TranscriptMode::Line);
+        // Settings saved before these fields existed still parse.
+        let old: UiSettings = serde_json::from_str(r#"{"wide_mode":true}"#).unwrap();
+        assert!(old.wide_mode);
+        assert_eq!(old.layout_side, LayoutSide::Right);
+        let left: UiSettings =
+            serde_json::from_str(r#"{"layout_side":"left","transcript_mode":"full"}"#).unwrap();
+        assert_eq!(left.layout_side, LayoutSide::Left);
+        assert_eq!(left.transcript_mode, TranscriptMode::Full);
     }
 }

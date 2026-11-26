@@ -11,6 +11,18 @@ pub use lumen_types::{
 
 use crate::{Db, DbError, DbResult, Entry, EntrySummary, NewEntry, SortOrder, now_ms};
 
+/// Leaves out short vertical videos; the SQL twin of
+/// `lumen_types::is_short_video` (keep them in step). The `LIKE` on the
+/// media column skips the JSON walk for entries without a duration.
+const SHORTS_SQL: &str = " AND NOT (
+    LOWER(COALESCE(e.url, '')) LIKE '%youtube.com/shorts/%'
+    OR LOWER(COALESCE(e.url, '')) LIKE '%youtu.be/shorts/%'
+    OR (e.media_json LIKE '%\"duration_secs\"%' AND EXISTS (
+        SELECT 1 FROM json_each(e.media_json) m
+        WHERE json_extract(m.value, '$.kind') = 'video'
+          AND json_extract(m.value, '$.height') > json_extract(m.value, '$.width')
+          AND json_extract(m.value, '$.duration_secs') <= 180)))";
+
 const SUMMARY_COLS: &str = "e.id, e.feed_id, e.inbox_id, e.url, e.title, e.author, e.author_avatar,
     e.description, e.published_at, e.inserted_at, e.media_json AS media,
     e.attachments_json AS attachments, NULL AS content, e.read_at, e.starred_at, e.read_later_at,
@@ -372,6 +384,9 @@ impl Db {
         if let (Some(v), false) = (q.view, matches!(q.scope(), Scope::View(_))) {
             qb.push(" AND COALESCE(f.view_type, i.view_type) = ")
                 .push_bind(v.as_i64());
+        }
+        if q.hide_shorts {
+            qb.push(SHORTS_SQL);
         }
         match q.filter {
             Filter::All | Filter::Unread => {
