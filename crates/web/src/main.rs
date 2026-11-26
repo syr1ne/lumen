@@ -39,7 +39,7 @@ use crate::{
         timeline::Timeline,
     },
     i18n::t,
-    state::{App, Modal, Pane},
+    state::{App, Modal, Pane, SettingsTab},
     util::{load_pref, save_pref},
 };
 
@@ -283,6 +283,10 @@ fn ThemeToggle() -> impl IntoView {
     let dark = move || app.theme.get().is_dark(app.system_dark.get());
     view! {
         <div class="corner">
+            <button class="icon-btn small" title=t("Settings (⌘,)") aria-label=t("Settings")
+                on:click=move |_| app.modal.set(Modal::Settings(SettingsTab::General))>
+                <icons::Icon i=icons::I::Settings size=15 />
+            </button>
             <button class="icon-btn small" title=t("Rules") aria-label=t("Rules")
                 on:click=move |_| app.modal.set(Modal::Rules)>
                 <icons::Icon i=icons::I::Bolt size=15 />

@@ -138,6 +138,39 @@ impl LayoutSide {
     }
 }
 
+/// How wide articles are in the reader. Narrower windows (and phones) always
+/// fit the column to the screen; this only lets it grow on wide screens.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum ReaderWidth {
+    #[default]
+    Standard,
+    Wide,
+    Wider,
+    Full,
+}
+
+impl ReaderWidth {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            ReaderWidth::Standard => "standard",
+            ReaderWidth::Wide => "wide",
+            ReaderWidth::Wider => "wider",
+            ReaderWidth::Full => "full",
+        }
+    }
+
+    pub fn parse(s: &str) -> Self {
+        match s {
+            "wide" => ReaderWidth::Wide,
+            "wider" => ReaderWidth::Wider,
+            "full" => ReaderWidth::Full,
+            _ => ReaderWidth::Standard,
+        }
+    }
+}
+
 /// How an episode transcript is shown.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
@@ -1362,6 +1395,8 @@ pub struct UiSettings {
     pub reader_font_size: u32,
     /// Article line height.
     pub reader_line_height: f64,
+    /// Width of the article column; the title, images and text all follow it.
+    pub reader_width: ReaderWidth,
     /// Article text colour: `default`, `high_contrast`, `soft` or `warm`.
     pub reader_text_color: String,
     /// Dates: empty for relative and local formats, or `ymd`, `dmy`, `mdy`.
@@ -1483,6 +1518,7 @@ impl Default for UiSettings {
             reader_font: String::new(),
             reader_font_size: 18,
             reader_line_height: 1.68,
+            reader_width: ReaderWidth::Standard,
             reader_text_color: "default".into(),
             date_format: String::new(),
             reduce_motion: false,
@@ -1577,13 +1613,17 @@ mod tests {
         assert_eq!(d.layout_side, LayoutSide::Right);
         assert!(!d.show_shorts);
         assert_eq!(d.transcript_mode, TranscriptMode::Line);
+        assert_eq!(d.reader_width, ReaderWidth::Standard);
         // Settings saved before these fields existed still parse.
         let old: UiSettings = serde_json::from_str(r#"{"wide_mode":true}"#).unwrap();
         assert!(old.wide_mode);
         assert_eq!(old.layout_side, LayoutSide::Right);
+        assert_eq!(old.reader_width, ReaderWidth::Standard);
         let left: UiSettings =
             serde_json::from_str(r#"{"layout_side":"left","transcript_mode":"full"}"#).unwrap();
         assert_eq!(left.layout_side, LayoutSide::Left);
         assert_eq!(left.transcript_mode, TranscriptMode::Full);
+        let wider: UiSettings = serde_json::from_str(r#"{"reader_width":"wider"}"#).unwrap();
+        assert_eq!(wider.reader_width, ReaderWidth::Wider);
     }
 }
