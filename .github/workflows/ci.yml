@@ -157,6 +157,26 @@ jobs:
       - run: cargo clippy -p lumen-desktop --all-targets -- -D warnings
       - run: cargo test -p lumen-desktop
 
+  ios:
+    name: iPhone app (Tauri iOS, unsigned simulator build)
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+          targets: aarch64-apple-ios, aarch64-apple-ios-sim
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo clippy -p lumen-desktop --target aarch64-apple-ios-sim -- -D warnings
+      - name: Tools (XcodeGen, Tauri CLI)
+        run: |
+          brew install xcodegen
+          cargo install tauri-cli --version "^2.9" --locked
+      # No signing in CI yet (ADR 0011): a simulator build needs none.
+      - name: Simulator build
+        working-directory: crates/desktop
+        run: cargo tauri ios build --debug --target aarch64-sim --ci
+
   docker:
     name: Docker image (amd64 + arm64)
     needs: [check, web, e2e, desktop]

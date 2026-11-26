@@ -17,6 +17,14 @@ document.addEventListener("DOMContentLoaded", async () => {
     const info = await invoke("desktop_info");
     if (info.server_url) $("url").value = info.server_url;
     if (info.mode === "remote") document.querySelector("input[value=remote]").checked = true;
+    // Phones connect to a server; there's no built-in one (ADR 0011).
+    if (info.platform && info.platform !== "desktop") {
+      document.querySelector("input[value=remote]").checked = true;
+      $("local-choice").hidden = true;
+      document.querySelector(".choices").hidden = true;
+      $("title").textContent = "Connect to your Lumen server";
+      $("note").textContent = "You can switch servers later in Settings › General.";
+    }
   } catch (_) {}
   sync();
   $("form").addEventListener("submit", async (ev) => {

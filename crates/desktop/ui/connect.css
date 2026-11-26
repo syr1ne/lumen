@@ -10,8 +10,13 @@
   }
 }
 * { box-sizing: border-box; margin: 0; }
+/* `hidden` must win over the display rules below (the address field). */
+[hidden] { display: none !important; }
 body {
-  min-height: 100vh; display: grid; place-items: center; padding: 24px;
+  min-height: 100vh; display: grid; place-items: center;
+  /* Phones: keep clear of the notch and the home indicator. */
+  padding: max(24px, env(safe-area-inset-top)) max(24px, env(safe-area-inset-right))
+    max(24px, env(safe-area-inset-bottom)) max(24px, env(safe-area-inset-left));
   background: var(--bg); color: var(--ink);
   font: 14px/1.5 "Inter var", Inter, ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
   -webkit-user-select: none; user-select: none;
@@ -32,7 +37,8 @@ h1 { font-size: 22px; font-weight: 650; letter-spacing: -0.01em; }
 form { display: grid; gap: 12px; }
 .field { display: grid; gap: 5px; font-size: 13px; color: var(--ink-2); }
 .field input {
-  height: 38px; padding: 0 12px; border: 0; border-radius: 9px; font: inherit; color: var(--ink);
+  /* 16px: smaller text makes iOS zoom the page when the field is focused. */
+  height: 42px; padding: 0 12px; border: 0; border-radius: 9px; font: inherit; font-size: 16px; color: var(--ink);
   background: var(--surface); box-shadow: inset 0 0 0 1px var(--line); -webkit-user-select: text; user-select: text;
 }
 .field input:focus { outline: none; box-shadow: inset 0 0 0 2px var(--accent); }
