@@ -14,6 +14,8 @@ jobs:
   check:
     name: fmt, clippy, test
     strategy:
+      # Let every OS finish: one failure shouldn't hide another platform's result.
+      fail-fast: false
       matrix:
         os: [ubuntu-latest, macos-latest, windows-latest]
     runs-on: ${{ matrix.os }}
@@ -136,6 +138,8 @@ jobs:
     name: Desktop app (Tauri) on ${{ matrix.os }}
     needs: [web]
     strategy:
+      # Let every OS finish: one failure shouldn't hide another platform's result.
+      fail-fast: false
       matrix:
         os: [ubuntu-22.04, macos-latest, windows-latest]
     runs-on: ${{ matrix.os }}
