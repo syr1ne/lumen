@@ -91,6 +91,34 @@ const CSP: &str = "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'{SCRI
     frame-src https:; \
     connect-src 'self' ipc: http://ipc.localhost; object-src 'none'; base-uri 'none'; frame-ancestors 'self'; form-action 'self'";
 
+/// Whether a file name carries trunk's content hash (`name-0123456789abcdef.ext`).
+fn is_hashed(path: &str) -> bool {
+    let name = path.rsplit('/').next().unwrap_or("");
+    let stem = name.split('.').next().unwrap_or("");
+    let stem = stem.strip_suffix("_bg").unwrap_or(stem);
+    stem.rsplit_once('-')
+        .is_some_and(|(_, h)| h.len() == 16 && h.chars().all(|c| c.is_ascii_hexdigit()))
+}
+
+/// Static files: hashed build files are cached for a year; everything else
+/// (index.html, sw.js, translations) is revalidated on each load so an
+/// upgrade takes effect at once. API responses set their own headers.
+async fn cache_control(req: axum::extract::Request, next: axum::middleware::Next) -> axum::response::Response {
+    let path = req.uri().path().to_string();
+    let mut resp = next.run(req).await;
+    if path.starts_with("/api/") || resp.headers().contains_key(header::CACHE_CONTROL) {
+        return resp;
+    }
+    let value = if is_hashed(&path) && resp.status().is_success() {
+        "public, max-age=31536000, immutable"
+    } else {
+        "no-cache"
+    };
+    resp.headers_mut()
+        .insert(header::CACHE_CONTROL, HeaderValue::from_static(value));
+    resp
+}
+
 /// The whole HTTP app: API, web UI from `web_dir`, and security headers.
 pub fn app(engine: Engine, web_dir: &std::path::Path) -> Router {
     let index = web_dir.join("index.html");
@@ -107,6 +135,7 @@ pub fn app(engine: Engine, web_dir: &std::path::Path) -> Router {
             .fallback(|| async { axum::response::Html(include_str!("placeholder.html")) })
     };
     router
+        .layer(axum::middleware::from_fn(cache_control))
         // Routes like the image proxy set a stricter CSP of their own; keep it.
         .layer(axum::middleware::map_response(
             move |mut resp: axum::response::Response| {
@@ -199,6 +228,15 @@ fn csp_for(html: &str) -> String {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn hashed_file_names() {
+        assert!(super::is_hashed("/lumen-web-7eaa8740a3bd6ea2_bg.wasm"));
+        assert!(super::is_hashed("/app-1d2e40c63e8dbcf3.css"));
+        assert!(!super::is_hashed("/sw.js"));
+        assert!(!super::is_hashed("/locales/zh-CN.json"));
+        assert!(!super::is_hashed("/"));
+    }
+
     #[test]
     fn csp_hashes_inline_scripts_only() {
         let html = r#"<script src="/a.js"></script><script type="module">init()</script>"#;
