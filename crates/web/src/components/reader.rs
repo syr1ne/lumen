@@ -124,6 +124,21 @@ pub fn Reader(#[prop(optional)] peek: bool) -> impl IntoView {
     let scroller = NodeRef::<html::Div>::new();
     let tab = RwSignal::new(0u8); // podcasts: 0 = notes, 1 = transcript
 
+    // Summary and auto-translation when an entry opens, once the AI settings
+    // are known too: a saved copy of the entry can arrive before them.
+    Effect::new(move |prev: Option<Option<i64>>| {
+        let id = entry.with(|e| e.as_ref().map(|e| e.id));
+        if !app.ai.loaded.get() {
+            return None;
+        }
+        if let Some(id) = id
+            && prev.flatten() != Some(id)
+        {
+            untrack(|| app.ai.on_open(app, id));
+        }
+        id
+    });
+
     // After the article renders: route images through the proxy, lazy-load
     // them, open links in a new tab, and drop inline styles if switched off.
     Effect::new(move |prev: Option<Option<i64>>| {
@@ -146,11 +161,8 @@ pub fn Reader(#[prop(optional)] peek: bool) -> impl IntoView {
         {
             el.set_scroll_top(0);
         }
-        let Some(open_id) = id else {
+        if id.is_none() {
             return id;
-        };
-        if prev.flatten() != id {
-            untrack(|| app.ai.on_open(app, open_id));
         }
         request_animation_frame(move || {
             let Some(root) = body.get_untracked() else {

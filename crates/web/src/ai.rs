@@ -29,6 +29,9 @@ pub enum Pending<T> {
 #[derive(Clone, Copy)]
 pub struct AiState {
     pub settings: RwSignal<AiSettings>,
+    /// The AI settings have been fetched (or failed to): until then
+    /// `ready()` can't tell whether a task is set up.
+    pub loaded: RwSignal<bool>,
     pub providers: RwSignal<Vec<AiProvider>>,
     /// Models each provider reported when tested, for the model pickers.
     pub models: RwSignal<HashMap<i64, Vec<String>>>,
@@ -67,6 +70,7 @@ impl AiState {
     pub fn new() -> Self {
         AiState {
             settings: RwSignal::new(AiSettings::default()),
+            loaded: RwSignal::new(false),
             providers: RwSignal::new(vec![]),
             models: RwSignal::new(Default::default()),
             summaries: RwSignal::new(Default::default()),
@@ -97,6 +101,7 @@ impl AiState {
                 }
                 this.settings.set(s);
             }
+            this.loaded.set(true);
             if let Ok(p) = api::ai_providers().await {
                 this.providers.set(p);
             }
