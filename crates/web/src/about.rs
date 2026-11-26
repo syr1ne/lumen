@@ -59,7 +59,7 @@ pub fn after_ui_loaded(app: App) {
             if empty && app.modal.get_untracked() == Modal::None {
                 app.modal.set(Modal::Welcome);
             } else {
-                app.update_ui(|u| u.onboarded = true);
+                mark_quietly(app, |u| u.onboarded = true);
             }
         }
         if !version.is_empty() && seen != version {
@@ -73,7 +73,24 @@ pub fn after_ui_loaded(app: App) {
                     },
                 );
             }
-            app.update_ui(move |u| u.seen_version = version);
+            mark_quietly(app, move |u| u.seen_version = version.clone());
+        }
+    });
+}
+
+/// Record a bookkeeping flag without racing a change the user made just
+/// before a reload: wait, re-read the settings from the server, change only
+/// this field, and keep the page's copy in step.
+fn mark_quietly(app: App, f: impl Fn(&mut lumen_types::UiSettings) + 'static) {
+    spawn_local(async move {
+        gloo_timers::future::TimeoutFuture::new(4_000).await;
+        let Ok(mut fresh) = api::ui_settings().await else {
+            return;
+        };
+        let before = fresh.clone();
+        f(&mut fresh);
+        if fresh != before && api::save_ui_settings(&fresh).await.is_ok() {
+            app.ui.update(|u| f(u));
         }
     });
 }

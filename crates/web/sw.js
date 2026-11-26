@@ -122,6 +122,12 @@ self.addEventListener("fetch", (event) => {
       );
       return;
     }
+    // Other writes: send them from here, so a save made while the page is
+    // unloading (a keepalive request) still completes.
+    if (req.method !== "GET" && req.method !== "HEAD") {
+      event.respondWith(fetch(req));
+      return;
+    }
     if (req.method === "GET" && CACHEABLE.some((r) => r.test(url.pathname))) {
       event.respondWith(
         networkFirst(req, API, API_LIMIT).catch(() =>
@@ -136,16 +142,49 @@ self.addEventListener("fetch", (event) => {
   // The app: pages fall back to the cached index (client-side routes).
   if (req.mode === "navigate") {
     event.respondWith(
-      networkFirst(new Request("/", { credentials: "same-origin" }), SHELL).catch(
-        () => new Response("Lumen is offline.", { status: 503, headers: { "content-type": "text/plain" } }),
-      ),
+      networkFirst(new Request("/", { credentials: "same-origin" }), SHELL)
+        .then((res) => {
+          event.waitUntil(cacheShellAssets(res.clone()));
+          return res;
+        })
+        .catch(
+          () => new Response("Lumen is offline.", { status: 503, headers: { "content-type": "text/plain" } }),
+        ),
     );
     return;
   }
-  if (/\.(wasm|js|css|svg|woff2?)$/.test(url.pathname) || url.pathname.startsWith("/locales/")) {
-    event.respondWith(networkFirst(req, SHELL, 60));
+  // App files are only answered from the cache when offline; online, the
+  // browser loads them as usual (intercepting them interferes with media).
+  if (!self.navigator.onLine && (/\.(wasm|js|css|svg|woff2?)$/.test(url.pathname) || url.pathname.startsWith("/locales/"))) {
+    event.respondWith(
+      caches.open(SHELL).then((c) => c.match(req)).then((hit) => hit || fetch(req)),
+    );
   }
 });
+
+// Keep this build's files (named in index.html) for offline use: fetched
+// once per new build, older builds' files dropped.
+async function cacheShellAssets(indexResponse) {
+  try {
+    const html = await indexResponse.text();
+    const urls = new Set(["/favicon.svg", "/locales/zh-CN.json", "/locales/ja.json"]);
+    for (const m of html.matchAll(/(?:href|src)="(\/[^"]+\.(?:wasm|js|css|svg))"/g)) urls.add(m[1]);
+    for (const m of html.matchAll(/["'](\/[^"']+\.wasm)["']/g)) urls.add(m[1]);
+    const cache = await caches.open(SHELL);
+    for (const req of await cache.keys()) {
+      const p = new URL(req.url).pathname;
+      if (p !== "/" && !urls.has(p)) await cache.delete(req);
+    }
+    for (const u of urls) {
+      if (!(await cache.match(u))) {
+        try {
+          const r = await fetch(u, { credentials: "same-origin" });
+          if (r.ok) await cache.put(u, r);
+        } catch (_) {}
+      }
+    }
+  } catch (_) {}
+}
 
 self.addEventListener("message", (event) => {
   const msg = event.data;
