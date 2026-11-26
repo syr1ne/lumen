@@ -619,6 +619,14 @@ pub fn Timeline() -> impl IntoView {
                             <Icon i=I::Picture />
                         </button>
                     </Show>
+                    <Show when=move || app.list_view() == lumen_types::ViewType::Videos>
+                        <button class="icon-btn text-btn shorts-toggle" class:on=move || app.ui.with(|u| u.show_shorts)
+                            aria-pressed=move || app.ui.with(|u| u.show_shorts).to_string()
+                            title=move || if app.ui.with(|u| u.show_shorts) { t("YouTube Shorts are shown (click to hide them)") } else { t("YouTube Shorts are hidden (click to show them)") }
+                            on:click=move |_| app.set_show_shorts(!app.ui.with_untracked(|u| u.show_shorts))>
+                            <Icon i=I::Video size=16 /><span>{t("Shorts")}</span>
+                        </button>
+                    </Show>
                     <Show when=move || !is_collection()>
                         <div class="segmented" role="group" aria-label=t("Filter")>
                             <button class:on=move || !app.unread_only.get() on:click=move |_| app.set_unread_only(false)>{t("All")}</button>

@@ -102,10 +102,24 @@ pub fn Sidebar() -> impl IntoView {
                     <button class="icon-btn small" title=t("New folder") aria-label=t("New folder") on:click=new_folder>
                         <Icon i=I::Folder size=16 />
                     </button>
-                    <button class="icon-btn small" title=t("Collapse all folders (Shift+C)") aria-label=t("Collapse all folders")
-                        on:click=move |_| app.set_all_collapsed(true)>
-                        <Icon i=I::Chevron size=16 />
-                    </button>
+                    // Opens every folder, and closes them all on the next
+                    // press: the icon and label name the next action.
+                    {move || {
+                        let expand = app.any_folder(true);
+                        let (label, title) = if expand {
+                            (t("Expand all folders"), t("Expand all folders (Shift+E)"))
+                        } else {
+                            (t("Collapse all folders"), t("Collapse all folders (Shift+C)"))
+                        };
+                        view! {
+                            <button class="icon-btn small fold-all" title=title aria-label=label
+                                data-next=if expand { "expand" } else { "collapse" }
+                                disabled=move || app.tree.with(|t| t.folders.is_empty())
+                                on:click=move |_| app.set_all_collapsed(!expand)>
+                                <Icon i=if expand { I::Unfold } else { I::Fold } size=16 />
+                            </button>
+                        }
+                    }}
                 </div>
             </div>
 
@@ -141,7 +155,6 @@ pub fn Sidebar() -> impl IntoView {
                 }>
                 {t("Drop here to move to the top level")}
             </div>
-            <crate::components::collections::CollectionsSidebar />
         </nav>
     }
 }

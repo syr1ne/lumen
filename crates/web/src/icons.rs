@@ -4,6 +4,11 @@ use leptos::prelude::*;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum I {
+    Unfold,
+    Fold,
+    ZoomIn,
+    ZoomOut,
+    Fit,
     Plus,
     Search,
     Star,
@@ -61,6 +66,12 @@ pub enum I {
 
 fn paths(i: I) -> &'static str {
     match i {
+        // Chevrons pointing apart / together: open / close every folder.
+        I::Unfold => "M7 9.5l5-5 5 5M7 14.5l5 5 5-5",
+        I::Fold => "M7 4.5l5 5 5-5M7 19.5l5-5 5 5",
+        I::ZoomIn => "M11 4a7 7 0 1 0 0 14a7 7 0 1 0 0-14zM20 20l-4-4M8 11h6M11 8v6",
+        I::ZoomOut => "M11 4a7 7 0 1 0 0 14a7 7 0 1 0 0-14zM20 20l-4-4M8 11h6",
+        I::Fit => "M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5",
         I::Plus => "M12 5v14M5 12h14",
         I::Search => "M11 4a7 7 0 1 0 0 14a7 7 0 1 0 0-14zM20 20l-4-4",
         I::Star | I::StarFilled => {

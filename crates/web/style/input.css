@@ -1125,3 +1125,66 @@
 #lumen-crash h1 { font-size: 22px; }
 #lumen-crash pre { max-height: 200px; overflow: auto; padding: 10px; border-radius: 8px; background: var(--surface); font: 12px/1.4 var(--mono); white-space: pre-wrap; }
 #lumen-crash .crash-reload { display: inline-block; padding: 6px 14px; text-decoration: none; border-radius: 8px; background: var(--accent); color: var(--accent-ink); }
+
+/* ── Post-M7: layout side, zoom, transcript line, collections ─────────── */
+@layer components {
+  /* Layout side. "Right" (the default) mirrors the chrome: the sidebar, its
+     corner tools and the mini player sit on the right, the reader on the
+     left, the reader toolbar's groups swap and the chat moves to the free
+     side. Only the order flips: `direction` is reset on every pane, so text
+     still reads left to right and stays left-aligned. */
+  :root[data-side="right"] .app { direction: rtl; }
+  :root[data-side="right"] .app > * { direction: ltr; }
+  :root[data-side="right"] .reader-bar { flex-direction: row-reverse; }
+  :root[data-side="right"] .corner { left: auto; right: 10px; }
+  :root[data-side="right"] .chat.floating, :root[data-side="right"] .ai-launcher { right: auto; left: 18px; }
+  :root[data-side="right"] .chat.fixed { right: auto; left: 0; }
+  :root[data-side="right"] .app.chat-fixed { margin-right: 0; margin-left: var(--chat-w, 384px); }
+  @media (min-width: 721px) {
+    :root[data-side="right"] .corner-player { left: auto; right: 10px; }
+  }
+  @media (max-width: 760px) {
+    :root[data-side="right"] .app.chat-fixed { margin-left: 0; }
+  }
+
+  /* Expand / collapse all folders */
+  .fold-all:disabled { opacity: 0.35; }
+
+  /* Videos: Shorts toggle */
+  .shorts-toggle { color: var(--ink-3); }
+  .shorts-toggle.on { color: var(--accent); background: var(--accent-soft); }
+
+  /* Image viewer zoom */
+  .lb-zoom { display: flex; align-items: center; gap: 2px; margin-right: 8px; padding-right: 8px; border-right: 1px solid rgb(255 255 255 / 0.12); }
+  .lb-zoom-level { min-width: 46px; text-align: center; font-size: 12px; font-variant-numeric: tabular-nums; opacity: 0.8; }
+  .lb-stage.zoomable { touch-action: none; overflow: hidden; }
+  .lb-stage.zoomable .lb-image { transition: transform 160ms var(--ease); will-change: transform; overflow: visible; }
+  .lb-stage.zoomed { cursor: grab; }
+  .lb-stage.zoomed:active { cursor: grabbing; }
+  .lb-stage.zoomed .lb-image { transition: none; }
+  .lb-stage.zoomable img { user-select: none; -webkit-user-drag: none; }
+  @media (max-width: 720px) {
+    .lb-zoom-level { display: none; }
+  }
+
+  /* Transcript: current line */
+  .transcript-mode { margin: 0 0 12px; }
+  .cue-stage { display: grid; gap: 10px; min-height: 132px; align-content: center; padding: 18px 20px; border-radius: 12px; background: var(--bg); box-shadow: inset 0 0 0 1px var(--line); }
+  .cue-stage.idle .cue-line { color: var(--ink-3); }
+  .cue-line { font-family: var(--read); font-size: 21px; line-height: 1.45; text-wrap: pretty; animation: cue-in 260ms var(--ease); }
+  .cue-line .speaker { display: block; margin-bottom: 2px; font-family: var(--ui); font-size: 12px; letter-spacing: 0.03em; text-transform: uppercase; color: var(--ink-3); }
+  .cue-foot { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+  .cue-foot .cue-time { width: auto; padding-top: 0; }
+  .xp-transcript .cue-stage { min-height: 50%; }
+
+  /* Settings › Collections */
+  .collections-panel { display: grid; gap: 2px; }
+  .collections-panel .collections { padding: 2px 0 6px; }
+  .collections-panel .section-head { padding-left: 4px; }
+  .collection-line { display: flex; align-items: center; gap: 2px; }
+  .collection-line .row { flex: 1; min-width: 0; }
+  .collection-line > .icon-btn { opacity: 0.6; }
+  .collection-line:hover > .icon-btn, .collection-line > .icon-btn:focus-visible { opacity: 1; }
+  .settings .menu { z-index: 45; }
+}
+@keyframes cue-in { from { opacity: 0; transform: translateY(8px); } }

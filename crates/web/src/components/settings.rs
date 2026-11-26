@@ -34,6 +34,13 @@ pub const SETTINGS_INDEX: &[(&str, SettingsTab)] = &[
     ("Sort subscriptions", SettingsTab::General),
     ("Expand long social posts", SettingsTab::General),
     ("Autoplay videos and previews", SettingsTab::General),
+    ("Show YouTube Shorts in Videos", SettingsTab::General),
+    (
+        "Episode transcripts (current line / full)",
+        SettingsTab::General,
+    ),
+    ("Layout side (right / left)", SettingsTab::Appearance),
+    ("Lists, inboxes and smart folders", SettingsTab::Collections),
     (
         "Mark social posts and pictures read once seen",
         SettingsTab::General,
@@ -152,6 +159,7 @@ pub fn SettingsDialog(tab: SettingsTab) -> impl IntoView {
                         SettingsTab::General => view! { <GeneralTab /> }.into_any(),
                         SettingsTab::Appearance => view! { <AppearanceTab /> }.into_any(),
                         SettingsTab::Feeds => view! { <FeedsTab /> }.into_any(),
+                        SettingsTab::Collections => view! { <crate::components::collections::CollectionsTab /> }.into_any(),
                         SettingsTab::Media => view! { <MediaTab /> }.into_any(),
                         SettingsTab::Notifications => view! { <crate::components::channels::NotificationsTab /> }.into_any(),
                         SettingsTab::Integrations => view! { <crate::components::integrations::IntegrationsTab /> }.into_any(),
@@ -408,6 +416,8 @@ fn GeneralTab() -> impl IntoView {
         |u, v| u.auto_expand_long_social = v,
     );
     let (ap_g, ap_s) = ui_toggle(app, |u| u.autoplay_video, |u, v| u.autoplay_video = v);
+    let shorts_g = Signal::derive(move || app.ui.with(|u| u.show_shorts));
+    let shorts_s = Callback::new(move |v: bool| app.set_show_shorts(v));
     let (rn_g, rn_s) = ui_toggle(
         app,
         |u| u.mark_read_on_render,
@@ -461,6 +471,11 @@ fn GeneralTab() -> impl IntoView {
                 </div>
             </Show>
             <Toggle label=t("Autoplay videos") hint=t("Hover previews in Videos, and players start on open.") get=ap_g set=ap_s />
+            <Toggle label=t("Show YouTube Shorts") hint=t("Short vertical videos in the Videos view. Also the Shorts button above the list.") get=shorts_g set=shorts_s />
+            <Choice label=t("Episode transcripts")
+                options=vec![("line", "Current line"), ("full", "Full transcript")]
+                get=Signal::derive(move || if app.ui.with(|u| u.transcript_mode) == TranscriptMode::Full { "full".into() } else { "line".into() })
+                set=Callback::new(move |v: String| app.update_ui(|u| u.transcript_mode = if v == "full" { TranscriptMode::Full } else { TranscriptMode::Line })) />
         </section>
         <section class="settings-section">
             <h3>{t("Mark as read")}</h3>
@@ -523,6 +538,10 @@ fn AppearanceTab() -> impl IntoView {
                 options=vec![("system", "Match system"), ("light", "Light"), ("dark", "Dark")]
                 get=Signal::derive(move || app.theme.get().as_str().to_string())
                 set=Callback::new(move |v: String| app.theme.set(match v.as_str() { "light" => Theme::Light, "dark" => Theme::Dark, _ => Theme::System })) />
+            <Choice label=t("Layout side") hint=t("Where the sidebar, toolbars and corner tools sit. Text always reads left to right.")
+                options=vec![("right", "Right"), ("left", "Left")]
+                get=Signal::derive(move || app.ui.with(|u| u.layout_side.as_str().to_string()))
+                set=Callback::new(move |v: String| app.update_ui(|u| u.layout_side = if v == "left" { LayoutSide::Left } else { LayoutSide::Right })) />
             <Toggle label=t("Dim read entries") get=dim_g set=dim_s />
             <Toggle label=t("Show thumbnails") get=th_g set=th_s />
             <Choice label=t("Thumbnail shape")

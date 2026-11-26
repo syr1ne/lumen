@@ -130,6 +130,9 @@ fn apply(u: &UiSettings) {
     attr("data-pointer", u.pointer_cursor, "");
     attr("data-no-overlay", !u.modal_overlay, "");
     attr("data-code-plain", !u.code_highlight, "");
+    // Layout side: CSS mirrors the panes and corner tools for "right".
+    let _ = root.set_attribute("data-side", u.layout_side.as_str());
+    crate::util::save_pref("layout_side", u.layout_side.as_str());
 
     // Custom CSS in its own <style> element.
     let doc = document();

@@ -88,6 +88,7 @@ pub enum SettingsTab {
     General,
     Appearance,
     Feeds,
+    Collections,
     Media,
     Notifications,
     Integrations,
@@ -100,10 +101,11 @@ pub enum SettingsTab {
 }
 
 impl SettingsTab {
-    pub const ALL: [SettingsTab; 12] = [
+    pub const ALL: [SettingsTab; 13] = [
         SettingsTab::General,
         SettingsTab::Appearance,
         SettingsTab::Feeds,
+        SettingsTab::Collections,
         SettingsTab::Media,
         SettingsTab::Notifications,
         SettingsTab::Integrations,
@@ -119,6 +121,7 @@ impl SettingsTab {
             SettingsTab::General => "General",
             SettingsTab::Appearance => "Appearance",
             SettingsTab::Feeds => "Feeds",
+            SettingsTab::Collections => "Collections",
             SettingsTab::Media => "Images & media",
             SettingsTab::Notifications => "Notifications",
             SettingsTab::Integrations => "Integrations",
@@ -293,6 +296,8 @@ pub struct App {
     pub connected: RwSignal<bool>,
     pub player: Player,
     pub lightbox: RwSignal<Option<Lightbox>>,
+    /// Zoom and pan of the image in the viewer (reset per image).
+    pub lb_zoom: RwSignal<crate::media::Zoom>,
     pub collections: RwSignal<Collections>,
     pub integrations: RwSignal<crate::components::integrations::Integrations>,
     /// "Save to…" menu: (entry id, x, y).
@@ -344,7 +349,15 @@ impl App {
             renaming: RwSignal::new(None),
             toasts: RwSignal::new(vec![]),
             proxy_images: RwSignal::new(true),
-            ui: RwSignal::new(UiSettings::default()),
+            // The side is remembered on the device too, so the first paint
+            // (before the settings arrive) is already on the right side.
+            ui: RwSignal::new(UiSettings {
+                layout_side: match crate::util::load_pref("layout_side").as_deref() {
+                    Some("left") => LayoutSide::Left,
+                    _ => LayoutSide::Right,
+                },
+                ..UiSettings::default()
+            }),
             entry_menu: RwSignal::new(None),
             move_targets: RwSignal::new(vec![]),
             pending_removal: RwSignal::new(HashSet::new()),
@@ -362,6 +375,7 @@ impl App {
             connected: RwSignal::new(true),
             player: Player::new(),
             lightbox: RwSignal::new(None),
+            lb_zoom: RwSignal::new(Default::default()),
             collections: RwSignal::new(Collections::default()),
             integrations: RwSignal::new(Default::default()),
             save_menu: RwSignal::new(None),
@@ -559,6 +573,17 @@ impl App {
         self.reload_entries();
     }
 
+    /// Videos: list YouTube Shorts or leave them out (saved).
+    pub fn set_show_shorts(&self, on: bool) {
+        if self.ui.with_untracked(|u| u.show_shorts) == on {
+            return;
+        }
+        self.update_ui(|u| u.show_shorts = on);
+        if self.list_view_untracked() == ViewType::Videos {
+            self.reload_entries();
+        }
+    }
+
     /// Effective sort for the current list (folder override, then global).
     pub fn effective_sort(&self) -> SortOrder {
         let global = self.ui.with_untracked(|u| u.sort);
@@ -735,6 +760,15 @@ impl App {
     }
 
     /// Collapse or expand every folder (only those not already in that state).
+    /// Whether any folder is open / closed (for the expand-all toggle).
+    pub fn any_folder(&self, collapsed: bool) -> bool {
+        fn walk(n: &[FolderNode], collapsed: bool) -> bool {
+            n.iter()
+                .any(|x| x.folder.collapsed == collapsed || walk(&x.children, collapsed))
+        }
+        self.tree.with(|t| walk(&t.folders, collapsed))
+    }
+
     pub fn set_all_collapsed(&self, collapsed: bool) {
         fn walk(n: &[FolderNode], collapsed: bool, out: &mut Vec<i64>) {
             for x in n {
@@ -871,6 +905,8 @@ impl App {
             filter: base_filter,
             sort: self.effective_sort(),
             include_content: self.list_view_untracked() == ViewType::Social,
+            hide_shorts: self.list_view_untracked() == ViewType::Videos
+                && !self.ui.with_untracked(|u| u.show_shorts),
             ..Default::default()
         };
         match self.source.get_untracked() {

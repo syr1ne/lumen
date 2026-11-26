@@ -27,6 +27,9 @@ pub fn install(app: App) {
                 "Escape" => app.lightbox.set(None),
                 "ArrowLeft" | "k" | "h" => app.step_lightbox(-1),
                 "ArrowRight" | "j" | "l" | " " => app.step_lightbox(1),
+                "+" | "=" => crate::components::media::zoom_lightbox(app, 1),
+                "-" | "_" => crate::components::media::zoom_lightbox(app, -1),
+                "0" => crate::components::media::zoom_lightbox(app, 0),
                 _ => return,
             }
             ev.prevent_default();

@@ -165,27 +165,6 @@ pub fn html_text(html: &str) -> String {
         .join(" ")
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn snippets_keep_only_marks() {
-        assert_eq!(
-            safe_snippet("a <p>b</p> <mark>rust</mark> <img src=x onerror=alert(1)> & c"),
-            "a b <mark>rust</mark>  &amp; c"
-        );
-        // Text inside a broken tag is dropped rather than risk emitting markup.
-        assert_eq!(safe_snippet("<scr<mark>ipt</mark>>"), "");
-    }
-
-    #[test]
-    fn hosts() {
-        assert_eq!(host("https://www.example.com/a/b"), "example.com");
-        assert_eq!(host("http://blog.test"), "blog.test");
-    }
-}
-
 /// Clear this browser's Lumen data (local storage, service worker caches)
 /// and reload.
 pub fn reset_device() {
@@ -209,4 +188,25 @@ pub fn reset_device() {
         }
         let _ = window().location().reload();
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn snippets_keep_only_marks() {
+        assert_eq!(
+            safe_snippet("a <p>b</p> <mark>rust</mark> <img src=x onerror=alert(1)> & c"),
+            "a b <mark>rust</mark>  &amp; c"
+        );
+        // Text inside a broken tag is dropped rather than risk emitting markup.
+        assert_eq!(safe_snippet("<scr<mark>ipt</mark>>"), "");
+    }
+
+    #[test]
+    fn hosts() {
+        assert_eq!(host("https://www.example.com/a/b"), "example.com");
+        assert_eq!(host("http://blog.test"), "blog.test");
+    }
 }

@@ -381,9 +381,120 @@ pub fn placeholder_style(hash: Option<&str>) -> String {
     }
 }
 
+/// Zoom and pan of the image in the viewer. `scale` 1 is fit-to-screen;
+/// `x`/`y` move the image (CSS pixels) from its centred position.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Zoom {
+    pub scale: f64,
+    pub x: f64,
+    pub y: f64,
+}
+
+impl Default for Zoom {
+    fn default() -> Self {
+        Zoom {
+            scale: 1.0,
+            x: 0.0,
+            y: 0.0,
+        }
+    }
+}
+
+/// Largest zoom (×8 the fitted size).
+pub const ZOOM_MAX: f64 = 8.0;
+/// One button press or `+` / `-` key.
+pub const ZOOM_STEP: f64 = 1.5;
+
+impl Zoom {
+    pub fn is_fit(&self) -> bool {
+        self.scale <= 1.0 + 1e-3
+    }
+
+    /// Zoom by `factor`, keeping the point (`px`, `py`), measured from the
+    /// image's on-screen centre, under the pointer. `w`/`h` are the fitted
+    /// (unzoomed) image size, used to keep the image on screen.
+    pub fn zoom_at(self, factor: f64, px: f64, py: f64, w: f64, h: f64) -> Zoom {
+        let scale = (self.scale * factor).clamp(1.0, ZOOM_MAX);
+        if scale <= 1.0 + 1e-3 {
+            return Zoom::default();
+        }
+        let k = 1.0 - scale / self.scale;
+        Zoom {
+            scale,
+            x: self.x + px * k,
+            y: self.y + py * k,
+        }
+        .clamped(w, h)
+    }
+
+    /// Move a zoomed image; fitted images don't pan.
+    pub fn pan(self, dx: f64, dy: f64, w: f64, h: f64) -> Zoom {
+        if self.is_fit() {
+            return self;
+        }
+        Zoom {
+            x: self.x + dx,
+            y: self.y + dy,
+            ..self
+        }
+        .clamped(w, h)
+    }
+
+    /// Keep the image covering the centre: it can move at most half of the
+    /// extra size each way.
+    fn clamped(self, w: f64, h: f64) -> Zoom {
+        let mx = (self.scale - 1.0) * w / 2.0;
+        let my = (self.scale - 1.0) * h / 2.0;
+        Zoom {
+            x: self.x.clamp(-mx, mx),
+            y: self.y.clamp(-my, my),
+            ..self
+        }
+    }
+
+    /// The CSS transform for the image.
+    pub fn transform(&self) -> String {
+        if self.is_fit() {
+            String::new()
+        } else {
+            format!(
+                "translate({:.1}px, {:.1}px) scale({:.3})",
+                self.x, self.y, self.scale
+            )
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn zoom_keeps_the_pointed_spot_still_and_stays_on_screen() {
+        let (w, h) = (800.0, 600.0);
+        // Zooming at the centre doesn't move the image.
+        let z = Zoom::default().zoom_at(2.0, 0.0, 0.0, w, h);
+        assert_eq!((z.scale, z.x, z.y), (2.0, 0.0, 0.0));
+        // Zooming at a point 100px right of centre: that spot stays put
+        // (its offset from the centre doubles, the image moves 100px left).
+        let z = Zoom::default().zoom_at(2.0, 100.0, 0.0, w, h);
+        assert_eq!((z.x, z.y), (-100.0, 0.0));
+        assert_eq!(z.x + 100.0 * z.scale, 100.0);
+        // Limits: ×8 at most; back to 1 resets the position.
+        assert_eq!(
+            Zoom::default().zoom_at(100.0, 0.0, 0.0, w, h).scale,
+            ZOOM_MAX
+        );
+        assert_eq!(z.zoom_at(0.1, 50.0, 50.0, w, h), Zoom::default());
+        // Panning stops at the edge: at ×2 the image may move w/2 each way.
+        let z = Zoom::default()
+            .zoom_at(2.0, 0.0, 0.0, w, h)
+            .pan(10_000.0, -10_000.0, w, h);
+        assert_eq!((z.x, z.y), (400.0, -300.0));
+        // Fitted images don't pan.
+        assert_eq!(Zoom::default().pan(50.0, 50.0, w, h), Zoom::default());
+        assert_eq!(Zoom::default().transform(), "");
+    }
 
     #[test]
     fn embeds() {

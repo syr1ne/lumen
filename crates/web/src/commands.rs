@@ -4,7 +4,7 @@
 //! user keys onto these ids).
 
 use leptos::prelude::*;
-use lumen_types::{SortOrder, ViewType};
+use lumen_types::{LayoutSide, SortOrder, ViewType};
 
 use crate::{
     i18n::t,
@@ -499,7 +499,7 @@ pub static COMMANDS: &[Command] = &[
         "sub.expand_all",
         "Expand all folders",
         Subscriptions,
-        "",
+        "Shift+E",
         true,
         |a| a.set_all_collapsed(false)
     ),
@@ -700,7 +700,28 @@ pub static COMMANDS: &[Command] = &[
         true,
         |a| a.update_ui(|u| u.pictures_image_only = !u.pictures_image_only)
     ),
+    cmd!(
+        "timeline.shorts",
+        "Videos: show or hide YouTube Shorts",
+        Timeline,
+        "",
+        true,
+        |a| a.set_show_shorts(!a.ui.with_untracked(|u| u.show_shorts))
+    ),
     // Layout
+    cmd!(
+        "layout.side",
+        "Move the sidebar to the other side",
+        Layout,
+        "",
+        true,
+        |a| a.update_ui(|u| {
+            u.layout_side = match u.layout_side {
+                LayoutSide::Right => LayoutSide::Left,
+                LayoutSide::Left => LayoutSide::Right,
+            }
+        })
+    ),
     cmd!(
         "layout.wide",
         "Wide mode (list uses the full width)",

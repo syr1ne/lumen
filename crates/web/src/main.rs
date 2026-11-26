@@ -234,9 +234,19 @@ fn Resizer(
         }
         dragging.set_value(Some((ev.client_x() as f64, width.get_untracked())));
     };
+    // With the layout on the right the panes sit right of their handles,
+    // so dragging (or arrowing) right makes them narrower.
+    let app = state::app();
+    let dir = move || {
+        if app.ui.with_untracked(|u| u.layout_side) == lumen_types::LayoutSide::Right {
+            -1.0
+        } else {
+            1.0
+        }
+    };
     let on_move = move |ev: web_sys::PointerEvent| {
         if let Some((x0, w0)) = dragging.get_value() {
-            width.set((w0 + ev.client_x() as f64 - x0).clamp(min, max));
+            width.set((w0 + dir() * (ev.client_x() as f64 - x0)).clamp(min, max));
         }
     };
     let on_up = move |_| {
@@ -251,10 +261,10 @@ fn Resizer(
             on:pointerdown=on_down on:pointermove=on_move on:pointerup=on_up on:pointercancel=on_up
             on:dblclick=move |_| { width.set(default); save_pref(pref, &default.to_string()); }
             on:keydown=move |ev| {
-                let step = if ev.shift_key() { 40.0 } else { 10.0 };
+                let step = dir() * if ev.shift_key() { 40.0 } else { 10.0 };
                 match ev.key().as_str() {
-                    "ArrowLeft" => width.update(|w| *w = (*w - step).max(min)),
-                    "ArrowRight" => width.update(|w| *w = (*w + step).min(max)),
+                    "ArrowLeft" => width.update(|w| *w = (*w - step).clamp(min, max)),
+                    "ArrowRight" => width.update(|w| *w = (*w + step).clamp(min, max)),
                     _ => return,
                 }
                 save_pref(pref, &width.get_untracked().round().to_string());

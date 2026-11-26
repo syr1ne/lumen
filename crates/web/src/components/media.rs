@@ -65,6 +65,12 @@ fn download_url(original: &str) -> String {
 pub fn Lightbox() -> impl IntoView {
     let app = app();
     let touch_x = StoredValue::new(None::<f64>);
+    // Every image opens fitted to the screen.
+    Effect::new(move |_| {
+        app.lightbox.with(|l| l.as_ref().map(|l| l.index));
+        app.lb_zoom.set(Default::default());
+    });
+    let zoom = move || app.lb_zoom.get();
     view! {
         <Show when=move || app.lightbox.with(|l| l.is_some())>
             {move || app.lightbox.get().map(|lb| {
@@ -85,7 +91,8 @@ pub fn Lightbox() -> impl IntoView {
                         on:pointerup=move |ev| {
                             if let Some(x0) = touch_x.get_value() {
                                 let dx = ev.client_x() as f64 - x0;
-                                if ev.pointer_type() != "mouse" && dx.abs() > 60.0 {
+                                // A zoomed image pans instead of changing slides.
+                                if ev.pointer_type() != "mouse" && dx.abs() > 60.0 && app.lb_zoom.get_untracked().is_fit() {
                                     app.step_lightbox(if dx < 0.0 { 1 } else { -1 });
                                 }
                             }
@@ -95,6 +102,23 @@ pub fn Lightbox() -> impl IntoView {
                             <span class="lb-count">{if n > 1 { format!("{} / {n}", i + 1) } else { String::new() }}</span>
                             <span class="lb-caption">{caption.unwrap_or_default()}</span>
                             <div class="lb-actions">
+                                {is_image.then(|| view! {
+                                    <div class="lb-zoom" role="group" aria-label=t("Zoom")>
+                                        <button class="icon-btn" title=t("Zoom out (−)") aria-label=t("Zoom out")
+                                            disabled=move || zoom().is_fit() on:click=move |_| zoom_lightbox(app, -1)>
+                                            <Icon i=I::ZoomOut />
+                                        </button>
+                                        <span class="lb-zoom-level" aria-live="polite">{move || format!("{}%", (zoom().scale * 100.0).round())}</span>
+                                        <button class="icon-btn" title=t("Zoom in (+)") aria-label=t("Zoom in")
+                                            disabled=move || { zoom().scale >= crate::media::ZOOM_MAX } on:click=move |_| zoom_lightbox(app, 1)>
+                                            <Icon i=I::ZoomIn />
+                                        </button>
+                                        <button class="icon-btn" title=t("Fit to screen (0)") aria-label=t("Fit to screen")
+                                            disabled=move || zoom().is_fit() on:click=move |_| zoom_lightbox(app, 0)>
+                                            <Icon i=I::Fit />
+                                        </button>
+                                    </div>
+                                })}
                                 {entry_id.map(|id| view! {
                                     <button class="icon-btn" title=t("Open entry") aria-label=t("Open entry")
                                         on:click=move |_| { app.lightbox.set(None); app.selected.set(Some(id)); app.ensure_cached(id); app.modal.set(Modal::Peek); }>
@@ -151,9 +175,91 @@ fn SlideView(slide: Slide) -> impl IntoView {
                 (Some(w), Some(h)) if w > 0 && h > 0 => format!("aspect-ratio:{w}/{h}"),
                 _ => String::new(),
             };
+            let stage = NodeRef::<html::Figure>::new();
+            // Wheel and trackpad pinch (a wheel event with Ctrl) zoom at the
+            // pointer. Added by hand: the listener must not be passive.
+            let wheel = StoredValue::new_local(None::<wasm_bindgen::closure::Closure<dyn FnMut(web_sys::WheelEvent)>>);
+            stage.on_load(move |el| {
+                let cb = wasm_bindgen::closure::Closure::<dyn FnMut(web_sys::WheelEvent)>::new(move |ev: web_sys::WheelEvent| {
+                    ev.prevent_default();
+                    let dy = match ev.delta_mode() {
+                        1 => ev.delta_y() * 16.0,
+                        2 => ev.delta_y() * 400.0,
+                        _ => ev.delta_y(),
+                    };
+                    let k = if ev.ctrl_key() { 0.01 } else { 0.0015 };
+                    zoom_image(app, (-dy * k).exp(), Some((ev.client_x() as f64, ev.client_y() as f64)));
+                });
+                let opts = web_sys::AddEventListenerOptions::new();
+                opts.set_passive(false);
+                let _ = el.add_event_listener_with_callback_and_add_event_listener_options("wheel", cb.as_ref().unchecked_ref(), &opts);
+                wheel.set_value(Some(cb));
+            });
+            on_cleanup(move || wheel.set_value(None));
+            // Pressed pointers: one drags a zoomed image, two pinch.
+            let pointers = StoredValue::new(Vec::<(i32, f64, f64)>::new());
+            let pinch = StoredValue::new(None::<f64>);
+            let gestured = StoredValue::new(false);
+            let suppress_click = StoredValue::new(false);
+            let on_down = move |ev: web_sys::PointerEvent| {
+                let (id, x, y) = (ev.pointer_id(), ev.client_x() as f64, ev.client_y() as f64);
+                pointers.update_value(|p| { p.retain(|q| q.0 != id); p.push((id, x, y)); });
+                if pointers.with_value(|p| p.len()) >= 2 || !app.lb_zoom.get_untracked().is_fit() {
+                    if let Some(t) = ev.current_target().and_then(|t| t.dyn_into::<web_sys::Element>().ok()) {
+                        let _ = t.set_pointer_capture(id);
+                    }
+                    ev.prevent_default();
+                }
+            };
+            let on_move = move |ev: web_sys::PointerEvent| {
+                let (id, x, y) = (ev.pointer_id(), ev.client_x() as f64, ev.client_y() as f64);
+                let Some((px, py)) = pointers.with_value(|p| p.iter().find(|q| q.0 == id).map(|q| (q.1, q.2))) else { return };
+                pointers.update_value(|p| if let Some(q) = p.iter_mut().find(|q| q.0 == id) { q.1 = x; q.2 = y; });
+                let pts = pointers.get_value();
+                if pts.len() >= 2 {
+                    let (a, b) = (pts[0], pts[1]);
+                    let d = ((a.1 - b.1).powi(2) + (a.2 - b.2).powi(2)).sqrt().max(1.0);
+                    if let Some(prev) = pinch.get_value() {
+                        zoom_image(app, d / prev, Some(((a.1 + b.1) / 2.0, (a.2 + b.2) / 2.0)));
+                    }
+                    pinch.set_value(Some(d));
+                    gestured.set_value(true);
+                } else if !app.lb_zoom.get_untracked().is_fit() {
+                    pan_image(app, x - px, y - py);
+                    gestured.set_value(true);
+                }
+            };
+            let on_up = move |ev: web_sys::PointerEvent| {
+                let id = ev.pointer_id();
+                pointers.update_value(|p| p.retain(|q| q.0 != id));
+                if pointers.with_value(|p| p.len()) < 2 {
+                    pinch.set_value(None);
+                }
+                if gestured.get_value() {
+                    // Not a swipe to the next image, and not a click to close.
+                    ev.stop_propagation();
+                    suppress_click.set_value(true);
+                    if pointers.with_value(|p| p.is_empty()) {
+                        gestured.set_value(false);
+                    }
+                }
+            };
             view! {
-                <figure class="lb-stage" on:click=move |ev| { if ev.target() == ev.current_target() { app.lightbox.set(None); } }>
-                    <div class="lb-image" style=format!("{bg};{ratio}")>
+                <figure class="lb-stage zoomable" node_ref=stage
+                    class:zoomed=move || !app.lb_zoom.get().is_fit()
+                    on:pointerdown=on_down on:pointermove=on_move on:pointerup=on_up on:pointercancel=on_up
+                    on:dblclick=move |ev| {
+                        if app.lb_zoom.get_untracked().is_fit() {
+                            zoom_image(app, 2.5, Some((ev.client_x() as f64, ev.client_y() as f64)));
+                        } else {
+                            app.lb_zoom.set(Default::default());
+                        }
+                    }
+                    on:click=move |ev| {
+                        if suppress_click.get_value() { suppress_click.set_value(false); return; }
+                        if ev.target() == ev.current_target() && app.lb_zoom.get_untracked().is_fit() { app.lightbox.set(None); }
+                    }>
+                    <div class="lb-image" style=format!("{bg};{ratio}") style:transform=move || app.lb_zoom.get().transform()>
                         {preview.clone().map(|p| view! {
                             <img class="lb-low" src=p alt="" aria-hidden="true" class:hidden=move || loaded.get() />
                         })}
@@ -161,7 +267,7 @@ fn SlideView(slide: Slide) -> impl IntoView {
                             let n = attempt.get();
                             let src = if n == 0 { src.clone() } else if src.contains('?') { format!("{src}&_r={n}") } else { format!("{src}?_r={n}") };
                             (!failed.get()).then(|| view! {
-                                <img class="lb-full" class:ready=move || loaded.get() src=src alt=""
+                                <img class="lb-full" class:ready=move || loaded.get() src=src alt="" draggable="false"
                                     on:load=move |_| loaded.set(true)
                                     on:error=move |_| failed.set(true) />
                             })
@@ -190,6 +296,48 @@ fn SlideView(slide: Slide) -> impl IntoView {
                     referrerpolicy="strict-origin-when-cross-origin" allowfullscreen=true></iframe>
             </figure>
         }.into_any(),
+    }
+}
+
+/// The viewer's image (its on-screen box includes the zoom).
+fn viewer_image(app: App) -> Option<(web_sys::DomRect, crate::media::Zoom)> {
+    let el = document()
+        .query_selector(".lightbox .lb-image")
+        .ok()
+        .flatten()?;
+    Some((el.get_bounding_client_rect(), app.lb_zoom.get_untracked()))
+}
+
+/// Zoom by `factor` at a point on screen (the image's centre if `None`).
+fn zoom_image(app: App, factor: f64, at: Option<(f64, f64)>) {
+    let Some((r, z)) = viewer_image(app) else {
+        return;
+    };
+    let (cx, cy) = (r.left() + r.width() / 2.0, r.top() + r.height() / 2.0);
+    let (px, py) = at.map_or((0.0, 0.0), |(x, y)| (x - cx, y - cy));
+    app.lb_zoom
+        .set(z.zoom_at(factor, px, py, r.width() / z.scale, r.height() / z.scale));
+}
+
+fn pan_image(app: App, dx: f64, dy: f64) {
+    let Some((r, z)) = viewer_image(app) else {
+        return;
+    };
+    app.lb_zoom
+        .set(z.pan(dx, dy, r.width() / z.scale, r.height() / z.scale));
+}
+
+/// Buttons and `+` / `-` / `0`: zoom in, out, or back to fit.
+pub fn zoom_lightbox(app: App, step: i32) {
+    let image = app.lightbox.with_untracked(|l| {
+        l.as_ref()
+            .is_some_and(|l| l.slides[l.index].kind == SlideKind::Image)
+    });
+    match step {
+        _ if !image => {}
+        0 => app.lb_zoom.set(Default::default()),
+        s if s > 0 => zoom_image(app, crate::media::ZOOM_STEP, None),
+        _ => zoom_image(app, 1.0 / crate::media::ZOOM_STEP, None),
     }
 }
 
@@ -361,8 +509,15 @@ pub fn Attachments(entry: Entry) -> impl IntoView {
 
 // ── Transcript ──────────────────────────────────────────────────────────────
 
-/// Timed transcript: click a line to play from there; the current line is
-/// highlighted (and followed) while this episode plays.
+/// The cue being spoken at `t` (cues are in time order): the last one that
+/// has started, with a little lead so the line changes as the words begin.
+pub fn cue_at(cues: &[TranscriptCue], t: f64) -> Option<usize> {
+    cues.partition_point(|c| c.start <= t + 0.25).checked_sub(1)
+}
+
+/// Timed transcript. The default shows only the line being spoken, synced
+/// to playback (seeking moves it at once); the full view lists every line,
+/// highlights and follows the current one, and plays from a clicked line.
 #[component]
 pub fn TranscriptView(entry_id: i64) -> impl IntoView {
     let app = app();
@@ -372,20 +527,23 @@ pub fn TranscriptView(entry_id: i64) -> impl IntoView {
         data.try_set(Some(r));
     });
     let list = NodeRef::<html::Ol>::new();
+    let playing_this = move || app.player.is_current(entry_id);
     let current = Memo::new(move |_| {
-        if !app.player.is_current(entry_id) {
+        if !playing_this() {
             return None;
         }
         let t = app.player.position.get();
         data.with(|d| match d {
-            Some(Ok(tr)) => tr.cues.iter().rposition(|c| c.start <= t + 0.25),
+            Some(Ok(tr)) => cue_at(&tr.cues, t),
             _ => None,
         })
     });
-    // Follow the playing line.
+    let line_mode = move || app.ui.with(|u| u.transcript_mode) == TranscriptMode::Line;
+    let set_mode = move |m: TranscriptMode| app.update_ui(|u| u.transcript_mode = m);
+    // Full view: follow the playing line.
     Effect::new(move |_| {
         let Some(i) = current.get() else { return };
-        if !app.player.playing.get_untracked() {
+        if line_mode() || !app.player.playing.get_untracked() {
             return;
         }
         if let Some(el) = list
@@ -404,25 +562,63 @@ pub fn TranscriptView(entry_id: i64) -> impl IntoView {
                 None => view! { <p class="muted">{t("Loading transcript…")}</p> }.into_any(),
                 Some(Err(e)) => view! { <p class="error">{tf!("Transcript unavailable: {error}", error = e)}</p> }.into_any(),
                 Some(Ok(tr)) if !tr.cues.is_empty() => {
-                    let mut last_speaker: Option<String> = None;
-                    view! {
-                        <ol class="cues" node_ref=list role="list">
-                            {tr.cues.into_iter().enumerate().map(|(i, c)| {
-                                let speaker = (c.speaker.is_some() && c.speaker != last_speaker).then(|| c.speaker.clone()).flatten();
-                                if c.speaker.is_some() { last_speaker = c.speaker.clone(); }
-                                let start = c.start;
-                                view! {
-                                    <li class="cue" class:now=move || current.get() == Some(i)>
-                                        <button class="cue-time" title=t("Play from here") on:click=move |_| app.player.play(app, entry_id, Some(start))>{clock(start)}</button>
-                                        <p>
-                                            {speaker.map(|s| view! { <strong class="speaker">{s}</strong> })}
-                                            {c.text}
-                                        </p>
-                                    </li>
-                                }
-                            }).collect_view()}
-                        </ol>
-                    }.into_any()
+                    let cues = StoredValue::new(tr.cues.clone());
+                    let switch = view! {
+                        <div class="segmented transcript-mode" role="group" aria-label=t("Transcript view")>
+                            <button class:on=line_mode aria-pressed=move || line_mode().to_string()
+                                on:click=move |_| set_mode(TranscriptMode::Line)>{t("Current line")}</button>
+                            <button class:on=move || !line_mode() aria-pressed=move || (!line_mode()).to_string()
+                                on:click=move |_| set_mode(TranscriptMode::Full)>{t("Full transcript")}</button>
+                        </div>
+                    };
+                    let body = move || if line_mode() {
+                        // One line at a time; a new element per line so the
+                        // change animates (none with reduced motion).
+                        let shown = current.get();
+                        let i = shown.unwrap_or(0);
+                        let (text, speaker, start) = cues.with_value(|c| {
+                            c.get(i).map(|c| (c.text.clone(), c.speaker.clone(), c.start)).unwrap_or_default()
+                        });
+                        let total = cues.with_value(|c| c.len());
+                        view! {
+                            <div class="cue-stage" class:idle=shown.is_none()>
+                                {view! {
+                                    <p class="cue-line" data-cue=i>
+                                        {speaker.map(|s| view! { <strong class="speaker">{s}</strong> })}
+                                        <span>{text}</span>
+                                    </p>
+                                }}
+                                <div class="cue-foot">
+                                    <button class="cue-time" title=t("Play from here") on:click=move |_| app.player.play(app, entry_id, Some(start))>{clock(start)}</button>
+                                    <span class="muted small">{tf!("Line {n} of {total}", n = i + 1, total = total)}</span>
+                                    {shown.is_none().then(|| view! {
+                                        <button class="link small" on:click=move |_| app.player.play(app, entry_id, None)>{t("Play to follow along")}</button>
+                                    })}
+                                </div>
+                            </div>
+                        }.into_any()
+                    } else {
+                        let mut last_speaker: Option<String> = None;
+                        view! {
+                            <ol class="cues" node_ref=list role="list">
+                                {cues.get_value().into_iter().enumerate().map(|(i, c)| {
+                                    let speaker = (c.speaker.is_some() && c.speaker != last_speaker).then(|| c.speaker.clone()).flatten();
+                                    if c.speaker.is_some() { last_speaker = c.speaker.clone(); }
+                                    let start = c.start;
+                                    view! {
+                                        <li class="cue" class:now=move || current.get() == Some(i)>
+                                            <button class="cue-time" title=t("Play from here") on:click=move |_| app.player.play(app, entry_id, Some(start))>{clock(start)}</button>
+                                            <p>
+                                                {speaker.map(|s| view! { <strong class="speaker">{s}</strong> })}
+                                                {c.text}
+                                            </p>
+                                        </li>
+                                    }
+                                }).collect_view()}
+                            </ol>
+                        }.into_any()
+                    };
+                    view! { {switch}{body} }.into_any()
                 }
                 Some(Ok(tr)) => view! {
                     <div class="prose small">{tr.paragraphs.into_iter().map(|p| view! { <p>{p}</p> }).collect_view()}</div>
@@ -631,4 +827,26 @@ pub fn cover_image(app: App, media: &[Media], feed_id: Option<i64>) -> Option<St
         .map(|m| m.preview_url.clone().unwrap_or(m.url.clone()))
         .or_else(|| feed_id.and_then(|f| app.feed(f)).and_then(|f| f.image))
         .map(|u| proxied(&u, proxy))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_current_cue_follows_the_time() {
+        let cue = |start: f64| TranscriptCue {
+            start,
+            end: None,
+            text: String::new(),
+            speaker: None,
+        };
+        let cues = [cue(0.0), cue(3.0), cue(6.0)];
+        assert_eq!(cue_at(&cues, 0.0), Some(0));
+        assert_eq!(cue_at(&cues, 2.9), Some(1), "a little lead before the words");
+        assert_eq!(cue_at(&cues, 4.0), Some(1));
+        assert_eq!(cue_at(&cues, 100.0), Some(2));
+        assert_eq!(cue_at(&[cue(5.0)], 1.0), None);
+        assert_eq!(cue_at(&[], 1.0), None);
+    }
 }

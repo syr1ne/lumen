@@ -1,4 +1,4 @@
-//! Lists, inboxes and smart folders: sidebar sections and their dialogs.
+//! Lists, inboxes and smart folders: the Settings › Collections tab and their dialogs.
 
 use leptos::{prelude::*, task::spawn_local};
 use lumen_types::*;
@@ -112,13 +112,19 @@ fn Item(
     let unread = count > 0;
     view! {
         <li>
-            <button class="row collection-row" class:selected=move || app.source.get() == source class:has-unread=unread
-                on:click=move |_| app.select_source(src.clone())
-                on:contextmenu=move |ev| { ev.prevent_default(); on_menu.run((ev.client_x() as f64, ev.client_y() as f64)); }>
-                <span class="feed-icon"><Icon i=icon size=15 /></span>
-                <span class="row-label">{label}</span>
-                {(unread && app.ui.with_untracked(|u| u.show_unread_counts)).then(|| view! { <span class="count">{count}</span> })}
-            </button>
+            <div class="collection-line">
+                <button class="row collection-row" class:selected=move || app.source.get() == source class:has-unread=unread
+                    on:click=move |_| { app.modal.set(Modal::None); app.select_source(src.clone()); app.focus.set(crate::state::Pane::List); }
+                    on:contextmenu=move |ev| { ev.prevent_default(); on_menu.run((ev.client_x() as f64, ev.client_y() as f64)); }>
+                    <span class="feed-icon"><Icon i=icon size=15 /></span>
+                    <span class="row-label">{label.clone()}</span>
+                    {(unread && app.ui.with_untracked(|u| u.show_unread_counts)).then(|| view! { <span class="count">{count}</span> })}
+                </button>
+                <button class="icon-btn small" title=t("More actions") aria-label=tf!("More actions for {name}", name = label)
+                    on:click=move |ev: web_sys::MouseEvent| on_menu.run((ev.client_x() as f64 - 220.0, ev.client_y() as f64 + 12.0))>
+                    <Icon i=I::Edit size=15 />
+                </button>
+            </div>
         </li>
     }
 }
@@ -131,8 +137,20 @@ enum CollectionMenu {
     Smart(SmartFolder, f64, f64),
 }
 
+/// Settings › Collections. Lists, inboxes and smart folders used to sit
+/// under the subscriptions; they live here now (and in the command palette).
 #[component]
-pub fn CollectionsSidebar() -> impl IntoView {
+pub fn CollectionsTab() -> impl IntoView {
+    let app = app();
+    app.reload_collections();
+    view! {
+        <p class="muted small">{t("Lists gather feeds from any folder, inboxes receive email and webhooks, and smart folders are saved searches. Pick one to read it; ⌘K finds them too.")}</p>
+        <div class="collections-panel"><Collections /></div>
+    }
+}
+
+#[component]
+fn Collections() -> impl IntoView {
     let app = app();
     let menu = RwSignal::new(None::<CollectionMenu>);
     view! {

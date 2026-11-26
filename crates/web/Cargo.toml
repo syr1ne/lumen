@@ -31,5 +31,6 @@ web-sys = { version = "0.3", features = [
   "CanvasRenderingContext2d", "ImageData", "ResizeObserver", "ResizeObserverEntry",
   "Request", "RequestInit", "Response", "Notification", "NotificationOptions",
   "NotificationPermission", "Selection", "Range", "SpeechSynthesis", "SpeechSynthesisUtterance",
-  "SpeechSynthesisVoice", "HtmlTemplateElement", "DocumentFragment", "CustomEvent", "TextMetrics", "CacheStorage",
+  "SpeechSynthesisVoice", "HtmlTemplateElement", "DocumentFragment", "CustomEvent", "TextMetrics", "CacheStorage", "Cache",
+  "WheelEvent", "AddEventListenerOptions", "CacheQueryOptions",
 ] }
