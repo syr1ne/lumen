@@ -12,6 +12,7 @@ fn main() {
             "switch_server",
             "check_update",
             "install_update",
+            "open_auth_window",
         ]),
     ))
     .expect("failed to run tauri-build");

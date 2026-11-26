@@ -7,7 +7,6 @@ rust-version.workspace = true
 
 [dependencies]
 lumen-types = { workspace = true, features = ["openapi"] }
-anyhow.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 chrono.workspace = true
@@ -17,14 +16,13 @@ futures.workspace = true
 tracing.workspace = true
 axum.workspace = true
 tower.workspace = true
-tower-http.workspace = true
 utoipa.workspace = true
 lumen-core.workspace = true
 lumen-db.workspace = true
 url.workspace = true
+tempfile.workspace = true
 
 [dev-dependencies]
-tempfile.workspace = true
 http-body-util.workspace = true
 wiremock.workspace = true
 tower = { workspace = true, features = ["util"] }

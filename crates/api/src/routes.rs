@@ -85,6 +85,9 @@ use crate::{
 )]
 pub struct ApiDoc;
 
+/// Most ids accepted in one bulk request.
+const MAX_IDS: usize = 10_000;
+
 #[derive(Serialize, ToSchema)]
 pub struct Health {
     status: &'static str,
@@ -281,6 +284,11 @@ pub async fn bulk_feeds(
     Json(b): Json<BulkRequest>,
 ) -> ApiResult<StatusCode> {
     let db = s.engine.db();
+    if b.feed_ids.len() > MAX_IDS {
+        return Err(ApiError::bad_request(format!(
+            "at most {MAX_IDS} feeds at a time"
+        )));
+    }
     if db.owned_ids("feeds", &b.feed_ids, u.id).await?.len() != b.feed_ids.len() {
         return Err(ApiError::not_found());
     }
@@ -499,15 +507,20 @@ pub async fn set_entry_state(
     u: CurrentUser,
     Json(p): Json<EntryStatePatch>,
 ) -> ApiResult<Json<Affected>> {
+    if p.ids.len() > MAX_IDS {
+        return Err(ApiError::bad_request(format!(
+            "at most {MAX_IDS} entries at a time"
+        )));
+    }
     let affected = s.engine.db().set_entry_state(u.id, &p).await?;
     if p.read.is_some() {
         u.emit(&s, Event::UnreadChanged);
     }
     // "When starred" rules run in the background.
     if p.starred == Some(true) {
-        let (engine, ids) = (s.engine.clone(), p.ids.clone());
+        let (engine, ids, uid) = (s.engine.clone(), p.ids.clone(), u.id);
         tokio::spawn(async move {
-            if let Err(e) = engine.on_starred(&ids).await {
+            if let Err(e) = engine.on_starred(uid, &ids).await {
                 tracing::warn!(error = %e, "starred rules failed");
             }
         });
@@ -675,17 +688,15 @@ pub async fn proxy_image(
         [
             (header::CONTENT_DISPOSITION, disposition),
             (header::CONTENT_TYPE, img.content_type),
+            // Private: the request was authenticated, so shared caches in
+            // front of Lumen must not hand the image to anyone else.
             (
                 header::CACHE_CONTROL,
-                "public, max-age=604800, immutable".to_string(),
+                "private, max-age=604800, immutable".to_string(),
             ),
             (
                 header::CONTENT_SECURITY_POLICY,
                 "default-src 'none'; style-src 'unsafe-inline'; sandbox".to_string(),
-            ),
-            (
-                header::HeaderName::from_static("x-lumen-cache"),
-                if img.from_cache { "hit" } else { "miss" }.to_string(),
             ),
         ],
         img.bytes,
@@ -991,11 +1002,12 @@ pub async fn vacuum(State(s): State<AppState>, _: Admin) -> ApiResult<StatusCode
 #[utoipa::path(get, path = "/api/admin/backup", tag = "data",
     responses((status = 200, description = "SQLite database file", content_type = "application/vnd.sqlite3"), (status = 403, body = ErrorBody)))]
 pub async fn backup(State(s): State<AppState>, _: Admin) -> ApiResult<impl IntoResponse> {
-    let dir = std::env::temp_dir().join(format!("lumen-backup-{}", lumen_db::now_ms()));
-    tokio::fs::create_dir_all(&dir)
-        .await
+    // A private (0700), unpredictable folder: the copy holds every account.
+    let dir = tempfile::Builder::new()
+        .prefix("lumen-backup-")
+        .tempdir()
         .map_err(|e| ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, "internal", e.to_string()))?;
-    let path = dir.join("lumen.db");
+    let path = dir.path().join("lumen.db");
     let result = s.engine.db().backup_to(&path).await;
     let bytes = match result {
         Ok(()) => tokio::fs::read(&path).await.map_err(|e| {
@@ -1003,7 +1015,7 @@ pub async fn backup(State(s): State<AppState>, _: Admin) -> ApiResult<impl IntoR
         }),
         Err(e) => Err(e.into()),
     };
-    let _ = tokio::fs::remove_dir_all(&dir).await;
+    drop(dir);
     let name = format!("lumen-backup-{}.db", chrono::Utc::now().format("%Y-%m-%d"));
     Ok((
         [

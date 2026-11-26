@@ -33,6 +33,15 @@ impl ApiError {
     pub fn bad_request(message: impl Into<String>) -> Self {
         Self::new(StatusCode::BAD_REQUEST, "bad_request", message)
     }
+    /// A failure on our side: the details go to the log, not to the client.
+    pub fn internal(detail: String) -> Self {
+        tracing::error!(%detail, "internal error");
+        Self::new(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "internal",
+            "something went wrong on the server; the details are in its log",
+        )
+    }
     pub fn not_found() -> Self {
         Self::new(StatusCode::NOT_FOUND, "not_found", "not found")
     }
@@ -60,11 +69,7 @@ impl From<DbError> for ApiError {
             DbError::NotFound => Self::not_found(),
             DbError::Conflict(m) => Self::new(StatusCode::CONFLICT, "conflict", m),
             DbError::Invalid(m) => Self::new(StatusCode::UNPROCESSABLE_ENTITY, "invalid", m),
-            other => Self::new(
-                StatusCode::INTERNAL_SERVER_ERROR,
-                "internal",
-                other.to_string(),
-            ),
+            other => Self::internal(other.to_string()),
         }
     }
 }
@@ -103,9 +108,7 @@ impl From<EngineError> for ApiError {
                 "wrong or missing credentials",
             ),
             EngineError::Forbidden(m) => Self::new(StatusCode::FORBIDDEN, "forbidden", m),
-            EngineError::Other(o) => {
-                Self::new(StatusCode::INTERNAL_SERVER_ERROR, "internal", o.to_string())
-            }
+            EngineError::Other(o) => Self::internal(format!("{o:#}")),
         }
     }
 }

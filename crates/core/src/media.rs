@@ -98,7 +98,16 @@ pub async fn fetch_image(
 /// Decode, downscale and compute a 4×3 blurhash. Returns (hash, width, height)
 /// of the original image. CPU-bound: call from `spawn_blocking`.
 pub fn blurhash_of(bytes: &[u8]) -> Option<(String, u32, u32)> {
-    let img = image::load_from_memory(bytes).ok()?;
+    // Bounded decode: a tiny file can claim to be a gigapixel image.
+    let mut reader = image::ImageReader::new(std::io::Cursor::new(bytes))
+        .with_guessed_format()
+        .ok()?;
+    let mut limits = image::Limits::default();
+    limits.max_image_width = Some(12_000);
+    limits.max_image_height = Some(12_000);
+    limits.max_alloc = Some(128 * 1024 * 1024);
+    reader.limits(limits);
+    let img = reader.decode().ok()?;
     let (w, h) = (img.width(), img.height());
     if w == 0 || h == 0 {
         return None;

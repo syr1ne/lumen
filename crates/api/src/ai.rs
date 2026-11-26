@@ -691,20 +691,28 @@ fn escape(s: &str) -> String {
     responses((status = 200, content_type = "text/html", body = String)))]
 pub async fn oauth_callback(
     State(s): State<AppState>,
+    headers: axum::http::HeaderMap,
     Query(q): Query<OauthCallback>,
 ) -> axum::response::Html<String> {
+    let session_user = crate::auth::resolve(&s, &headers)
+        .await
+        .ok()
+        .flatten()
+        .map(|(u, _)| u.id);
     let (title, text) = match (q.code, q.state, q.error) {
         (_, _, Some(e)) => (
             "Sign-in cancelled".to_string(),
             q.error_description.unwrap_or(e),
         ),
-        (Some(code), Some(state), None) => match s.engine.finish_mcp_oauth(&state, &code).await {
-            Ok(name) => (
-                "Signed in".to_string(),
-                format!("Lumen can now use {name}. You can close this window."),
-            ),
-            Err(e) => ("Sign-in failed".to_string(), e.to_string()),
-        },
+        (Some(code), Some(state), None) => {
+            match s.engine.finish_mcp_oauth(&state, &code, session_user).await {
+                Ok(name) => (
+                    "Signed in".to_string(),
+                    format!("Lumen can now use {name}. You can close this window."),
+                ),
+                Err(e) => ("Sign-in failed".to_string(), e.to_string()),
+            }
+        }
         _ => (
             "Sign-in failed".to_string(),
             "The answer was incomplete.".to_string(),

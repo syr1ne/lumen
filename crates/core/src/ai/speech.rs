@@ -134,7 +134,7 @@ impl Engine {
                 }
                 out
             }
-            _ => self.piper_speak(&s.piper_path, &s.voice, &text).await?,
+            _ => self.piper_speak(&s.voice, &text).await?,
         };
         if let Some(p) = cached {
             if let Some(dir) = p.parent() {
@@ -145,7 +145,7 @@ impl Engine {
         Ok(Speech { bytes, mime })
     }
 
-    async fn piper_speak(&self, binary: &str, voice: &str, text: &str) -> EngineResult<Vec<u8>> {
+    async fn piper_speak(&self, voice: &str, text: &str) -> EngineResult<Vec<u8>> {
         if !valid_voice(voice) {
             return Err(invalid("choose a Piper voice in Settings → AI"));
         }
@@ -154,10 +154,12 @@ impl Engine {
             return Err(invalid(format!("the voice {voice} isn't downloaded")));
         }
         let out = tempfile_path(&self.piper_dir()?, "wav");
-        let bin = if binary.trim().is_empty() {
-            "piper"
-        } else {
-            binary.trim()
+        // Server configuration only: a per-user setting must never choose
+        // which program the server runs.
+        let configured = std::env::var("PIPER_PATH").unwrap_or_default();
+        let bin = match configured.trim() {
+            "" => "piper",
+            p => p,
         };
         let mut child = tokio::process::Command::new(bin)
             .arg("--model")

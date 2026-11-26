@@ -312,6 +312,16 @@ impl CompiledRule {
                 apply(&mut e.content_html);
             }
         }
+        // A rewrite can produce any markup (e.g. from an imported rule):
+        // clean it again like feed HTML.
+        if self
+            .rewrites
+            .iter()
+            .any(|rw| matches!(rw.target, RewriteTarget::All | RewriteTarget::Content))
+            && let Some(h) = e.content_html.as_mut()
+        {
+            *h = crate::sanitize::sanitize_html(h, None);
+        }
     }
 }
 
@@ -657,12 +667,10 @@ impl Engine {
     }
 
     /// Rules with the "when starred" trigger.
-    pub async fn on_starred(&self, entry_ids: &[i64]) -> EngineResult<()> {
-        // Callers pass entries of the signed-in user; owners are looked up
-        // per entry.
-        let applied = self
-            .apply_rules(RuleTrigger::Starred, entry_ids, None)
-            .await?;
+    pub async fn on_starred(&self, uid: i64, entry_ids: &[i64]) -> EngineResult<()> {
+        // Only `uid`'s entries: nobody may trigger another user's rules.
+        let ids = self.db().owned_ids("entries", entry_ids, uid).await?;
+        let applied = self.apply_rules(RuleTrigger::Starred, &ids, None).await?;
         self.enqueue_full_text(&applied.full_text).await
     }
 
@@ -1013,7 +1021,21 @@ mod tests {
         assert_eq!(e.title.as_deref(), Some(" Great $5"));
         assert_eq!(
             e.content_html.as_deref(),
-            Some(r#"<a href="https://x.test/?id=1">x</a>"#)
+            Some(r#"<a href="https://x.test/?id=1" rel="noopener noreferrer nofollow">x</a>"#)
+        );
+        // Rewritten markup is cleaned again.
+        let mut bad = NewEntry {
+            content_html: Some(
+                r#"<p>cost</p><script>alert(1)</script><iframe src="https://evil.test"></iframe>"#
+                    .into(),
+            ),
+            ..Default::default()
+        };
+        r.rewrite(&mut bad);
+        let html = bad.content_html.unwrap();
+        assert!(
+            !html.contains("<script") && !html.contains("evil.test"),
+            "{html}"
         );
     }
 

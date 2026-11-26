@@ -13,6 +13,7 @@
     "allow-set-desktop-pref",
     "allow-switch-server",
     "allow-check-update",
-    "allow-install-update"
+    "allow-install-update",
+    "allow-open-auth-window"
   ]
 }

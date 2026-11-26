@@ -34,6 +34,9 @@ pub enum FetchError {
 
 impl From<reqwest::Error> for FetchError {
     fn from(e: reqwest::Error) -> Self {
+        // Without the URL: it can carry an RSSHub access key, and errors are
+        // shown to users (feed health, previews).
+        let e = e.without_url();
         // Walk the source chain for a useful message (DNS, TLS, timeout…).
         let mut msg = e.to_string();
         let mut src = std::error::Error::source(&e);

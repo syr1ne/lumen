@@ -217,6 +217,9 @@ struct Sse {
     data: String,
 }
 
+/// Most bytes read from one streamed answer.
+const STREAM_LIMIT: usize = 64 * 1024 * 1024;
+
 /// Incremental SSE parser.
 #[derive(Default)]
 struct SseParser {
@@ -226,6 +229,11 @@ struct SseParser {
 impl SseParser {
     fn push(&mut self, chunk: &[u8]) -> Vec<Sse> {
         self.buf.push_str(&String::from_utf8_lossy(chunk));
+        // One unfinished event this large is not a real answer: drop it.
+        if self.buf.len() > 8 * 1024 * 1024 {
+            self.buf.clear();
+            return vec![];
+        }
         if self.buf.contains('\r') {
             self.buf = self.buf.replace("\r\n", "\n").replace('\r', "\n");
         }
@@ -321,7 +329,7 @@ impl Llm {
         };
         let resp = req.timeout(Duration::from_secs(30)).send().await?;
         let status = resp.status().as_u16();
-        let body = resp.text().await?;
+        let body = crate::net::text_limited(resp, crate::net::BODY_LIMIT).await?;
         if !(200..300).contains(&status) {
             return Err(api_error(&self.provider_name, status, &body));
         }
@@ -430,7 +438,9 @@ impl Llm {
         let resp = self.with_headers(r).send().await?;
         let status = resp.status().as_u16();
         if !(200..300).contains(&status) {
-            let body = resp.text().await.unwrap_or_default();
+            let body = crate::net::text_limited(resp, 64 * 1024)
+                .await
+                .unwrap_or_default();
             return Err(api_error(&self.provider_name, status, &body));
         }
         let mut acc = AnthropicAcc {
@@ -439,8 +449,15 @@ impl Llm {
         };
         let mut parser = SseParser::default();
         let mut stream = resp.bytes_stream();
+        let mut total = 0usize;
         while let Some(chunk) = stream.next().await {
-            for ev in parser.push(&chunk?) {
+            let chunk = chunk?;
+            // A stream that never ends is cut off rather than buffered forever.
+            total += chunk.len();
+            if total > STREAM_LIMIT {
+                break;
+            }
+            for ev in parser.push(&chunk) {
                 if acc.handle(&ev, on_text)? {
                     return acc.finish();
                 }
@@ -504,7 +521,9 @@ impl Llm {
             .await?;
         let status = resp.status().as_u16();
         if !(200..300).contains(&status) {
-            let body = resp.text().await.unwrap_or_default();
+            let body = crate::net::text_limited(resp, 64 * 1024)
+                .await
+                .unwrap_or_default();
             return Err(api_error(&self.provider_name, status, &body));
         }
         let mut acc = OpenAiAcc {
@@ -513,8 +532,14 @@ impl Llm {
         };
         let mut parser = SseParser::default();
         let mut stream = resp.bytes_stream();
+        let mut total = 0usize;
         'outer: while let Some(chunk) = stream.next().await {
-            for ev in parser.push(&chunk?) {
+            let chunk = chunk?;
+            total += chunk.len();
+            if total > STREAM_LIMIT {
+                break;
+            }
+            for ev in parser.push(&chunk) {
                 if ev.data.trim() == "[DONE]" {
                     break 'outer;
                 }
@@ -540,7 +565,7 @@ impl Llm {
             .send()
             .await?;
         let status = resp.status().as_u16();
-        let body = resp.text().await?;
+        let body = crate::net::text_limited(resp, crate::net::BODY_LIMIT).await?;
         if !(200..300).contains(&status) {
             return Err(api_error(&self.provider_name, status, &body));
         }
@@ -608,7 +633,7 @@ impl Llm {
             .send()
             .await?;
         let status = resp.status().as_u16();
-        let body = resp.text().await?;
+        let body = crate::net::text_limited(resp, crate::net::BODY_LIMIT).await?;
         if !(200..300).contains(&status) {
             return Err(api_error(&self.provider_name, status, &body));
         }
@@ -636,10 +661,12 @@ impl Llm {
             .await?;
         let status = resp.status().as_u16();
         if !(200..300).contains(&status) {
-            let body = resp.text().await.unwrap_or_default();
+            let body = crate::net::text_limited(resp, 64 * 1024)
+                .await
+                .unwrap_or_default();
             return Err(api_error(&self.provider_name, status, &body));
         }
-        Ok(resp.bytes().await?.to_vec())
+        Ok(crate::net::bytes_limited(resp, 64 * 1024 * 1024).await?)
     }
 }
 

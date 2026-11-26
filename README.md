@@ -76,7 +76,10 @@ cd crates/web && trunk serve    # live-reloading UI on :8080; it proxies /api to
 | `DATA_DIR` | `./data` (`/data` in Docker) | Holds `lumen.db` (SQLite in WAL mode), `secret.key` (encrypts stored tokens) and `cache/` (proxied images and generated speech, safe to delete) and, if you use Piper, `piper/` (downloaded voices). Back up `lumen.db` **and** `secret.key`: without the key, saved channel and integration tokens can't be decrypted and must be entered again. |
 | `WEB_DIR` | `./crates/web/dist` (`/web` in Docker) | Built web UI. If it's missing, a status page is served. |
 | `RSSHUB_URL` | `https://rsshub.app` | RSSHub instance for `rsshub://` routes. It only seeds the setting on first run; after that, change it in settings or with `PUT /api/settings/fetch`. |
-| `BLOCK_PRIVATE_NETWORKS` | `false` | Lumen never connects to link-local or cloud metadata addresses (169.254.0.0/16, fe80::/10). Set `true` to also refuse loopback and private networks for feeds, images, webhooks, integrations, AI providers and mailboxes: sensible when people you don't fully trust have accounts, but it also blocks an RSSHub sidecar, Ollama or LAN feeds. |
+| `BLOCK_PRIVATE_NETWORKS` | automatic | Lumen never connects to link-local or cloud metadata addresses (169.254.0.0/16, fe80::/10). Loopback and private networks are refused for feeds, images, webhooks, integrations, AI providers and mailboxes **once the server has more than one account**, so one user can't probe the server's own network. `true` always refuses them, `false` never does (a single-account server reaches LAN feeds, a local Ollama and so on either way). |
+| `ALLOWED_PRIVATE_HOSTS` | (none) | Comma-separated host names that may still be on the private network when it's blocked, e.g. `ollama,rss.lan`. The RSSHub instances in Settings › Feeds are always allowed. |
+| `TRUST_PROXY` | `false` | Set `true` behind a reverse proxy so sign-in throttling uses the client address the proxy adds to `X-Forwarded-For`, not the proxy's own. |
+| `PIPER_PATH` | `piper` | The Piper program for on-device read aloud (server configuration only). |
 | `RUST_LOG` | `info,sqlx=warn` | Log filter. |
 | `LUMEN_SECRET_KEY` | (unset) | Base64 32-byte key used instead of `DATA_DIR/secret.key`, e.g. from a secrets manager. |
 | `LUMEN_VAPID_SUBJECT` | `mailto:lumen@localhost` | Contact sent to browser push services with Web Push notifications. |
@@ -140,9 +143,10 @@ What's already on:
 
 - Passwords are hashed with Argon2id. Sessions and API tokens are random 256-bit values of which only the SHA-256 is stored.
 - The session cookie is `HttpOnly` and `SameSite=Lax`, and requests that change something are refused unless they come from Lumen's own pages (`Sec-Fetch-Site`, or `Origin`/`Referer` against the host).
-- After 5 failed sign-ins for an email or from an address within 15 minutes, further attempts wait.
+- Sign-in attempts are limited per address (5 per 15 minutes), per email and address (5), and per email overall (30), counted before the password is checked so parallel requests get no extra guesses.
 - Each person's data is separate: someone else's feed, entry or rule answers 404.
-- Server-side requests can't be pointed at link-local or cloud metadata addresses, by name, IP or redirect; `BLOCK_PRIVATE_NETWORKS=true` also keeps them off your private network.
+- Server-side requests can't be pointed at link-local or cloud metadata addresses, by name, IP (including IPv4 inside IPv6) or redirect, and with more than one account they stay off your private network; answers from user-chosen services are size-capped.
+- Responses carry `Cross-Origin-Opener-Policy`, a restrictive `Permissions-Policy`, `X-Frame-Options`, `Cross-Origin-Resource-Policy` on the API, and HSTS when served over HTTPS.
 - All feed HTML is sanitised with an allow-list (`ammonia`), and only well-known video hosts may be embedded.
 - Every response carries a strict Content-Security-Policy, `nosniff` and `Referrer-Policy: same-origin` (other sites get no referrer).
 - Rule webhooks run from the server's job queue with retries; only `http(s)` URLs are accepted.

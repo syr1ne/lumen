@@ -435,7 +435,9 @@ impl Engine {
                 .await;
             return Err("this browser's push subscription expired; turn push on again".into());
         }
-        let detail = resp.text().await.unwrap_or_default();
+        let detail = crate::net::text_limited(resp, 64 * 1024)
+            .await
+            .unwrap_or_default();
         Err(format!(
             "the server answered {status}: {}",
             detail.chars().take(200).collect::<String>()

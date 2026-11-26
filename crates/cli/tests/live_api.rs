@@ -30,6 +30,8 @@ fn rss(n: usize) -> String {
 
 /// Serve the API on 127.0.0.1:<random>; returns the base URL and engine.
 async fn serve() -> (String, Engine) {
+    // Mock upstreams run on 127.0.0.1.
+    lumen_core::net::set_block_private(Some(false));
     let engine = Engine::new(Db::open_in_memory().await.unwrap())
         .await
         .unwrap();

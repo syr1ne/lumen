@@ -4,7 +4,7 @@
 
 use std::{
     collections::HashMap,
-    sync::{Mutex, OnceLock},
+    sync::Mutex,
     time::{Duration, Instant},
 };
 
@@ -111,21 +111,39 @@ fn check_email(e: &str) -> EngineResult<String> {
     Ok(e)
 }
 
-/// Recent failed sign-ins by email and by address.
-fn failures() -> &'static Mutex<HashMap<String, (u32, Instant)>> {
-    static F: OnceLock<Mutex<HashMap<String, (u32, Instant)>>> = OnceLock::new();
-    F.get_or_init(Default::default)
+/// Recent sign-in attempts by key (email, email + address, address), kept
+/// per engine.
+pub(crate) type Attempts = Mutex<HashMap<String, (u32, Instant)>>;
+
+/// Sign-in attempts allowed per window for one key.
+fn limit_for(key: &str) -> u32 {
+    // The per-email ceiling is looser, so a stranger can't lock someone out
+    // with a handful of tries, but it still stops guessing from many places.
+    if key.starts_with("email:") {
+        MAX_FAILURES * 6
+    } else {
+        MAX_FAILURES
+    }
 }
 
-fn throttled(keys: &[String]) -> bool {
-    let mut f = failures().lock().unwrap();
+/// Check the limits and count this attempt, atomically: parallel requests
+/// can't squeeze in extra guesses. Returns false when throttled.
+fn begin_attempt(attempts: &Attempts, keys: &[String]) -> bool {
+    let mut f = attempts.lock().unwrap();
     f.retain(|_, (_, at)| at.elapsed() < WINDOW);
-    keys.iter()
-        .any(|k| f.get(k).is_some_and(|(n, _)| *n >= MAX_FAILURES))
+    if keys
+        .iter()
+        .any(|k| f.get(k).is_some_and(|(n, _)| *n >= limit_for(k)))
+    {
+        return false;
+    }
+    drop(f);
+    record_attempt(attempts, keys);
+    true
 }
 
-fn record_failure(keys: &[String]) {
-    let mut f = failures().lock().unwrap();
+fn record_attempt(attempts: &Attempts, keys: &[String]) {
+    let mut f = attempts.lock().unwrap();
     if f.len() >= MAX_TRACKED {
         f.retain(|_, (_, at)| at.elapsed() < WINDOW);
         if f.len() >= MAX_TRACKED {
@@ -144,10 +162,15 @@ fn record_failure(keys: &[String]) {
     }
 }
 
-fn clear_failures(keys: &[String]) {
-    let mut f = failures().lock().unwrap();
-    for k in keys {
+/// A successful sign-in: forget its email's failures and take back the
+/// attempt counted against its address.
+fn attempt_succeeded(attempts: &Attempts, email_keys: &[String], addr_key: &str) {
+    let mut f = attempts.lock().unwrap();
+    for k in email_keys {
         f.remove(k);
+    }
+    if let Some(e) = f.get_mut(addr_key) {
+        e.0 = e.0.saturating_sub(1);
     }
 }
 
@@ -165,8 +188,13 @@ impl Engine {
         let email = check_email(&a.email)?;
         check_password(&a.password)?;
         let hash = hash_password(a.password.clone()).await?;
-        let user = self.db().create_user(&email, &a.name, &hash, true).await?;
+        let user = self
+            .db()
+            .create_first_user(&email, &a.name, &hash)
+            .await?
+            .ok_or_else(|| EngineError::Forbidden("Lumen is already set up".into()))?;
         self.db().claim_unowned(user.id).await?;
+        self.refresh_network_policy().await;
         Ok(user)
     }
 
@@ -183,17 +211,26 @@ impl Engine {
         let email = check_email(&a.email)?;
         check_password(&a.password)?;
         let hash = hash_password(a.password.clone()).await?;
-        Ok(self.db().create_user(&email, &a.name, &hash, false).await?)
+        let user = self.db().create_user(&email, &a.name, &hash, false).await?;
+        self.refresh_network_policy().await;
+        Ok(user)
     }
 
     /// Check an email and password. `addr` is the client's address (for
     /// throttling).
     pub async fn login(&self, email: &str, password: &str, addr: &str) -> EngineResult<User> {
-        let keys = [
-            format!("email:{}", email.trim().to_lowercase()),
-            format!("addr:{addr}"),
+        let email_l = email.trim().to_lowercase();
+        let addr_key = format!("addr:{addr}");
+        let email_keys = [
+            format!("email:{email_l}"),
+            format!("email+addr:{email_l}|{addr}"),
         ];
-        if throttled(&keys) {
+        let keys = [
+            email_keys[0].clone(),
+            email_keys[1].clone(),
+            addr_key.clone(),
+        ];
+        if !begin_attempt(&self.0.login_attempts, &keys) {
             return Err(EngineError::Forbidden(
                 "too many failed sign-ins; try again in a few minutes".into(),
             ));
@@ -210,10 +247,9 @@ impl Engine {
             }
         };
         if !ok {
-            record_failure(&keys);
             return Err(EngineError::Unauthorized);
         }
-        clear_failures(&keys);
+        attempt_succeeded(&self.0.login_attempts, &email_keys, &addr_key);
         Ok(found.expect("checked above").0)
     }
 
@@ -293,10 +329,12 @@ impl Engine {
         let email = check_email(&u.email)?;
         check_password(&u.password)?;
         let hash = hash_password(u.password.clone()).await?;
-        Ok(self
+        let user = self
             .db()
             .create_user(&email, &u.name, &hash, u.admin)
-            .await?)
+            .await?;
+        self.refresh_network_policy().await;
+        Ok(user)
     }
 
     pub async fn admin_update_user(
@@ -340,6 +378,7 @@ impl Engine {
             return Err(invalid("Lumen needs at least one active admin"));
         }
         self.db().delete_user(id).await?;
+        self.refresh_network_policy().await;
         Ok(())
     }
 
@@ -373,6 +412,7 @@ impl Engine {
             ));
         }
         self.db().delete_user(uid).await?;
+        self.refresh_network_policy().await;
         Ok(())
     }
 }

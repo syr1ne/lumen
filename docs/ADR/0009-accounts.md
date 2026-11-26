@@ -43,7 +43,7 @@ Everything stays free; there are no plans or limits.
 
 ## Server-side requests
 
-With several people on one server, URLs that one user enters (feeds, images, webhooks, integrations, AI providers, MCP servers, mailboxes) must not reach places only the server can see. All outbound clients resolve names through a guarded resolver and check redirect targets and IP literals: link-local and cloud metadata addresses are always refused, and `BLOCK_PRIVATE_NETWORKS=true` refuses loopback and private ranges too. It is off by default because self-hosters commonly use an RSSHub sidecar, a local Ollama or LAN feeds.
+With several people on one server, URLs that one user enters (feeds, images, webhooks, integrations, AI providers, MCP servers, mailboxes) must not reach places only the server can see. All outbound clients resolve names through a guarded resolver and check redirect targets and IP literals (including IPv4 embedded in IPv6): link-local and cloud metadata addresses are always refused. Loopback and private ranges are refused automatically once there is more than one account (a single-account install keeps reaching its RSSHub sidecar, local Ollama or LAN feeds); `BLOCK_PRIVATE_NETWORKS` forces either behaviour, and `ALLOWED_PRIVATE_HOSTS` plus the admin's RSSHub instances stay reachable. Answers from user-chosen services are read with a size cap. Which program runs for on-device speech (Piper) is server configuration (`PIPER_PATH`), never a user setting. OAuth sign-ins to MCP servers finish only in the session that started them.
 
 ## Consequences
 

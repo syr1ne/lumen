@@ -186,7 +186,10 @@ fn clear_cookie(headers: &HeaderMap) -> HeaderValue {
 }
 
 /// The user behind a request's token, and whether it came from the cookie.
-async fn resolve(s: &AppState, headers: &HeaderMap) -> ApiResult<Option<(CurrentUser, bool)>> {
+pub(crate) async fn resolve(
+    s: &AppState,
+    headers: &HeaderMap,
+) -> ApiResult<Option<(CurrentUser, bool)>> {
     let (token, via_cookie) = match bearer(headers) {
         Some(t) => (t, false),
         None => match cookie(headers) {
@@ -235,7 +238,26 @@ pub async fn require_auth(State(s): State<AppState>, mut req: Request, next: Nex
     }
 }
 
-fn client_addr(addr: Option<&ConnectInfo<SocketAddr>>) -> String {
+/// The client's address, for sign-in throttling. Behind a reverse proxy
+/// every request comes from the proxy: with `TRUST_PROXY=true`, use the
+/// address the proxy appended to `X-Forwarded-For` (the right-most one; a
+/// client can only forge the entries before it).
+fn client_addr(headers: &HeaderMap, addr: Option<&ConnectInfo<SocketAddr>>) -> String {
+    static TRUST: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    let trust = *TRUST.get_or_init(|| {
+        std::env::var("TRUST_PROXY")
+            .is_ok_and(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "1" | "true" | "yes"))
+    });
+    if trust
+        && let Some(ip) = headers
+            .get("x-forwarded-for")
+            .and_then(|v| v.to_str().ok())
+            .and_then(|v| v.rsplit(',').next())
+            .map(str::trim)
+            .filter(|ip| ip.parse::<std::net::IpAddr>().is_ok())
+    {
+        return ip.to_string();
+    }
     addr.map(|a| a.0.ip().to_string())
         .unwrap_or_else(|| "local".into())
 }
@@ -313,7 +335,7 @@ pub async fn login(
     addr: Option<axum::Extension<ConnectInfo<SocketAddr>>>,
     Json(r): Json<LoginRequest>,
 ) -> ApiResult<Response> {
-    let addr = client_addr(addr.as_ref().map(|a| &a.0));
+    let addr = client_addr(&headers, addr.as_ref().map(|a| &a.0));
     let user = s.engine.login(&r.email, &r.password, &addr).await?;
     start_session(&s, &headers, user).await
 }
@@ -328,7 +350,7 @@ pub async fn token_login(
     addr: Option<axum::Extension<ConnectInfo<SocketAddr>>>,
     Json(r): Json<TokenLogin>,
 ) -> ApiResult<Json<IssuedToken>> {
-    let addr = client_addr(addr.as_ref().map(|a| &a.0));
+    let addr = client_addr(&headers, addr.as_ref().map(|a| &a.0));
     let user = s.engine.login(&r.email, &r.password, &addr).await?;
     let name = if r.name.trim().is_empty() {
         "API token".to_string()

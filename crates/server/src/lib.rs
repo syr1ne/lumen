@@ -108,8 +108,28 @@ async fn cache_control(
     next: axum::middleware::Next,
 ) -> axum::response::Response {
     let path = req.uri().path().to_string();
+    let https = req
+        .headers()
+        .get("x-forwarded-proto")
+        .and_then(|v| v.to_str().ok())
+        .is_some_and(|p| p.eq_ignore_ascii_case("https"));
     let mut resp = next.run(req).await;
-    if path.starts_with("/api/") || resp.headers().contains_key(header::CACHE_CONTROL) {
+    // Behind a TLS proxy: browsers should only come back over HTTPS.
+    if https {
+        resp.headers_mut().insert(
+            header::STRICT_TRANSPORT_SECURITY,
+            HeaderValue::from_static("max-age=31536000"),
+        );
+    }
+    if path.starts_with("/api/") {
+        // API answers are for Lumen's own pages only.
+        resp.headers_mut().insert(
+            header::HeaderName::from_static("cross-origin-resource-policy"),
+            HeaderValue::from_static("same-origin"),
+        );
+        return resp;
+    }
+    if resp.headers().contains_key(header::CACHE_CONTROL) {
         return resp;
     }
     let value = if is_hashed(&path) && resp.status().is_success() {
@@ -161,6 +181,24 @@ pub fn app(engine: Engine, web_dir: &std::path::Path) -> Router {
         .layer(SetResponseHeaderLayer::overriding(
             header::REFERRER_POLICY,
             HeaderValue::from_static("same-origin"),
+        ))
+        // Another site's window can't keep a handle on Lumen's.
+        .layer(SetResponseHeaderLayer::if_not_present(
+            header::HeaderName::from_static("cross-origin-opener-policy"),
+            HeaderValue::from_static("same-origin"),
+        ))
+        // Powerful browser features Lumen never uses.
+        .layer(SetResponseHeaderLayer::if_not_present(
+            header::HeaderName::from_static("permissions-policy"),
+            HeaderValue::from_static(
+                "camera=(), microphone=(), geolocation=(), payment=(), usb=(), serial=(), \
+                 hid=(), bluetooth=(), midi=(), display-capture=(), browsing-topics=()",
+            ),
+        ))
+        // Older browsers that ignore CSP frame-ancestors.
+        .layer(SetResponseHeaderLayer::if_not_present(
+            header::X_FRAME_OPTIONS,
+            HeaderValue::from_static("SAMEORIGIN"),
         ))
         .layer(CompressionLayer::new())
         // SSE streams are long-lived; the timeout only bounds request handling time.

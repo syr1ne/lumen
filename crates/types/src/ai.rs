@@ -283,7 +283,8 @@ pub struct TtsSettings {
     pub voice: String,
     /// Provider engine: which provider and model (e.g. `gpt-4o-mini-tts`).
     pub provider: ModelRef,
-    /// Piper engine: path to the `piper` executable (empty = `piper` on PATH).
+    /// Ignored (kept so older saved settings still load). Which program runs
+    /// is server configuration: the `PIPER_PATH` environment variable.
     pub piper_path: String,
 }
 

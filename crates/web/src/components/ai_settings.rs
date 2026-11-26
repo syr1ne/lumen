@@ -479,7 +479,15 @@ pub fn McpSection() -> impl IntoView {
         spawn_local(async move {
             match api::start_mcp_oauth(id, &origin).await {
                 Ok(r) => {
-                    let _ = window().open_with_url_and_target(&r.authorize_url, "_blank");
+                    if crate::desktop::is_desktop() {
+                        // In the app's own window, so the callback has this session.
+                        crate::desktop::fire(
+                            "open_auth_window",
+                            serde_json::json!({ "url": r.authorize_url }),
+                        );
+                    } else {
+                        let _ = window().open_with_url_and_target(&r.authorize_url, "_blank");
+                    }
                     app.toast(t("Finish signing in in the new window"));
                 }
                 Err(e) => app.error(e.message),
@@ -1054,11 +1062,7 @@ pub fn SpeechSection() -> impl IntoView {
                 TtsEngine::Piper => {
                     if piper.get_untracked().is_none() { load_piper(); }
                     view! {
-                        <label class="setting">
-                            <span class="setting-text"><span>{t("Piper program")}</span><small>{t("Install Piper on the machine running Lumen (it isn't bundled). Leave empty to use “piper” from PATH.")}</small></span>
-                            <input type="text" placeholder="piper" prop:value=move || s.with(|s| s.tts.piper_path.clone())
-                                on:change=move |ev| { let v = event_target_value(&ev).trim().to_string(); ai.update(app, move |s| s.tts.piper_path = v); } />
-                        </label>
+                        <p class="muted small">{t("Piper must be installed on the machine running Lumen (it isn't bundled). Lumen runs “piper” from PATH, or the program set in the server's PIPER_PATH environment variable.")}</p>
                         <div class="piper-voices">
                             <input type="search" placeholder=t("Filter voices (e.g. en_GB, de, medium)") aria-label=t("Filter voices")
                                 prop:value=move || piper_filter.get() on:input=move |ev| piper_filter.set(event_target_value(&ev)) />

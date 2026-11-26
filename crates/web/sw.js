@@ -55,6 +55,12 @@ async function networkFirst(request, cacheName, limit) {
   const cache = await caches.open(cacheName);
   try {
     const response = await fetch(request);
+    // Signed out on the server (expired, password changed, disabled): forget
+    // that account's cached data.
+    if (response.status === 401) {
+      await Promise.all([caches.delete(API), caches.delete(QUEUE)]);
+      return response;
+    }
     if (response.ok && response.status === 200) {
       await cache.put(request, response.clone());
       if (limit) trim(cache, limit);

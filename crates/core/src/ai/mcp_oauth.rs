@@ -56,6 +56,8 @@ struct Tokens {
 
 struct Pending {
     server_id: i64,
+    /// Who started the sign-in: only their session may finish it.
+    user_id: Option<i64>,
     verifier: String,
     client: Client,
     client_secret: Option<String>,
@@ -110,7 +112,7 @@ async fn get_json(client: &reqwest::Client, url: &str) -> Option<Value> {
     if !r.status().is_success() {
         return None;
     }
-    r.json().await.ok()
+    crate::net::json_limited(r, 1024 * 1024).await.ok()
 }
 
 impl Engine {
@@ -243,8 +245,7 @@ impl Engine {
                         resp.status()
                     )));
                 }
-                let v: Value = resp
-                    .json()
+                let v: Value = crate::net::json_limited(resp, 1024 * 1024)
                     .await
                     .map_err(|e| invalid(format!("client registration failed: {e}")))?;
                 let cid = v["client_id"]
@@ -281,12 +282,14 @@ impl Engine {
                 q.append_pair("scope", s);
             }
         }
+        let user_id = self.db().owner_of("mcp_servers", id).await?;
         let mut p = pending().lock().unwrap();
         p.retain(|_, v| v.started.elapsed() < PENDING_FOR);
         p.insert(
             state,
             Pending {
                 server_id: id,
+                user_id,
                 verifier,
                 client,
                 client_secret,
@@ -298,13 +301,26 @@ impl Engine {
 
     /// The browser came back from signing in: trade the code for tokens.
     /// Returns the server's name.
-    pub async fn finish_mcp_oauth(&self, state: &str, code: &str) -> EngineResult<String> {
+    /// Finish a sign-in. `session_user` is who the callback's browser is
+    /// signed in as: it must be whoever started it, so a sign-in link can't
+    /// be handed to someone else to capture their account.
+    pub async fn finish_mcp_oauth(
+        &self,
+        state: &str,
+        code: &str,
+        session_user: Option<i64>,
+    ) -> EngineResult<String> {
         let p = pending()
             .lock()
             .unwrap()
             .remove(state)
             .filter(|p| p.started.elapsed() < PENDING_FOR)
             .ok_or_else(|| invalid("this sign-in expired or was already used; start it again"))?;
+        if p.user_id.is_none() || p.user_id != session_user {
+            return Err(EngineError::Forbidden(
+                "finish signing in from the Lumen account that started it".into(),
+            ));
+        }
         let mut form = vec![
             ("grant_type", "authorization_code".to_string()),
             ("code", code.to_string()),
@@ -355,7 +371,9 @@ impl Engine {
             .await
             .map_err(|e| invalid(format!("the token request failed: {e}")))?;
         let status = resp.status();
-        let v: Value = resp.json().await.unwrap_or(Value::Null);
+        let v: Value = crate::net::json_limited(resp, 1024 * 1024)
+            .await
+            .unwrap_or(Value::Null);
         if !status.is_success() {
             let why = v["error_description"]
                 .as_str()

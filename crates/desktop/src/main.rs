@@ -151,7 +151,8 @@ async fn target_url(app: &AppHandle) -> Result<url::Url, String> {
                 .permission("allow-set-desktop-pref")
                 .permission("allow-switch-server")
                 .permission("allow-check-update")
-                .permission("allow-install-update");
+                .permission("allow-install-update")
+                .permission("allow-open-auth-window");
             if let Err(e) = app.add_capability(cap) {
                 tracing::warn!(error = %e, "couldn't grant the server page access to the app");
             }
@@ -256,6 +257,27 @@ pub fn open_external_url(app: &AppHandle, raw: &str) -> Result<(), String> {
 #[tauri::command]
 fn open_external(app: AppHandle, url: String) -> Result<(), String> {
     open_external_url(&app, &url)
+}
+
+/// A sign-in page (MCP OAuth) in a Lumen window, so the callback arrives
+/// with this app's session. The window has no access to the bridge (the
+/// capabilities only name the main window) and closes from the menu or
+/// its close button.
+#[tauri::command]
+fn open_auth_window(app: AppHandle, url: String) -> Result<(), String> {
+    let u = url::Url::parse(&url).map_err(|_| "not a valid link".to_string())?;
+    if !matches!(u.scheme(), "http" | "https") {
+        return Err("only web pages can be opened".into());
+    }
+    if let Some(w) = app.get_webview_window("auth") {
+        let _ = w.close();
+    }
+    WebviewWindowBuilder::new(&app, "auth", WebviewUrl::External(u))
+        .title("Sign in")
+        .inner_size(520.0, 720.0)
+        .build()
+        .map(|_| ())
+        .map_err(|e| e.to_string())
 }
 
 #[tauri::command]
@@ -482,6 +504,7 @@ fn main() {
             switch_server,
             check_update,
             install_update,
+            open_auth_window,
         ])
         .setup(|app| {
             let handle = app.handle().clone();

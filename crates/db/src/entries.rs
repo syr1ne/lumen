@@ -50,6 +50,36 @@ pub fn dedupe_hash(url: Option<&str>, title: Option<&str>) -> String {
     hex::encode(h.finalize())
 }
 
+/// Set (`on`) or clear one of the timestamp flags (`read_at`, `starred_at`,
+/// `read_later_at`) on the user's entries among `ids`.
+async fn set_flag(
+    tx: &mut sqlx::Transaction<'_, Sqlite>,
+    uid: i64,
+    col: &'static str,
+    on: bool,
+    now: i64,
+    ids: &[i64],
+) -> DbResult<u64> {
+    debug_assert!(["read_at", "starred_at", "read_later_at"].contains(&col));
+    let mut qb: QueryBuilder<Sqlite> = QueryBuilder::new(format!("UPDATE entries SET {col} = "));
+    if on {
+        qb.push(format!("COALESCE({col}, "))
+            .push_bind(now)
+            .push(")");
+    } else {
+        qb.push("NULL");
+    }
+    qb.push(" WHERE user_id = ")
+        .push_bind(uid)
+        .push(" AND id IN (");
+    let mut sep = qb.separated(", ");
+    for id in ids {
+        sep.push_bind(*id);
+    }
+    qb.push(")");
+    Ok(qb.build().execute(&mut **tx).await?.rows_affected())
+}
+
 pub fn encode_cursor(ts: i64, id: i64) -> String {
     format!("{ts}_{id}")
 }
@@ -285,7 +315,11 @@ impl Db {
         }
         if let Some((cts, cid)) = cursor {
             let op = if desc { "<" } else { ">" };
-            qb.push(format!(" AND ({ts}, entries.id) {op} ("))
+            // The plain bound lets SQLite seek on the sort index; the
+            // row-value comparison breaks ties.
+            qb.push(format!(" AND {ts} {op}= "))
+                .push_bind(cts)
+                .push(format!(" AND ({ts}, entries.id) {op} ("))
                 .push_bind(cts)
                 .push(", ")
                 .push_bind(cid)
@@ -374,7 +408,11 @@ impl Db {
         if let Some(c) = &q.cursor {
             let (ts, id) = decode_cursor(c)?;
             let op = if desc { "<" } else { ">" };
-            qb.push(format!(" AND ({ts_expr}, e.id) {op} ("))
+            // The plain bound lets SQLite seek on the sort index; the
+            // row-value comparison breaks ties.
+            qb.push(format!(" AND {ts_expr} {op}= "))
+                .push_bind(ts)
+                .push(format!(" AND ({ts_expr}, e.id) {op} ("))
                 .push_bind(ts)
                 .push(", ")
                 .push_bind(id)
@@ -417,24 +455,9 @@ impl Db {
             ("read_later_at", p.read_later),
         ] {
             let Some(on) = val else { continue };
-            let mut qb: QueryBuilder<Sqlite> =
-                QueryBuilder::new(format!("UPDATE entries SET {col} = "));
-            if on {
-                qb.push(format!("COALESCE({col}, "))
-                    .push_bind(now)
-                    .push(")");
-            } else {
-                qb.push("NULL");
+            for chunk in p.ids.chunks(500) {
+                total = total.max(set_flag(&mut tx, uid, col, on, now, chunk).await?);
             }
-            qb.push(" WHERE user_id = ")
-                .push_bind(uid)
-                .push(" AND id IN (");
-            let mut sep = qb.separated(", ");
-            for id in &p.ids {
-                sep.push_bind(*id);
-            }
-            qb.push(")");
-            total = total.max(qb.build().execute(&mut *tx).await?.rows_affected());
         }
         tx.commit().await?;
         Ok(total)
@@ -459,17 +482,14 @@ impl Db {
                 .push_bind(t);
         }
         let ids: Vec<i64> = qb.build_query_scalar().fetch_all(&self.pool).await?;
+        // One transaction for the whole scope: one commit instead of one per
+        // chunk.
+        let now = now_ms();
+        let mut tx = self.pool.begin().await?;
         for chunk in ids.chunks(500) {
-            self.set_entry_state(
-                uid,
-                &EntryStatePatch {
-                    ids: chunk.to_vec(),
-                    read: Some(true),
-                    ..Default::default()
-                },
-            )
-            .await?;
+            set_flag(&mut tx, uid, "read_at", true, now, chunk).await?;
         }
+        tx.commit().await?;
         Ok(ids)
     }
 

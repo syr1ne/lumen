@@ -109,6 +109,31 @@ impl Db {
             .ok_or(DbError::NotFound)
     }
 
+    /// Create the first account (an admin) only if there is none yet, in one
+    /// statement, so two simultaneous setups can't both succeed.
+    pub async fn create_first_user(
+        &self,
+        email: &str,
+        name: &str,
+        password_hash: &str,
+    ) -> DbResult<Option<User>> {
+        let id: Option<i64> = sqlx::query_scalar(
+            "INSERT INTO users (email, name, password_hash, admin, created_at)
+             SELECT ?, ?, ?, 1, ? WHERE NOT EXISTS (SELECT 1 FROM users)
+             RETURNING id",
+        )
+        .bind(email.trim())
+        .bind(name.trim())
+        .bind(password_hash)
+        .bind(now_ms())
+        .fetch_optional(&self.pool)
+        .await?;
+        match id {
+            Some(id) => Ok(Some(self.user(id).await?)),
+            None => Ok(None),
+        }
+    }
+
     pub async fn create_user(
         &self,
         email: &str,

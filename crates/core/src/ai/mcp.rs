@@ -228,7 +228,9 @@ impl Session {
             ));
         }
         if !status.is_success() {
-            let body = resp.text().await.unwrap_or_default();
+            let body = crate::net::text_limited(resp, 64 * 1024)
+                .await
+                .unwrap_or_default();
             return Err(format!(
                 "the server answered {status}: {}",
                 body.chars().take(200).collect::<String>()
@@ -263,8 +265,7 @@ impl Session {
                 .map_err(|_| "the MCP server didn't answer in time".to_string())??;
             return rpc_result(v);
         }
-        let v: Value = resp
-            .json()
+        let v: Value = crate::net::json_limited(resp, crate::net::BODY_LIMIT)
             .await
             .map_err(|e| format!("not a JSON-RPC answer: {e}"))?;
         rpc_result(v)

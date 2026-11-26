@@ -3695,7 +3695,6 @@ checksum = "4050469837a6ff301cd14c1f8f24f88549e6d548f24f64e2148eb0f72cebc51f"
 name = "lumen-api"
 version = "0.1.0"
 dependencies = [
- "anyhow",
  "axum",
  "chrono",
  "futures",
@@ -3709,7 +3708,6 @@ dependencies = [
  "tokio",
  "tokio-stream",
  "tower",
- "tower-http 0.7.1",
  "tracing",
  "url",
  "utoipa",
@@ -3781,7 +3779,6 @@ dependencies = [
  "tokio-rustls",
  "tracing",
  "url",
- "utoipa",
  "whatlang",
  "wiremock",
 ]
@@ -3803,7 +3800,6 @@ dependencies = [
  "thiserror 2.0.21",
  "tokio",
  "tracing",
- "utoipa",
 ]
 
 [[package]]

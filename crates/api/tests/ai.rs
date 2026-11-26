@@ -18,6 +18,8 @@ use wiremock::{
 };
 
 async fn app() -> (Router, Engine) {
+    // Mock upstreams run on 127.0.0.1.
+    lumen_core::net::set_block_private(Some(false));
     let engine = Engine::new(Db::open_in_memory().await.unwrap())
         .await
         .unwrap();
@@ -27,6 +29,8 @@ async fn app() -> (Router, Engine) {
 /// The API as the first (admin) user: every request without its own
 /// `Authorization` header gets that user's token. The user has id 1.
 async fn signed_in(engine: &Engine) -> Router {
+    // Mock upstreams run on 127.0.0.1.
+    lumen_core::net::set_block_private(Some(false));
     let user = engine
         .db()
         .create_user("test@example.com", "Test", "x", true)

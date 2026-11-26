@@ -45,7 +45,6 @@ imagesize.workspace = true
 dom_smoothie.workspace = true
 image.workspace = true
 blurhash.workspace = true
-utoipa.workspace = true
 
 [dev-dependencies]
 wiremock.workspace = true

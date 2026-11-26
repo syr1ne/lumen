@@ -96,6 +96,8 @@ struct Inner {
     probe_locks: Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>,
     /// Compiled enabled rules per trigger; cleared whenever rules change.
     rule_cache: Mutex<HashMap<(i64, lumen_db::rules::RuleTrigger), Arc<rules::RuleSet>>>,
+    /// Recent sign-in attempts by key (see `accounts`).
+    login_attempts: accounts::Attempts,
     /// RSSHub route catalogue and when it was downloaded.
     rsshub_catalogue: Mutex<Option<(std::time::Instant, Arc<Vec<lumen_types::RsshubRoute>>)>>,
     /// Encrypts stored credentials (key in `DATA_DIR/secret.key`).
@@ -126,6 +128,8 @@ impl Engine {
             .and_then(|c| c.parent())
             .map(|d| d.join("secret.key"));
         let secrets = secrets::SecretBox::load_or_create(key_path.as_deref())?;
+        net_policy(&settings);
+        net::set_multi_user(db.user_count().await? > 1);
         Ok(Self(Arc::new(Inner {
             db,
             client: Mutex::new((
@@ -143,6 +147,7 @@ impl Engine {
             probe_memo: Mutex::new(HashMap::new()),
             probe_locks: Mutex::new(HashMap::new()),
             rule_cache: Mutex::new(HashMap::new()),
+            login_attempts: Default::default(),
             rsshub_catalogue: Mutex::new(None),
             secrets,
         })))
@@ -150,6 +155,14 @@ impl Engine {
 
     pub fn db(&self) -> &Db {
         &self.0.db
+    }
+
+    /// Recount accounts for the private-network policy (after one is
+    /// created or deleted).
+    pub async fn refresh_network_policy(&self) {
+        if let Ok(n) = self.0.db.user_count().await {
+            net::set_multi_user(n > 1);
+        }
     }
 
     /// Events with the user each is for (`None`: every signed-in user).
@@ -176,6 +189,7 @@ impl Engine {
     }
 
     /// Current HTTP client, rebuilt if fetch settings changed.
+    /// (The private-network allowlist follows the same settings.)
     async fn client(&self) -> EngineResult<(FetchSettings, reqwest::Client)> {
         let (settings, feed, _) = self.clients().await?;
         Ok((settings, feed))
@@ -191,6 +205,7 @@ impl Engine {
         let settings: FetchSettings = self.0.db.settings().await?;
         let mut guard = self.0.client.lock().unwrap();
         if guard.0 != settings {
+            net_policy(&settings);
             let feed = build_client(&settings)?;
             let media = media::build_media_client(&settings)?;
             *guard = (settings, feed, media);
@@ -898,4 +913,13 @@ pub fn suggest_view(p: &ParsedFeed) -> ViewType {
         return ViewType::Social;
     }
     ViewType::Articles
+}
+
+/// The admin's RSSHub instances may live on the private network (a
+/// sidecar): keep them reachable under the private-network policy.
+fn net_policy(s: &FetchSettings) {
+    net::set_allowed_hosts(
+        std::iter::once(s.rsshub_url.as_str())
+            .chain(s.rsshub_fallbacks.iter().map(|i| i.url.as_str())),
+    );
 }

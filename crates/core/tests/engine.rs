@@ -28,6 +28,8 @@ fn rss(items: &[(&str, &str)]) -> String {
 }
 
 async fn engine() -> (Engine, i64) {
+    // Mock upstreams run on 127.0.0.1.
+    lumen_core::net::set_block_private(Some(false));
     let db = Db::open_in_memory().await.unwrap();
     let uid = db
         .create_user("test@example.com", "Test", "x", true)
@@ -811,7 +813,7 @@ async fn rules_apply_at_ingest_on_star_and_on_demand() {
         )
         .await
         .unwrap();
-    e.on_starred(&[plain.id]).await.unwrap();
+    e.on_starred(uid, &[plain.id]).await.unwrap();
     // Deliver the queued webhooks (one at ingest, one on star).
     for _ in 0..5 {
         e.run_jobs_once().await.unwrap();

@@ -13,6 +13,8 @@ use tower::ServiceExt;
 use wiremock::{Mock, MockServer, ResponseTemplate, matchers::path};
 
 async fn app() -> (Router, Engine) {
+    // Mock upstreams run on 127.0.0.1.
+    lumen_core::net::set_block_private(Some(false));
     let engine = Engine::new(Db::open_in_memory().await.unwrap())
         .await
         .unwrap();
@@ -22,6 +24,8 @@ async fn app() -> (Router, Engine) {
 /// The API as the first (admin) user: every request without its own
 /// `Authorization` header gets that user's token. The user has id 1.
 async fn signed_in(engine: &Engine) -> Router {
+    // Mock upstreams run on 127.0.0.1.
+    lumen_core::net::set_block_private(Some(false));
     let user = engine
         .db()
         .create_user("test@example.com", "Test", "x", true)
@@ -473,14 +477,15 @@ async fn image_proxy_caches_on_disk_and_rejects_non_images() {
     let app = signed_in(&engine).await;
 
     let uri = format!("/api/proxy/image?url={}/pic", upstream.uri());
-    for expected in ["miss", "hit"] {
+    // Twice: the upstream mock expects one request, so the second answer
+    // comes from the cache.
+    for _ in 0..2 {
         let resp = app
             .clone()
             .oneshot(Request::get(&uri).body(Body::empty()).unwrap())
             .await
             .unwrap();
         assert_eq!(resp.status(), StatusCode::OK);
-        assert_eq!(resp.headers()["x-lumen-cache"], expected);
         assert_eq!(resp.headers()[header::CONTENT_TYPE], "image/png");
         assert!(
             resp.headers()[header::CONTENT_SECURITY_POLICY]

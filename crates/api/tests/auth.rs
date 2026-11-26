@@ -13,6 +13,8 @@ use serde_json::{Value, json};
 use tower::ServiceExt;
 
 async fn app() -> (Router, Engine) {
+    // Mock upstreams run on 127.0.0.1.
+    lumen_core::net::set_block_private(Some(false));
     let engine = Engine::new(Db::open_in_memory().await.unwrap())
         .await
         .unwrap();

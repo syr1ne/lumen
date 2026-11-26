@@ -340,8 +340,7 @@ impl Engine {
         if resp.content_length().is_some_and(|l| l > 5 * 1024 * 1024) {
             return Err(EngineError::Invalid("that file is too large".into()));
         }
-        let text = resp
-            .text()
+        let text = crate::net::text_limited(resp, 5 * 1024 * 1024)
             .await
             .map_err(|e| EngineError::Invalid(e.to_string()))?;
         if !text.contains("<opml") {

@@ -119,6 +119,19 @@ pub fn render(template: &str, info: &EntryInfo, esc: Escape) -> String {
 }
 
 /// Render a custom integration for an entry.
+/// The app scheme a URL starts with (`obsidian`, `things`…): a strict RFC
+/// 3986 scheme right at the start, and never one that runs code or reads
+/// files.
+fn app_scheme(url: &str) -> Option<String> {
+    let (scheme, _) = url.split_once(':')?;
+    let mut chars = scheme.chars();
+    let ok = chars.next().is_some_and(|c| c.is_ascii_alphabetic())
+        && chars.all(|c| c.is_ascii_alphanumeric() || "+.-".contains(c));
+    let scheme = scheme.to_ascii_lowercase();
+    (ok && !["javascript", "data", "vbscript", "file", "blob", "about"].contains(&scheme.as_str()))
+        .then_some(scheme)
+}
+
 pub fn render_custom(c: &CustomIntegration, info: &EntryInfo) -> RenderedRequest {
     let t = &c.template;
     let body_esc = if t.body.trim_start().starts_with(['{', '[']) {
@@ -223,7 +236,9 @@ impl Settings {
 
 async fn ok_json(resp: reqwest::Response, service: &str) -> EngineResult<Value> {
     let status = resp.status();
-    let text = resp.text().await.unwrap_or_default();
+    let text = crate::net::text_limited(resp, crate::net::BODY_LIMIT)
+        .await
+        .unwrap_or_default();
     if !status.is_success() {
         let hint = match status.as_u16() {
             401 | 403 => " (check the token or password)",
@@ -747,7 +762,9 @@ impl Engine {
                     .and_then(|v| v.to_str().ok())
                     .and_then(|c| c.split(';').next())
                     .map(String::from);
-                let body = login.text().await.unwrap_or_default();
+                let body = crate::net::text_limited(login, crate::net::BODY_LIMIT)
+                    .await
+                    .unwrap_or_default();
                 if !body.trim().eq_ignore_ascii_case("ok.") && cookie.is_none() {
                     return Err(invalid("qBittorrent refused the username or password"));
                 }
@@ -935,11 +952,7 @@ impl Engine {
                 }
             }
             CustomKind::UrlScheme => {
-                let scheme = url.split(':').next().unwrap_or("").to_ascii_lowercase();
-                if scheme.is_empty()
-                    || !url.contains(':')
-                    || ["javascript", "data", "vbscript", "file"].contains(&scheme.as_str())
-                {
+                if app_scheme(url).is_none() {
                     return Err(invalid(
                         "use an app URL scheme like obsidian://, things:// or bear://",
                     ));
@@ -977,6 +990,12 @@ impl Engine {
         let info = self.entry_info(uid, entry_id, selection).await?;
         let r = render_custom(&c, &info);
         if c.kind == CustomKind::UrlScheme {
+            // The filled-in URL must still start with the template's scheme.
+            if app_scheme(&r.url) != app_scheme(c.template.url.trim()) {
+                return Err(invalid(
+                    "that link doesn't use the integration's app scheme",
+                ));
+            }
             return Ok(SaveResult {
                 message: format!("Opening {}", c.name),
                 open_url: Some(r.url),
@@ -1007,7 +1026,9 @@ impl Engine {
             .map_err(|e| invalid(format!("couldn't reach {}: {e}", c.name)))?;
         let status = resp.status();
         if !status.is_success() {
-            let text = resp.text().await.unwrap_or_default();
+            let text = crate::net::text_limited(resp, crate::net::BODY_LIMIT)
+                .await
+                .unwrap_or_default();
             return Err(invalid(format!(
                 "{} answered {status}: {}",
                 c.name,
@@ -1202,6 +1223,25 @@ mod tests {
             torrents(&info().entry),
             vec!["magnet:?xt=urn:btih:abc&dn=x".to_string()]
         );
+    }
+
+    #[test]
+    fn app_schemes() {
+        assert_eq!(
+            super::app_scheme("obsidian://new?x=1").as_deref(),
+            Some("obsidian")
+        );
+        for bad in [
+            "java\tscript:alert(1)",
+            "[title]:x",
+            "javascript:alert(1)",
+            "JavaScript:x",
+            " data:x",
+            "file:///etc",
+            "nocolon",
+        ] {
+            assert!(super::app_scheme(bad).is_none(), "{bad}");
+        }
     }
 
     #[test]
