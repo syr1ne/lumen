@@ -3,19 +3,19 @@
 A fast, self-hostable RSS and information reader written in Rust, for you or a small group. Sign in with email and password; every feature is included and nothing costs money.
 
 > **Status: milestones 1–7 complete** (backend, reader UI, views and media, power features, AI, accounts and the desktop app, polish). Lumen has:
-> - a three-pane reader with a nested, drag-and-drop folder tree, six views (Articles, Social, Pictures, Videos, Audio, Notifications), a lightbox, quick look and a podcast player with transcripts
+> - a three-pane reader with a nested, drag-and-drop folder tree, six views (Articles, Social, Pictures, Videos, Audio, Notifications), a zoomable lightbox, quick look and a podcast player with transcripts that follow along line by line; the sidebar sits on the right (or the left, in Settings › Appearance), and YouTube Shorts stay out of Videos unless you ask for them
 > - automation rules (hide, star, mark read, rewrite, full text, notify, webhooks) that run on new or starred entries
-> - lists (with optional public pages), smart folders, and inboxes fed by webhook or by a mailbox (IMAP)
+> - lists (with optional public pages), smart folders, and inboxes fed by webhook or by a mailbox (IMAP), all in Settings › Collections
 > - notifications to ntfy, Gotify, Telegram, webhooks and browser push
 > - integrations: Readwise, Instapaper, wallabag, Readeck, linkding, Karakeep, Cubox, Obsidian, Notion, Outline, Zotero, Eagle, qBittorrent, Transmission, plus your own HTTP or URL-scheme ones
-> - Discover: RSSHub routes with a parameter form and fallback instances, and turning any web page into a feed
+> - Discover: RSSHub routes with a parameter form and fallback instances, and turning any web page into a feed; pasting an X, Instagram, Threads, TikTok, Telegram, Bluesky, Reddit or Medium profile picks the right feed or RSSHub route
 > - Spotlight highlighting, a feed manager, full-text search, OPML import/export, a ⌘K palette and vim-style shortcuts
 > - AI with your own key or a local model (Anthropic, OpenAI, Gemini, OpenRouter, Ollama, any OpenAI-compatible server): summaries, bilingual translation, a chat that can search and read your feeds (plus MCP tools), AI shortcuts, scheduled AI reports, sorting by relevance, read aloud, transcripts for episodes without one, and search by meaning
 > - highlights with notes on any passage
 > - accounts: each person has their own library; admins add users; sessions and personal API tokens can be reviewed and revoked
 > - a desktop app (macOS, Windows, Linux) that runs Lumen on your computer or connects to your server, with a tray, unread badge, native notifications and `lumen://` / `feed:` links
 > - the interface in English, 简体中文 and 日本語; accent colours, fonts and article typography, custom CSS, rebindable shortcuts, code colouring, a table of contents, print / PDF and quote cards
-> - offline reading of recent lists and opened entries, a welcome tour with starter feeds, admin backups, and the `lumen` command-line client
+> - offline reading of recent lists and opened entries (the same cache makes the app appear instantly, then refresh), a welcome tour with starter feeds, admin backups, and the `lumen` command-line client
 >
 > See [docs/PARITY.md](docs/PARITY.md) for what's left.
 
@@ -112,7 +112,7 @@ Refresh behaviour lives under `GET/PUT /api/settings/fetch`:
 - timeout
 - user agent
 - proxy
-- RSSHub URL
+- RSSHub URL (X and Instagram routes only work on an instance that has those sites' credentials set up; the public instance refuses them, and Lumen says so)
 - retention
 
 ### Accounts
