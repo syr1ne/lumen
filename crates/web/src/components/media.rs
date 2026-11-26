@@ -843,7 +843,11 @@ mod tests {
         };
         let cues = [cue(0.0), cue(3.0), cue(6.0)];
         assert_eq!(cue_at(&cues, 0.0), Some(0));
-        assert_eq!(cue_at(&cues, 2.9), Some(1), "a little lead before the words");
+        assert_eq!(
+            cue_at(&cues, 2.9),
+            Some(1),
+            "a little lead before the words"
+        );
         assert_eq!(cue_at(&cues, 4.0), Some(1));
         assert_eq!(cue_at(&cues, 100.0), Some(2));
         assert_eq!(cue_at(&[cue(5.0)], 1.0), None);

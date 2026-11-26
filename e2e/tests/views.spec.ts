@@ -19,6 +19,33 @@ test("pictures: masonry, grid and the lightbox", async ({ page, request }) => {
   await tiles.filter({ hasText: `${s} picture 1` }).click();
   await expect(page.locator(".lb-count")).toHaveText("1 / 6");
   await expect(page.locator(".lb-full.ready")).toBeVisible();
+  // Opens fitted; zoom with keys, buttons, the wheel and double-click.
+  const level = page.locator(".lb-zoom-level");
+  await expect(level).toHaveText("100%");
+  await page.keyboard.press("+");
+  await expect(level).toHaveText("150%");
+  await page.getByRole("button", { name: "Zoom in" }).click();
+  await expect(level).toHaveText("225%");
+  await page.keyboard.press("-");
+  await expect(level).toHaveText("150%");
+  await page.keyboard.press("0");
+  await expect(level).toHaveText("100%");
+  const stage = page.locator(".lb-stage");
+  const img = (await page.locator(".lb-image").boundingBox())!;
+  await page.mouse.move(img.x + img.width / 2, img.y + img.height / 2);
+  await page.mouse.wheel(0, -400);
+  await expect(level).not.toHaveText("100%");
+  // Dragging pans the zoomed image instead of closing the viewer.
+  await page.mouse.down();
+  await page.mouse.move(img.x + img.width / 2 - 30, img.y + img.height / 2 - 20);
+  await page.mouse.up();
+  await expect(page.locator(".lightbox")).toBeVisible();
+  await page.getByRole("button", { name: "Fit to screen" }).click();
+  await expect(level).toHaveText("100%");
+  await page.locator(".lb-full").dblclick();
+  await expect(level).toHaveText("250%");
+  await expect(stage).toHaveClass(/zoomed/);
+  await page.keyboard.press("0");
   await page.keyboard.press("ArrowRight");
   await expect(page.locator(".lb-count")).toHaveText("2 / 6");
   await expect(page.getByRole("link", { name: "Download image" })).toHaveAttribute("href", /download=1/);
@@ -76,14 +103,31 @@ test("podcasts: play, pause, resume position and transcript", async ({ page, req
   await page.locator(".audio-row", { hasText: `${s} episode 1` }).locator(".entry-title").click();
   await expect(page.getByRole("button", { name: /Resume from 0:0\d/ })).toBeVisible();
 
-  // Transcript: speakers, and clicking a line plays from there.
+  // Transcript: the current line by default, before playback the first one.
   await page.getByRole("tab", { name: "Transcript" }).click();
+  const line = page.locator(".cue-stage .cue-line");
+  await expect(line).toContainText("Welcome to the fixture show.");
+  await expect(line.locator(".speaker")).toHaveText("Host");
+  await expect(page.locator(".cue-stage")).toContainText("Line 1 of 3");
+
+  // The full view: speakers, and clicking a line plays from there.
+  await page.getByRole("button", { name: "Full transcript" }).click();
   const cues = page.locator(".cue");
   await expect(cues).toHaveCount(3);
   await expect(cues.first().locator(".speaker")).toHaveText("Host");
   await cues.nth(2).locator(".cue-time").click();
   await expect(page.locator(".corner-player .scrub .time").first()).toHaveText(/0:0[6-9]/, { timeout: 10_000 });
   await expect(cues.nth(2)).toHaveClass(/\bnow\b/);
+
+  // Back to one line: it follows playback, and seeking moves it at once.
+  await page.getByRole("button", { name: "Current line" }).click();
+  await expect(line).toContainText("Let's talk about feeds.");
+  await page.locator(".corner-player .scrub input[type=range]").evaluate((el: HTMLInputElement) => {
+    el.value = "4";
+    el.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  await expect(line).toContainText("Thanks for having me.", { timeout: 1_000 });
+  expect((await (await request.get("/api/settings/ui")).json()).transcript_mode).toBe("line");
   await page.getByRole("button", { name: "Close player" }).click();
   await expect(page.locator(".corner-player")).toHaveCount(0);
 });

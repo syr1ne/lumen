@@ -7,6 +7,8 @@
 //   /pictures.xml?seed=S       Media RSS with images of known sizes
 //   /social.xml?seed=S         short posts with images
 //   /opml?seed=S               OPML with a nested folder of two feeds
+//   /long.xml?seed=S           one article far taller than the window
+//   /videos.xml?seed=S         YouTube-style entries: two videos and one Short
 //   /media/tone.wav, /media/tone.vtt, /media/pic-N.png, /media/cover.png
 //   /llm/v1/...                a fake OpenAI-compatible AI provider (see `llm`)
 
@@ -53,6 +55,27 @@ ${transcript ? `<podcast:transcript url="${BASE}/media/tone.vtt" type="text/vtt"
     items,
     ' xmlns:itunes="http://www.itunes.com/dtds/podcast-1.0.dtd" xmlns:podcast="https://podcastindex.org/namespace/1.0"',
   );
+}
+
+function long(seed) {
+  const paras = Array.from({ length: 120 }, (_, i) => `<p>${seed} paragraph ${i + 1}. ${"Lorem ipsum dolor sit amet. ".repeat(6)}</p>`).join("");
+  return rss(`${seed} Long`, [
+    `<item><guid>${seed}-long</guid><title>${seed} long read</title><link>${BASE}/post/${seed}/long</link>
+<pubDate>${new Date(now).toUTCString()}</pubDate><description>${esc(paras + `<p>${seed} the end</p>`)}</description></item>`,
+  ]);
+}
+
+function videos(seed) {
+  const items = [
+    ["v1", "https://www.youtube.com/watch?v=" + seed + "A1"],
+    ["short", "https://www.youtube.com/shorts/" + seed + "S1"],
+    ["v2", "https://www.youtube.com/watch?v=" + seed + "A2"],
+  ].map(
+    ([id, link], i) => `<item><guid>${seed}-${id}</guid><title>${seed} video ${id}</title><link>${link}</link>
+<pubDate>${new Date(now - i * 3_600_000).toUTCString()}</pubDate>
+<media:content url="${BASE}/media/pic-1.png" medium="image" width="64" height="48"/></item>`,
+  );
+  return rss(`${seed} Videos`, items, ' xmlns:media="http://search.yahoo.com/mrss/"');
 }
 
 function pictures(seed) {
@@ -237,6 +260,8 @@ createServer((req, res) => {
   if (p === "/podcast.xml") return send(res, 200, "application/rss+xml", podcast(seed, url.searchParams.get("transcript") !== "0"));
   if (p === "/pictures.xml") return send(res, 200, "application/rss+xml", pictures(seed));
   if (p === "/social.xml") return send(res, 200, "application/rss+xml", social(seed));
+  if (p === "/long.xml") return send(res, 200, "application/rss+xml", long(seed));
+  if (p === "/videos.xml") return send(res, 200, "application/rss+xml", videos(seed));
   if (p === "/opml") return send(res, 200, "text/x-opml", opml(seed));
   if (p === "/listing") {
     const items = [1, 2, 3].map((i) => `<li class="item"><a href="/post/${seed}/${i}">${seed} listed ${i}</a></li>`).join("");

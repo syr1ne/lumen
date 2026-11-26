@@ -1,4 +1,4 @@
-import { expect, test } from "@playwright/test";
+import { expect, test, type Page } from "@playwright/test";
 import { entries, ready, seed, subscribe, treeRow } from "./helpers";
 
 test("rules: build a rule in the editor and it applies to new entries", async ({ page, request }) => {
@@ -27,10 +27,27 @@ test("rules: build a rule in the editor and it applies to new entries", async ({
   for (const r of rules) await request.delete(`/api/rules/${r.id}`);
 });
 
+/** Lists, inboxes and smart folders live in Settings › Collections. */
+async function openCollections(page: Page) {
+  await page.keyboard.press("ControlOrMeta+,");
+  await page.locator(".settings-tab", { hasText: "Collections" }).click();
+}
+
+test("the sidebar no longer lists collections", async ({ page }) => {
+  await page.goto("/");
+  await ready(page);
+  await expect(page.locator(".sidebar .collection-head")).toHaveCount(0);
+  await openCollections(page);
+  for (const name of ["Lists", "Inboxes", "Smart folders"]) {
+    await expect(page.locator(".collections-panel .section-head", { hasText: name })).toBeVisible();
+  }
+});
+
 test("inboxes: create one, push an entry by webhook, delete it", async ({ page, request }) => {
   const s = seed();
   await page.goto("/");
   await ready(page);
+  await openCollections(page);
   await page.getByRole("button", { name: "New inbox" }).click();
   await page.getByLabel("Handle").fill(s);
   await page.getByLabel("Title").fill(`${s} mail`);
@@ -46,7 +63,9 @@ test("inboxes: create one, push an entry by webhook, delete it", async ({ page, 
   expect(res.ok()).toBeTruthy();
   expect((await request.post(`/api/inboxes/${s}/webhook`, { headers: { "X-Lumen-Secret": "nope" }, data: { title: "x" } })).status()).toBe(401);
 
+  await openCollections(page);
   await page.locator(".collection-row", { hasText: `${s} mail` }).click();
+  await expect(page.locator(".settings")).toHaveCount(0);
   await expect(page).toHaveURL(new RegExp(`/inbox/${inbox.id}$`));
   const row = page.locator(".entry-row", { hasText: `${s} newsletter` });
   await expect(row).toBeVisible();
@@ -67,7 +86,9 @@ test("lists: add a feed from its menu, open the list, publish it", async ({ page
   await page.getByRole("button", { name: "Save" }).click();
   await expect(page).toHaveURL(/\/list\/\d+$/);
   await expect(page.locator(".entry-row")).toHaveCount(2);
+  await openCollections(page);
   await expect(page.locator(".collection-row", { hasText: `${s} Articles` })).toBeVisible();
+  await page.keyboard.press("Escape");
 
   const list = (await (await request.get("/api/lists")).json()).find((l: any) => l.title === `${s} Articles`);
   const html = await (await request.get(`/public/lists/${list.slug}`)).text();
@@ -79,6 +100,7 @@ test("smart folders: saved search with conditions", async ({ page, request }) =>
   await subscribe(request, `/articles.xml?seed=${s}&n=4`);
   await page.goto("/");
   await ready(page);
+  await openCollections(page);
   await page.getByRole("button", { name: "New smart folder" }).click();
   await page.getByLabel("Name").fill(`${s} evens`);
   await page.getByRole("button", { name: "+ Add a condition" }).click();
