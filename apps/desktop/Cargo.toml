@@ -1,0 +1,31 @@
+# The Lumen desktop shell (Windows, macOS, Linux): its own Cargo workspace. It
+# bundles the web client (apps/web/dist) and reaches lumen-server only over
+# HTTP; it shares no crates with the server.
+[workspace]
+resolver = "3"
+
+[package]
+name = "lumen-desktop"
+description = "Lumen for Windows, macOS and Linux: a thin Tauri shell around the web client."
+version = "0.1.0"
+edition = "2024"
+license = "MIT OR Apache-2.0"
+rust-version = "1.100"
+repository = "https://github.com/syr1ne/lumen"
+publish = false
+
+[build-dependencies]
+tauri-build = { version = "2.7", features = [] }
+
+[dependencies]
+tauri = { version = "2.12", features = [] }
+
+[dev-dependencies]
+serde_json = "1"
+
+[features]
+# Tauri uses this to tell dev builds (served by `cargo tauri dev`) from bundles.
+custom-protocol = ["tauri/custom-protocol"]
+
+[lints.rust]
+unsafe_code = "forbid"

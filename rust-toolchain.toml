@@ -1,0 +1,7 @@
+# One pinned toolchain for both Cargo workspaces (apps/server, apps/desktop)
+# and CI, so a new stable release (and its new clippy lints) can't break the
+# build unannounced. Bump it on purpose, in its own commit.
+[toolchain]
+channel = "1.100.0"
+components = ["rustfmt", "clippy"]
+profile = "minimal"
