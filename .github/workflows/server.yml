@@ -1,0 +1,76 @@
+name: Server
+
+on:
+  push:
+    branches: [main, rebuild]
+    paths:
+      - "apps/server/**"
+      - "rust-toolchain.toml"
+      - ".github/workflows/server.yml"
+  pull_request:
+    paths:
+      - "apps/server/**"
+      - "rust-toolchain.toml"
+      - ".github/workflows/server.yml"
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+
+defaults:
+  run:
+    working-directory: apps/server
+
+jobs:
+  check:
+    name: fmt, clippy, test (Postgres)
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: pgvector/pgvector:pg17
+        env:
+          POSTGRES_USER: lumen
+          POSTGRES_PASSWORD: lumen
+          POSTGRES_DB: lumen
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U lumen"
+          --health-interval 5s --health-timeout 5s --health-retries 12
+    env:
+      # A throwaway database that exists only for this job.
+      DATABASE_URL: postgres://lumen:lumen@localhost:5432/lumen
+    steps:
+      - uses: actions/checkout@v4
+      # Installs the version pinned in rust-toolchain.toml.
+      - run: rustup toolchain install
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: apps/server
+      - run: cargo fmt --all -- --check
+      - run: cargo clippy --workspace --all-targets --locked -- -D warnings
+      # Run every test binary even after a failure, so all failures show.
+      - run: cargo test --workspace --locked --no-fail-fast
+      # Clients are built against the committed contract; it must match the
+      # code. Active once Phase 1 adds openapi.json and the `openapi` command.
+      - name: openapi.json is current
+        if: hashFiles('apps/server/openapi.json') != ''
+        run: |
+          cargo run --locked -q -p lumen-server -- openapi > "$RUNNER_TEMP/openapi.json"
+          diff -u openapi.json "$RUNNER_TEMP/openapi.json"
+
+  deny:
+    name: cargo deny (advisories, licenses, sources)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: EmbarkStudios/cargo-deny-action@v2
+        with:
+          manifest-path: apps/server/Cargo.toml
+          command: check

@@ -1,0 +1,50 @@
+name: Web
+
+on:
+  push:
+    branches: [main, rebuild]
+    paths:
+      - "apps/web/**"
+      - "apps/server/openapi.json"
+      - ".github/workflows/web.yml"
+  pull_request:
+    paths:
+      - "apps/web/**"
+      - "apps/server/openapi.json"
+      - ".github/workflows/web.yml"
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    working-directory: apps/web
+
+jobs:
+  check:
+    name: typecheck, lint, test, build, budgets
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      # The pnpm version comes from package.json's packageManager field.
+      - uses: pnpm/action-setup@v4
+        with:
+          package_json_file: apps/web/package.json
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+          cache-dependency-path: apps/web/pnpm-lock.yaml
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm typecheck
+      - run: pnpm exec biome ci .
+      - run: pnpm test
+      - run: pnpm check:locales
+      - run: pnpm build
+      - name: Initial JS budget (200 KB gzip, docs/PERFORMANCE.md)
+        run: pnpm check:size
