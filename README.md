@@ -13,7 +13,7 @@ A fast, self-hostable RSS and information reader written in Rust, for you or a s
 > - AI with your own key or a local model (Anthropic, OpenAI, Gemini, OpenRouter, Ollama, any OpenAI-compatible server): summaries, bilingual translation, a chat that can search and read your feeds (plus MCP tools), AI shortcuts, scheduled AI reports, sorting by relevance, read aloud, transcripts for episodes without one, and search by meaning
 > - highlights with notes on any passage
 > - accounts: each person has their own library; admins add users; sessions and personal API tokens can be reviewed and revoked
-> - a desktop app (macOS, Windows, Linux) that runs Lumen on your computer or connects to your server, with a tray, unread badge, native notifications and `lumen://` / `feed:` links
+> - a desktop app (macOS, Windows, Linux) that runs Lumen on your computer or connects to your server, with a tray, unread badge, native notifications and `lumen://` / `feed:` links, and the same app on iPhone (connects to your server; simulator builds for now)
 > - the interface in English, 简体中文 and 日本語; accent colours, fonts and article typography, custom CSS, rebindable shortcuts, code colouring, a table of contents, print / PDF and quote cards
 > - offline reading of recent lists and opened entries (the same cache makes the app appear instantly, then refresh), a welcome tour with starter feeds, admin backups, and the `lumen` command-line client
 >
@@ -59,6 +59,21 @@ cargo run -p lumen-desktop                           # development build
 ```
 
 On Linux you need the system web view first (`libwebkit2gtk-4.1-dev`, `libayatana-appindicator3-dev`, `librsvg2-dev`). See [ADR 0010](docs/ADR/0010-desktop.md) for how it works.
+
+### iPhone app
+
+The same app runs on iPhone ([ADR 0011](docs/ADR/0011-ios-app.md)): it connects to your Lumen server (enter its address, then sign in), shows the unread count on its icon, opens `lumen://` and `feed:` links and sends other links to Safari. There's no built-in server on the phone. It isn't on the App Store or TestFlight yet; to run it in the simulator you need a Mac with Xcode, the Rust iOS targets, XcodeGen and CocoaPods:
+
+```bash
+rustup target add aarch64-apple-ios aarch64-apple-ios-sim
+brew install xcodegen cocoapods
+cargo install tauri-cli --version "^2.9" --locked
+cd crates/desktop
+cargo tauri ios build --debug --target aarch64-sim   # unsigned simulator build in gen/apple/build/arm64-sim/Lumen.app
+cargo tauri ios dev                                  # or build, install and launch on a simulator
+```
+
+A phone or TestFlight build needs an Apple Developer team (`bundle > iOS > developmentTeam` in `tauri.conf.json` or `APPLE_DEVELOPMENT_TEAM`). Servers on your local network (`.local` names, private addresses) may use plain `http://`; anything on the internet needs `https://`.
 
 ### UI development
 

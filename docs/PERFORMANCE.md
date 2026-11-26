@@ -4,7 +4,7 @@ Budgets Lumen is held to, how each is checked, and the latest measurement. CI en
 
 | What | Budget | How it's checked | Latest (2026-11-26, after M7) |
 |---|---|---|---|
-| Web UI first load (WASM + JS + CSS, gzipped) | **< 1.5 MB** | **CI** (`web` job) | ≈ 1.17 MB: 1,166,844 bytes (one bundle; translations load separately) |
+| Web UI first load (WASM + JS + CSS, gzipped) | **< 1.5 MB** | **CI** (`web` job) | ≈ 1.17 MB: 1,169,508 bytes (one bundle; translations load separately; +2.7 KB for the iPhone touch fixes) |
 | Warm reload: subscriptions, first list page and an opened article on screen | — (measured, no budget) | by hand: Playwright, median of 7, through a proxy adding 300 ms to every API call (see History) | tree 357 ms, list 362 ms, article 369 ms (before the cache: 669, 964 and 983 ms) |
 | Docker image (linux/amd64, unpacked) | **< 50 MB** | **CI** (`docker` job) | 46.1 MB: 48,298,130 bytes (arm64 build, local, after M7; 45.4 MB at M6) |
 | Server memory at idle (Docker, empty library) | < 40 MiB | by hand (`docker stats`) | ≈ 20 MiB |

@@ -47,7 +47,7 @@ Paths in the second column are relative to the root of the Folo repository (the 
 ## Summary counts
 
 <!-- SUMMARY-START -->
-Last updated: 2026-11-26 (M1–M7 complete, plus the post-M7 UI fixes), against a local clone of the Folo repository.
+Last updated: 2026-11-26 (M1–M7 complete, plus the post-M7 UI fixes and the iPhone app), against a local clone of the Folo repository.
 
 **Folo parity rows: 478** (every row above "Lumen additions beyond Folo"; 464 originally, plus 11 rows split out of M2 rows whose later-milestone parts moved to M3/M4/M5/M7, and 3 split out in M5: MCP OAuth sign-in, highlights, speech-to-text transcripts)
 
@@ -60,9 +60,9 @@ Last updated: 2026-11-26 (M1–M7 complete, plus the post-M7 UI fixes), against 
 | ⬜ todo (M5) AI | 0 |
 | ⬜ todo (M6) Desktop/Tauri | 0 |
 | ⬜ todo (M7) Polish & settings | 0 |
-| ⬜ later (owner's call) | 1 |
+| ⬜ later (owner's call) | 0 |
 | 🔁 intentionally replaced | 93 |
-| ✅ done | 384 |
+| ✅ done | 385 |
 
 **Lumen additions: 30 rows** (all done, including smart folders, IMAP inboxes, ntfy/Gotify/Telegram, eight extra integrations, public list pages, local Ollama, Piper speech, semantic search, the desktop app's local and remote modes and the `lumen` CLI)
 
@@ -322,7 +322,7 @@ Folo stores integration secrets locally and never uploads them. The tab has sear
 | Use different font size for content (`useDifferentFontSizeForContent`, default `false`), content font size (`mobileContentFontSize`, default 16) | apps/mobile/src/atoms/settings/ui.ts | Article text size separate from the interface size | ✅ done (M7) |
 | Reader text color (`readerTextColor`: Default / High Contrast / Soft / Warm) | apps/mobile/src/modules/settings/routes/Reading.tsx | Settings › Appearance › Text colour: Default / High contrast / Soft / Warm | ✅ done (M7) |
 | Hide header while reading (`autoHideReaderHeader`, default `false`) | apps/mobile/src/modules/settings/routes/Reading.tsx | Settings › Appearance › “Hide the article header while scrolling” | ✅ done (M7) |
-| Haptic feedback (`hapticFeedback`, default `true`) | apps/mobile/src/atoms/settings/ui.ts | — | 🔁 intentionally replaced — no native mobile app (responsive web/PWA only) |
+| Haptic feedback (`hapticFeedback`, default `true`) | apps/mobile/src/atoms/settings/ui.ts | — | 🔁 intentionally replaced — the iPhone app shows the web UI, which has no haptics |
 | Show unread count in view and subscription list (`showUnreadCountViewAndSubscriptionMobile`) | packages/internal/shared/src/settings/defaults.ts | `sidebar.show_unread_counts` covers this | ✅ done (M2) |
 | Show unread count on app icon (`showUnreadCountBadgeMobile`) | packages/internal/shared/src/settings/defaults.ts | Desktop app: dock badge with the unread count (the PWA Badging API isn't used) | ✅ done (M6) |
 | Onboarding reading preference: Conservative (on click) / Balanced (on scroll) / Radical (on display) | locales/mobile/default/en.json (`onboarding.reading_*`) | Welcome tour step: when I open them / also when I scroll past / as soon as they've been on screen | ✅ done (M7) |
@@ -607,7 +607,7 @@ Folo calls a rule an "action". Each rule has a name, an enabled flag, a conditio
 | New-entry notifications via the Action operation | packages/internal/store/src/modules/action/constant.ts | Rule → notify | ✅ done (M4) |
 | Desktop OS notifications (Electron) | apps/desktop/layer/main | Native notifications for rule notifications while the window is in the background (notification plugin) | ✅ done (M6) |
 | Web push notifications (browser) | apps/desktop/layer/renderer/src/modules/settings/tabs/notifications.tsx | Web Push with VAPID from the server (RFC 8291/8292, no third-party service), service worker shows it and opens the entry | ✅ done (M4) |
-| Mobile push notifications (FCM/APNs) | apps/mobile; locales/mobile/default/en.json (`permission.notification_denied`) | ntfy / Gotify / Telegram push instead (see additions) | 🔁 intentionally replaced — no native mobile app; self-hosted push channels |
+| Mobile push notifications (FCM/APNs) | apps/mobile; locales/mobile/default/en.json (`permission.notification_denied`) | ntfy / Gotify / Telegram push instead (see additions) | 🔁 intentionally replaced — APNs needs an Apple Developer account and a push relay, so the iPhone app shows the unread badge and notifications while it runs; self-hosted push channels |
 | Email notification of AI task results | locales/ai/en.json (`tasks.notify.email*`) | SMTP notification channel | ✅ done (M5) |
 | In-app toast for app update available / upgraded | locales/app/en.json (`notify.*`) | Toast “Lumen x.y is available” with “Restart to update” | ✅ done (M6) |
 
@@ -707,7 +707,7 @@ Source of the defaults: `apps/desktop/layer/renderer/src/modules/command/hooks/u
 | Proxy for app traffic | apps/desktop/layer/main/src/lib/proxy.ts | The built-in server uses Settings › Feeds › Proxy; remote mode uses the server's | 🔁 intentionally replaced — the server's own proxy setting covers Lumen's traffic |
 | Window blur/vibrancy (opaque sidebar setting) | apps/desktop/layer/renderer/src/modules/settings/tabs/appearance.tsx | — | 🔁 intentionally replaced — Lumen uses opaque surfaces (ADR 0011) |
 | Web build of the same app (browser) | apps/desktop (vite.config.ts, wrangler.jsonc) | Leptos WASM web UI served by the Axum server | ✅ done (M2) |
-| Native mobile apps (iOS / Android, React Native) | apps/mobile | Native mobile apps were left for later by the owner (ADR 0011); the web UI works in mobile browsers | ⬜ later |
+| Native mobile apps (iOS / Android, React Native) | apps/mobile | iPhone app from the desktop app's code (Tauri 2 iOS, ADR 0011): connects to your server, unread badge, `lumen://` / `feed:` links, Safari for outside links; simulator builds in CI, no App Store / TestFlight build yet (needs an Apple Developer team). No Android app | ✅ done (post-M7, iPhone) |
 | Settings sync across devices through the Folo account (with sync indicator, offline, sync queue) | apps/desktop/layer/renderer/src/modules/settings/helper/sync-queue.ts; apps/desktop/layer/renderer/src/modules/settings/helper/SyncIndicator.tsx; locales/app/en.json (`sync_indicator.*`) | Settings live on the self-hosted server; desktop Remote mode reads and writes them there; per-device keys stay local | 🔁 intentionally replaced — self-hosted server instead of Folo cloud sync |
 | Offline local database cache (SQLite/IndexedDB on the client, rebuildable) | packages/internal/database | Local mode works offline; remote mode keeps recent lists and opened entries in the service worker and queues read/star changes (ADR 0011). The same cache gives an instant first paint: the tree, list and article show from it, then refresh (ADR 0012) | ✅ done (M7) |
 
