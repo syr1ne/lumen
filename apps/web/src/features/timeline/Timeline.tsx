@@ -23,7 +23,7 @@ import { t } from "../../i18n";
 import { errorText } from "../../lib/errors";
 import { setShowShorts, setUnreadOnly, showShorts, unreadOnly } from "../../lib/prefs";
 import { type ReaderState, scopeMarkRead, scopeTitle, scopeView, VIEW } from "../layout/state";
-import { newEntries, searchOpen, setDrawerOpen, setNewEntries, setSearchOpen } from "../layout/ui";
+import { newEntries, searchOpen, setNewEntries, setSearchOpen } from "../layout/ui";
 import { isShort } from "../media/media";
 import { PictureTile, Row, SocialCard, VideoTile } from "./Cards";
 
@@ -172,14 +172,6 @@ export function Timeline(props: { state: ReaderState; onLoaded: (get: LoadedEntr
   return (
     <section class="timeline" aria-label={t("timeline.label")}>
       <header class="pane-head">
-        <button
-          type="button"
-          class="icon-button only-narrow"
-          aria-label={t("nav.open_menu")}
-          onClick={() => setDrawerOpen(true)}
-        >
-          <Icon name="menu" />
-        </button>
         <h1 class="pane-title">
           {props.state.query()
             ? t("timeline.search_results", { q: props.state.query() })

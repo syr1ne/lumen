@@ -25,7 +25,8 @@ const oneOf =
 const isBool = (v: unknown): v is boolean => typeof v === "boolean";
 
 export const [theme, setTheme] = pref<Theme>("theme", "system", oneOf("system", "light", "dark"));
-export const [sidebarSide, setSidebarSide] = pref<Side>("sidebarSide", "left", oneOf("left", "right"));
+/** The sidebar sits on the right by default; the layout mirrors with it. */
+export const [sidebarSide, setSidebarSide] = pref<Side>("sidebarSide", "right", oneOf("left", "right"));
 export const [layout, setLayout] = pref<Layout>("layout", "auto", oneOf("auto", "three", "wide"));
 export const [markReadOnOpen, setMarkReadOnOpen] = pref("markReadOnOpen", true, isBool);
 export const [unreadOnly, setUnreadOnly] = pref("unreadOnly", false, isBool);

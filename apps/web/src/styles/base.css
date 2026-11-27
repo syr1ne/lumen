@@ -1,57 +1,105 @@
-/* Design tokens. Light by default, dark from the system or data-theme. */
+/* Design tokens. Light by default, dark from the system or data-theme.
+   The look: hairline grids (1 px rules between square cells), monospace
+   uppercase labels, a serif for reading. */
 :root {
-  --bg: #f6f5f1;
-  --surface: #ffffff;
-  --sidebar: #efede7;
-  --fg: #1c1b19;
-  --muted: #6b6860;
-  --line: #dedbd2;
-  --accent: #b4531e;
+  --bg: #f4f3ee;
+  --surface: #fbfaf6;
+  --sidebar: #efede6;
+  --fg: #17171a;
+  --muted: #6b6861;
+  --faint: #8b877e;
+  --line: rgb(23 23 26 / 0.14);
+  --line-strong: rgb(23 23 26 / 0.32);
+  --hover: rgb(23 23 26 / 0.045);
+  --accent: #0b7560;
   --accent-fg: #ffffff;
-  --accent-soft: #f6e3d6;
-  --selected: #ebe7dd;
-  --danger: #b3261e;
-  --ok: #2e7d32;
-  --radius: 8px;
+  --accent-soft: rgb(11 117 96 / 0.09);
+  --selected: rgb(11 117 96 / 0.09);
+  --inverse: #17171a;
+  --inverse-fg: #f4f3ee;
+  --star: #a8670d;
+  --danger: #b42318;
+  --ok: #0b7560;
+  --scrim: rgb(0 0 0 / 0.32);
+  --radius: 0;
   --font:
-    system-ui, -apple-system, "Segoe UI", "Hiragino Sans", "PingFang SC", "Noto Sans CJK SC", sans-serif;
-  --reading: ui-serif, Georgia, "Hiragino Mincho ProN", "Songti SC", serif;
+    "Inter Variable", "Inter", system-ui, -apple-system, "Segoe UI", "Hiragino Sans", "PingFang SC",
+    "Noto Sans CJK SC", sans-serif;
+  --mono: "Geist Mono", ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  --reading: "Iowan Old Style", Charter, ui-serif, Georgia, "Hiragino Mincho ProN", "Songti SC", serif;
+  /* Grid cells: the hit target of every button. */
+  --cell: 48px;
+  --cell-tall: 56px;
+  --strip: 44px;
+  --ease: cubic-bezier(0.2, 0.7, 0.2, 1);
+  --fast: 160ms;
+  --slow: 260ms;
   color-scheme: light;
   font-family: var(--font);
 }
 
+@media (pointer: coarse) {
+  :root {
+    --cell: 52px;
+    --cell-tall: 60px;
+  }
+}
+
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) {
-    --bg: #161614;
-    --surface: #1e1e1b;
-    --sidebar: #1a1a18;
+    --bg: #0f0f10;
+    --surface: #141415;
+    --sidebar: #111112;
     --fg: #ecebe6;
-    --muted: #9a978e;
-    --line: #34332f;
-    --accent: #e08a52;
-    --accent-fg: #1a1009;
-    --accent-soft: #3a2a1f;
-    --selected: #2a2925;
-    --danger: #ef7d73;
-    --ok: #81c784;
+    --muted: #b4b0a7;
+    --faint: #7d7970;
+    --line: rgb(236 235 230 / 0.11);
+    --line-strong: rgb(236 235 230 / 0.28);
+    --hover: rgb(236 235 230 / 0.05);
+    --accent: #45cfac;
+    --accent-fg: #06201a;
+    --accent-soft: rgb(69 207 172 / 0.1);
+    --selected: rgb(69 207 172 / 0.1);
+    --inverse: #ecebe6;
+    --inverse-fg: #0f0f10;
+    --star: #f0b54b;
+    --danger: #f97066;
+    --ok: #45cfac;
+    --scrim: rgb(0 0 0 / 0.55);
     color-scheme: dark;
   }
 }
 
 :root[data-theme="dark"] {
-  --bg: #161614;
-  --surface: #1e1e1b;
-  --sidebar: #1a1a18;
+  --bg: #0f0f10;
+  --surface: #141415;
+  --sidebar: #111112;
   --fg: #ecebe6;
-  --muted: #9a978e;
-  --line: #34332f;
-  --accent: #e08a52;
-  --accent-fg: #1a1009;
-  --accent-soft: #3a2a1f;
-  --selected: #2a2925;
-  --danger: #ef7d73;
-  --ok: #81c784;
+  --muted: #b4b0a7;
+  --faint: #7d7970;
+  --line: rgb(236 235 230 / 0.11);
+  --line-strong: rgb(236 235 230 / 0.28);
+  --hover: rgb(236 235 230 / 0.05);
+  --accent: #45cfac;
+  --accent-fg: #06201a;
+  --accent-soft: rgb(69 207 172 / 0.1);
+  --selected: rgb(69 207 172 / 0.1);
+  --inverse: #ecebe6;
+  --inverse-fg: #0f0f10;
+  --star: #f0b54b;
+  --danger: #f97066;
+  --ok: #45cfac;
+  --scrim: rgb(0 0 0 / 0.55);
   color-scheme: dark;
+}
+
+/* Motion is decoration: none for people who ask for less. Every transition
+   and animation takes its time from these two. */
+@media (prefers-reduced-motion: reduce) {
+  :root {
+    --fast: 0ms;
+    --slow: 0ms;
+  }
 }
 
 *,

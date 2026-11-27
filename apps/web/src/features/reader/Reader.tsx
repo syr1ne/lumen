@@ -10,6 +10,7 @@ import { dateTime, t } from "../../i18n";
 import { errorText } from "../../lib/errors";
 import { safeUrl, textParagraph } from "../../lib/html";
 import { markReadOnOpen } from "../../lib/prefs";
+import { AskAi } from "../layout/Chrome";
 import type { ReaderState } from "../layout/state";
 import { feedHtmlClick, prepareHtml } from "../media/article";
 import { audioOf, hasTranscript, imageSrc, videoOf } from "../media/media";
@@ -98,6 +99,29 @@ export function Reader(props: { state: ReaderState }) {
           >
             <Icon name="back" />
           </button>
+          <div class="tool-group lead not-narrow">
+            <AskAi />
+            <Show when={query.data?.url}>
+              <button
+                type="button"
+                class="cell"
+                aria-pressed={showFull()}
+                aria-busy={fullBusy()}
+                disabled={fullBusy()}
+                onClick={() => {
+                  const e = query.data;
+                  if (!e) return;
+                  if (showFull()) setShowFull(false);
+                  else void loadFull(e.id);
+                }}
+              >
+                <Show when={fullBusy()} fallback={<Icon name="text" size={16} />}>
+                  <Spinner label={t("status.loading")} />
+                </Show>
+                {showFull() ? t("reader.show_feed_text") : t("reader.show_full_text")}
+              </button>
+            </Show>
+          </div>
           <Show when={query.data}>
             {(e) => (
               <div class="tool-group">
@@ -163,7 +187,7 @@ export function Reader(props: { state: ReaderState }) {
           <Show when={query.data}>
             {(e) => (
               <article class="article">
-                <p class="article-feed">{e().feed_title}</p>
+                <p class="article-feed label">{e().feed_title}</p>
                 <h1 class="article-title">
                   <Show when={safeUrl(e().url)} fallback={e().title || t("entry.untitled")}>
                     {(url) => (
@@ -190,31 +214,25 @@ export function Reader(props: { state: ReaderState }) {
                   </p>
                 </Show>
                 <EntryMedia entry={e()} />
-                <p class="article-byline muted">
+                <p class="article-byline label">
                   <Show when={e().author}>
                     <span>{e().author}</span>
-                    {" · "}
                   </Show>
                   <time dateTime={e().published_at ?? e().sort_at}>
                     {dateTime(e().published_at ?? e().sort_at)}
                   </time>
                 </p>
                 <Show when={e().url}>
-                  <div class="article-tools">
-                    <button
-                      type="button"
-                      class="toggle"
-                      aria-pressed={showFull()}
-                      disabled={fullBusy()}
-                      onClick={() => (showFull() ? setShowFull(false) : void loadFull(e().id))}
-                    >
-                      <Icon name="text" size={14} />{" "}
-                      {showFull() ? t("reader.show_feed_text") : t("reader.show_full_text")}
-                    </button>
-                    <Show when={fullBusy()}>
-                      <Spinner label={t("status.loading")} />
-                    </Show>
-                  </div>
+                  <button
+                    type="button"
+                    class="toggle only-narrow-reader"
+                    aria-pressed={showFull()}
+                    disabled={fullBusy()}
+                    onClick={() => (showFull() ? setShowFull(false) : void loadFull(e().id))}
+                  >
+                    <Icon name="text" size={14} />
+                    {showFull() ? t("reader.show_feed_text") : t("reader.show_full_text")}
+                  </button>
                 </Show>
                 <FormStatus error={fullError()} />
                 {/* Feed HTML is sanitised on the server before storage, and the CSP blocks scripts. */}

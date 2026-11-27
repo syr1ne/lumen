@@ -1,17 +1,19 @@
-import { A, useLocation } from "@solidjs/router";
+import { A } from "@solidjs/router";
 import { createMemo, createSignal, For, type JSX, Show } from "solid-js";
 import type { Subscription } from "../../api/client";
 import { useLibrary, useSmartCounts, useSmartFolders } from "../../api/queries";
 import { Icon, type IconName } from "../../components/Icon";
 import { t } from "../../i18n";
+import { setSidebarSide, sidebarSide } from "../../lib/prefs";
+import { displayKeys } from "../../lib/shortcuts";
 import { readPref, writePref } from "../../lib/storage";
-import { VIEW_KEYS } from "../layout/state";
 import {
   setAddFeedOpen,
   setDrawerOpen,
   setEditing,
   setListDialog,
   setNewFolderOpen,
+  setPaletteOpen,
   setSmartDialog,
 } from "../layout/ui";
 import { buildTree, type FolderNode } from "./tree";
@@ -167,50 +169,58 @@ function FolderItem(props: { node: FolderNode }): JSX.Element {
   );
 }
 
-const VIEW_ICONS: IconName[] = ["article", "social", "image", "video", "audio", "bell"];
-
 export function Sidebar() {
   const library = useLibrary();
   const smartFolders = useSmartFolders();
   const smartCounts = useSmartCounts();
-  const viewUnread = createMemo(() => {
-    const counts = [0, 0, 0, 0, 0, 0];
-    for (const s of library.data?.subscriptions ?? [])
-      counts[s.view_type] = (counts[s.view_type] ?? 0) + s.unread_count;
-    return counts;
-  });
   const tree = createMemo(() => (library.data ? buildTree(library.data) : undefined));
-  const location = useLocation();
   return (
     <nav class="sidebar" aria-label={t("nav.label")}>
-      <div class="sidebar-head">
-        <span class="brand">Lumen</span>
+      <div class="sidebar-tools cells">
         <button
           type="button"
-          class="icon-button"
+          class="cell primary"
           aria-label={t("feed.add")}
+          title={t("feed.add")}
           onClick={() => setAddFeedOpen(true)}
         >
           <Icon name="plus" />
+        </button>
+        <button
+          type="button"
+          class="cell"
+          aria-label={t("command.palette")}
+          title={`${t("command.palette")} (${displayKeys("mod+k")})`}
+          onClick={() => {
+            setDrawerOpen(false);
+            setPaletteOpen(true);
+          }}
+        >
+          <Icon name="search" />
+        </button>
+        <A
+          href="/settings"
+          class="cell"
+          aria-label={t("nav.settings")}
+          title={t("nav.settings")}
+          onClick={() => setDrawerOpen(false)}
+        >
+          <Icon name="settings" />
+        </A>
+        <button
+          type="button"
+          class="cell"
+          aria-label={sidebarSide() === "right" ? t("layout.sidebar_left") : t("layout.sidebar_right")}
+          title={sidebarSide() === "right" ? t("layout.sidebar_left") : t("layout.sidebar_right")}
+          onClick={() => setSidebarSide(sidebarSide() === "right" ? "left" : "right")}
+        >
+          <Icon name={sidebarSide() === "right" ? "panel-left" : "panel-right"} />
         </button>
       </div>
       <div class="sidebar-scroll">
         <NavLink href="/" end icon="all" label={t("nav.all")} count={tree()?.unread ?? 0} />
         <NavLink href="/starred" icon="star" label={t("nav.starred")} />
         <NavLink href="/later" icon="bookmark" label={t("nav.read_later")} />
-        <div class="sidebar-section">
-          <span>{t("nav.views")}</span>
-        </div>
-        <For each={VIEW_ICONS}>
-          {(icon, view) => (
-            <NavLink
-              href={`/view/${view()}`}
-              icon={icon}
-              label={t(VIEW_KEYS[view()] ?? "view.articles")}
-              count={viewUnread()[view()] ?? 0}
-            />
-          )}
-        </For>
         <div class="sidebar-section">
           <span>{t("nav.smart_folders")}</span>
           <button
@@ -296,17 +306,6 @@ export function Sidebar() {
             </>
           )}
         </Show>
-      </div>
-      <div class="sidebar-foot">
-        <A
-          href="/settings"
-          class="nav-item"
-          classList={{ active: location.pathname.startsWith("/settings") }}
-          onClick={() => setDrawerOpen(false)}
-        >
-          <Icon name="settings" />
-          <span class="nav-label">{t("nav.settings")}</span>
-        </A>
       </div>
     </nav>
   );

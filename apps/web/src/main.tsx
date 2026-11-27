@@ -2,6 +2,10 @@ import { render } from "solid-js/web";
 import { App } from "./App";
 import { locale } from "./i18n";
 import { applyTheme } from "./lib/prefs";
+// Self-hosted fonts (no third-party requests); each loads only the scripts a page uses.
+import "@fontsource-variable/inter/wght.css";
+import "@fontsource/geist-mono/500.css";
+import "@fontsource/geist-mono/700.css";
 import "./styles/base.css";
 import "./styles/app.css";
 

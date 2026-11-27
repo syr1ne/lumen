@@ -35,6 +35,10 @@ const PATHS = {
   text: "M5 6h14M5 10h14M5 14h10M5 18h8",
   share:
     "M18 8a3 3 0 1 0-2.8-4M6 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM18 22a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM8.6 13.5l6.8 4M15.4 6.5l-6.8 4",
+  spark:
+    "M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8zM19 16l.8 2.2L22 19l-2.2.8L19 22l-.8-2.2L16 19l2.2-.8z",
+  "panel-left": "M3 4h18v16H3zM9 4v16M16 10l-2 2 2 2",
+  "panel-right": "M3 4h18v16H3zM15 4v16M8 10l2 2-2 2",
 } as const;
 
 export type IconName = keyof typeof PATHS;

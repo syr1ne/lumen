@@ -5,6 +5,7 @@
 // re-emits each event as `lumen://event`.
 
 import type { QueryClient } from "@tanstack/solid-query";
+import { createSignal } from "solid-js";
 import type { LiveEvent } from "./client";
 import { onShellEvent } from "./desktop";
 import { keys } from "./queries";
@@ -36,6 +37,9 @@ export function targetsFor(event: LiveEvent): Target[] {
       return ["lists", "details", "library"];
   }
 }
+
+/** Whether the live stream is connected (the "live" mark in the header). */
+export const [liveConnected, setLiveConnected] = createSignal(false);
 
 const EVENT_NAMES = [
   "entries_added",
@@ -83,8 +87,11 @@ export function connectLiveEvents(
       // The token stopped working (revoked elsewhere): back to sign-in.
       onShellEvent("lumen://signed-out", () => void qc.invalidateQueries({ queryKey: keys.session })),
     ];
+    // The shell holds the stream and reconnects it itself.
+    setLiveConnected(true);
     return () => {
       stopTimer();
+      setLiveConnected(false);
       for (const s of stops) void s.then((stop) => stop());
     };
   }
@@ -110,11 +117,13 @@ export function connectLiveEvents(
       if (opened) dispatch({ type: "resync" } as LiveEvent);
       opened = true;
       delay = 1_000;
+      setLiveConnected(true);
     };
     // EventSource retries network errors by itself, but gives up for good on
     // an HTTP error (401, a proxy's 502). Then check the session (a 401
     // sends people to sign in) and try again later, backing off.
     es.onerror = () => {
+      setLiveConnected(false);
       if (es.readyState !== EventSource.CLOSED) return;
       void qc.invalidateQueries({ queryKey: keys.session });
       retry = setTimeout(open, delay);
@@ -127,5 +136,6 @@ export function connectLiveEvents(
     stopTimer();
     clearTimeout(retry);
     source?.close();
+    setLiveConnected(false);
   };
 }

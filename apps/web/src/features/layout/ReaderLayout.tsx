@@ -17,6 +17,7 @@ import { PlayerBar } from "../media/PlayerBar";
 import { Reader } from "../reader/Reader";
 import { SmartFolderDialog } from "../rules/SmartFolderDialog";
 import { Timeline } from "../timeline/Timeline";
+import { BottomBar, BrandCell, ViewStrip } from "./Chrome";
 import { useReaderState } from "./state";
 import { drawerOpen, setDrawerOpen } from "./ui";
 import { VersionBanner } from "./VersionBanner";
@@ -44,6 +45,8 @@ export function ReaderLayout() {
       data-drawer={drawerOpen() ? "" : undefined}
     >
       <VersionBanner />
+      <BrandCell />
+      <ViewStrip />
       <Sidebar />
       <button
         type="button"
@@ -55,6 +58,7 @@ export function ReaderLayout() {
       <Timeline state={state} onLoaded={(get) => setLoaded(() => get)} />
       <Reader state={state} />
       <PlayerBar />
+      <BottomBar state={state} commands={commands} />
       <Lightbox />
       <SmartFolderDialog />
       <ListDialog />
