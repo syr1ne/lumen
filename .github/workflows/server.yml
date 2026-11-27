@@ -92,12 +92,15 @@ jobs:
               - 'apps/server/Dockerfile'
               - 'apps/server/.dockerignore'
               - 'apps/server/Cargo.lock'
+              - 'apps/web/package.json'
+              - 'apps/web/pnpm-lock.yaml'
       - if: steps.changes.outputs.image == 'true'
         uses: docker/setup-buildx-action@v3
       - if: steps.changes.outputs.image == 'true'
         uses: docker/build-push-action@v6
         with:
           context: apps/server
+          build-contexts: web=apps/web
           push: false
           cache-from: type=gha
           cache-to: type=gha,mode=max

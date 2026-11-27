@@ -11,6 +11,7 @@ on:
     branches: [main]
     paths:
       - "apps/server/**"
+      - "apps/web/**"
       - ".github/workflows/release-server.yml"
   workflow_dispatch:
 
@@ -49,6 +50,7 @@ jobs:
         uses: docker/build-push-action@v6
         with:
           context: apps/server
+          build-contexts: web=apps/web
           platforms: ${{ matrix.platform }}
           outputs: type=image,name=${{ env.IMAGE }},push-by-digest=true,name-canonical=true,push=true
           cache-from: type=gha,scope=${{ matrix.platform }}

@@ -1,9 +1,10 @@
 # syntax=docker/dockerfile:1.7
-# lumen-server: a static musl binary on an empty distroless base, built for
-# linux/amd64 and linux/arm64 (release builds use native runners, no QEMU).
-# Build context: apps/server.
+# lumen-server: a static musl binary plus the web client on an empty
+# distroless base, built for linux/amd64 and linux/arm64 (release builds use
+# native runners, no QEMU). Build context: apps/server, with apps/web as the
+# named context "web":
 #
-#   docker build -t lumen-server apps/server
+#   docker build --build-context web=apps/web -t lumen-server apps/server
 
 ARG RUST_VERSION=1.100.0
 FROM rust:${RUST_VERSION}-alpine AS chef
@@ -23,11 +24,22 @@ COPY . .
 RUN cargo build --release --locked -p lumen-server \
  && cp target/release/lumen-server /lumen-server
 
+# ── The web client (TypeScript; static files) ────────────────────────────────
+FROM node:24-alpine AS webui
+RUN corepack enable
+WORKDIR /web
+COPY --from=web package.json pnpm-lock.yaml ./
+RUN pnpm install --frozen-lockfile
+COPY --from=web . .
+RUN pnpm build
+
 # Empty base: CA certificates, tzdata, /etc/passwd, non-root user (uid 65532).
 # No libc, no shell.
 FROM gcr.io/distroless/static-debian12:nonroot
 COPY --from=builder /lumen-server /usr/local/bin/lumen-server
+COPY --from=webui /web/dist /web
 ENV LUMEN_LISTEN=0.0.0.0:8080 \
+    LUMEN_WEB_DIR=/web \
     RUST_LOG=info,sqlx=warn
 EXPOSE 8080
 HEALTHCHECK --interval=30s --timeout=5s --start-period=20s --retries=3 \

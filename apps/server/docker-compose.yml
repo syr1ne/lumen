@@ -2,7 +2,7 @@
 #
 #   cd apps/server
 #   echo "LUMEN_DB_PASSWORD=$(openssl rand -hex 24)" > .env
-#   docker compose up -d          →   http://localhost:8080/api/v1/meta
+#   docker compose up -d          →   http://localhost:8080
 #
 # The port is published on 127.0.0.1 only. To reach Lumen from other
 # machines, put a reverse proxy with TLS in front, then set LUMEN_PUBLIC_URL
@@ -11,7 +11,11 @@
 services:
   lumen:
     image: ghcr.io/syr1ne/lumen-server:latest
-    build: .
+    build:
+      context: .
+      # The web client is built into the image from apps/web.
+      additional_contexts:
+        web: ../web
     restart: unless-stopped
     depends_on:
       db:
