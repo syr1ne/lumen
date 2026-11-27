@@ -1,6 +1,6 @@
-// Star, read later and read / unread for one entry, on list rows (shown on
-// hover or keyboard focus, with quick look), tiles (the same, over the
-// picture) and Social cards (always shown, with "open the original").
+// Star, read later and read / unread for one entry, on list rows, tiles and
+// Social posts: shown on hover or keyboard focus, with quick look (and
+// "open the original" on Social posts, always shown on touch screens there).
 
 import { useQueryClient } from "@tanstack/solid-query";
 import { Show } from "solid-js";
@@ -14,12 +14,14 @@ import { setQuickLook } from "../reader/peek";
 
 export function EntryActions(props: {
   entry: EntrySummary;
-  /** `hover`: over a row or tile; `bar`: a row of cells under a Social post. */
-  variant: "hover" | "bar";
+  /** Over a row, tile or post, shown on hover or keyboard focus. */
+  variant: "hover";
+  /** Adds "open the original". */
+  original?: boolean;
 }) {
   const qc = useQueryClient();
   const flip = (flag: EntryFlag) => void toggleEntryFlag(qc, props.entry, flag).catch(toastError);
-  const original = () => (props.variant === "bar" ? safeUrl(props.entry.url) : undefined);
+  const original = () => (props.original ? safeUrl(props.entry.url) : undefined);
   return (
     <div class="entry-actions" data-variant={props.variant}>
       <button
@@ -52,17 +54,15 @@ export function EntryActions(props: {
       >
         <Icon name={props.entry.read_at ? "check" : "circle"} size={16} />
       </button>
-      <Show when={props.variant === "hover"}>
-        <button
-          type="button"
-          class="entry-action"
-          aria-label={t("command.quick_look")}
-          title={t("reader.quick_look_key")}
-          onClick={() => setQuickLook(props.entry.id)}
-        >
-          <Icon name="eye" size={16} />
-        </button>
-      </Show>
+      <button
+        type="button"
+        class="entry-action"
+        aria-label={t("command.quick_look")}
+        title={t("reader.quick_look_key")}
+        onClick={() => setQuickLook(props.entry.id)}
+      >
+        <Icon name="eye" size={16} />
+      </button>
       <Show when={original()}>
         {(href) => (
           <a

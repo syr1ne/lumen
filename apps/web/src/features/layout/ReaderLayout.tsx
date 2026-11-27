@@ -22,7 +22,7 @@ import { BottomBar, BrandCell, TabStrip } from "./Chrome";
 import { FirstRun } from "./FirstRun";
 import { Reconnecting } from "./Reconnecting";
 import { listWidth, Resizer, setListWidth, setSidebarWidth, sidebarWidth } from "./Resizer";
-import { isHiddenScope, isMediaScope, useReaderState } from "./state";
+import { isHiddenScope, isWideScope, useReaderState } from "./state";
 import {
   addFeedOpen,
   discover,
@@ -61,12 +61,13 @@ export function ReaderLayout() {
   createEffect(() => {
     if (onHighlights()) setTimeline(undefined);
   });
-  // Pictures and Videos take the whole area beside the sidebar: no reader
-  // column; an entry opens over the grid (quick look), which keeps its place.
-  const media = createMemo(() => !onHighlights() && isMediaScope(state.scope(), library.data));
+  // Social, Pictures and Videos take the whole area beside the sidebar: no
+  // reader column; an entry opens over the list (quick look), which keeps
+  // its place.
+  const wide = createMemo(() => !onHighlights() && isWideScope(state.scope(), library.data));
   createEffect(
-    on([media, () => state.selectedId()], ([isMedia, id]) => {
-      if (!isMedia || id === undefined) return;
+    on([wide, () => state.selectedId()], ([isWide, id]) => {
+      if (!isWide || id === undefined) return;
       setQuickLook(id);
       state.close();
     }),
@@ -80,9 +81,9 @@ export function ReaderLayout() {
     navigate("/", { replace: true });
   });
   // The player's title and the lightbox's "Open entry" open it in the reader
-  // (over the grid in Pictures and Videos).
+  // (over the list in Social, Pictures and Videos).
   const openEntry = (id: number) => {
-    if (media()) {
+    if (wide()) {
       setQuickLook(id);
       return;
     }
@@ -131,7 +132,7 @@ export function ReaderLayout() {
       data-drawer={drawerOpen() ? "" : undefined}
       data-pane={pane() === "list" ? undefined : pane()}
       data-sidebar-hidden={sidebarHidden() ? "" : undefined}
-      data-media={media() ? "" : undefined}
+      data-wide={wide() ? "" : undefined}
       style={{
         // Widths people dragged (the CSS has the defaults; ⌘B's hidden sidebar wins).
         ...(sidebarWidth() !== undefined && !sidebarHidden() && { "--sidebar-w": `${sidebarWidth()}px` }),
@@ -148,7 +149,7 @@ export function ReaderLayout() {
       <Show when={!sidebarHidden()}>
         <Resizer pane="sidebar" side={sidebarSide()} width={sidebarWidth()} onWidth={setSidebarWidth} />
       </Show>
-      <Show when={!media()}>
+      <Show when={!wide()}>
         <Resizer pane="list" side={sidebarSide()} width={listWidth()} onWidth={setListWidth} />
       </Show>
       <button
@@ -172,7 +173,7 @@ export function ReaderLayout() {
       <PlayerBar onOpenEntry={openEntry} />
       <BottomBar state={state} commands={commands} />
       <LightboxHost onOpenEntry={openEntry} />
-      <ReaderHosts entries={() => timeline()?.entries() ?? []} onOpen={openEntry} media={media()} />
+      <ReaderHosts entries={() => timeline()?.entries() ?? []} onOpen={openEntry} media={wide()} />
       <Show when={addFeedOpen()}>
         <AddFeed />
       </Show>

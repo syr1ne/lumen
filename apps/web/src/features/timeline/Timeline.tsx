@@ -43,7 +43,7 @@ import {
   effectiveOrder,
   isCollection,
   isHiddenScope,
-  isMediaScope,
+  isWideScope,
   type ReaderState,
   scopeTitle,
   scopeView,
@@ -117,8 +117,8 @@ export function Timeline(props: {
   const scope = () => props.state.scope();
   const layout = createMemo(() => layoutFor(scopeView(scope(), library.data)));
   /** Pictures and Videos fill the area beside the sidebar: entries open over the grid. */
-  const media = createMemo(() => isMediaScope(scope(), library.data));
-  const openEntry = (id: number) => (media() ? setQuickLook(id) : props.state.open(id));
+  const wide = createMemo(() => isWideScope(scope(), library.data));
+  const openEntry = (id: number) => (wide() ? setQuickLook(id) : props.state.open(id));
   const all = createMemo(() => query.data?.pages.flatMap((p) => p.entries) ?? []);
   // Shorts stay out of the Videos view unless asked for.
   const entries = createMemo(() =>

@@ -13,7 +13,7 @@ import { useFullLibrary } from "../../api/queries";
 import { t } from "../../i18n";
 import { type SortOrder, sortOrder, unreadOnly } from "../../lib/prefs";
 import { scopeFolderSetting } from "../library/tree";
-import { CATEGORY, CATEGORY_KEYS, isMediaCategory, type Tab } from "./categories";
+import { CATEGORY, CATEGORY_KEYS, isWideCategory, type Tab } from "./categories";
 
 export type Scope =
   | { kind: "all" }
@@ -134,9 +134,9 @@ export function scopeView(s: Scope, library: Library | undefined): number {
 }
 
 /** Pictures and Videos lists fill the area beside the sidebar (no reader column). */
-export function isMediaScope(s: Scope, library: Library | undefined): boolean {
+export function isWideScope(s: Scope, library: Library | undefined): boolean {
   return (
-    (s.kind === "view" || s.kind === "feed" || s.kind === "folder") && isMediaCategory(scopeView(s, library))
+    (s.kind === "view" || s.kind === "feed" || s.kind === "folder") && isWideCategory(scopeView(s, library))
   );
 }
 

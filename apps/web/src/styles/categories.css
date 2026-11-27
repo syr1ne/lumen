@@ -61,12 +61,12 @@
   color: var(--fg);
 }
 
-/* Pictures and Videos: no reader column, the grid fills the area. */
-.reader-layout[data-media] > .reader {
+/* Social, Pictures and Videos: no reader column, the list fills the area. */
+.reader-layout[data-wide] > .reader {
   display: none;
 }
 @media (min-width: 701px) {
-  .reader-layout[data-layout="three"][data-media] {
+  .reader-layout[data-layout="three"][data-wide] {
     grid-template-areas:
       "banner banner banner"
       "brand strip strip"
@@ -74,7 +74,7 @@
       "player player player"
       "bar bar bar";
   }
-  .reader-layout[data-layout="three"][data-media][data-side="right"] {
+  .reader-layout[data-layout="three"][data-wide][data-side="right"] {
     grid-template-areas:
       "banner banner banner"
       "strip strip brand"
@@ -84,7 +84,7 @@
   }
 }
 @media (min-width: 1101px) {
-  .reader-layout[data-layout="auto"][data-media] {
+  .reader-layout[data-layout="auto"][data-wide] {
     grid-template-areas:
       "banner banner banner"
       "brand strip strip"
@@ -92,7 +92,7 @@
       "player player player"
       "bar bar bar";
   }
-  .reader-layout[data-layout="auto"][data-media][data-side="right"] {
+  .reader-layout[data-layout="auto"][data-wide][data-side="right"] {
     grid-template-areas:
       "banner banner banner"
       "strip strip brand"

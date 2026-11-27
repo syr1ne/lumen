@@ -30,16 +30,27 @@ import { episode, playFromList, playing } from "../media/player";
 import { masonryOn } from "./display";
 import { EntryActions } from "./EntryActions";
 
+/** The feed's own picture (its logo or icon), from the loaded library. */
+function feedImageOf(qc: ReturnType<typeof useQueryClient>, entry: EntrySummary): string | undefined {
+  return (
+    qc.getQueryData<Library>(keys.library)?.subscriptions.find((s) => s.feed_id === entry.feed_id)?.image ??
+    undefined
+  );
+}
+
 interface CardProps {
   entry: EntrySummary;
   selected: boolean;
   onOpen: () => void;
 }
 
-function Meta(props: { entry: EntrySummary }) {
+/** `hideFeed`: a Social post whose author is its feed names it once, in bold. */
+function Meta(props: { entry: EntrySummary; hideFeed?: boolean }) {
   return (
     <span class="entry-meta">
-      <span class="entry-feed">{props.entry.feed_title}</span>
+      <Show when={!props.hideFeed}>
+        <span class="entry-feed">{props.entry.feed_title}</span>
+      </Show>
       <time dateTime={props.entry.sort_at} title={dateTime(props.entry.sort_at)}>
         {relativeTime(props.entry.sort_at)}
       </time>
@@ -67,9 +78,7 @@ function Meta(props: { entry: EntrySummary }) {
 export function Row(props: CardProps & { audio?: boolean; compact?: boolean }) {
   const qc = useQueryClient();
   const thumb = () => thumbnailOf(props.entry);
-  const feedImage = () =>
-    qc.getQueryData<Library>(keys.library)?.subscriptions.find((s) => s.feed_id === props.entry.feed_id)
-      ?.image ?? undefined;
+  const feedImage = () => feedImageOf(qc, props.entry);
   const [coverBroken, setCoverBroken] = createSignal(false);
   const cover = () => (coverBroken() ? undefined : (thumb() ?? feedImage()));
   const isPlaying = () => playing() && episode()?.entryId === props.entry.id;
@@ -208,8 +217,18 @@ export function Row(props: CardProps & { audio?: boolean; compact?: boolean }) {
 /** Social posts opened with "Show more" (kept while their cards scroll away). */
 const expanded = new Set<number>();
 
-/** Social: who posted, the post itself and its pictures, read in the list. */
+/**
+ * Social (as in Folo): who posted and when, the whole post and its pictures,
+ * read in one column; the actions show on hover (always on touch screens).
+ */
 export function SocialCard(props: CardProps) {
+  const qc = useQueryClient();
+  // The author's picture, else the feed's (as in Folo), else an initial.
+  const [avatarBroken, setAvatarBroken] = createSignal<ReadonlySet<string>>(new Set());
+  const avatar = () =>
+    [props.entry.author_avatar, feedImageOf(qc, props.entry)].find(
+      (u): u is string => !!u && !avatarBroken().has(u),
+    );
   // Pictures that fail to load are left out (legacy media.rs:361-377).
   const [broken, setBroken] = createSignal<ReadonlySet<string>>(new Set());
   const images = () =>
@@ -261,15 +280,25 @@ export function SocialCard(props: CardProps) {
       classList={{ unread: !props.entry.read_at, selected: props.selected }}
       aria-current={props.selected ? "true" : undefined}
     >
-      <Show when={props.entry.author_avatar} fallback={<span class="avatar fallback">{initial()}</span>}>
+      <Show when={avatar()} keyed fallback={<span class="avatar fallback">{initial()}</span>}>
         {(src) => (
-          <img class="avatar" src={imageSrc(src())} alt="" loading="lazy" referrerpolicy="no-referrer" />
+          <img
+            class="avatar"
+            src={imageSrc(src)}
+            alt=""
+            loading="lazy"
+            referrerpolicy="no-referrer"
+            onError={() => setAvatarBroken(new Set([...avatarBroken(), src]))}
+          />
         )}
       </Show>
       <div class="social-body">
         <button type="button" class="social-head" onClick={() => props.onOpen()}>
           <strong>{props.entry.author || props.entry.feed_title}</strong>
-          <Meta entry={props.entry} />
+          <Meta
+            entry={props.entry}
+            hideFeed={!props.entry.author || props.entry.author === props.entry.feed_title}
+          />
         </button>
         {/* Sanitised on the server; scripts are blocked by the CSP too. */}
         {/* biome-ignore lint/a11y/noStaticElementInteractions: delegates clicks on the post's own links (keyboard activation fires click too). */}
@@ -349,8 +378,8 @@ export function SocialCard(props: CardProps) {
             </button>
           )}
         </Show>
-        <EntryActions entry={props.entry} variant="bar" />
       </div>
+      <EntryActions entry={props.entry} variant="hover" original />
     </article>
   );
 }

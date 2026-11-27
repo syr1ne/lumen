@@ -206,3 +206,29 @@ test("pictures fill the area beside the sidebar; a tile opens the lightbox, the 
   await expect(list.getByRole("button", { name: "Mountain" })).toBeVisible();
   await expect(page).toHaveURL(/\/view\/2$/);
 });
+
+test("social is one centred column of posts beside the sidebar, opened over the list", async ({ page }) => {
+  await follow(page, "/social.xml", 1);
+  await page.goto("/view/1");
+  const list = page.getByRole("region", { name: "Entries" });
+  await expect(list.getByText("Posting from the e2e social feed.")).toBeVisible();
+  // No reader column: the list is wide, the posts a centred column.
+  await expect(page.getByRole("region", { name: "Reader" })).toBeHidden();
+  const listBox = (await list.boundingBox()) ?? { x: 0, width: 0 };
+  expect(listBox.width).toBeGreaterThan(900);
+  const post = list.locator(".social-card").filter({ hasText: "Posting from the e2e social feed." });
+  const postBox = (await post.boundingBox()) ?? { x: 0, width: 0 };
+  expect(postBox.width).toBeLessThan(700);
+  expect(Math.abs(postBox.x - listBox.x - (listBox.width - postBox.width) / 2)).toBeLessThan(20);
+  // The author is named once; the actions show on hover.
+  await expect(post.getByText("Ana", { exact: true })).toBeVisible();
+  await post.hover();
+  await expect(post.getByRole("link", { name: "Open the original" })).toBeVisible();
+  await post.getByRole("button", { name: "Ana" }).click();
+  const look = page.getByRole("dialog", { name: "Quick look" });
+  await expect(look.getByText("Posting from the e2e social feed.")).toBeVisible();
+  await expect(look.getByRole("button", { name: "Open in the reader" })).toHaveCount(0);
+  await page.keyboard.press("Escape");
+  await expect(look).toBeHidden();
+  await expect(page).toHaveURL(/\/view\/1$/);
+});

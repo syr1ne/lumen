@@ -1418,25 +1418,47 @@ kbd {
   height: auto;
   border-radius: 0;
 }
+/* A post's pictures, as in Folo: one keeps its shape; two side by side;
+   three with the first tall on the left; four in a square grid. */
 .social-media {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 4px;
+  gap: 2px;
+  margin-top: 4px;
 }
 .social-media[data-count="1"] {
   grid-template-columns: minmax(0, 1fr);
+  justify-items: start;
+}
+.social-media:not([data-count="1"]) {
+  aspect-ratio: 16 / 9;
+  grid-template-rows: repeat(2, minmax(0, 1fr));
+}
+.social-media[data-count="2"] {
+  grid-template-rows: minmax(0, 1fr);
+}
+.social-media[data-count="3"] > .social-image:first-child {
+  grid-row: span 2;
 }
 .social-image {
+  min-height: 0;
   padding: 0;
   border: 0;
-  background: none;
+  background: var(--hover);
   cursor: zoom-in;
 }
 .social-image img {
+  display: block;
   width: 100%;
-  max-height: 320px;
+  height: 100%;
   object-fit: cover;
   border-radius: 0;
+}
+.social-media[data-count="1"] .social-image img {
+  width: auto;
+  max-width: 100%;
+  height: auto;
+  max-height: 480px;
 }
 .tile {
   position: relative;

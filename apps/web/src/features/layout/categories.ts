@@ -35,9 +35,12 @@ export function visibleCategories(): number[] {
   return visibleCells(ALL_CATEGORIES, categoryTabs());
 }
 
-/** Pictures and Videos fill the whole area beside the sidebar: no reader column. */
-export function isMediaCategory(category: number): boolean {
-  return category === CATEGORY.pictures || category === CATEGORY.videos;
+/**
+ * Social, Pictures and Videos fill the whole area beside the sidebar (as in
+ * Folo): no reader column; an entry opens over the list.
+ */
+export function isWideCategory(category: number): boolean {
+  return category === CATEGORY.social || category === CATEGORY.pictures || category === CATEGORY.videos;
 }
 
 /** A tab of the strip: All, a category, or Hidden. */

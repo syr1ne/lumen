@@ -123,8 +123,18 @@ In the Pictures and Videos categories, and for a feed or folder of either
 is no reader column in any layout. A picture opens the lightbox with its
 title, feed, star, read later, original page and full entry; a video plays
 in the lightbox's player; the full entry opens in quick look over the grid,
-which keeps its scroll position. The other categories keep the three-pane
-layout.
+which keeps its scroll position.
+
+### Social
+
+Social works the same way, as in Folo (owner request, 2026-11-27): no
+reader column; the posts are one centred column (at most 680px) read
+whole in the list, with the author's picture (else the feed's) and name,
+the time, the text ("Show more" when long) and the pictures (one keeps its
+shape; two to four in a 16:9 grid). The actions (star, read later, read,
+quick look, original) show at the post's corner on hover, and under it on
+touch screens; the name opens the full entry in quick look over the list.
+The other categories keep the three-pane layout.
 
 ## Consequences
 

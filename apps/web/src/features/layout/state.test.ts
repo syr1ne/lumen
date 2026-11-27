@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { Library } from "../../api/client";
 import { CATEGORY, stepTab, stripTabs, tabPath } from "./categories";
-import { isMediaScope, parseScope, scopeMarkRead, scopePath, scopeView, tabOf } from "./state";
+import { isWideScope, parseScope, scopeMarkRead, scopePath, scopeView, tabOf } from "./state";
 
 const sub = (id: number, folder: number | null, view: number, hidden = false) => ({
   id,
@@ -74,12 +74,13 @@ describe("scopes and tabs", () => {
     expect(scopeMarkRead({ kind: "hidden" })).toEqual({ scope: "all", hidden_feeds: true });
   });
 
-  it("Pictures and Videos lists take the whole area", () => {
-    expect(isMediaScope({ kind: "view", view: CATEGORY.pictures }, library)).toBe(true);
-    expect(isMediaScope({ kind: "folder", folderId: 3 }, library)).toBe(true);
-    expect(isMediaScope({ kind: "feed", feedId: 12, hidden: true }, library)).toBe(true);
-    expect(isMediaScope({ kind: "feed", feedId: 10 }, library)).toBe(false);
-    expect(isMediaScope({ kind: "all" }, library)).toBe(false);
+  it("Social, Pictures and Videos lists take the whole area", () => {
+    expect(isWideScope({ kind: "view", view: CATEGORY.social }, library)).toBe(true);
+    expect(isWideScope({ kind: "view", view: CATEGORY.pictures }, library)).toBe(true);
+    expect(isWideScope({ kind: "folder", folderId: 3 }, library)).toBe(true);
+    expect(isWideScope({ kind: "feed", feedId: 12, hidden: true }, library)).toBe(true);
+    expect(isWideScope({ kind: "feed", feedId: 10 }, library)).toBe(false);
+    expect(isWideScope({ kind: "all" }, library)).toBe(false);
   });
 
   it("the strip: All first, Hidden last while unlocked", () => {

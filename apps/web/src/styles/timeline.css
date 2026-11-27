@@ -75,10 +75,36 @@
     display: none;
   }
 }
-.entry-actions[data-variant="bar"] {
-  justify-self: start;
-  margin-top: 4px;
-  border: 1px solid var(--line);
+/* Social (as in Folo): one centred column of posts; the actions float at
+   the post's corner on hover, and sit under it on touch screens. */
+.virtual-space[data-layout="social"] {
+  max-width: 680px;
+  margin-inline: auto;
+  border-inline: 1px solid var(--line);
+}
+.social-card {
+  position: relative;
+}
+.social-card:hover > .entry-actions,
+.social-card:focus-within > .entry-actions {
+  opacity: 1;
+  pointer-events: auto;
+}
+@media (hover: none) {
+  .social-card {
+    flex-wrap: wrap;
+  }
+  .social-body {
+    flex-basis: calc(100% - 46px);
+  }
+  .social-card > .entry-actions[data-variant="hover"] {
+    display: flex;
+    position: static;
+    margin-inline-start: 46px;
+    border: 1px solid var(--line);
+    opacity: 1;
+    pointer-events: auto;
+  }
 }
 .entry-flag.later {
   color: var(--accent);
