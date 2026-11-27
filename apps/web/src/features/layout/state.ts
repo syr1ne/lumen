@@ -133,7 +133,7 @@ export function scopeView(s: Scope, library: Library | undefined): number {
   return CATEGORY.articles;
 }
 
-/** Pictures and Videos lists fill the area beside the sidebar (no reader column). */
+/** Social, Pictures and Videos lists fill the area beside the sidebar (no reader column). */
 export function isWideScope(s: Scope, library: Library | undefined): boolean {
   return (
     (s.kind === "view" || s.kind === "feed" || s.kind === "folder") && isWideCategory(scopeView(s, library))

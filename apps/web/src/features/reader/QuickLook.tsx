@@ -1,8 +1,8 @@
 // Quick look: an entry in a window over the list, without opening it in the
 // reader (`p` toggles it; ← / → or j / k step through the list; Space scrolls).
-// In Pictures and Videos, which have no reader column, it is how an entry
-// opens: the grid stays where it was underneath. Loaded the first time it
-// opens.
+// In Social, Pictures and Videos, which have no reader column, it is how an
+// entry opens: the list stays where it was underneath. Loaded the first time
+// it opens.
 
 import { createQuery, useQueryClient } from "@tanstack/solid-query";
 import { createEffect, createMemo, createSignal, on, Show } from "solid-js";
@@ -26,7 +26,7 @@ export default function QuickLook(props: {
   entries: () => readonly EntrySummary[];
   /** Opens the entry in the reader. */
   onOpen: (id: number) => void;
-  /** Pictures and Videos: no reader to open it in. */
+  /** Social, Pictures and Videos: no reader to open it in. */
   media: boolean;
 }) {
   const qc = useQueryClient();

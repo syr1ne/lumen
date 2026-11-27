@@ -34,6 +34,7 @@ secret.key
 *.jks
 
 # ── Local data: database dumps, backups, the legacy app's SQLite files ────────
+backups/
 *.dump
 *.sql.gz
 *.backup

@@ -116,7 +116,7 @@ export function Timeline(props: {
   }));
   const scope = () => props.state.scope();
   const layout = createMemo(() => layoutFor(scopeView(scope(), library.data)));
-  /** Pictures and Videos fill the area beside the sidebar: entries open over the grid. */
+  /** Social, Pictures and Videos fill the area beside the sidebar: entries open over the list. */
   const wide = createMemo(() => isWideScope(scope(), library.data));
   const openEntry = (id: number) => (wide() ? setQuickLook(id) : props.state.open(id));
   const all = createMemo(() => query.data?.pages.flatMap((p) => p.entries) ?? []);

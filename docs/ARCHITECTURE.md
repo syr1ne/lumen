@@ -448,14 +448,15 @@ gzip. It is the only UI: browsers load it from the server
   service worker never keeps an answer marked `x-lumen-hidden` or asked
   with `hidden_feeds` / `include_hidden`.
 - **Layouts.** CSS picks the arrangement from `data-layout`, `data-side`,
-  `data-reading` and `data-media`:
+  `data-reading` and `data-wide`:
   - three panes on wide screens
   - sidebar plus one pane below 1100 px (or the "wide" layout)
   - one pane on phones, with the sidebar as a drawer
-  - Pictures and Videos (a category, or a feed or folder of one) have no
-    reader column: the grid fills the area, pictures open the lightbox,
-    videos play in it, and the full entry opens in quick look over the
-    grid (`styles/categories.css`)
+  - Social, Pictures and Videos (a category, or a feed or folder of one)
+    have no reader column: the list fills the area (Social as one centred
+    column of posts, as in Folo), pictures open the lightbox, videos play
+    in it, and the full entry opens in quick look over the list
+    (`styles/categories.css`, `styles/timeline.css`)
 
   Panes scroll inside a `minmax(0, 1fr)` grid row (legacy ADR 0012).
 - **Keyboard.** One registry (`features/commands/registry.ts`) lists every

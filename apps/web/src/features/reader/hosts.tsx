@@ -12,7 +12,7 @@ const LinkWarning = lazy(() => import("./LinkWarning"));
 export function ReaderHosts(props: {
   entries: () => readonly EntrySummary[];
   onOpen: (id: number) => void;
-  /** Pictures and Videos: there is no reader to open the entry in. */
+  /** Social, Pictures and Videos: there is no reader to open the entry in. */
   media?: boolean;
 }) {
   return (
