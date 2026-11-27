@@ -44,7 +44,13 @@ phase).
 | Feature | Server | Web |
 |---|---|---|
 | Timeline (keyset pages; by feed, folder, view; unread, starred, read later) | ✅ | ✅ (virtualized) |
+| Newest or oldest first (keyset cursor both ways, smart folders too) | ✅ | ✅ |
+| History: what you read, most recently read first (`/history`, `g h`) | ✅ | ✅ |
+| Date headers (Today, Yesterday, weekday, date); masonry or square Pictures with captions; Show more for long Social posts | | ✅ |
 | Reader, read / star / read later, mark all read | ✅ | ✅ |
+| Mark above / below as read (by the timeline's `(sort_at, id)` key); mark read on scroll, hover or once shown (settings) | ✅ | ✅ |
+| Undo (toast button and ⌘Z) for mark read, mark above / below, unsubscribe and folder delete: marks exactly the changed entries unread again | ✅ | ✅ |
+| Star / read later / read buttons on rows, tiles and Social cards; "N new entries" for the list on screen | | ✅ |
 | Live updates (SSE) | ✅ | ✅ |
 | Keyboard shortcuts (one registry of commands, pane focus, rebinding in Settings › Shortcuts with conflict checks), command palette (commands, feeds, folders, smart folders, lists, settings, full-text search), help sheet by category, themes, layouts (three-pane, wide, phone; sidebar side; hide the sidebar) | | ✅ |
 | UI preferences synced to the account (live; theme, phone sidebar side, pane layout and custom CSS stay per device) | ✅ | ✅ |

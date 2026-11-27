@@ -4,6 +4,7 @@
 import type { QueryClient } from "@tanstack/solid-query";
 import type { EntrySummary } from "../../api/client";
 import {
+  type MarkReadScope,
   markReadIds,
   patchEntriesInCache,
   refreshCounts,
@@ -41,6 +42,11 @@ function report(qc: QueryClient, ids: readonly number[], reload: boolean): void 
     await setEntryStateMany(qc, ids, { read: false });
     await (reload ? refreshReading(qc) : refreshCounts(qc));
   });
+}
+
+/** Marks a whole feed, folder, view or list read now, with Undo (sidebar menus). */
+export async function markScopeRead(qc: QueryClient, target: MarkReadScope): Promise<void> {
+  report(qc, await markReadIds(qc, target, { until: new Date().toISOString() }), true);
 }
 
 /**

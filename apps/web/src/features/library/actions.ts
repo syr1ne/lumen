@@ -8,6 +8,7 @@ import { api, type Folder, type Library, type Schemas, type Subscription, unwrap
 import { keys, refreshReading } from "../../api/queries";
 import { toast, toastError } from "../../components/Toasts";
 import { t } from "../../i18n";
+import { offerUndo } from "../../lib/undo";
 import { folderSubtree } from "./tree";
 
 export type BulkAction = Schemas["BulkAction"];
@@ -86,13 +87,12 @@ export async function unsubscribeWithUndo(qc: QueryClient, subs: Subscription[])
     toastError(err);
     return false;
   }
-  toast({
-    title:
-      subs.length === 1
-        ? t("feed.unsubscribed", { name: subs[0]?.title ?? "" })
-        : t("feed.unsubscribed_many", { n: subs.length }),
-    body: t("toast.undo"),
-    action: () => {
+  // ⌘Z runs the same undo (lib/undo.ts).
+  offerUndo(
+    subs.length === 1
+      ? t("feed.unsubscribed", { name: subs[0]?.title ?? "" })
+      : t("feed.unsubscribed_many", { n: subs.length }),
+    () => {
       void (async () => {
         try {
           for (let i = 0; i < snapshots.length; i += 1000) {
@@ -104,7 +104,7 @@ export async function unsubscribeWithUndo(qc: QueryClient, subs: Subscription[])
         }
       })();
     },
-  });
+  );
   return true;
 }
 
@@ -153,35 +153,32 @@ export async function deleteFolderWithUndo(
     toastError(err);
     return false;
   }
-  toast({
-    title: t("folder.deleted", { name: folder.name }),
-    body: t("toast.undo"),
-    action: () => {
-      void (async () => {
-        try {
-          const placements = withFeeds
-            ? []
-            : subs.map((s) => ({ subscription_id: s.id, folder_id: s.folder_id ?? folder.id }));
-          const restored = await unwrap(
-            api.POST("/api/v1/folders/restore", { body: { folders, subscriptions: placements } }),
+  // ⌘Z runs the same undo (lib/undo.ts).
+  offerUndo(t("folder.deleted", { name: folder.name }), () => {
+    void (async () => {
+      try {
+        const placements = withFeeds
+          ? []
+          : subs.map((s) => ({ subscription_id: s.id, folder_id: s.folder_id ?? folder.id }));
+        const restored = await unwrap(
+          api.POST("/api/v1/folders/restore", { body: { folders, subscriptions: placements } }),
+        );
+        if (withFeeds) {
+          const newId = new Map(restored.folders.map((c) => [c.old_id, c.new_id]));
+          await restoreSubscriptions(
+            qc,
+            subs.map((s) => ({
+              ...subscriptionSnapshot(s),
+              folder_id: s.folder_id == null ? null : (newId.get(s.folder_id) ?? null),
+            })),
           );
-          if (withFeeds) {
-            const newId = new Map(restored.folders.map((c) => [c.old_id, c.new_id]));
-            await restoreSubscriptions(
-              qc,
-              subs.map((s) => ({
-                ...subscriptionSnapshot(s),
-                folder_id: s.folder_id == null ? null : (newId.get(s.folder_id) ?? null),
-              })),
-            );
-          }
-          await libraryChanged(qc);
-          toast({ title: t("toast.restored") });
-        } catch (err) {
-          toastError(err);
         }
-      })();
-    },
+        await libraryChanged(qc);
+        toast({ title: t("toast.restored") });
+      } catch (err) {
+        toastError(err);
+      }
+    })();
   });
   return true;
 }

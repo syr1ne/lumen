@@ -12,7 +12,7 @@ import {
   type Subscription,
   unwrap,
 } from "../../api/client";
-import { keys, markRead } from "../../api/queries";
+import { keys, type markRead } from "../../api/queries";
 import { confirmAction } from "../../components/Confirm";
 import type { MenuEntry, MenuSpec } from "../../components/Menu";
 import { toast, toastError } from "../../components/Toasts";
@@ -27,6 +27,7 @@ import {
   setNewFolderParent,
   setSmartDialog,
 } from "../layout/ui";
+import { markScopeRead } from "../timeline/actions";
 import {
   bulk,
   copyText,
@@ -69,8 +70,8 @@ const SEP: MenuEntry = { kind: "separator" };
 
 async function markAllRead(qc: QueryClient, target: Parameters<typeof markRead>[1]) {
   try {
-    const n = await markRead(qc, target, new Date().toISOString());
-    toast({ title: t("library.marked_read", { n }) });
+    // With Undo, which marks exactly those entries unread again.
+    await markScopeRead(qc, target);
   } catch (err) {
     toastError(err);
   }
