@@ -232,3 +232,22 @@ fn parsed_types_serialise_for_the_store() {
     let back: lumen_core::ParsedFeed = serde_json::from_str(&json).unwrap();
     assert_eq!(back, f);
 }
+
+#[test]
+fn empty_extension_elements_dont_break_a_feed() {
+    // Large podcast feeds (The Daily, Radiolab) carry empty iTunes elements
+    // that feed-rs refuses; the feed still parses.
+    let xml = br#"<?xml version="1.0" encoding="UTF-8"?>
+<rss version="2.0" xmlns:itunes="http://www.itunes.com/dtds/podcast-1.0.dtd">
+<channel><title>Pod</title><link>https://pod.example/</link>
+<itunes:summary></itunes:summary><itunes:subtitle></itunes:subtitle>
+<itunes:category text="News"><itunes:category text="Daily News"></itunes:category></itunes:category>
+<item><title>Episode 1</title><guid>e1</guid><itunes:summary></itunes:summary>
+<description><![CDATA[<p>Notes</p><p></p>]]></description>
+<enclosure url="https://pod.example/e1.mp3" type="audio/mpeg" length="1"/></item>
+</channel></rss>"#;
+    let f = parse_feed(xml, "https://pod.example/feed.xml").expect("parses");
+    assert_eq!(f.title.as_deref(), Some("Pod"));
+    assert_eq!(f.entries.len(), 1);
+    assert_eq!(f.entries[0].title.as_deref(), Some("Episode 1"));
+}

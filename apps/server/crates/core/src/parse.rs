@@ -181,6 +181,26 @@ fn url_path(url: &str) -> String {
         .unwrap_or("")
         .to_ascii_lowercase()
 }
+/// `body` without empty, attribute-less namespaced elements
+/// (`<itunes:summary></itunes:summary>`), or `None` when there were none.
+/// Elements with attributes (`<itunes:category text="News">`) carry their
+/// data there and are kept. Only used to retry a feed the parser refused.
+fn strip_empty_extensions(body: &[u8]) -> Option<Vec<u8>> {
+    static EMPTY: std::sync::LazyLock<regex::bytes::Regex> = std::sync::LazyLock::new(|| {
+        regex::bytes::Regex::new(r"<([A-Za-z][\w.-]*:[\w.-]+)>\s*</([A-Za-z][\w.-]*:[\w.-]+)>")
+            .expect("valid pattern")
+    });
+    let mut changed = false;
+    let out = EMPTY.replace_all(body, |c: &regex::bytes::Captures| {
+        if c[1] == c[2] {
+            changed = true;
+            Vec::new()
+        } else {
+            c[0].to_vec()
+        }
+    });
+    changed.then(|| out.into_owned())
+}
 
 /// True if the bytes look like a feed (cheap sniff before a full parse).
 pub fn looks_like_feed(body: &[u8]) -> bool {
@@ -193,12 +213,23 @@ pub fn looks_like_feed(body: &[u8]) -> bool {
 
 /// Parse a feed document fetched from `feed_url`.
 pub fn parse_feed(body: &[u8], feed_url: &str) -> Result<ParsedFeed, ParseError> {
-    let feed = feed_rs::parser::Builder::new()
-        .base_uri(Some(feed_url))
-        .sanitize_content(false) // we sanitise ourselves with a stricter policy
-        .build()
-        .parse(body)
-        .map_err(|e| ParseError(e.to_string()))?;
+    let parse = |bytes: &[u8]| {
+        feed_rs::parser::Builder::new()
+            .base_uri(Some(feed_url))
+            .sanitize_content(false) // we sanitise ourselves with a stricter policy
+            .build()
+            .parse(bytes)
+    };
+    let feed = match parse(body) {
+        Ok(feed) => feed,
+        // feed-rs refuses some extension elements when they are empty
+        // (`<itunes:summary></itunes:summary>` in large podcast feeds): drop
+        // empty namespaced elements and try once more.
+        Err(first) => match strip_empty_extensions(body) {
+            Some(cleaned) => parse(&cleaned).map_err(|_| ParseError(first.to_string()))?,
+            None => return Err(ParseError(first.to_string())),
+        },
+    };
 
     let feed_base = Url::parse(feed_url).ok();
     let site_url = pick_alternate(&feed.links, feed_base.as_ref());
