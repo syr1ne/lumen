@@ -20,6 +20,7 @@ function entry(id: number, feed: number, read = false): EntrySummary {
 function library(unread: number): Library {
   return {
     folders: [],
+    lists: [],
     subscriptions: [
       {
         id: 1,

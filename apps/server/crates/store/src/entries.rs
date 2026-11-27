@@ -305,6 +305,19 @@ const SUMMARY_COLUMNS: &str = "e.id, e.feed_id, s.id AS subscription_id,
     e.published_at, e.sort_at, e.media,
     st.read_at, st.starred_at, st.read_later_at";
 
+/// The columns an [`Entry`] has beyond its summary, in one place so every
+/// query that builds one stays in step. Without `content`, the HTML columns
+/// come back NULL (scans that only need titles and metadata).
+fn detail_columns(content: bool) -> &'static str {
+    if content {
+        ", e.content_html, e.content_full, e.attachments, e.extra_links, e.categories,
+         e.language, st.hidden_at"
+    } else {
+        ", NULL::TEXT AS content_html, NULL::TEXT AS content_full, e.attachments,
+         e.extra_links, e.categories, e.language, st.hidden_at"
+    }
+}
+
 /// Entries reachable by user `$1` joined with feed, subscription and state.
 /// `inner` restricts to subscribed feeds, which lets the planner start from
 /// the user's subscriptions.
@@ -469,10 +482,7 @@ impl Store {
     /// One entry with its content, if the user can see it.
     pub async fn entry(&self, user_id: i64, id: i64) -> StoreResult<Entry> {
         let mut qb = QueryBuilder::new("SELECT ");
-        qb.push(SUMMARY_COLUMNS).push(
-            ", e.content_html, e.content_full, e.attachments, e.extra_links, e.categories,
-                 e.language, st.hidden_at",
-        );
+        qb.push(SUMMARY_COLUMNS).push(detail_columns(true));
         from_visible(&mut qb, user_id, false);
         qb.push(" AND e.id = ").push_bind(id);
         Ok(qb.build_query_as().fetch_one(&self.pool).await?)
@@ -658,12 +668,7 @@ impl Store {
     pub async fn scan_entries(&self, user_id: i64, q: &ScanQuery) -> StoreResult<Vec<Entry>> {
         let mut qb = QueryBuilder::new("SELECT ");
         qb.push(SUMMARY_COLUMNS)
-            .push(if q.with_content {
-                ", e.content_html"
-            } else {
-                ", NULL::TEXT AS content_html"
-            })
-            .push(", e.attachments, e.categories, st.hidden_at");
+            .push(detail_columns(q.with_content));
         push_scan(&mut qb, user_id, q);
         if let Some((at, id)) = q.before {
             qb.push(" AND (e.sort_at, e.id) < (")
