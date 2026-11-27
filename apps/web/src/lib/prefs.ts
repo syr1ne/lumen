@@ -35,7 +35,7 @@ export const [proxyImages, setProxyImages] = pref("proxyImages", false, isBool);
 /** Show YouTube Shorts in the Videos view. */
 export const [showShorts, setShowShorts] = pref("showShorts", false, isBool);
 
-/** Applies the theme to <html data-theme>, which the CSS tokens follow. */
+/** Applies the theme (and the sidebar side) to <html>, which the CSS follows. */
 export function applyTheme(): void {
   if (typeof document === "undefined") return;
   createRoot(() => {
@@ -43,6 +43,10 @@ export function applyTheme(): void {
       const t = theme();
       if (t === "system") delete document.documentElement.dataset.theme;
       else document.documentElement.dataset.theme = t;
+    });
+    // The side, for things outside the reader layout (toasts).
+    createEffect(() => {
+      document.documentElement.dataset.side = sidebarSide();
     });
   });
 }
