@@ -1,0 +1,246 @@
+//! Fetching against a local mock server (no internet).
+//!
+//! The mock listens on 127.0.0.1, which the SSRF guard refuses. Tests don't
+//! turn the guard off: they block private networks and allow only the
+//! `127.0.0.1` literal by name, the way an operator allows one host.
+
+use lumen_core::{
+    FetchError, FetchOutcome, FetchSettings, Fetcher, Guard, PrivateNetworks, Validators,
+};
+use wiremock::{
+    Mock, MockServer, ResponseTemplate,
+    matchers::{header, method, path},
+};
+
+/// Strict guard that lets the mock server through and nothing else private.
+fn fetcher() -> Fetcher {
+    let guard = Guard::new(PrivateNetworks::Block, ["127.0.0.1"]);
+    Fetcher::new(&FetchSettings::default(), guard).unwrap()
+}
+
+fn rss() -> String {
+    r#"<?xml version="1.0"?><rss version="2.0"><channel><title>Mock</title><link>https://site.test/</link><description>d</description><item><guid>a</guid><title>A</title></item></channel></rss>"#.into()
+}
+
+#[tokio::test]
+async fn conditional_get_round_trip() {
+    let server = MockServer::start().await;
+    // Conditional request with the stored ETag → 304. Mounted first so it wins.
+    Mock::given(method("GET"))
+        .and(path("/feed.xml"))
+        .and(header("if-none-match", "\"v1\""))
+        .respond_with(ResponseTemplate::new(304).insert_header("cache-control", "max-age=60"))
+        .expect(1)
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/feed.xml"))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .insert_header("etag", "\"v1\"")
+                .insert_header("last-modified", "Wed, 21 Oct 2015 07:28:00 GMT")
+                .insert_header("cache-control", "public, max-age=600")
+                .set_body_raw(rss(), "application/rss+xml"),
+        )
+        .expect(1)
+        .mount(&server)
+        .await;
+
+    let f = fetcher();
+    let url = format!("{}/feed.xml", server.uri());
+    let FetchOutcome::Fetched(first) = f.fetch(&url, &Validators::default()).await.unwrap() else {
+        panic!("expected a body");
+    };
+    assert_eq!(first.body, rss().as_bytes());
+    assert_eq!(first.final_url, url);
+    assert_eq!(first.content_type.as_deref(), Some("application/rss+xml"));
+    assert_eq!(first.max_age, Some(600));
+    assert_eq!(first.moved_permanently_to, None);
+
+    let again = f.fetch(&url, &first.validators()).await.unwrap();
+    // (wiremock's header matcher splits on commas, so check the date here.)
+    let sent = server.received_requests().await.unwrap();
+    assert_eq!(
+        sent[1].headers.get("if-modified-since").unwrap(),
+        "Wed, 21 Oct 2015 07:28:00 GMT"
+    );
+    assert!(matches!(
+        again,
+        FetchOutcome::NotModified { max_age: Some(60) }
+    ));
+}
+
+#[tokio::test]
+async fn permanent_redirects_are_reported_temporary_ones_are_not() {
+    let server = MockServer::start().await;
+    Mock::given(path("/new.xml"))
+        .respond_with(ResponseTemplate::new(200).set_body_string(rss()))
+        .mount(&server)
+        .await;
+    Mock::given(path("/temp.xml"))
+        .respond_with(ResponseTemplate::new(302).insert_header("location", "/new.xml"))
+        .mount(&server)
+        .await;
+    Mock::given(path("/old.xml"))
+        .respond_with(ResponseTemplate::new(301).insert_header("location", "/new.xml"))
+        .mount(&server)
+        .await;
+    Mock::given(path("/chain.xml"))
+        .respond_with(ResponseTemplate::new(308).insert_header("location", "/temp.xml"))
+        .mount(&server)
+        .await;
+
+    let f = fetcher();
+    let new = format!("{}/new.xml", server.uri());
+    let get = |p: &str| {
+        let f = f.clone();
+        let url = format!("{}{p}", server.uri());
+        async move {
+            match f.fetch(&url, &Validators::default()).await.unwrap() {
+                FetchOutcome::Fetched(x) => x,
+                FetchOutcome::NotModified { .. } => panic!("unexpected 304"),
+            }
+        }
+    };
+    let temp = get("/temp.xml").await;
+    assert_eq!(temp.final_url, new);
+    assert_eq!(temp.moved_permanently_to, None);
+    let old = get("/old.xml").await;
+    assert_eq!(old.moved_permanently_to.as_deref(), Some(new.as_str()));
+    // A permanent hop followed by a temporary one is not a move.
+    assert_eq!(get("/chain.xml").await.moved_permanently_to, None);
+}
+
+#[tokio::test]
+async fn errors_carry_status_and_retry_after() {
+    let server = MockServer::start().await;
+    Mock::given(path("/f"))
+        .respond_with(ResponseTemplate::new(429).insert_header("retry-after", "7200"))
+        .mount(&server)
+        .await;
+    let err = fetcher()
+        .fetch(&format!("{}/f", server.uri()), &Validators::default())
+        .await
+        .unwrap_err();
+    assert_eq!(err.to_string(), "HTTP 429 Too Many Requests");
+    assert!(matches!(
+        err,
+        FetchError::Status {
+            retry_after: Some(7200),
+            ..
+        }
+    ));
+}
+
+#[tokio::test]
+async fn bodies_over_the_limit_are_refused() {
+    let server = MockServer::start().await;
+    Mock::given(path("/big"))
+        .respond_with(ResponseTemplate::new(200).set_body_bytes(vec![b'x'; 2 * 1024 * 1024 + 1]))
+        .mount(&server)
+        .await;
+    let url = format!("{}/big", server.uri());
+    let err = fetcher()
+        .get(&url, 2 * 1024 * 1024, None)
+        .await
+        .unwrap_err();
+    assert!(matches!(err, FetchError::TooLarge { limit_mb: 2 }), "{err}");
+    assert!(fetcher().get(&url, 3 * 1024 * 1024, None).await.is_ok());
+}
+
+#[tokio::test]
+async fn too_many_redirects() {
+    let server = MockServer::start().await;
+    Mock::given(path("/loop"))
+        .respond_with(ResponseTemplate::new(302).insert_header("location", "/loop"))
+        .mount(&server)
+        .await;
+    let err = fetcher()
+        .fetch(&format!("{}/loop", server.uri()), &Validators::default())
+        .await
+        .unwrap_err();
+    assert!(matches!(err, FetchError::TooManyRedirects), "{err}");
+}
+
+#[tokio::test]
+async fn the_guard_refuses_loopback_unless_allowed() {
+    let server = MockServer::start().await;
+    Mock::given(path("/f"))
+        .respond_with(ResponseTemplate::new(200).set_body_string(rss()))
+        .expect(0)
+        .mount(&server)
+        .await;
+    let strict = Fetcher::new(
+        &FetchSettings::default(),
+        Guard::new(PrivateNetworks::Block, [""; 0]),
+    )
+    .unwrap();
+    let err = strict
+        .fetch(&format!("{}/f", server.uri()), &Validators::default())
+        .await
+        .unwrap_err();
+    assert!(
+        err.to_string().contains("doesn't connect to 127.0.0.1"),
+        "{err}"
+    );
+
+    // Automatic mode blocks until the server says there is a single account.
+    let auto = Fetcher::new(
+        &FetchSettings::default(),
+        Guard::new(PrivateNetworks::Auto, [""; 0]),
+    )
+    .unwrap();
+    assert!(
+        auto.fetch(&format!("{}/f", server.uri()), &Validators::default())
+            .await
+            .is_err()
+    );
+
+    // A name that resolves to loopback is dropped by the resolver, even when
+    // the 127.0.0.1 literal is allowed.
+    let port = server.address().port();
+    let err = fetcher()
+        .fetch(
+            &format!("http://localhost:{port}/f"),
+            &Validators::default(),
+        )
+        .await
+        .unwrap_err();
+    assert!(err.to_string().contains("refused address"), "{err}");
+}
+
+#[tokio::test]
+async fn redirects_to_refused_addresses_or_schemes_fail() {
+    let server = MockServer::start().await;
+    Mock::given(path("/meta"))
+        .respond_with(
+            ResponseTemplate::new(302).insert_header("location", "http://169.254.169.254/latest"),
+        )
+        .mount(&server)
+        .await;
+    Mock::given(path("/lan"))
+        .respond_with(ResponseTemplate::new(301).insert_header("location", "http://10.0.0.1/"))
+        .mount(&server)
+        .await;
+    Mock::given(path("/file"))
+        .respond_with(ResponseTemplate::new(302).insert_header("location", "file:///etc/passwd"))
+        .mount(&server)
+        .await;
+    let f = fetcher();
+    for (p, msg) in [
+        ("/meta", "doesn't connect to 169.254.169.254"),
+        ("/lan", "doesn't connect to 10.0.0.1"),
+        ("/file", "unsupported URL scheme: file"),
+    ] {
+        let err = f
+            .fetch(&format!("{}{p}", server.uri()), &Validators::default())
+            .await
+            .unwrap_err();
+        assert!(err.to_string().contains(msg), "{p}: {err}");
+    }
+    let err = f
+        .fetch("file:///etc/passwd", &Validators::default())
+        .await
+        .unwrap_err();
+    assert!(err.to_string().contains("unsupported URL scheme"), "{err}");
+}

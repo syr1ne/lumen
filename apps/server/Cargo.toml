@@ -18,19 +18,24 @@ lumen-store = { path = "crates/store" }
 argon2 = "0.6"
 axum = { version = "0.8", features = ["macros"] }
 base64 = "0.23"
+bytes = "1"
+chrono = { version = "0.4", default-features = false, features = ["clock", "serde", "std"] }
 futures = "0.3"
 getrandom = "0.4"
-sha2 = "0.11"
-tokio-stream = { version = "0.1", features = ["sync"] }
-tracing = "0.1"
-url = { version = "2", features = ["serde"] }
-chrono = { version = "0.4", default-features = false, features = ["clock", "serde", "std"] }
+reqwest = { version = "0.13", default-features = false, features = ["rustls", "http2", "gzip", "brotli", "deflate", "charset"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+sha2 = "0.11"
 sqlx = { version = "0.9", default-features = false, features = ["runtime-tokio", "tls-rustls-aws-lc-rs", "postgres", "migrate", "macros", "derive", "chrono", "json"] }
 thiserror = "2"
 tokio = { version = "1", features = ["macros", "net", "rt-multi-thread", "signal", "sync", "time"] }
+tokio-stream = { version = "0.1", features = ["sync"] }
+tracing = "0.1"
+url = { version = "2", features = ["serde"] }
 utoipa = { version = "6", features = ["chrono", "axum_extras"] }
+
+# Tests only.
+wiremock = "0.6"
 
 [workspace.lints.rust]
 unsafe_code = "forbid"

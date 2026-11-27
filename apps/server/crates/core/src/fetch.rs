@@ -1,0 +1,420 @@
+//! HTTP fetching through the SSRF guard, with conditional GET
+//! (ETag / Last-Modified), body size limits, timeouts and cache hints.
+//!
+//! [`Fetcher`] is the only way this crate sends requests: it checks every URL
+//! (the first one and each redirect hop) with [`Guard::check_url`] and
+//! resolves names through the guard's resolver. Its HTTP client is never
+//! handed out, because a raw client would skip the IP-literal check.
+
+use std::time::Duration;
+
+use bytes::{Bytes, BytesMut};
+use reqwest::{Client, StatusCode, header};
+use serde::{Deserialize, Serialize};
+
+use crate::net::Guard;
+
+/// The `User-Agent` sent when the settings don't name one.
+pub const DEFAULT_USER_AGENT: &str = concat!(
+    "Lumen/",
+    env!("CARGO_PKG_VERSION"),
+    " (+",
+    env!("CARGO_PKG_REPOSITORY"),
+    "; RSS reader)"
+);
+
+/// Feeds and pages larger than this are rejected.
+pub const MAX_BODY_BYTES: usize = 25 * 1024 * 1024;
+
+/// Redirect hops followed before giving up.
+pub const MAX_REDIRECTS: usize = 8;
+
+/// Shortest request timeout accepted from settings, in seconds.
+const MIN_TIMEOUT_SECS: u64 = 5;
+
+/// The `Accept` header for feed requests.
+const FEED_ACCEPT: &str = "application/rss+xml, application/atom+xml, application/feed+json, \
+     application/json;q=0.9, application/xml;q=0.9, text/xml;q=0.9, text/html;q=0.8, */*;q=0.5";
+
+/// How the server's HTTP client behaves (admin settings).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct FetchSettings {
+    /// Whole-request timeout in seconds (at least 5).
+    pub request_timeout_secs: u64,
+    /// `None` sends [`DEFAULT_USER_AGENT`].
+    pub user_agent: Option<String>,
+    /// Optional HTTP(S)/SOCKS proxy URL for outbound requests.
+    pub proxy: Option<String>,
+}
+
+impl Default for FetchSettings {
+    fn default() -> Self {
+        Self {
+            request_timeout_secs: 30,
+            user_agent: None,
+            proxy: None,
+        }
+    }
+}
+
+/// Validators from the previous successful fetch, for a conditional GET.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Validators {
+    /// The `ETag` the server sent last time.
+    pub etag: Option<String>,
+    /// The `Last-Modified` the server sent last time.
+    pub last_modified: Option<String>,
+}
+
+/// Why a fetch failed. Messages never contain the URL (it can carry an
+/// RSSHub access key, and errors are shown to users).
+#[derive(Debug, thiserror::Error)]
+pub enum FetchError {
+    /// Non-success status. `retry_after` is in seconds (from `Retry-After`).
+    #[error("HTTP {status}")]
+    Status {
+        /// The status the server answered with.
+        status: StatusCode,
+        /// Seconds the server asked us to wait, if it said.
+        retry_after: Option<i64>,
+    },
+    /// More than [`MAX_REDIRECTS`] hops.
+    #[error("too many redirects")]
+    TooManyRedirects,
+    /// The body was larger than the limit (in MB).
+    #[error("response larger than {limit_mb} MB")]
+    TooLarge {
+        /// The limit that was exceeded, in MB.
+        limit_mb: usize,
+    },
+    /// Anything else: a refused address, DNS, TLS, timeouts, bad URLs.
+    #[error("{0}")]
+    Request(String),
+}
+
+impl From<reqwest::Error> for FetchError {
+    fn from(e: reqwest::Error) -> Self {
+        // Without the URL: it can carry an RSSHub access key.
+        let e = e.without_url();
+        if e.is_timeout() {
+            return FetchError::Request("request timed out".into());
+        }
+        // Walk the source chain for a useful message (DNS, TLS, refused address…).
+        let mut msg = e.to_string();
+        let mut src = std::error::Error::source(&e);
+        while let Some(s) = src {
+            msg = format!("{msg}: {s}");
+            src = s.source();
+        }
+        FetchError::Request(msg)
+    }
+}
+
+/// The result of a (possibly conditional) fetch.
+#[derive(Debug, Clone)]
+pub enum FetchOutcome {
+    /// `304 Not Modified`; `max_age` is from `Cache-Control`, in seconds.
+    NotModified {
+        /// Seconds from `Cache-Control: max-age`.
+        max_age: Option<i64>,
+    },
+    /// A full response.
+    Fetched(Fetched),
+}
+
+/// A successful response with its body read.
+#[derive(Debug, Clone)]
+pub struct Fetched {
+    /// The body (at most the size limit).
+    pub body: Bytes,
+    /// The URL after redirects.
+    pub final_url: String,
+    /// `Content-Type`.
+    pub content_type: Option<String>,
+    /// `ETag`, for the next conditional GET.
+    pub etag: Option<String>,
+    /// `Last-Modified`, for the next conditional GET.
+    pub last_modified: Option<String>,
+    /// Seconds from `Cache-Control: max-age` (or `s-maxage`).
+    pub max_age: Option<i64>,
+    /// Set when every redirect hop was permanent (301/308): the feed has moved.
+    pub moved_permanently_to: Option<String>,
+}
+
+impl Fetched {
+    /// The validators to send on the next fetch of the same URL.
+    pub fn validators(&self) -> Validators {
+        Validators {
+            etag: self.etag.clone(),
+            last_modified: self.last_modified.clone(),
+        }
+    }
+}
+
+/// An HTTP client bound to a [`Guard`]. Cheap to clone.
+#[derive(Debug, Clone)]
+pub struct Fetcher {
+    client: Client,
+    guard: Guard,
+}
+
+/// Per-request options for [`Fetcher::request`].
+struct RequestOptions<'a> {
+    validators: Option<&'a Validators>,
+    accept: &'a str,
+    max_bytes: usize,
+    timeout: Option<Duration>,
+}
+
+impl Fetcher {
+    /// Build a client from the settings. Redirects are followed by the
+    /// fetcher itself (each hop is checked, and permanent moves are noticed).
+    pub fn new(settings: &FetchSettings, guard: Guard) -> Result<Self, FetchError> {
+        let mut b = Client::builder()
+            .user_agent(
+                settings
+                    .user_agent
+                    .clone()
+                    .unwrap_or_else(|| DEFAULT_USER_AGENT.to_string()),
+            )
+            .timeout(Duration::from_secs(
+                settings.request_timeout_secs.max(MIN_TIMEOUT_SECS),
+            ))
+            .connect_timeout(Duration::from_secs(10))
+            .pool_idle_timeout(Duration::from_secs(30))
+            .redirect(reqwest::redirect::Policy::none())
+            .dns_resolver(guard.resolver());
+        if let Some(p) = settings.proxy.as_deref().filter(|p| !p.is_empty()) {
+            b = b.proxy(reqwest::Proxy::all(p)?);
+        }
+        Ok(Self {
+            client: b.build()?,
+            guard,
+        })
+    }
+
+    /// The guard every request goes through.
+    pub fn guard(&self) -> &Guard {
+        &self.guard
+    }
+
+    /// Fetch a feed or page (at most [`MAX_BODY_BYTES`]), sending the
+    /// validators from the last fetch so an unchanged feed answers 304.
+    pub async fn fetch(
+        &self,
+        url: &str,
+        validators: &Validators,
+    ) -> Result<FetchOutcome, FetchError> {
+        self.request(
+            url,
+            RequestOptions {
+                validators: Some(validators),
+                accept: FEED_ACCEPT,
+                max_bytes: MAX_BODY_BYTES,
+                timeout: None,
+            },
+        )
+        .await
+    }
+
+    /// Fetch any document unconditionally, reading at most `max_bytes`, with
+    /// an optional timeout that replaces the client's.
+    pub async fn get(
+        &self,
+        url: &str,
+        max_bytes: usize,
+        timeout: Option<Duration>,
+    ) -> Result<Fetched, FetchError> {
+        let outcome = self
+            .request(
+                url,
+                RequestOptions {
+                    validators: None,
+                    accept: "*/*",
+                    max_bytes,
+                    timeout,
+                },
+            )
+            .await?;
+        match outcome {
+            FetchOutcome::Fetched(f) => Ok(f),
+            FetchOutcome::NotModified { .. } => Err(FetchError::Status {
+                status: StatusCode::NOT_MODIFIED,
+                retry_after: None,
+            }),
+        }
+    }
+
+    async fn request(
+        &self,
+        url: &str,
+        opts: RequestOptions<'_>,
+    ) -> Result<FetchOutcome, FetchError> {
+        let mut current = url::Url::parse(url).map_err(|e| FetchError::Request(e.to_string()))?;
+        if !matches!(current.scheme(), "http" | "https") {
+            return Err(FetchError::Request(format!(
+                "unsupported URL scheme: {}",
+                current.scheme()
+            )));
+        }
+        let mut all_permanent = true;
+        let mut hops = 0;
+        let resp = loop {
+            self.guard
+                .check_url(&current)
+                .map_err(FetchError::Request)?;
+            let mut req = self
+                .client
+                .get(current.clone())
+                .header(header::ACCEPT, opts.accept);
+            if let Some(t) = opts.timeout {
+                req = req.timeout(t);
+            }
+            // Validators only apply to the URL they were issued for.
+            if hops == 0
+                && let Some(v) = opts.validators
+            {
+                if let Some(e) = &v.etag {
+                    req = req.header(header::IF_NONE_MATCH, e);
+                }
+                if let Some(lm) = &v.last_modified {
+                    req = req.header(header::IF_MODIFIED_SINCE, lm);
+                }
+            }
+            let resp = req.send().await?;
+            let status = resp.status();
+            if !status.is_redirection() || status == StatusCode::NOT_MODIFIED {
+                break resp;
+            }
+            let Some(next) = resp
+                .headers()
+                .get(header::LOCATION)
+                .and_then(|v| v.to_str().ok())
+                .and_then(|l| current.join(l).ok())
+            else {
+                break resp;
+            };
+            if !matches!(next.scheme(), "http" | "https") {
+                return Err(FetchError::Request(format!(
+                    "redirect to unsupported URL scheme: {}",
+                    next.scheme()
+                )));
+            }
+            hops += 1;
+            if hops > MAX_REDIRECTS {
+                return Err(FetchError::TooManyRedirects);
+            }
+            all_permanent &= matches!(
+                status,
+                StatusCode::MOVED_PERMANENTLY | StatusCode::PERMANENT_REDIRECT
+            );
+            current = next;
+        };
+
+        let status = resp.status();
+        let headers = resp.headers().clone();
+        let max_age = headers
+            .get(header::CACHE_CONTROL)
+            .and_then(|v| v.to_str().ok())
+            .and_then(parse_max_age);
+        if status == StatusCode::NOT_MODIFIED {
+            return Ok(FetchOutcome::NotModified { max_age });
+        }
+        if !status.is_success() {
+            let retry_after = headers
+                .get(header::RETRY_AFTER)
+                .and_then(|v| v.to_str().ok())
+                .and_then(parse_retry_after);
+            return Err(FetchError::Status {
+                status,
+                retry_after,
+            });
+        }
+        let final_url = resp.url().to_string();
+        let body = read_body(resp, opts.max_bytes).await?;
+        let header_str = |h: header::HeaderName| {
+            headers
+                .get(h)
+                .and_then(|v| v.to_str().ok())
+                .map(String::from)
+        };
+        Ok(FetchOutcome::Fetched(Fetched {
+            body,
+            moved_permanently_to: (hops > 0 && all_permanent).then(|| final_url.clone()),
+            final_url,
+            content_type: header_str(header::CONTENT_TYPE),
+            etag: header_str(header::ETAG),
+            last_modified: header_str(header::LAST_MODIFIED),
+            max_age,
+        }))
+    }
+}
+
+/// Read the whole body, failing as soon as it exceeds `max` bytes.
+async fn read_body(mut resp: reqwest::Response, max: usize) -> Result<Bytes, FetchError> {
+    let too_large = FetchError::TooLarge {
+        limit_mb: max / 1024 / 1024,
+    };
+    if resp
+        .content_length()
+        .is_some_and(|l| usize::try_from(l).map_or(true, |l| l > max))
+    {
+        return Err(too_large);
+    }
+    let mut body = BytesMut::new();
+    while let Some(chunk) = resp.chunk().await? {
+        if body.len() + chunk.len() > max {
+            return Err(too_large);
+        }
+        body.extend_from_slice(&chunk);
+    }
+    Ok(body.freeze())
+}
+
+/// `Retry-After: 120` or an HTTP date → seconds from now (never negative).
+fn parse_retry_after(v: &str) -> Option<i64> {
+    let v = v.trim();
+    if let Ok(secs) = v.parse::<i64>() {
+        return Some(secs.max(0));
+    }
+    let when = chrono::DateTime::parse_from_rfc2822(v).ok()?;
+    Some((when.timestamp() - chrono::Utc::now().timestamp()).max(0))
+}
+
+/// `max-age` (or `s-maxage`) from a `Cache-Control` header, in seconds.
+fn parse_max_age(cc: &str) -> Option<i64> {
+    cc.split(',').find_map(|d| {
+        let d = d.trim();
+        d.strip_prefix("max-age=")
+            .or_else(|| d.strip_prefix("s-maxage="))
+            .and_then(|v| v.parse().ok())
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn max_age() {
+        assert_eq!(parse_max_age("public, max-age=600"), Some(600));
+        assert_eq!(parse_max_age("no-cache"), None);
+    }
+
+    #[test]
+    fn retry_after() {
+        assert_eq!(parse_retry_after("120"), Some(120));
+        assert_eq!(parse_retry_after("Wed, 21 Oct 2015 07:28:00 GMT"), Some(0));
+        let future = (chrono::Utc::now() + chrono::Duration::seconds(3600)).to_rfc2822();
+        let secs = parse_retry_after(&future).unwrap();
+        assert!((3590..=3600).contains(&secs));
+        assert_eq!(parse_retry_after("soon"), None);
+    }
+
+    #[test]
+    fn user_agent_names_lumen() {
+        assert!(DEFAULT_USER_AGENT.starts_with("Lumen/"));
+        assert!(DEFAULT_USER_AGENT.contains("RSS reader"));
+    }
+}
