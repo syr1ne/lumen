@@ -4,12 +4,12 @@ Budgets Lumen is held to, how each is checked, and the latest measurement. `scri
 
 ## Rebuild (`apps/`, ADR 0014)
 
-| What | Budget | How it's checked | Latest (2026-11-27, pre-merge review) |
+| What | Budget | How it's checked | Latest (2026-11-27, after legacy parity) |
 |---|---|---|---|
-| Web client initial JS (scripts `index.html` loads, gzipped) | **≤ 200 KB** | **check.sh** (`pnpm check:size`) | 116.5 KB during the legacy-parity work (was 140.8 KB before Chinese and Japanese strings moved to on-demand chunks of about 13 KB each; 83.9 KB at the pre-merge review). English is bundled as the fallback; dialogs, settings tabs, the feed manager, the full-screen player and other secondary screens are lazy chunks; the desktop-only Tauri API is a separate 1 KB chunk |
+| Web client initial JS (scripts `index.html` loads, gzipped) | **≤ 200 KB** | **check.sh** (`pnpm check:size`) | 148.4 KB after the legacy-parity work (116.5 KB when Chinese and Japanese strings moved to on-demand chunks of about 13 KB each, down from 140.8 KB; 83.9 KB at the pre-merge review). English is bundled as the fallback; dialogs, settings tabs, the feed manager, the full-screen player and other secondary screens are lazy chunks; the desktop-only Tauri API is a separate 1 KB chunk |
 | First paint from cache | ≤ 300 ms | by hand: Playwright, median of 7 reloads, navigation start → first timeline row | 44 ms with a warm HTTP cache and a local server (before B11). Since B11 the service worker's cache gives the session and the sidebar before the API answers (`lib/offline/seed.ts`, at most 150 ms spent looking); the first list page and an opened article still wait for the API unless the network fails. Not re-measured after B11. |
 | Timeline scrolling at 10,000 entries | 60 fps | by hand: Playwright, all 10,000 entries loaded, scrolled top to bottom over 600 animation frames | median frame 16.7 ms, p95 17.6 ms, worst 20.4 ms; about 30 rows in the DOM at any time (TanStack Virtual). Chromium, Apple-silicon Mac. |
-| End-to-end suite | < 2 min | **check.sh** (`scripts/check.sh e2e`, informational) | 16 s locally (15 tests) |
+| End-to-end suite | < 2 min | **check.sh** (`scripts/check.sh e2e`, informational) | 1.5 min locally (58 tests) after the legacy-parity work; 16 s at 15 tests |
 | Timeline first page (server) | < 50 ms | by hand: `EXPLAIN ANALYZE` on a generated library of 200,000 entries | 37 ms; the existing indexes serve it, so no new one was added |
 | Library (subscriptions with unread counts) | < 50 ms | by hand: as above | 40 ms, after counting read and hidden entries per feed in one pass (was 950 ms) |
 
