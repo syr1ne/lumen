@@ -24,6 +24,7 @@ import { dateTime, t } from "../../i18n";
 import { safeUrl } from "../../lib/html";
 import { autoplayVideo, codeHighlight } from "../../lib/prefs";
 import { currentRules, highlightDom } from "../../lib/spotlight";
+import { type HighlightActions, Highlights } from "../highlights/Highlights";
 import { feedHtmlClick } from "../media/article";
 import { openLightbox } from "../media/gallery";
 import {
@@ -115,6 +116,10 @@ export interface ArticleProps {
   onHeadings?: (headings: Heading[]) => void;
   /** "Next entry" at the end (the reader only). */
   onNext?: () => void;
+  /** Highlights and notes (the reader only). */
+  annotate?: boolean;
+  /** Show the full text: a highlight was made on it. */
+  onWantFull?: () => void;
   /** A breadcrumb link was followed (quick look closes). */
   onNavigate?: () => void;
   /** Shown under the byline (the phone's full-text toggle, errors). */
@@ -127,6 +132,9 @@ export function Article(props: ArticleProps) {
   const [body, setBody] = createSignal<HTMLDivElement>();
   const [tab, setTab] = createSignal<"notes" | "transcript">("notes");
   const [article, setArticle] = createSignal<HTMLElement>();
+  // Counts renders of the text: highlights are marked again after each.
+  const [rendered, setRendered] = createSignal(0);
+  const [highlights, setHighlights] = createSignal<HighlightActions>();
   // Fetch an episode's transcript as it opens, so its tab shows it at once.
   createEffect(() => {
     if (hasTranscript(props.entry)) void qc.prefetchQuery(transcriptQuery(props.entry.id));
@@ -159,6 +167,7 @@ export function Article(props: ArticleProps) {
     const found = collectHeadings(el);
     setHeadings(found);
     props.onHeadings?.(found);
+    setRendered((n) => n + 1);
   });
   createEffect(() => props.onBody?.(body()));
   onCleanup(() => props.onBody?.(undefined));
@@ -256,9 +265,27 @@ export function Article(props: ArticleProps) {
           ref={setBody}
         />
         <Show when={selecting()}>
-          <SelectionBar root={body} container={article} scroller={props.scroller} entry={props.entry} />
+          <SelectionBar
+            root={body}
+            container={article}
+            scroller={props.scroller}
+            entry={props.entry}
+            onHighlight={props.annotate ? (range, opts) => highlights()?.create(range, opts) : undefined}
+          />
         </Show>
       </div>
+      <Show when={props.annotate}>
+        <Highlights
+          entry={props.entry}
+          body={body}
+          rendered={rendered}
+          text={() => (props.full && props.entry.content_full ? "full" : "feed")}
+          container={article}
+          scroller={props.scroller}
+          onWantFull={props.onWantFull}
+          onReady={setHighlights}
+        />
+      </Show>
       <Show when={hasTranscript(props.entry) && (!podcastTabs() || tab() === "transcript")}>
         <TranscriptView entryId={props.entry.id} onPlay={(at) => playEntry(qc, props.entry, at)} />
       </Show>

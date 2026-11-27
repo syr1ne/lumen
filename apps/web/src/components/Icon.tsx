@@ -70,6 +70,8 @@ const PATHS = {
   eye: "M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12zM12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6z",
   paperclip: "M20 11l-8.5 8.5a5 5 0 0 1-7-7L13 4a3.3 3.3 0 0 1 4.7 4.7L9.2 17.2a1.7 1.7 0 0 1-2.4-2.4L14.5 7",
   quote: "M5 17c2 0 4-1.5 4-5V7H4v5h4M15 17c2 0 4-1.5 4-5V7h-5v5h4",
+  // Highlights (batch B10).
+  highlight: "M14 4l6 6-9 9H5v-6zM12 6l6 6M3 21h18",
 } as const;
 
 export type IconName = keyof typeof PATHS;

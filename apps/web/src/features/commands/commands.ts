@@ -349,6 +349,7 @@ export function useCommands(state: ReaderState, timeline: () => TimelineHandle |
     "go.starred": () => navigate("/starred"),
     "go.later": () => navigate("/later"),
     "go.history": () => navigate("/history"),
+    "go.highlights": () => navigate("/highlights"),
     "view.articles": view(0),
     "view.social": view(1),
     "view.pictures": view(2),
@@ -385,6 +386,18 @@ export function useCommands(state: ReaderState, timeline: () => TimelineHandle |
       const id = pointedEntry() ?? needEntry()?.id;
       if (id !== undefined) setQuickLook(id);
     },
+    "entry.highlight": () => {
+      if (needEntry() && !runProvided("entry.highlight")) toast({ title: t("highlights.select_first") });
+    },
+    "entry.note": () => {
+      if (needEntry() && !runProvided("entry.note")) toast({ title: t("highlights.select_first") });
+    },
+    "entry.highlights_markdown": () => {
+      if (needEntry() && !runProvided("entry.highlights_markdown"))
+        toast({ title: t("highlights.none_here") });
+    },
+    "highlights.export": () =>
+      void import("../highlights/markdown").then((m) => m.exportAll({})).catch(toastError),
     "entry.read_above": () => markSide(true),
     "entry.read_below": () => markSide(false),
     "entry.full_text": () => {

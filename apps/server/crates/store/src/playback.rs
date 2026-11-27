@@ -64,7 +64,7 @@ const COLUMNS: &str = "entry_id, position_secs, duration_secs, completed_at, upd
 
 impl Store {
     /// Fails with [`StoreError::NotFound`] unless the user can see the entry.
-    async fn ensure_visible(&self, user_id: i64, entry_id: i64) -> StoreResult<()> {
+    pub(crate) async fn ensure_visible(&self, user_id: i64, entry_id: i64) -> StoreResult<()> {
         let visible: bool = sqlx::query_scalar(sql!(
             "SELECT EXISTS (SELECT 1 FROM entries e WHERE e.id = $2 AND {VISIBLE_TO_USER_1})"
         ))

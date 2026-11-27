@@ -42,6 +42,9 @@ pub enum Event {
     PlaybackChanged { entry_id: i64 },
     /// Many entries' playback changed at once: load recent playback again.
     PlaybackBulkChanged,
+    /// A highlight in this entry was added, changed or deleted (possibly on
+    /// another device): load its highlights, and the Highlights view, again.
+    HighlightsChanged { entry_id: i64 },
     /// A rule with a "notify" action matched a new entry. There is no push
     /// channel yet; clients show it while they are open.
     Notify {
@@ -66,6 +69,7 @@ impl Event {
             Event::PreferencesChanged { .. } => "preferences_changed",
             Event::PlaybackChanged { .. } => "playback_changed",
             Event::PlaybackBulkChanged => "playback_bulk_changed",
+            Event::HighlightsChanged { .. } => "highlights_changed",
             Event::Notify { .. } => "notify",
             Event::Resync => "resync",
         }
@@ -181,6 +185,7 @@ mod tests {
             Event::PreferencesChanged { version: 3 },
             Event::PlaybackChanged { entry_id: 4 },
             Event::PlaybackBulkChanged,
+            Event::HighlightsChanged { entry_id: 5 },
             Event::Notify {
                 entry_id: 1,
                 feed_id: 2,

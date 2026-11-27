@@ -15,7 +15,7 @@ use axum::{
 };
 use chrono::{DateTime, Utc};
 use lumen_core::opml::{self, OpmlDoc};
-use lumen_store::{Folder, List, SavedEntry, Subscription};
+use lumen_store::{Folder, HighlightQuery, List, ListedHighlight, SavedEntry, Subscription};
 use serde::Serialize;
 use utoipa::ToSchema;
 
@@ -67,12 +67,14 @@ pub struct DataExport {
     pub smart_folders: Vec<SmartFolder>,
     pub lists: Vec<ExportList>,
     pub preferences: Preferences,
+    /// Highlighted passages with their notes and entries, newest first.
+    pub highlights: Vec<ListedHighlight>,
 }
 
 /// Download everything in your account as one JSON file.
 ///
 /// Subscriptions (also as OPML), folders, starred and read-later entries,
-/// rules, smart folders, lists and preferences. Limited to a few exports an
+/// rules, smart folders, lists, preferences and highlights. Limited to a few exports an
 /// hour.
 #[utoipa::path(get, path = "/api/v1/account/export", tag = "account",
     responses(
@@ -137,6 +139,16 @@ pub async fn export(State(s): State<AppState>, me: CurrentUser) -> ApiResult<Res
             .collect(),
         lists,
         preferences: s.store.preferences(me.id).await?.into(),
+        highlights: s
+            .store
+            .highlights(
+                me.id,
+                &HighlightQuery {
+                    limit: lumen_store::highlights::MAX_PER_USER,
+                    ..Default::default()
+                },
+            )
+            .await?,
     };
     let name = format!(
         "attachment; filename=\"lumen-export-{}.json\"",

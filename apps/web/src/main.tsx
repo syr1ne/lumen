@@ -9,6 +9,7 @@ import "@fontsource/geist-mono/500.css";
 import "@fontsource/geist-mono/700.css";
 import "./styles/base.css";
 import "./styles/app.css";
+import "./styles/highlights.css";
 import "./styles/keyboard.css";
 import "./styles/appearance.css";
 import "./styles/library.css";
