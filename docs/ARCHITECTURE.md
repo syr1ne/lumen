@@ -152,7 +152,7 @@ reclaimed after ten minutes.
   deleted folder tree, parents first, and moves its subscriptions back.
   `DELETE /folders/{id}?unsubscribe=true` also unsubscribes the feeds inside.
 - "Hide from All": the All and per-view timelines (and their "mark all
-  read") leave those subscriptions out; a feed, folder or list shows them.
+  read") leave those subscriptions out; a feed or folder shows them.
 
 ### Discovery
 
@@ -169,7 +169,7 @@ a per-account limit of 30 lookups, previews and downloads a minute.
   hours per instance; one download runs at a time and a failure is
   remembered for a minute.
 - `POST /opml/preview` (a document, or an address downloaded with a 5 MB
-  cap; a public list's page address means its OPML) lists folders and feeds,
+  cap) lists folders and feeds,
   each marked new, followed, repeated or unusable. `POST /opml/import`
   imports an include list of them. `GET /opml` takes `folder`, `layout`
   (`folders`, `views`, `flat`) and `rsshub` (`url` or `route`).
@@ -178,7 +178,7 @@ a per-account limit of 30 lookups, previews and downloads a minute.
   `feed_scrapes`, migration 0011); see
   [ADR 0016](ADR/0016-page-to-feed-on-shared-feeds.md).
 
-### Search, rules, smart folders, lists (Phase 4)
+### Search and rules (Phase 4)
 
 - **Search**: a generated `tsvector` ('simple' configuration: title A,
   author and summary B, content text C) with a GIN index, queried with
@@ -190,7 +190,7 @@ a per-account limit of 30 lookups, previews and downloads a minute.
   (`refresh.rs`): one pass per subscriber that has rules, with compiled
   rules cached per user. Because entries are shared, rule effects are per
   user: read, star, read later and hide write that user's `entry_states`
-  (`hidden_at` keeps an entry out of lists and counts but still opens by
+  (`hidden_at` keeps an entry out of timelines and counts but still opens by
   id); rewrites are applied when the entry is served to that user and are
   never stored (so search sees the original); notify sends a live event;
   "fetch full text" queues the shared article fetch on arrival, and with
@@ -200,22 +200,8 @@ a per-account limit of 30 lookups, previews and downloads a minute.
   (`POST /rules/preview`: at most 1,000 entries, 60 previews a minute per
   account), and rules move between accounts as JSON (`GET /rules/export`,
   `POST /rules/import`, every rule checked and reported on its own).
-  See [ADR 0015](ADR/0015-rules-and-lists-on-shared-feeds.md).
-- **Smart folders** are saved queries: simple parts and search words
-  narrow in SQL (the same search as the search box), rule conditions are
-  checked by the rules engine scanning at most 5,000 rows a page; counts
-  are bounded and say when they are approximate. A search typed in a smart
-  folder narrows it further.
-- **Lists** are a user's sets of feeds with their own timeline. A public
-  list has an unguessable link (`/l/{slug}`) and, if its owner chooses one,
-  an address of their own (`/l/{address}`: 3-40 lower-case letters, digits
-  and single hyphens, reserved words refused, unique across lists' chosen
-  and random addresses; changing it retires the old one; migration 0012).
-  Either leads to a read-only page, an RSS feed, a JSON Feed 1.1 and OPML
-  (`/api/v1/public/lists/{slug}/…`; `/l/{slug}/feed.xml`, `/feed.json` and
-  `/opml` redirect there), with the list's https picture. It shows no owner
-  data, answers unknown and private links alike, is rate-limited per
-  address and cacheable for five minutes.
+  See [ADR 0015](ADR/0015-rules-and-lists-on-shared-feeds.md) and
+  [ADR 0017](ADR/0017-remove-lists-and-smart-folders.md).
 
 ### UI preferences
 
@@ -349,7 +335,7 @@ gzip. It is the only UI: browsers load it from the server
 | Folder | Holds |
 |---|---|
 | `src/api` | `schema.d.ts` (generated from `openapi.json`: `pnpm gen:api`; `scripts/check.sh` checks it), the openapi-fetch client, the transport, query keys, shared queries and mutations (`queries.ts`), live events, the desktop shell's commands and state (`desktop.ts`) |
-| `src/features` | `auth` (sign-in, setup, the desktop connect page), `layout` (the three panes and URL state, resizers, legacy-address redirects, the first-run hints, the reconnecting note), `library` (sidebar with context menus and multi-select, feed, folder, list and move dialogs, the lazy-loaded feed manager, undo actions), `timeline`, `reader` (the article view shared by the reader and the lazy quick look; contents, find, selection toolbar, copy / share / print, the external-link question, the lazy code highlighter), `media` (the podcast player with Media Session and synced playback, the lazy full-screen player, lightbox and transcript, video embeds, feed HTML preparation), `rules` (rules, conditions, smart folders), `highlights` (marks in the reader, the lazy highlight layer with its editor and notes panel, the lazy Highlights view, Markdown export), `public` (a shared list's page), `settings` (one file per tab), `commands` (shortcuts, palette, help) |
+| `src/features` | `auth` (sign-in, setup, the desktop connect page), `layout` (the three panes and URL state, resizers, legacy-address redirects, the first-run hints, the reconnecting note), `library` (sidebar with context menus and multi-select, feed, folder and move dialogs, the lazy-loaded feed manager, undo actions), `timeline`, `reader` (the article view shared by the reader and the lazy quick look; contents, find, selection toolbar, copy / share / print, the external-link question, the lazy code highlighter), `media` (the podcast player with Media Session and synced playback, the lazy full-screen player, lightbox and transcript, video embeds, feed HTML preparation), `rules` (rules and their conditions), `highlights` (marks in the reader, the lazy highlight layer with its editor and notes panel, the lazy Highlights view, Markdown export), `settings` (one file per tab), `commands` (shortcuts, palette, help) |
 | `src/components` | Shared UI: dialog, confirmation, the crash screen (`CrashScreen.tsx`, in an ErrorBoundary around the app), context menu (`Menu.tsx`: right-click, long-press, menu key; roving focus; mirror-safe placement), form status, toasts, icons, spinner |
 | `src/lib` | Preferences (`prefs.ts`) and their storage and account sync (`storage.ts`, `prefsync.ts`), appearance (`appearance.ts`), Spotlight, reorderable cell rows (`cells.ts`), shortcut matching and rebinding rules (conflicts, swap, replace), error text, HTML escaping and safe links, system notifications and push (`notify.ts`), offline reading (`offline/`: the state-change queue, the worker's page side, reachability, first-paint seeding) |
 | `src/sw` | The service worker (`sw.ts`, built on its own into `dist/sw.js` by `vite.config.ts`, typed by `tsconfig.sw.json`) and its plain rules (`rules.ts`: what is cached, eviction) |
@@ -369,7 +355,7 @@ gzip. It is the only UI: browsers load it from the server
   - **Offline reading** (browsers only; the desktop app goes through the
     shell and never registers the worker): the service worker keeps this
     build's files and recent read-only answers (session, library, entry
-    lists, entries, smart folders, preferences), network first, and serves
+    lists, entries, preferences, playback), network first, and serves
     them whenever the network fails, marked `x-lumen-offline` so the brand
     cell says Offline. Caches are capped by count and size (least recently
     used first); another account's answers are dropped (owner marker), and

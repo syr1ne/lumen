@@ -73,8 +73,8 @@ refers to.
 
 Back up the database with `pg_dump`; there is no whole-server download over
 HTTP. Each person can download their own data in Settings → Account
-("Export your data": subscriptions as OPML, saved entries, rules, smart
-folders, lists and preferences).
+("Export your data": subscriptions as OPML, saved entries, rules, highlights
+and preferences).
 
 ```bash
 # With the bundled docker compose (service `db`; run from the repository root):

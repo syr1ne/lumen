@@ -93,9 +93,7 @@ never rebuild the desktop and vice versa.
   (podcasts), with players, galleries, image zoom, transcripts; read / star /
   read-later; search (Postgres full text); keyboard shortcuts; command palette;
   layout side setting; theme; three-pane, wide and phone layouts.
-- Rules / actions per feed or globally (filter, mark read, rewrite, notify) and
-  smart folders built on rules.
-- Lists & sharing: collections of feeds with public share links.
+- Rules / actions per feed or globally (filter, mark read, rewrite, notify).
 - Push & offline: Web Push (VAPID, no third-party service), desktop
   notifications, offline reading cache (service worker in browsers).
 - AI with the user's own provider key or a local Ollama: summaries,
@@ -192,7 +190,7 @@ can't be required checks in branch protection; use an always-running
    settings, i18n, shortcuts, palette.
 3. Desktop shell: connect + keychain, `api_request` transport, tray badge,
    deep links, auto-update, start at login.
-4. Views & media, rules + smart folders, lists & sharing, search.
+4. Views & media, rules, search.
    **Merge `rebuild` → `main` here.**
 5. AI (summaries, translation, chat, semantic search), then scheduled tasks,
    MCP, TTS.

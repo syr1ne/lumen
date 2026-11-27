@@ -16,8 +16,7 @@ money.
   - **State and search:** read, star and read later, plus search, including
     Chinese and Japanese.
 - **Automation:** rules that mark read, star, save, hide, notify or rewrite
-  new entries; smart folders (saved searches); lists of feeds you can share
-  with a public link, as a page, an RSS feed or OPML.
+  new entries.
 - **Comfort:**
   - Layouts: three panes, wide, and phone.
   - Keyboard shortcuts and a command palette.

@@ -1,5 +1,7 @@
 # ADR 0015: Rules, smart folders and lists on shared feeds
 
+> Superseded in part by [ADR 0017](0017-remove-lists-and-smart-folders.md): lists and smart folders were removed; the rules decisions stand.
+
 - Status: accepted
 - Date: 2026-11-27
 - Builds on: [ADR 0007](0007-rules-and-collections.md) (legacy rules and
