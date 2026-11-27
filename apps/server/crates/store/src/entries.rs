@@ -9,7 +9,7 @@ use chrono::{DateTime, Utc};
 use serde::Serialize;
 use sqlx::{Postgres, QueryBuilder};
 
-use crate::{Store, StoreResult};
+use crate::{HiddenFeeds, Store, StoreResult};
 
 /// An item to insert, already parsed and sanitised by `lumen-core`.
 #[derive(Debug, Clone, Default)]
@@ -125,9 +125,9 @@ pub struct EntryQuery {
     /// older when newest first, newer when oldest first.
     pub before: Option<(DateTime<Utc>, i64)>,
     pub limit: i64,
-    /// Leave out subscriptions hidden from the All timelines (set for the
-    /// All and per-view timelines, not for a feed or folder).
-    pub skip_hidden_from_all: bool,
+    /// Hidden feeds' entries: left out (the default), or only those (the
+    /// Hidden tab).
+    pub hidden: HiddenFeeds,
 }
 
 /// Which state flags to change; `None` leaves a flag as it is.
@@ -152,6 +152,8 @@ pub struct ScanQuery {
     /// Load `content_html` (only when a condition looks at the content;
     /// otherwise it comes back `None`).
     pub with_content: bool,
+    /// Hidden feeds' entries (left out unless the session unlocked them).
+    pub hidden: HiddenFeeds,
 }
 
 /// An entry's shared data, as the rules engine sees it.
@@ -412,13 +414,6 @@ fn push_folder_filter(qb: &mut QueryBuilder<Postgres>, user_id: i64, folder_id: 
     .push(" UNION SELECT c.id FROM folders c JOIN sub ON c.parent_id = sub.id) SELECT id FROM sub)");
 }
 
-/// `AND s` isn't a subscription hidden from the All timelines.
-fn push_not_hidden_from_all(qb: &mut QueryBuilder<Postgres>, user_id: i64) {
-    qb.push(" AND s.id NOT IN (SELECT hs.id FROM subscriptions hs LEFT JOIN LATERAL folder_inherited(hs.folder_id) hfi ON true WHERE hs.user_id = ")
-        .push_bind(user_id)
-        .push(" AND COALESCE(hs.hide_from_all, hfi.hide_from_all, false))");
-}
-
 impl Store {
     /// Stores a feed's items. New guids are inserted, unless another item
     /// already has the same dedupe hash (the feed rewrote its guids). Known
@@ -522,9 +517,7 @@ impl Store {
         if let Some(view) = q.view_type {
             qb.push(" AND s.view_type = ").push_bind(view);
         }
-        if q.skip_hidden_from_all && !saved {
-            push_not_hidden_from_all(&mut qb, user_id);
-        }
+        q.hidden.push(&mut qb, user_id);
         if q.history {
             qb.push(" AND st.read_at IS NOT NULL");
         } else if q.unread_only {
@@ -571,12 +564,14 @@ impl Store {
 
     /// Changes read / starred / read-later flags on entries the user can see.
     /// Returns the ids it wrote, which are all the ids the user can see
-    /// (unknown ones are skipped); hidden entries can be changed too.
+    /// (unknown ones are skipped); hidden entries can be changed too, and
+    /// entries of hidden feeds with `include_hidden`.
     pub async fn set_entry_state(
         &self,
         user_id: i64,
         ids: &[i64],
         patch: EntryStatePatch,
+        include_hidden: bool,
     ) -> StoreResult<Vec<i64>> {
         let flag = |f: Option<bool>| (f.is_some(), f.unwrap_or(false));
         let (read_set, read) = flag(patch.read);
@@ -597,6 +592,7 @@ impl Store {
                                  AND (x.starred_at IS NOT NULL OR x.read_later_at IS NOT NULL))
                     OR EXISTS (SELECT 1 FROM highlights h
                                WHERE h.entry_id = e.id AND h.user_id = $1))
+               AND ($9 OR e.feed_id NOT IN (SELECT feed_id FROM hidden_feeds($1)))
              ON CONFLICT (user_id, entry_id) DO UPDATE SET
                 read_at = CASE WHEN $3 THEN (CASE WHEN $4 THEN COALESCE(st.read_at, now()) END)
                                ELSE st.read_at END,
@@ -614,6 +610,7 @@ impl Store {
         .bind(star)
         .bind(later_set)
         .bind(later)
+        .bind(include_hidden)
         .fetch_all(&self.pool)
         .await?)
     }
@@ -622,12 +619,14 @@ impl Store {
     /// up to `until` (default now), so entries that arrive while the user
     /// looks aren't swept up, and between the timeline keys given. Returns
     /// the ids it changed (so the change can be undone exactly), in no
-    /// particular order.
+    /// particular order. `hidden` says what to do with hidden feeds' entries
+    /// (as in the timeline the scope is shown in).
     pub async fn mark_read(
         &self,
         user_id: i64,
         scope: MarkReadScope,
         bounds: MarkReadBounds,
+        hidden: HiddenFeeds,
     ) -> StoreResult<Vec<i64>> {
         let mut qb = QueryBuilder::new(
             "INSERT INTO entry_states AS st (user_id, entry_id, read_at) SELECT ",
@@ -643,17 +642,16 @@ impl Store {
             .push_bind(user_id)
             .push(" AND (x.read_at IS NOT NULL OR x.hidden_at IS NOT NULL))");
         match scope {
-            // What the All timelines show: not the feeds hidden from them.
-            MarkReadScope::All => push_not_hidden_from_all(&mut qb, user_id),
+            MarkReadScope::All => {}
             MarkReadScope::Feed(feed_id) => {
                 qb.push(" AND e.feed_id = ").push_bind(feed_id);
             }
             MarkReadScope::Folder(folder_id) => push_folder_filter(&mut qb, user_id, folder_id),
             MarkReadScope::View(view) => {
                 qb.push(" AND s.view_type = ").push_bind(view);
-                push_not_hidden_from_all(&mut qb, user_id);
             }
         }
+        hidden.push(&mut qb, user_id);
         if let Some(key) = bounds.older_than {
             push_key_bound(&mut qb, "e.sort_at", "<", key);
         }
@@ -806,6 +804,7 @@ fn push_scan(qb: &mut QueryBuilder<Postgres>, user_id: i64, q: &ScanQuery) {
     if let Some(folder_id) = q.folder_id {
         push_folder_filter(qb, user_id, folder_id);
     }
+    q.hidden.push(qb, user_id);
 }
 
 fn json_or_empty(value: &serde_json::Value) -> serde_json::Value {
@@ -990,13 +989,16 @@ mod tests {
         };
         assert!(
             store
-                .set_entry_state(b, &ids, read)
+                .set_entry_state(b, &ids, read, true)
                 .await
                 .unwrap()
                 .is_empty()
         );
 
-        store.set_entry_state(a, &ids[..1], read).await.unwrap();
+        store
+            .set_entry_state(a, &ids[..1], read, true)
+            .await
+            .unwrap();
         let unread = store
             .entries(
                 a,
@@ -1016,7 +1018,10 @@ mod tests {
             starred: Some(true),
             ..Default::default()
         };
-        store.set_entry_state(a, &ids[..1], star).await.unwrap();
+        store
+            .set_entry_state(a, &ids[..1], star, true)
+            .await
+            .unwrap();
         store.unsubscribe(a, sub).await.unwrap();
         let entry = store.entry(a, ids[0]).await.unwrap();
         assert!(entry.summary.starred_at.is_some());
@@ -1040,15 +1045,15 @@ mod tests {
     }
 
     #[sqlx::test(migrator = "crate::MIGRATOR")]
-    async fn hidden_from_all_stays_in_its_own_timelines(pool: sqlx::PgPool) {
+    async fn hidden_feeds_only_in_their_own_list(pool: sqlx::PgPool) {
         let store = Store::from_pool(pool);
         let (a, feed, sub) = setup(&store).await;
-        let folder = store.create_folder(a, None, "Quiet").await.unwrap();
+        let folder = store.create_folder(a, None, "Quiet", None).await.unwrap();
         let other = store
             .upsert_feed("https://other.example/feed")
             .await
             .unwrap();
-        let in_folder = store
+        store
             .subscribe(
                 a,
                 other.id,
@@ -1060,75 +1065,161 @@ mod tests {
             .await
             .unwrap();
         let now = Utc::now();
-        store.insert_entries(feed, &[item(1, now)]).await.unwrap();
-        store
+        let ids = store.insert_entries(feed, &[item(1, now)]).await.unwrap();
+        let hidden_ids = store
             .insert_entries(other.id, &[item(2, now)])
             .await
             .unwrap();
-        // The folder hides its feeds from All.
+        // The folder hides its feeds.
         store
             .update_folder_settings(
                 a,
                 folder.id,
                 &crate::FolderSettingsPatch {
-                    hide_from_all: Some(Some(true)),
+                    hidden: Some(true),
                     ..Default::default()
                 },
             )
             .await
             .unwrap();
-        let all = EntryQuery {
-            skip_hidden_from_all: true,
-            limit: 10,
-            ..Default::default()
-        };
         let feeds = |list: Vec<EntrySummary>| list.iter().map(|e| e.feed_id).collect::<Vec<_>>();
-        assert_eq!(feeds(store.entries(a, &all).await.unwrap()), vec![feed]);
-        let folder_view = EntryQuery {
-            folder_id: Some(folder.id),
+        let query = |hidden, folder_id| EntryQuery {
+            folder_id,
+            hidden,
             limit: 10,
             ..Default::default()
         };
         assert_eq!(
-            feeds(store.entries(a, &folder_view).await.unwrap()),
+            feeds(
+                store
+                    .entries(a, &query(HiddenFeeds::Exclude, None))
+                    .await
+                    .unwrap()
+            ),
+            vec![feed]
+        );
+        assert_eq!(
+            feeds(
+                store
+                    .entries(a, &query(HiddenFeeds::Only, None))
+                    .await
+                    .unwrap()
+            ),
             vec![other.id]
         );
-        // "Mark all read" in All leaves the hidden feed alone.
+        // Opening the hidden folder while locked shows nothing.
+        assert!(
+            store
+                .entries(a, &query(HiddenFeeds::Exclude, Some(folder.id)))
+                .await
+                .unwrap()
+                .is_empty()
+        );
+        assert_eq!(
+            feeds(
+                store
+                    .entries(a, &query(HiddenFeeds::Only, Some(folder.id)))
+                    .await
+                    .unwrap()
+            ),
+            vec![other.id]
+        );
+        // Starred, hidden feed: still left out.
+        store
+            .set_entry_state(
+                a,
+                &hidden_ids,
+                EntryStatePatch {
+                    starred: Some(true),
+                    ..Default::default()
+                },
+                false,
+            )
+            .await
+            .unwrap();
+        let starred = EntryQuery {
+            starred_only: true,
+            limit: 10,
+            ..Default::default()
+        };
+        assert!(store.entries(a, &starred).await.unwrap().is_empty());
+        store
+            .set_entry_state(
+                a,
+                &hidden_ids,
+                EntryStatePatch {
+                    starred: Some(true),
+                    ..Default::default()
+                },
+                true,
+            )
+            .await
+            .unwrap();
+        assert!(store.entries(a, &starred).await.unwrap().is_empty());
         assert_eq!(
             store
-                .mark_read(a, MarkReadScope::All, MarkReadBounds::default())
+                .entries(
+                    a,
+                    &EntryQuery {
+                        hidden: HiddenFeeds::Only,
+                        ..starred
+                    }
+                )
                 .await
                 .unwrap()
                 .len(),
             1
         );
-        // The feed's own "off" beats the folder's "on".
-        let show = crate::SubscriptionPatch {
-            hide_from_all: Some(Some(false)),
-            ..Default::default()
-        };
-        store
-            .update_subscription(a, in_folder.id, &show)
-            .await
-            .unwrap();
-        let mut both = feeds(store.entries(a, &all).await.unwrap());
-        both.sort_unstable();
-        assert_eq!(both, vec![feed.min(other.id), feed.max(other.id)]);
-        // And hiding the first feed itself works too.
+        // "Mark all read" in All leaves the hidden feed alone.
+        assert_eq!(
+            store
+                .mark_read(
+                    a,
+                    MarkReadScope::All,
+                    MarkReadBounds::default(),
+                    HiddenFeeds::Exclude
+                )
+                .await
+                .unwrap(),
+            ids
+        );
+        assert_eq!(
+            store
+                .mark_read(
+                    a,
+                    MarkReadScope::All,
+                    MarkReadBounds::default(),
+                    HiddenFeeds::Only
+                )
+                .await
+                .unwrap(),
+            hidden_ids
+        );
+        // Hiding the first feed itself works too.
         let hide = crate::SubscriptionPatch {
-            hide_from_all: Some(Some(true)),
+            hidden: Some(true),
             ..Default::default()
         };
         store.update_subscription(a, sub, &hide).await.unwrap();
-        assert_eq!(feeds(store.entries(a, &all).await.unwrap()), vec![other.id]);
+        assert!(
+            store
+                .entries(a, &query(HiddenFeeds::Exclude, None))
+                .await
+                .unwrap()
+                .is_empty()
+        );
+        assert!(store.entry_in_hidden_feed(a, ids[0]).await.unwrap());
     }
 
     #[sqlx::test(migrator = "crate::MIGRATOR")]
     async fn mark_read_scopes(pool: sqlx::PgPool) {
         let store = Store::from_pool(pool);
         let (a, feed, sub) = setup(&store).await;
-        let folder = store.create_folder(a, None, "F").await.unwrap();
-        let child = store.create_folder(a, Some(folder.id), "C").await.unwrap();
+        let folder = store.create_folder(a, None, "F", None).await.unwrap();
+        let child = store
+            .create_folder(a, Some(folder.id), "C", None)
+            .await
+            .unwrap();
         let other = store
             .upsert_feed("https://other.example/feed")
             .await
@@ -1157,7 +1248,8 @@ mod tests {
                 .mark_read(
                     a,
                     MarkReadScope::Folder(folder.id),
-                    MarkReadBounds::default()
+                    MarkReadBounds::default(),
+                    HiddenFeeds::Exclude
                 )
                 .await
                 .unwrap()
@@ -1181,14 +1273,19 @@ mod tests {
         };
         assert!(
             store
-                .mark_read(a, MarkReadScope::All, past)
+                .mark_read(a, MarkReadScope::All, past, HiddenFeeds::Exclude)
                 .await
                 .unwrap()
                 .is_empty()
         );
         assert_eq!(
             store
-                .mark_read(a, MarkReadScope::All, MarkReadBounds::default())
+                .mark_read(
+                    a,
+                    MarkReadScope::All,
+                    MarkReadBounds::default(),
+                    HiddenFeeds::Exclude
+                )
                 .await
                 .unwrap()
                 .len(),
@@ -1278,7 +1375,7 @@ mod tests {
             ..Default::default()
         };
         store
-            .set_entry_state(u, &[first[0].id], read)
+            .set_entry_state(u, &[first[0].id], read, true)
             .await
             .unwrap();
         let unread = walk(
@@ -1314,7 +1411,10 @@ mod tests {
             read: Some(true),
             ..Default::default()
         };
-        store.set_entry_state(a, &[ids[0]], read).await.unwrap();
+        store
+            .set_entry_state(a, &[ids[0]], read, true)
+            .await
+            .unwrap();
         // Above, newest first: strictly newer by (sort_at, id). ids[6] shares
         // the anchor's time but has a larger id, so it is newer.
         let mut above = store
@@ -1325,6 +1425,7 @@ mod tests {
                     newer_than: Some(anchor),
                     ..Default::default()
                 },
+                HiddenFeeds::Exclude,
             )
             .await
             .unwrap();
@@ -1339,6 +1440,7 @@ mod tests {
                     older_than: Some(anchor),
                     ..Default::default()
                 },
+                HiddenFeeds::Exclude,
             )
             .await
             .unwrap();
@@ -1353,7 +1455,8 @@ mod tests {
                     MarkReadBounds {
                         older_than: Some(anchor),
                         ..Default::default()
-                    }
+                    },
+                    HiddenFeeds::Exclude
                 )
                 .await
                 .unwrap()
@@ -1364,7 +1467,10 @@ mod tests {
             read: Some(false),
             ..Default::default()
         };
-        store.set_entry_state(a, &below, unread).await.unwrap();
+        store
+            .set_entry_state(a, &below, unread, true)
+            .await
+            .unwrap();
         let still_unread: Vec<i64> = store
             .entries(
                 a,
@@ -1415,7 +1521,7 @@ mod tests {
         // a reads items 3, 0 and 4, in that order (item 3 first, so least
         // recently); items 1 and 2 stay unread.
         store
-            .set_entry_state(a, &[ids[3], ids[0], ids[4]], read)
+            .set_entry_state(a, &[ids[3], ids[0], ids[4]], read, true)
             .await
             .unwrap();
         for (n, minutes) in [(3, 30), (0, 20), (4, 10)] {
@@ -1642,8 +1748,11 @@ mod tests {
         let store = Store::from_pool(pool);
         let (a, feed, _) = setup(&store).await;
         let b = user(&store, "b@example.com").await.id;
-        let folder = store.create_folder(a, None, "F").await.unwrap();
-        let child = store.create_folder(a, Some(folder.id), "C").await.unwrap();
+        let folder = store.create_folder(a, None, "F", Some(2)).await.unwrap();
+        let child = store
+            .create_folder(a, Some(folder.id), "C", None)
+            .await
+            .unwrap();
         let nested = store
             .upsert_feed("https://nested.example/feed")
             .await
@@ -1732,7 +1841,7 @@ mod tests {
             starred: Some(true),
             ..Default::default()
         };
-        store.set_entry_state(a, &top, star).await.unwrap();
+        store.set_entry_state(a, &top, star, true).await.unwrap();
         let starred = EntryQuery {
             starred_only: true,
             ..all()
@@ -1863,7 +1972,12 @@ mod tests {
         // Mark all as read leaves hidden entries alone.
         assert_eq!(
             store
-                .mark_read(a, MarkReadScope::All, MarkReadBounds::default())
+                .mark_read(
+                    a,
+                    MarkReadScope::All,
+                    MarkReadBounds::default(),
+                    HiddenFeeds::Exclude
+                )
                 .await
                 .unwrap(),
             vec![ids[2]]

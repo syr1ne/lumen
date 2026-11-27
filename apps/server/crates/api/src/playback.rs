@@ -20,6 +20,7 @@ use crate::{
     auth::CurrentUser,
     error::{ApiError, ApiResult, ErrorBody},
     events::Event,
+    hidden::ensure_entry_visible,
 };
 
 /// The longest position or length accepted: a week, in seconds.
@@ -140,6 +141,7 @@ pub async fn get_playback(
     me: CurrentUser,
     Path(id): Path<i64>,
 ) -> ApiResult<Json<Playback>> {
+    ensure_entry_visible(&s, &me, id).await?;
     Ok(Json(s.store.playback(me.id, id).await?.into()))
 }
 
@@ -159,6 +161,7 @@ pub async fn put_playback(
     Json(body): Json<PlaybackPut>,
 ) -> ApiResult<Json<Playback>> {
     let save = validate(&body)?;
+    ensure_entry_visible(&s, &me, id).await?;
     let saved = s.store.save_playback(me.id, id, &save).await?;
     s.events
         .send(me.id, Event::PlaybackChanged { entry_id: id });
@@ -176,7 +179,10 @@ pub async fn recent_playback(
     Query(q): Query<RecentQuery>,
 ) -> ApiResult<Json<PlaybackList>> {
     let limit = q.limit.unwrap_or(DEFAULT_RECENT).clamp(1, MAX_RECENT);
-    let items = s.store.recent_playback(me.id, limit).await?;
+    let items = s
+        .store
+        .recent_playback(me.id, limit, me.hidden_unlocked)
+        .await?;
     Ok(Json(PlaybackList {
         items: items.into_iter().map(Into::into).collect(),
     }))

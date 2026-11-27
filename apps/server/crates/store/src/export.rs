@@ -26,8 +26,14 @@ pub struct SavedEntry {
 
 impl Store {
     /// The user's starred and read-later entries, most recently saved
-    /// first, at most `limit`.
-    pub async fn saved_entries(&self, user_id: i64, limit: i64) -> StoreResult<Vec<SavedEntry>> {
+    /// first, at most `limit`; hidden feeds' entries only with
+    /// `include_hidden`.
+    pub async fn saved_entries(
+        &self,
+        user_id: i64,
+        limit: i64,
+        include_hidden: bool,
+    ) -> StoreResult<Vec<SavedEntry>> {
         Ok(sqlx::query_as(
             "SELECT f.url AS feed_url,
                     COALESCE(s.custom_title, f.title, '') AS feed_title,
@@ -40,11 +46,13 @@ impl Store {
              LEFT JOIN subscriptions s ON s.user_id = st.user_id AND s.feed_id = f.id
              WHERE st.user_id = $1
                AND (st.starred_at IS NOT NULL OR st.read_later_at IS NOT NULL)
+               AND ($3 OR e.feed_id NOT IN (SELECT feed_id FROM hidden_feeds($1)))
              ORDER BY GREATEST(st.starred_at, st.read_later_at) DESC, e.id DESC
              LIMIT $2",
         )
         .bind(user_id)
         .bind(limit)
+        .bind(include_hidden)
         .fetch_all(&self.pool)
         .await?)
     }
@@ -89,17 +97,23 @@ mod tests {
             read_later: Some(true),
             ..Default::default()
         };
-        store.set_entry_state(a.id, &ids[..1], star).await.unwrap();
         store
-            .set_entry_state(a.id, &ids[1..2], later)
+            .set_entry_state(a.id, &ids[..1], star, true)
             .await
             .unwrap();
-        store.set_entry_state(b.id, &ids[2..], star).await.unwrap();
-        let saved = store.saved_entries(a.id, 100).await.unwrap();
+        store
+            .set_entry_state(a.id, &ids[1..2], later, true)
+            .await
+            .unwrap();
+        store
+            .set_entry_state(b.id, &ids[2..], star, true)
+            .await
+            .unwrap();
+        let saved = store.saved_entries(a.id, 100, false).await.unwrap();
         let titles: Vec<_> = saved.iter().filter_map(|e| e.title.clone()).collect();
         assert_eq!(saved.len(), 2);
         assert!(titles.contains(&"t0".to_owned()) && titles.contains(&"t1".to_owned()));
         assert_eq!(saved[0].feed_url, "https://example.com/feed");
-        assert_eq!(store.saved_entries(a.id, 1).await.unwrap().len(), 1);
+        assert_eq!(store.saved_entries(a.id, 1, false).await.unwrap().len(), 1);
     }
 }

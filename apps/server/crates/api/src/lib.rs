@@ -16,6 +16,7 @@ pub mod events;
 pub mod export;
 pub mod feeds;
 pub mod fetch_settings;
+pub mod hidden;
 pub mod highlights;
 pub mod image_cache;
 pub mod jobs;
@@ -36,7 +37,7 @@ use axum::{
     Router,
     extract::DefaultBodyLimit,
     middleware,
-    routing::{delete, get, patch, post},
+    routing::{delete, get, patch, post, put},
 };
 use lumen_core::{Fetcher, Guard, RsshubSettings};
 use lumen_store::Store;
@@ -180,6 +181,10 @@ pub fn router(state: AppState) -> Router {
         .route("/account/delete", post(account::delete_account))
         .route("/account/tokens", post(account::create_token))
         .route("/account/export", get(export::export))
+        .route("/account/hidden", get(hidden::hidden_status))
+        .route("/account/hidden/unlock", post(hidden::unlock_hidden))
+        .route("/account/hidden/lock", post(hidden::lock_hidden))
+        .route("/account/hidden/password", put(hidden::set_hidden_password))
         .route(
             "/account/preferences",
             get(preferences::get_preferences).put(preferences::put_preferences),
@@ -321,6 +326,8 @@ pub fn router(state: AppState) -> Router {
         account::update_profile, account::change_password, account::sessions,
         account::revoke_session, account::change_email, account::delete_account,
         account::create_token, export::export,
+        hidden::hidden_status, hidden::unlock_hidden, hidden::lock_hidden,
+        hidden::set_hidden_password,
         preferences::get_preferences, preferences::put_preferences,
         admin::list_users, admin::update_user, admin::delete_user, admin::reset_password,
         admin::list_invites, admin::create_invite, admin::delete_invite,
@@ -415,6 +422,10 @@ mod tests {
             "/api/v1/rules/{id}/run",
             "/api/v1/account/preferences",
             "/api/v1/account/export",
+            "/api/v1/account/hidden",
+            "/api/v1/account/hidden/unlock",
+            "/api/v1/account/hidden/lock",
+            "/api/v1/account/hidden/password",
             "/api/v1/admin/settings/fetch",
             "/api/v1/subscriptions/bulk",
             "/api/v1/folders/restore",

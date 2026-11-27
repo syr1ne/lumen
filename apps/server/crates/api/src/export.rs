@@ -7,21 +7,23 @@
 
 use axum::{
     Json,
-    extract::State,
+    extract::{Query, State},
     http::{HeaderValue, header},
     response::{IntoResponse, Response},
 };
 use chrono::{DateTime, Utc};
 use lumen_core::opml::{self, OpmlDoc};
-use lumen_store::{Folder, HighlightQuery, ListedHighlight, SavedEntry, Subscription};
-use serde::Serialize;
-use utoipa::ToSchema;
+use lumen_store::{Folder, HiddenFeeds, HighlightQuery, ListedHighlight, SavedEntry, Subscription};
+use serde::{Deserialize, Serialize};
+use utoipa::{IntoParams, ToSchema};
 
 use crate::{
     AppState,
     auth::CurrentUser,
     error::{ApiResult, ErrorBody},
     feeds::{ExportOptions, opml_level},
+    hidden::require_unlocked,
+    library::load_library,
     preferences::Preferences,
     rules::Rule,
 };
@@ -58,27 +60,46 @@ pub struct DataExport {
     pub highlights: Vec<ListedHighlight>,
 }
 
+#[derive(Debug, Default, Deserialize, IntoParams)]
+#[into_params(parameter_in = Query)]
+pub struct ExportQuery {
+    /// Include hidden feeds and folders, and what they hold. Needs hidden
+    /// feeds unlocked (403 `hidden_locked` otherwise).
+    #[serde(default)]
+    pub include_hidden: bool,
+}
+
 /// Download everything in your account as one JSON file.
 ///
 /// Subscriptions (also as OPML), folders, starred and read-later entries,
-/// rules, preferences and highlights. Limited to a few exports an hour.
-#[utoipa::path(get, path = "/api/v1/account/export", tag = "account",
+/// rules, preferences and highlights; hidden feeds and what they hold only
+/// with `include_hidden`. Limited to a few exports an hour.
+#[utoipa::path(get, path = "/api/v1/account/export", tag = "account", params(ExportQuery),
     responses(
         (status = 200, body = DataExport, description = "A JSON attachment"),
+        (status = 403, body = ErrorBody),
         (status = 429, body = ErrorBody)))]
-pub async fn export(State(s): State<AppState>, me: CurrentUser) -> ApiResult<Response> {
+pub async fn export(
+    State(s): State<AppState>,
+    me: CurrentUser,
+    Query(q): Query<ExportQuery>,
+) -> ApiResult<Response> {
+    if q.include_hidden {
+        require_unlocked(&me)?;
+    }
     s.limits.take_export(me.id)?;
     let user = s.store.user(me.id).await?;
-    let folders = s.store.folders(me.id).await?;
-    let subscriptions = s.store.subscriptions(me.id).await?;
+    let library = load_library(&s, me.id, q.include_hidden).await?;
+    let (folders, subscriptions) = (library.folders, library.subscriptions);
     let subscriptions_opml = opml::export(&OpmlDoc {
         title: Some("Lumen subscriptions".into()),
         root: opml_level(&s, ExportOptions::default(), None, &folders, &subscriptions),
     });
     let body = DataExport {
         format: "lumen-export",
-        // 2: two collections were removed (ADR 0017).
-        version: 2,
+        // 2: two collections were removed (ADR 0017). 3: folders have a
+        // category, `hide_from_all` became `hidden` (ADR 0018).
+        version: 3,
         exported_at: Utc::now(),
         account: ExportAccount {
             email: user.email,
@@ -88,7 +109,10 @@ pub async fn export(State(s): State<AppState>, me: CurrentUser) -> ApiResult<Res
         subscriptions_opml,
         folders,
         subscriptions,
-        saved_entries: s.store.saved_entries(me.id, MAX_SAVED_ENTRIES).await?,
+        saved_entries: s
+            .store
+            .saved_entries(me.id, MAX_SAVED_ENTRIES, q.include_hidden)
+            .await?,
         rules: s
             .store
             .rules(me.id)
@@ -103,6 +127,11 @@ pub async fn export(State(s): State<AppState>, me: CurrentUser) -> ApiResult<Res
                 me.id,
                 &HighlightQuery {
                     limit: lumen_store::highlights::MAX_PER_USER,
+                    hidden: if q.include_hidden {
+                        HiddenFeeds::Include
+                    } else {
+                        HiddenFeeds::Exclude
+                    },
                     ..Default::default()
                 },
             )

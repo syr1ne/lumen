@@ -131,14 +131,24 @@ impl Store {
         Ok(from_row(row))
     }
 
-    /// The user's most recently saved playback, newest first.
-    pub async fn recent_playback(&self, user_id: i64, limit: i64) -> StoreResult<Vec<Playback>> {
+    /// The user's most recently saved playback, newest first; hidden
+    /// feeds' entries only with `include_hidden`.
+    pub async fn recent_playback(
+        &self,
+        user_id: i64,
+        limit: i64,
+        include_hidden: bool,
+    ) -> StoreResult<Vec<Playback>> {
         let rows: Vec<Row> = sqlx::query_as(sql!(
             "SELECT {COLUMNS} FROM entry_playback WHERE user_id = $1
+               AND ($3 OR entry_id NOT IN (
+                   SELECT e.id FROM entries e
+                   WHERE e.feed_id IN (SELECT feed_id FROM hidden_feeds($1))))
              ORDER BY updated_at DESC, entry_id DESC LIMIT $2"
         ))
         .bind(user_id)
         .bind(limit)
+        .bind(include_hidden)
         .fetch_all(&self.pool)
         .await?;
         Ok(rows.into_iter().map(from_row).collect())
@@ -247,7 +257,13 @@ mod tests {
             .await
             .unwrap();
         assert!(store.playback(a, id).await.unwrap().updated_at.is_none());
-        assert!(store.recent_playback(a, 10).await.unwrap().is_empty());
+        assert!(
+            store
+                .recent_playback(a, 10, false)
+                .await
+                .unwrap()
+                .is_empty()
+        );
     }
 
     #[sqlx::test(migrator = "crate::MIGRATOR")]
@@ -277,13 +293,19 @@ mod tests {
             .save_playback(a, ids[1], &at(9.0, None, true))
             .await
             .unwrap();
-        let recent = store.recent_playback(a, 10).await.unwrap();
+        let recent = store.recent_playback(a, 10, false).await.unwrap();
         assert_eq!(
             recent.iter().map(|p| p.entry_id).collect::<Vec<_>>(),
             vec![ids[1], ids[0]]
         );
-        assert_eq!(store.recent_playback(a, 1).await.unwrap().len(), 1);
-        assert!(store.recent_playback(b, 10).await.unwrap().is_empty());
+        assert_eq!(store.recent_playback(a, 1, false).await.unwrap().len(), 1);
+        assert!(
+            store
+                .recent_playback(b, 10, false)
+                .await
+                .unwrap()
+                .is_empty()
+        );
     }
 
     #[sqlx::test(migrator = "crate::MIGRATOR")]

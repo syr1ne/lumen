@@ -187,13 +187,16 @@ mod tests {
         };
         // Everyone read the old ones except: [0] read by a only; [1] starred
         // by b; [2] saved for later by a; [3] hidden by a rule for b.
-        store.set_entry_state(a.id, &old, read(a.id)).await.unwrap();
         store
-            .set_entry_state(b.id, &old[2..3], read(b.id))
+            .set_entry_state(a.id, &old, read(a.id), true)
             .await
             .unwrap();
         store
-            .set_entry_state(b.id, &old[4..], read(b.id))
+            .set_entry_state(b.id, &old[2..3], read(b.id), true)
+            .await
+            .unwrap();
+        store
+            .set_entry_state(b.id, &old[4..], read(b.id), true)
             .await
             .unwrap();
         store.set_hidden(b.id, &old[3..4], true).await.unwrap();
@@ -205,6 +208,7 @@ mod tests {
                     starred: Some(true),
                     ..Default::default()
                 },
+                true,
             )
             .await
             .unwrap();
@@ -216,16 +220,17 @@ mod tests {
                     read_later: Some(true),
                     ..Default::default()
                 },
+                true,
             )
             .await
             .unwrap();
         // Recent entries, all read, are kept: younger than the cutoff.
         store
-            .set_entry_state(a.id, &fresh, read(a.id))
+            .set_entry_state(a.id, &fresh, read(a.id), true)
             .await
             .unwrap();
         store
-            .set_entry_state(b.id, &fresh, read(b.id))
+            .set_entry_state(b.id, &fresh, read(b.id), true)
             .await
             .unwrap();
 
@@ -252,6 +257,7 @@ mod tests {
                     read: Some(true),
                     ..Default::default()
                 },
+                true,
             )
             .await
             .unwrap();
@@ -282,6 +288,7 @@ mod tests {
                     read: Some(true),
                     ..Default::default()
                 },
+                true,
             )
             .await
             .unwrap();

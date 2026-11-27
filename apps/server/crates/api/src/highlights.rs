@@ -24,6 +24,7 @@ use crate::{
     auth::CurrentUser,
     error::{ApiError, ApiResult, ErrorBody},
     events::Event,
+    hidden::ensure_entry_visible,
 };
 
 const DEFAULT_PAGE: i64 = 50;
@@ -155,6 +156,7 @@ pub async fn entry_highlights(
     me: CurrentUser,
     Path(id): Path<i64>,
 ) -> ApiResult<Json<HighlightList>> {
+    ensure_entry_visible(&s, &me, id).await?;
     Ok(Json(HighlightList {
         items: s.store.entry_highlights(me.id, id).await?,
     }))
@@ -178,6 +180,7 @@ pub async fn create_highlight(
     Json(body): Json<HighlightCreate>,
 ) -> ApiResult<(StatusCode, Json<Highlight>)> {
     let new = validate(&body)?;
+    ensure_entry_visible(&s, &me, id).await?;
     let created = s.store.create_highlight(me.id, id, &new).await?;
     s.events
         .send(me.id, Event::HighlightsChanged { entry_id: id });
@@ -256,6 +259,7 @@ pub async fn list_highlights(
                 feed_id: q.feed_id,
                 before_id,
                 limit: limit + 1,
+                hidden: me.hidden_listing(),
             },
         )
         .await?;

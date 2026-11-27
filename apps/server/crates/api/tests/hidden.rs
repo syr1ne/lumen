@@ -1,0 +1,699 @@
+//! Hidden feeds (ADR 0018) end to end: unlocking per session, the idle
+//! lock, the separate password, the rate limit, and every answer leaving
+//! hidden feeds out while locked. Also the folder / category rule. Against
+//! a real Postgres database (`DATABASE_URL`; each test gets its own).
+
+use std::sync::Arc;
+
+use axum::{
+    Router,
+    body::Body,
+    http::{HeaderMap, Request, StatusCode, header},
+};
+use http_body_util::BodyExt;
+use lumen_api::{ApiConfig, AppState, events::Events, router};
+use lumen_core::{FetchSettings, Fetcher, Guard, PrivateNetworks};
+use lumen_store::{NewEntry, Store};
+use serde_json::{Value, json};
+use tokio::sync::Notify;
+use tower::ServiceExt;
+
+const PASSWORD: &str = "a long password";
+
+struct Client {
+    app: Router,
+    store: Store,
+}
+
+struct Reply {
+    status: StatusCode,
+    headers: HeaderMap,
+    body: Value,
+    text: String,
+}
+
+impl Client {
+    fn new(pool: sqlx::PgPool) -> Self {
+        let store = Store::from_pool(pool);
+        let guard = Guard::new(PrivateNetworks::Block, [""; 0]);
+        let fetcher = Fetcher::new(&FetchSettings::default(), guard.clone()).unwrap();
+        let state = AppState::new(
+            store.clone(),
+            ApiConfig::default(),
+            fetcher,
+            guard,
+            Events::default(),
+            Arc::new(Notify::new()),
+        );
+        Self {
+            app: router(state),
+            store,
+        }
+    }
+
+    async fn send(&self, method: &str, path: &str, auth: &str, body: Option<Value>) -> Reply {
+        let req = Request::builder()
+            .method(method)
+            .uri(path)
+            .header("sec-fetch-site", "same-origin")
+            .header(header::COOKIE, auth);
+        let req = match body {
+            Some(json) => req
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(json.to_string())),
+            None => req.body(Body::empty()),
+        }
+        .unwrap();
+        let resp = self.app.clone().oneshot(req).await.unwrap();
+        let status = resp.status();
+        let headers = resp.headers().clone();
+        let bytes = resp.into_body().collect().await.unwrap().to_bytes();
+        Reply {
+            status,
+            headers,
+            body: serde_json::from_slice(&bytes).unwrap_or(Value::Null),
+            text: String::from_utf8_lossy(&bytes).into_owned(),
+        }
+    }
+
+    async fn get(&self, path: &str, auth: &str) -> Reply {
+        self.send("GET", path, auth, None).await
+    }
+
+    async fn signup(&self, email: &str) -> String {
+        let req = Request::builder()
+            .method("POST")
+            .uri("/api/v1/auth/signup")
+            .header("sec-fetch-site", "same-origin")
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(Body::from(
+                json!({ "email": email, "password": PASSWORD }).to_string(),
+            ))
+            .unwrap();
+        let resp = self.app.clone().oneshot(req).await.unwrap();
+        assert_eq!(resp.status(), StatusCode::OK);
+        cookie(resp.headers())
+    }
+
+    async fn login(&self, email: &str) -> String {
+        let req = Request::builder()
+            .method("POST")
+            .uri("/api/v1/auth/login")
+            .header("sec-fetch-site", "same-origin")
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(Body::from(
+                json!({ "email": email, "password": PASSWORD }).to_string(),
+            ))
+            .unwrap();
+        let resp = self.app.clone().oneshot(req).await.unwrap();
+        assert_eq!(resp.status(), StatusCode::OK);
+        cookie(resp.headers())
+    }
+
+    async fn unlock(&self, who: &str, password: &str) -> Reply {
+        self.send(
+            "POST",
+            "/api/v1/account/hidden/unlock",
+            who,
+            Some(json!({ "password": password })),
+        )
+        .await
+    }
+
+    /// Follows `url`; returns the subscription.
+    async fn follow(&self, who: &str, body: Value) -> Value {
+        let r = self
+            .send("POST", "/api/v1/subscriptions", who, Some(body))
+            .await;
+        assert_eq!(r.status, StatusCode::CREATED, "{:?}", r.body);
+        r.body
+    }
+
+    /// Stores two entries in a feed; returns their ids.
+    async fn entries(&self, feed: i64, name: &str) -> Vec<i64> {
+        let items: Vec<NewEntry> = (1..=2)
+            .map(|n| NewEntry {
+                guid: format!("{name}-{n}"),
+                dedupe_hash: format!("{name}-{n}"),
+                title: Some(format!("{name} story {n}")),
+                ..Default::default()
+            })
+            .collect();
+        self.store.insert_entries(feed, &items).await.unwrap()
+    }
+}
+
+fn cookie(headers: &HeaderMap) -> String {
+    headers[header::SET_COOKIE]
+        .to_str()
+        .unwrap()
+        .split(';')
+        .next()
+        .unwrap()
+        .to_owned()
+}
+
+fn ids(page: &Value) -> Vec<i64> {
+    let mut out: Vec<i64> = page["entries"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|e| e["id"].as_i64().unwrap())
+        .collect();
+    out.sort_unstable();
+    out
+}
+
+fn sorted(mut v: Vec<i64>) -> Vec<i64> {
+    v.sort_unstable();
+    v
+}
+
+#[sqlx::test(migrator = "lumen_store::MIGRATOR")]
+async fn unlock_lock_and_idle_expiry(pool: sqlx::PgPool) {
+    let c = Client::new(pool);
+    let me = c.signup("me@example.com").await;
+    let r = c.get("/api/v1/account/hidden", &me).await;
+    assert_eq!(r.body["unlocked"], false);
+    assert_eq!(r.body["separate_password"], false);
+    assert_eq!(r.body["idle_secs"], 600);
+    assert!(!r.headers.contains_key("x-lumen-hidden"));
+
+    // Wrong password, then the account password.
+    let r = c.unlock(&me, "not my password").await;
+    assert_eq!(r.status, StatusCode::UNAUTHORIZED);
+    let r = c.unlock(&me, PASSWORD).await;
+    assert_eq!(r.status, StatusCode::OK, "{:?}", r.body);
+    assert_eq!(r.body["unlocked"], true);
+    assert!(r.body["expires_at"].is_string());
+    // Unlocked answers say so (the service worker never keeps them).
+    let r = c.get("/api/v1/library?include_hidden=true", &me).await;
+    assert_eq!(r.status, StatusCode::OK);
+    assert_eq!(r.headers["x-lumen-hidden"], "unlocked");
+
+    // Only this session: another sign-in of the same account is locked.
+    let other_session = c.login("me@example.com").await;
+    let r = c
+        .get("/api/v1/library?include_hidden=true", &other_session)
+        .await;
+    assert_eq!(r.status, StatusCode::FORBIDDEN);
+    assert_eq!(r.body["error"], "hidden_locked");
+
+    // Ten minutes without a request: locked again, on the server.
+    sqlx::query("UPDATE sessions SET hidden_until = now() - interval '1 second'")
+        .execute(c.store.pool())
+        .await
+        .unwrap();
+    let r = c.get("/api/v1/account/hidden", &me).await;
+    assert_eq!(r.body["unlocked"], false);
+    let r = c.get("/api/v1/entries?hidden_feeds=true", &me).await;
+    assert_eq!(r.status, StatusCode::FORBIDDEN);
+
+    // Each request while unlocked starts the window again.
+    c.unlock(&me, PASSWORD).await;
+    sqlx::query("UPDATE sessions SET hidden_until = now() + interval '1 minute'")
+        .execute(c.store.pool())
+        .await
+        .unwrap();
+    let r = c.get("/api/v1/library", &me).await;
+    assert_eq!(r.status, StatusCode::OK);
+    let left: f64 = sqlx::query_scalar(
+        "SELECT extract(epoch FROM max(hidden_until) - now())::FLOAT8 FROM sessions",
+    )
+    .fetch_one(c.store.pool())
+    .await
+    .unwrap();
+    assert!(left > 500.0, "{left}");
+
+    // Lock.
+    let r = c
+        .send("POST", "/api/v1/account/hidden/lock", &me, None)
+        .await;
+    assert_eq!(r.status, StatusCode::NO_CONTENT);
+    assert_eq!(
+        c.get("/api/v1/account/hidden", &me).await.body["unlocked"],
+        false
+    );
+
+    // Signing out ends it with the session.
+    c.unlock(&me, PASSWORD).await;
+    c.send("POST", "/api/v1/auth/logout", &me, None).await;
+    let fresh = c.login("me@example.com").await;
+    assert_eq!(
+        c.get("/api/v1/account/hidden", &fresh).await.body["unlocked"],
+        false
+    );
+}
+
+#[sqlx::test(migrator = "lumen_store::MIGRATOR")]
+async fn unlock_attempts_are_rate_limited(pool: sqlx::PgPool) {
+    let c = Client::new(pool);
+    let me = c.signup("me@example.com").await;
+    for _ in 0..5 {
+        assert_eq!(
+            c.unlock(&me, "wrong guess").await.status,
+            StatusCode::UNAUTHORIZED
+        );
+    }
+    // Even the right password waits now.
+    assert_eq!(
+        c.unlock(&me, PASSWORD).await.status,
+        StatusCode::TOO_MANY_REQUESTS
+    );
+}
+
+#[sqlx::test(migrator = "lumen_store::MIGRATOR")]
+async fn separate_password_set_change_remove(pool: sqlx::PgPool) {
+    let c = Client::new(pool);
+    let me = c.signup("me@example.com").await;
+    let other_session = c.login("me@example.com").await;
+    let set = |current: &str, new: Option<&str>| json!({ "current": current, "new": new });
+
+    // Setting one needs the current password (the account's) and a long
+    // enough new one.
+    let r = c
+        .send(
+            "PUT",
+            "/api/v1/account/hidden/password",
+            &me,
+            Some(set("wrong one!!", Some("hidden secret"))),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::UNAUTHORIZED);
+    let r = c
+        .send(
+            "PUT",
+            "/api/v1/account/hidden/password",
+            &me,
+            Some(set(PASSWORD, Some("short"))),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::UNPROCESSABLE_ENTITY);
+    c.unlock(&other_session, PASSWORD).await;
+    let r = c
+        .send(
+            "PUT",
+            "/api/v1/account/hidden/password",
+            &me,
+            Some(set(PASSWORD, Some("hidden secret"))),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::OK, "{:?}", r.body);
+    assert_eq!(r.body["separate_password"], true);
+    // Other sessions lock; it's stored hashed like account passwords.
+    assert_eq!(
+        c.get("/api/v1/account/hidden", &other_session).await.body["unlocked"],
+        false
+    );
+    let hash: String = sqlx::query_scalar("SELECT hidden_password_hash FROM users")
+        .fetch_one(c.store.pool())
+        .await
+        .unwrap();
+    assert!(hash.starts_with("$argon2id$"));
+
+    // Now only the separate one unlocks.
+    assert_eq!(
+        c.unlock(&me, PASSWORD).await.status,
+        StatusCode::UNAUTHORIZED
+    );
+    assert_eq!(c.unlock(&me, "hidden secret").await.status, StatusCode::OK);
+
+    // Changing it needs the current separate one.
+    let r = c
+        .send(
+            "PUT",
+            "/api/v1/account/hidden/password",
+            &me,
+            Some(set(PASSWORD, Some("another secret"))),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::UNAUTHORIZED);
+    let r = c
+        .send(
+            "PUT",
+            "/api/v1/account/hidden/password",
+            &me,
+            Some(set("hidden secret", Some("another secret"))),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::OK);
+    assert_eq!(
+        c.unlock(&me, "hidden secret").await.status,
+        StatusCode::UNAUTHORIZED
+    );
+    assert_eq!(c.unlock(&me, "another secret").await.status, StatusCode::OK);
+
+    // Removing it falls back to the account password.
+    let r = c
+        .send(
+            "PUT",
+            "/api/v1/account/hidden/password",
+            &me,
+            Some(set("another secret", None)),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::OK);
+    assert_eq!(r.body["separate_password"], false);
+    assert_eq!(c.unlock(&me, PASSWORD).await.status, StatusCode::OK);
+}
+
+#[sqlx::test(migrator = "lumen_store::MIGRATOR")]
+async fn hidden_feeds_are_left_out_of_every_answer_while_locked(pool: sqlx::PgPool) {
+    let c = Client::new(pool);
+    let me = c.signup("me@example.com").await;
+    let shown = c
+        .follow(&me, json!({"url": "https://shown.example/feed"}))
+        .await;
+    // A hidden Pictures feed in a hidden folder, and a hidden Articles feed.
+    let r = c
+        .send(
+            "POST",
+            "/api/v1/folders",
+            &me,
+            Some(json!({"name": "Private", "category": 2})),
+        )
+        .await;
+    let folder = r.body["id"].as_i64().unwrap();
+    let in_folder = c
+        .follow(
+            &me,
+            json!({"url": "https://pics.example/feed", "folder_id": folder}),
+        )
+        .await;
+    assert_eq!(in_folder["view_type"], 2);
+    let hidden = c
+        .follow(
+            &me,
+            json!({"url": "https://secret.example/feed", "hidden": true}),
+        )
+        .await;
+    let r = c
+        .send(
+            "PATCH",
+            &format!("/api/v1/folders/{folder}"),
+            &me,
+            Some(json!({"hidden": true})),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::OK, "{:?}", r.body);
+
+    let shown_ids = c.entries(shown["feed_id"].as_i64().unwrap(), "shown").await;
+    let pic_ids = c
+        .entries(in_folder["feed_id"].as_i64().unwrap(), "pics")
+        .await;
+    let secret_ids = c
+        .entries(hidden["feed_id"].as_i64().unwrap(), "secret")
+        .await;
+    let hidden_ids = sorted([pic_ids.clone(), secret_ids.clone()].concat());
+    let secret_entry = secret_ids[0];
+    let hidden_sub = hidden["id"].as_i64().unwrap();
+
+    // Star one, play one, highlight one: then unlock to do it to hidden
+    // ones (locked, those entries are unknown).
+    let r = c
+        .send(
+            "POST",
+            "/api/v1/entries/state",
+            &me,
+            Some(json!({"ids": [secret_entry, shown_ids[0]], "starred": true})),
+        )
+        .await;
+    assert_eq!(r.body["ids"], json!([shown_ids[0]]));
+    assert_eq!(c.unlock(&me, PASSWORD).await.status, StatusCode::OK);
+    let r = c
+        .send(
+            "POST",
+            "/api/v1/entries/state",
+            &me,
+            Some(json!({"ids": [secret_entry], "starred": true})),
+        )
+        .await;
+    assert_eq!(r.body["ids"], json!([secret_entry]));
+    let r = c
+        .send(
+            "PUT",
+            &format!("/api/v1/entries/{secret_entry}/playback"),
+            &me,
+            Some(json!({"position_secs": 30})),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::OK, "{:?}", r.body);
+    let r = c
+        .send(
+            "POST",
+            &format!("/api/v1/entries/{secret_entry}/highlights"),
+            &me,
+            Some(json!({"quote": "secret", "start_offset": 0, "end_offset": 6})),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::CREATED, "{:?}", r.body);
+
+    // Unlocked: the library has everything (with `hidden` flags), the
+    // Hidden list has only hidden entries, and All still none of them.
+    let lib = c.get("/api/v1/library?include_hidden=true", &me).await.body;
+    assert_eq!(lib["subscriptions"].as_array().unwrap().len(), 3);
+    assert_eq!(lib["folders"][0]["hidden"], true);
+    assert_eq!(
+        ids(&c.get("/api/v1/entries?hidden_feeds=true", &me).await.body),
+        hidden_ids
+    );
+    assert_eq!(
+        ids(&c
+            .get("/api/v1/entries?hidden_feeds=true&view=2", &me)
+            .await
+            .body),
+        sorted(pic_ids.clone())
+    );
+    assert_eq!(
+        ids(&c.get("/api/v1/entries", &me).await.body),
+        sorted(shown_ids.clone())
+    );
+    assert_eq!(
+        c.get(&format!("/api/v1/entries/{secret_entry}"), &me)
+            .await
+            .status,
+        StatusCode::OK
+    );
+    assert_eq!(
+        c.get("/api/v1/playback", &me).await.body["items"]
+            .as_array()
+            .unwrap()
+            .len(),
+        1
+    );
+    let r = c
+        .get("/api/v1/account/export?include_hidden=true", &me)
+        .await;
+    assert_eq!(r.status, StatusCode::OK);
+    assert!(r.text.contains("secret.example"));
+    let r = c.get("/api/v1/opml?include_hidden=true", &me).await;
+    assert!(r.text.contains("secret.example"));
+
+    // Locked again: hidden feeds are gone from everything.
+    c.send("POST", "/api/v1/account/hidden/lock", &me, None)
+        .await;
+    let lib = c.get("/api/v1/library", &me).await.body;
+    assert_eq!(lib["subscriptions"].as_array().unwrap().len(), 1);
+    assert!(lib["folders"].as_array().unwrap().is_empty());
+    assert_eq!(
+        c.get("/api/v1/library?include_hidden=true", &me)
+            .await
+            .status,
+        StatusCode::FORBIDDEN
+    );
+    // Timelines: All, the category, the hidden feed and folder, starred,
+    // search.
+    assert_eq!(
+        ids(&c.get("/api/v1/entries", &me).await.body),
+        sorted(shown_ids.clone())
+    );
+    for path in [
+        "/api/v1/entries?view=2".to_owned(),
+        format!("/api/v1/entries?feed_id={}", hidden["feed_id"]),
+        format!("/api/v1/entries?folder_id={folder}"),
+        "/api/v1/entries?q=secret".to_owned(),
+        "/api/v1/entries?q=story&view=2".to_owned(),
+    ] {
+        let r = c.get(&path, &me).await;
+        assert_eq!(r.status, StatusCode::OK, "{path}");
+        assert!(ids(&r.body).is_empty(), "{path}: {:?}", r.body);
+    }
+    assert_eq!(
+        ids(&c.get("/api/v1/entries?starred=true", &me).await.body),
+        vec![shown_ids[0]]
+    );
+    assert_eq!(
+        ids(&c.get("/api/v1/entries?q=story", &me).await.body),
+        sorted(shown_ids.clone())
+    );
+    assert_eq!(
+        c.get("/api/v1/entries?hidden_feeds=true", &me).await.status,
+        StatusCode::FORBIDDEN
+    );
+    // One entry: as if it didn't exist.
+    for path in [
+        format!("/api/v1/entries/{secret_entry}"),
+        format!("/api/v1/entries/{secret_entry}/highlights"),
+        format!("/api/v1/entries/{secret_entry}/playback"),
+    ] {
+        assert_eq!(
+            c.get(&path, &me).await.status,
+            StatusCode::NOT_FOUND,
+            "{path}"
+        );
+    }
+    // Listings: playback, highlights, stats.
+    assert!(
+        c.get("/api/v1/playback", &me).await.body["items"]
+            .as_array()
+            .unwrap()
+            .is_empty()
+    );
+    assert!(
+        c.get("/api/v1/highlights", &me).await.body["items"]
+            .as_array()
+            .unwrap()
+            .is_empty()
+    );
+    let stats = c.get("/api/v1/subscriptions/stats", &me).await.body;
+    assert_eq!(stats.as_array().unwrap().len(), 1);
+    // Export and OPML: without them, and not on request either.
+    let r = c.get("/api/v1/account/export", &me).await;
+    assert_eq!(r.status, StatusCode::OK);
+    assert!(!r.text.contains("secret.example") && !r.text.contains("pics.example"));
+    assert!(!r.text.contains("Private"));
+    assert_eq!(
+        c.get("/api/v1/account/export?include_hidden=true", &me)
+            .await
+            .status,
+        StatusCode::FORBIDDEN
+    );
+    let r = c.get("/api/v1/opml", &me).await;
+    assert!(!r.text.contains("secret.example") && r.text.contains("shown.example"));
+    // Changing a hidden feed or folder: not found.
+    for (method, path) in [
+        ("PATCH", format!("/api/v1/subscriptions/{hidden_sub}")),
+        ("DELETE", format!("/api/v1/subscriptions/{hidden_sub}")),
+        ("PATCH", format!("/api/v1/folders/{folder}")),
+        ("DELETE", format!("/api/v1/folders/{folder}")),
+    ] {
+        let r = c
+            .send(method, &path, &me, Some(json!({"hidden": false})))
+            .await;
+        assert_eq!(r.status, StatusCode::NOT_FOUND, "{method} {path}");
+    }
+    let r = c
+        .send(
+            "POST",
+            "/api/v1/subscriptions/bulk",
+            &me,
+            Some(json!({"ids": [hidden_sub], "action": {"op": "refresh"}})),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::NOT_FOUND);
+    // "Mark all read" leaves hidden feeds unread.
+    let r = c
+        .send(
+            "POST",
+            "/api/v1/entries/mark-read",
+            &me,
+            Some(json!({"scope": "all"})),
+        )
+        .await;
+    assert_eq!(r.body["count"], 2, "{:?}", r.body);
+    assert_eq!(c.unlock(&me, PASSWORD).await.status, StatusCode::OK);
+    let lib = c.get("/api/v1/library?include_hidden=true", &me).await.body;
+    let unread: Vec<i64> = lib["subscriptions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|s| s["unread_count"].as_i64().unwrap())
+        .collect();
+    assert_eq!(sorted(unread), vec![0, 2, 2]);
+    // And the Hidden tab's own "mark all read" only touches hidden feeds.
+    let r = c
+        .send(
+            "POST",
+            "/api/v1/entries/mark-read",
+            &me,
+            Some(json!({"scope": "all", "hidden_feeds": true})),
+        )
+        .await;
+    assert_eq!(r.body["count"], 4, "{:?}", r.body);
+}
+
+#[sqlx::test(migrator = "lumen_store::MIGRATOR")]
+async fn folders_hold_one_category(pool: sqlx::PgPool) {
+    let c = Client::new(pool);
+    let me = c.signup("me@example.com").await;
+    let r = c
+        .send(
+            "POST",
+            "/api/v1/folders",
+            &me,
+            Some(json!({"name": "Clips", "category": 3})),
+        )
+        .await;
+    let videos = r.body["id"].as_i64().unwrap();
+    // A subfolder: its parent's category, or refused.
+    let r = c
+        .send(
+            "POST",
+            "/api/v1/folders",
+            &me,
+            Some(json!({"name": "Odd", "parent_id": videos, "category": 0})),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert!(
+        r.body["message"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("category"),
+        "{:?}",
+        r.body
+    );
+    // Subscribing into it with another category: 422; without one, its own.
+    let r = c
+        .send(
+            "POST",
+            "/api/v1/subscriptions",
+            &me,
+            Some(json!({"url": "https://a.example/feed", "folder_id": videos, "view_type": 0})),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::UNPROCESSABLE_ENTITY);
+    let sub = c
+        .follow(
+            &me,
+            json!({"url": "https://a.example/feed", "folder_id": videos}),
+        )
+        .await;
+    assert_eq!(sub["view_type"], 3);
+    let id = sub["id"].as_i64().unwrap();
+    // Moving an Articles feed in: 422.
+    let other = c
+        .follow(&me, json!({"url": "https://b.example/feed"}))
+        .await;
+    let r = c
+        .send(
+            "PATCH",
+            &format!("/api/v1/subscriptions/{}", other["id"]),
+            &me,
+            Some(json!({"folder_id": videos})),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::UNPROCESSABLE_ENTITY);
+    // Changing the category moves the feed out to the top level.
+    let r = c
+        .send(
+            "PATCH",
+            &format!("/api/v1/subscriptions/{id}"),
+            &me,
+            Some(json!({"view_type": 1})),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::OK, "{:?}", r.body);
+    assert_eq!(r.body["view_type"], 1);
+    assert_eq!(r.body["folder_id"], Value::Null);
+}

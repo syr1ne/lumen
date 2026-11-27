@@ -34,6 +34,7 @@ use crate::{
     auth::CurrentUser,
     error::{ApiError, ApiResult, ErrorBody},
     feeds::{feed_address, rsshub_settings, source_error},
+    hidden::ensure_folder_visible,
     library::{check_feed_cap, check_view, follow_feed, normalize_feed_url},
 };
 
@@ -119,12 +120,21 @@ pub async fn preview(
         .await
         .map_err(source_error)?;
     let parsed = fetched.parsed;
+    // A hidden feed counts as followed only while hidden feeds are unlocked.
     let subscribed_feed_id = match s.store.feed_by_url(&url).await? {
-        Some(feed) => s
-            .store
-            .subscription_for_feed(me.id, feed.id)
-            .await?
-            .map(|_| feed.id),
+        Some(feed) => match s.store.subscription_for_feed(me.id, feed.id).await? {
+            Some(sub)
+                if me.hidden_unlocked
+                    || !s
+                        .store
+                        .hidden_subscription_ids(me.id)
+                        .await?
+                        .contains(&sub.id) =>
+            {
+                Some(feed.id)
+            }
+            _ => None,
+        },
         None => None,
     };
     Ok(Json(FeedPreview {
@@ -347,10 +357,11 @@ pub struct ScrapeSubscribeBody {
     pub folder_id: Option<i64>,
     /// Your name for the feed; absent: the page's title.
     pub title: Option<String>,
-    /// 0 to 5; absent: the folder's default view, else articles.
+    /// The category, 0 to 5; absent: the folder's, else articles.
     pub view_type: Option<i16>,
-    /// Leave the feed out of the All timelines.
-    pub hide_from_all: Option<bool>,
+    /// Hide the feed (shown again only while hidden feeds are unlocked).
+    #[serde(default)]
+    pub hidden: bool,
 }
 
 /// The feed address for a page and configuration: the same page scraped
@@ -387,9 +398,14 @@ pub async fn scrape_subscribe(
 ) -> ApiResult<(StatusCode, Json<Subscription>)> {
     let page = page_address(&body.url)?;
     let config = check_config(&body.config)?;
+    ensure_folder_visible(&s, &me, body.folder_id).await?;
     let view_type = match body.view_type {
         Some(view) => view,
-        None => s.store.default_view_in(me.id, body.folder_id).await?,
+        None => s
+            .store
+            .folder_category(me.id, body.folder_id)
+            .await?
+            .unwrap_or(0),
     };
     check_view(view_type)?;
     check_feed_cap(&s, me.id, 1).await?;
@@ -415,7 +431,7 @@ pub async fn scrape_subscribe(
                 .filter(|t| !t.is_empty()),
             view_type,
         },
-        body.hide_from_all,
+        body.hidden,
     )
     .await?;
     Ok((StatusCode::CREATED, Json(subscription)))

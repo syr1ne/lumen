@@ -802,10 +802,11 @@ async fn opml_round_trip(pool: sqlx::PgPool) {
     let c = Client::new(pool);
     let me = c.signup("me@example.com", json!({})).await.cookie.unwrap();
     let opml = r#"<?xml version="1.0"?>
-<opml version="2.0"><head><title>x</title></head><body>
+<opml version="2.0" xmlns:lumen="https://lumen.app/opml"><head><title>x</title></head><body>
   <outline text="Tech">
     <outline text="Inner"><outline type="rss" text="A" xmlUrl="https://a.example/feed"/></outline>
     <outline type="rss" text="B" xmlUrl="https://b.example/feed"/>
+    <outline type="rss" text="V" xmlUrl="https://v.example/feed" lumen:view="3"/>
   </outline>
   <outline type="rss" text="C" xmlUrl="https://c.example/feed"/>
   <outline type="rss" text="Bad" xmlUrl="ftp://bad.example/feed"/>
@@ -823,13 +824,27 @@ async fn opml_round_trip(pool: sqlx::PgPool) {
     assert_eq!(resp.status(), StatusCode::OK);
     let report: Value =
         serde_json::from_slice(&resp.into_body().collect().await.unwrap().to_bytes()).unwrap();
-    assert_eq!(report["added"], 3, "{report}");
+    assert_eq!(report["added"], 4, "{report}");
     // ftp is refused; rsshub:// needs an RSSHub instance on the server.
     assert_eq!(report["failed"].as_array().unwrap().len(), 2, "{report}");
-    assert_eq!(c.store.job_count().await.unwrap(), 3);
+    assert_eq!(c.store.job_count().await.unwrap(), 4);
 
+    // A folder holds one category: the video gets a Videos "Tech" of its own.
     let library = c.send("GET", "/api/v1/library", Some(&me), None).await;
-    assert_eq!(library.body["folders"].as_array().unwrap().len(), 2);
+    let folders = library.body["folders"].as_array().unwrap();
+    assert_eq!(folders.len(), 3, "{folders:?}");
+    let video_tech = folders
+        .iter()
+        .find(|f| f["name"] == "Tech" && f["category"] == 3)
+        .unwrap();
+    let video = library.body["subscriptions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|s| s["url"] == "https://v.example/feed")
+        .unwrap();
+    assert_eq!(video["folder_id"], video_tech["id"]);
+    assert_eq!(video["view_type"], 3);
 
     // Importing again adds nothing.
     let req = Request::builder()
@@ -843,9 +858,9 @@ async fn opml_round_trip(pool: sqlx::PgPool) {
     let report: Value =
         serde_json::from_slice(&resp.into_body().collect().await.unwrap().to_bytes()).unwrap();
     assert_eq!(report["added"], 0);
-    assert_eq!(report["existing"], 3);
+    assert_eq!(report["existing"], 4);
     let library = c.send("GET", "/api/v1/library", Some(&me), None).await;
-    assert_eq!(library.body["folders"].as_array().unwrap().len(), 2);
+    assert_eq!(library.body["folders"].as_array().unwrap().len(), 3);
 
     // Export keeps the nesting.
     let req = Request::builder()
@@ -871,7 +886,7 @@ async fn opml_round_trip(pool: sqlx::PgPool) {
     )
     .unwrap();
     let doc = lumen_core::opml::parse(&text).unwrap();
-    assert_eq!(doc.feed_count(), 3);
+    assert_eq!(doc.feed_count(), 4);
     assert!(text.find("Tech").unwrap() < text.find("Inner").unwrap());
     assert!(text.find("Inner").unwrap() < text.find("a.example").unwrap());
 }

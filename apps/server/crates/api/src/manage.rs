@@ -19,6 +19,7 @@ use crate::{
     discovery::restorable_address,
     error::{ApiError, ApiResult, ErrorBody},
     events::Event,
+    hidden::{ensure_folder_visible, ensure_subscriptions_visible},
     jobs,
     library::{check_feed_cap, check_view},
 };
@@ -27,9 +28,11 @@ use crate::{
 #[derive(Debug, Deserialize, ToSchema)]
 #[serde(tag = "op", rename_all = "snake_case")]
 pub enum BulkAction {
-    /// Move to a folder, or to the top level with `folder_id: null`.
+    /// Move to a folder, or to the top level with `folder_id: null`. The
+    /// folder must hold the feeds' category (422 otherwise).
     Move { folder_id: Option<i64> },
-    /// Show in another view (0 to 5).
+    /// Change the category (0 to 5). Feeds in a folder of another category
+    /// move to the top level.
     SetView { view_type: i16 },
     /// Seconds between checks (60 to 604800); `null`: the folder's, else
     /// automatic.
@@ -38,8 +41,8 @@ pub enum BulkAction {
     SetPaused { paused: bool },
     /// Fetch full text for new entries; `null` follows the folder.
     SetFullText { full_text: Option<bool> },
-    /// Leave out of the All timelines; `null` follows the folder.
-    SetHideFromAll { hide_from_all: Option<bool> },
+    /// Hide, or show again (feeds in a hidden folder stay hidden).
+    SetHidden { hidden: bool },
     /// Mark the feeds' entries read, up to `until` (default now).
     MarkRead { until: Option<DateTime<Utc>> },
     /// Fetch now (paused feeds, feeds checked in the last minute and failing
@@ -79,7 +82,8 @@ pub struct SubscriptionSnapshot {
     #[serde(default)]
     pub paused: bool,
     pub full_text: Option<bool>,
-    pub hide_from_all: Option<bool>,
+    #[serde(default)]
+    pub hidden: bool,
     #[serde(default)]
     pub mute_notifications: bool,
 }
@@ -102,10 +106,14 @@ pub struct FolderSnapshot {
     pub sort_order: Option<f64>,
     pub icon: Option<String>,
     pub color: Option<String>,
-    pub default_view: Option<i16>,
+    /// The category (a subfolder restored inside an existing folder takes
+    /// that folder's).
+    #[serde(default)]
+    pub category: i16,
     pub refresh_interval_secs: Option<i32>,
     pub full_text: Option<bool>,
-    pub hide_from_all: Option<bool>,
+    #[serde(default)]
+    pub hidden: bool,
     #[serde(default)]
     pub entry_order: Option<String>,
     #[serde(default)]
@@ -160,10 +168,11 @@ const MAX_PLACEMENTS: usize = 10 * MAX_BULK;
 
 /// Change many subscriptions at once.
 ///
-/// One action for every id, all or nothing. Moving, changing the view,
-/// interval, pause, full text and "hide from All" answer with how many
-/// subscriptions changed; `refresh` with how many feeds were queued;
-/// `mark_read` with how many entries were marked.
+/// One action for every id, all or nothing. Moving, changing the category,
+/// interval, pause, full text and hiding answer with how many subscriptions
+/// changed; `refresh` with how many feeds were queued; `mark_read` with how
+/// many entries were marked. While hidden feeds are locked, a hidden
+/// subscription's id is a 404 like any unknown one.
 #[utoipa::path(post, path = "/api/v1/subscriptions/bulk", tag = "library",
     request_body = BulkChange,
     responses(
@@ -180,8 +189,10 @@ pub async fn bulk(
             "at most {MAX_BULK} subscriptions at once"
         )));
     }
+    ensure_subscriptions_visible(&s, &me, &body.ids).await?;
     let count = match body.action {
         BulkAction::Move { folder_id } => {
+            ensure_folder_visible(&s, &me, folder_id).await?;
             update(
                 &s,
                 &me,
@@ -244,13 +255,13 @@ pub async fn bulk(
             )
             .await?
         }
-        BulkAction::SetHideFromAll { hide_from_all } => {
+        BulkAction::SetHidden { hidden } => {
             update(
                 &s,
                 &me,
                 &body.ids,
                 SubscriptionPatch {
-                    hide_from_all: Some(hide_from_all),
+                    hidden: Some(hidden),
                     ..Default::default()
                 },
             )
@@ -266,7 +277,12 @@ pub async fn bulk(
                 };
                 marked += s
                     .store
-                    .mark_read(me.id, MarkReadScope::Feed(feed), bounds)
+                    .mark_read(
+                        me.id,
+                        MarkReadScope::Feed(feed),
+                        bounds,
+                        me.hidden_listing(),
+                    )
                     .await?
                     .len() as u64;
             }
@@ -277,7 +293,10 @@ pub async fn bulk(
         }
         BulkAction::Refresh => {
             let feeds = s.store.subscription_feed_ids(me.id, &body.ids).await?;
-            let due = s.store.refreshable_feeds(me.id, None, Some(&feeds)).await?;
+            let due = s
+                .store
+                .refreshable_feeds(me.id, None, Some(&feeds), me.hidden_unlocked)
+                .await?;
             queue(&s, &due).await?
         }
         BulkAction::Unsubscribe => {
@@ -315,14 +334,19 @@ async fn queue(s: &AppState, feeds: &[i64]) -> ApiResult<u64> {
 /// How active each of your feeds is (for the feed manager).
 ///
 /// Entries in the last 30 days and the newest entry's time, per
-/// subscription.
+/// subscription (hidden ones only while unlocked).
 #[utoipa::path(get, path = "/api/v1/subscriptions/stats", tag = "library",
     responses((status = 200, body = Vec<SubscriptionStats>)))]
 pub async fn stats(
     State(s): State<AppState>,
     me: CurrentUser,
 ) -> ApiResult<Json<Vec<SubscriptionStats>>> {
-    Ok(Json(s.store.subscription_stats(me.id).await?))
+    let mut stats = s.store.subscription_stats(me.id).await?;
+    if !me.hidden_unlocked {
+        let hidden = s.store.hidden_subscription_ids(me.id).await?;
+        stats.retain(|x| !hidden.contains(&x.subscription_id));
+    }
+    Ok(Json(stats))
 }
 
 /// Fetch the feeds of a folder, or all of your feeds, now.
@@ -337,9 +361,10 @@ pub async fn refresh(
     me: CurrentUser,
     Json(body): Json<RefreshRequest>,
 ) -> ApiResult<(StatusCode, Json<RefreshQueued>)> {
+    ensure_folder_visible(&s, &me, body.folder_id).await?;
     let feeds = s
         .store
-        .refreshable_feeds(me.id, body.folder_id, None)
+        .refreshable_feeds(me.id, body.folder_id, None, me.hidden_unlocked)
         .await?;
     let queued = queue(&s, &feeds).await?;
     Ok((
@@ -387,11 +412,22 @@ pub async fn restore_subscriptions(
     }
     check_feed_cap(&s, me.id, body.subscriptions.len() as i64).await?;
     let mut restored = Vec::new();
+    let hidden_folders = if me.hidden_unlocked {
+        Default::default()
+    } else {
+        s.store.hidden_folder_ids(me.id).await?
+    };
     for (snap, url) in body.subscriptions.iter().zip(urls) {
-        let folder_id = match s.store.check_folder(me.id, snap.folder_id).await {
-            Ok(()) => snap.folder_id,
-            Err(StoreError::Invalid(_)) => None,
-            Err(e) => return Err(e.into()),
+        // A folder that is gone, hidden from this session or of another
+        // category: the top level.
+        let folder_id = match s.store.folder_category(me.id, snap.folder_id).await? {
+            Some(category)
+                if category == snap.view_type
+                    && !snap.folder_id.is_some_and(|f| hidden_folders.contains(&f)) =>
+            {
+                snap.folder_id
+            }
+            _ => None,
         };
         let feed = s.store.upsert_feed(&url).await?;
         let sub = match s
@@ -419,7 +455,7 @@ pub async fn restore_subscriptions(
             refresh_interval_secs: Some(snap.refresh_interval_secs),
             paused: Some(snap.paused),
             full_text: Some(snap.full_text),
-            hide_from_all: Some(snap.hide_from_all),
+            hidden: Some(snap.hidden),
             mute_notifications: Some(snap.mute_notifications),
             ..Default::default()
         };
@@ -461,23 +497,30 @@ pub async fn restore_folders(
             None => None,
             Some(old) => match new_ids.get(&old) {
                 Some(&new) => Some(new),
-                // Outside the snapshot: an existing folder of yours, else
-                // the top level.
+                // Outside the snapshot: an existing folder of yours (that
+                // this session sees), else the top level.
                 None => match s.store.check_folder(me.id, Some(old)).await {
-                    Ok(()) => Some(old),
-                    Err(StoreError::Invalid(_)) => None,
+                    Ok(()) if ensure_folder_visible(&s, &me, Some(old)).await.is_ok() => Some(old),
+                    Ok(()) | Err(StoreError::Invalid(_)) => None,
                     Err(e) => return Err(e.into()),
                 },
             },
         };
-        let folder = s.store.create_folder(me.id, parent, &snap.name).await?;
+        let category = match parent {
+            Some(_) => None,
+            None => Some(snap.category),
+        };
+        let folder = s
+            .store
+            .create_folder(me.id, parent, &snap.name, category)
+            .await?;
         let settings = FolderSettingsPatch {
             icon: Some(snap.icon.clone()),
             color: Some(snap.color.clone()),
-            default_view: Some(snap.default_view),
+            category: None,
             refresh_interval_secs: Some(snap.refresh_interval_secs),
             full_text: Some(snap.full_text),
-            hide_from_all: Some(snap.hide_from_all),
+            hidden: Some(snap.hidden),
             entry_order: Some(snap.entry_order.clone()),
             pictures_layout: Some(snap.pictures_layout.clone()),
         };
@@ -499,15 +542,21 @@ pub async fn restore_folders(
             by_folder.entry(new).or_default().push(p.subscription_id);
         }
     }
-    let mine: std::collections::HashSet<i64> = s
+    // Yours, of the folder's category (a feed whose category changed since
+    // stays where it is).
+    let mine: HashMap<i64, i16> = s
         .store
         .subscriptions(me.id)
         .await?
         .into_iter()
-        .map(|sub| sub.id)
+        .map(|sub| (sub.id, sub.view_type))
         .collect();
     for (folder, ids) in by_folder {
-        let ids: Vec<i64> = ids.into_iter().filter(|id| mine.contains(id)).collect();
+        let category = s.store.folder_category(me.id, Some(folder)).await?;
+        let ids: Vec<i64> = ids
+            .into_iter()
+            .filter(|id| mine.get(id).is_some_and(|v| Some(*v) == category))
+            .collect();
         for chunk in ids.chunks(MAX_BULK) {
             s.store
                 .update_subscriptions(
@@ -584,10 +633,10 @@ mod tests {
             sort_order: None,
             icon: None,
             color: None,
-            default_view: None,
+            category: 0,
             refresh_interval_secs: None,
             full_text: None,
-            hide_from_all: None,
+            hidden: false,
             entry_order: None,
             pictures_layout: None,
         }

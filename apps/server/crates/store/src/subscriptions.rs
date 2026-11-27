@@ -38,8 +38,9 @@ pub struct Subscription {
     /// Fetch the article from the website for new entries; `None` follows
     /// the folder.
     pub full_text: Option<bool>,
-    /// Leave the feed out of the All timelines; `None` follows the folder.
-    pub hide_from_all: Option<bool>,
+    /// Hidden (its own setting; a hidden folder hides it too): left out of
+    /// every answer unless the session unlocked hidden feeds.
+    pub hidden: bool,
     /// Rules' "notify me" stays silent for this feed.
     pub mute_notifications: bool,
 }
@@ -62,7 +63,7 @@ pub struct SubscriptionPatch {
     pub refresh_interval_secs: Option<Option<i32>>,
     pub paused: Option<bool>,
     pub full_text: Option<Option<bool>>,
-    pub hide_from_all: Option<Option<bool>>,
+    pub hidden: Option<bool>,
     pub mute_notifications: Option<bool>,
 }
 
@@ -75,6 +76,9 @@ impl SubscriptionPatch {
 
 /// Shortest and longest refresh interval a user may ask for, in seconds.
 pub const REFRESH_INTERVAL_SECS: std::ops::RangeInclusive<i32> = 60..=604_800;
+
+/// Why a feed can't go into a folder.
+const OTHER_CATEGORY: &str = "a folder holds only feeds of its own category";
 
 /// Most subscriptions one bulk change may name.
 pub const MAX_BULK: usize = 1000;
@@ -117,14 +121,15 @@ const SUBSCRIPTION_SELECT: &str = "
            GREATEST((SELECT count(*) FROM entries e WHERE e.feed_id = s.feed_id)
                     - COALESCE(d.n, 0), 0) AS unread_count,
            f.last_success_at, f.last_checked_at, f.error_count, f.error_since, f.last_error,
-           s.refresh_interval_secs, s.paused, s.full_text, s.hide_from_all,
+           s.refresh_interval_secs, s.paused, s.full_text, s.hidden,
            s.mute_notifications
     FROM subscriptions s JOIN feeds f ON f.id = s.feed_id
     LEFT JOIN done d ON d.feed_id = s.feed_id";
 
 impl Store {
     /// Subscribes `user_id` to a feed. Fails with `Conflict` when already
-    /// subscribed and `Invalid` when the folder isn't the user's.
+    /// subscribed and `Invalid` when the folder isn't the user's or holds
+    /// another category.
     pub async fn subscribe(
         &self,
         user_id: i64,
@@ -132,6 +137,14 @@ impl Store {
         new: &NewSubscription,
     ) -> StoreResult<Subscription> {
         self.check_folder(user_id, new.folder_id).await?;
+        crate::folders::check_category(new.view_type)?;
+        if self
+            .folder_category(user_id, new.folder_id)
+            .await?
+            .is_some_and(|c| c != new.view_type)
+        {
+            return Err(StoreError::Invalid(OTHER_CATEGORY.into()));
+        }
         let id: i64 = sqlx::query_scalar(
             "INSERT INTO subscriptions (user_id, feed_id, folder_id, custom_title, view_type,
                                         sort_order)
@@ -220,7 +233,10 @@ impl Store {
 
     /// Applies one patch to several of the user's subscriptions, all or
     /// nothing: fails with `NotFound` when any id isn't theirs. Returns how
-    /// many changed.
+    /// many changed. A feed can only go into a folder of its category
+    /// (`Invalid` otherwise); changing a feed's category without naming a
+    /// folder moves it out of a folder of another category, to the top
+    /// level.
     pub async fn update_subscriptions(
         &self,
         user_id: i64,
@@ -252,17 +268,39 @@ impl Store {
         if owned != ids.len() as i64 {
             return Err(StoreError::NotFound);
         }
+        if let Some(Some(folder)) = patch.folder_id {
+            let mismatched: bool = sqlx::query_scalar(
+                "SELECT EXISTS (
+                     SELECT 1 FROM subscriptions s, folders f
+                     WHERE s.user_id = $1 AND s.id = ANY($2) AND f.id = $3
+                       AND COALESCE($4, s.view_type) <> f.category)",
+            )
+            .bind(user_id)
+            .bind(&ids)
+            .bind(folder)
+            .bind(patch.view_type)
+            .fetch_one(&mut *tx)
+            .await?;
+            if mismatched {
+                return Err(StoreError::Invalid(OTHER_CATEGORY.into()));
+            }
+        }
         let done = sqlx::query(
-            "UPDATE subscriptions SET
+            "UPDATE subscriptions s SET
                 custom_title = CASE WHEN $3 THEN NULLIF($4, '') ELSE custom_title END,
-                folder_id = CASE WHEN $5 THEN $6 ELSE folder_id END,
+                folder_id = CASE
+                    WHEN $5 THEN $6
+                    WHEN $7::SMALLINT IS NOT NULL AND EXISTS (
+                        SELECT 1 FROM folders f WHERE f.id = s.folder_id AND f.category <> $7)
+                    THEN NULL
+                    ELSE folder_id END,
                 view_type = COALESCE($7, view_type),
                 sort_order = COALESCE($8, sort_order),
                 refresh_interval_secs = CASE WHEN $9 THEN $10 ELSE refresh_interval_secs END,
                 paused = COALESCE($11, paused),
                 full_text = CASE WHEN $12 THEN $13 ELSE full_text END,
-                hide_from_all = CASE WHEN $14 THEN $15 ELSE hide_from_all END,
-                mute_notifications = COALESCE($16, mute_notifications)
+                hidden = COALESCE($14, hidden),
+                mute_notifications = COALESCE($15, mute_notifications)
              WHERE user_id = $1 AND id = ANY($2)",
         )
         .bind(user_id)
@@ -278,8 +316,7 @@ impl Store {
         .bind(patch.paused)
         .bind(patch.full_text.is_some())
         .bind(patch.full_text.flatten())
-        .bind(patch.hide_from_all.is_some())
-        .bind(patch.hide_from_all.flatten())
+        .bind(patch.hidden)
         .bind(patch.mute_notifications)
         .execute(&mut *tx)
         .await?;
@@ -330,12 +367,13 @@ impl Store {
     /// and its subfolders (or everywhere), not paused, not checked in the
     /// last minute, and not backing off after failures (the site may have
     /// asked us to wait). `feed_ids` narrows it further. `NotFound` when
-    /// the folder isn't the user's.
+    /// the folder isn't the user's. Hidden feeds only with `include_hidden`.
     pub async fn refreshable_feeds(
         &self,
         user_id: i64,
         folder_id: Option<i64>,
         feed_ids: Option<&[i64]>,
+        include_hidden: bool,
     ) -> StoreResult<Vec<i64>> {
         if let Some(folder) = folder_id {
             self.check_folder(user_id, Some(folder))
@@ -352,11 +390,13 @@ impl Store {
                    SELECT id FROM sub))
                AND ($3::BIGINT[] IS NULL OR f.id = ANY($3))
                AND (f.last_checked_at IS NULL OR f.last_checked_at < now() - interval '60 seconds')
-               AND NOT (f.error_count > 0 AND f.next_check_at > now())",
+               AND NOT (f.error_count > 0 AND f.next_check_at > now())
+               AND ($4 OR f.id NOT IN (SELECT feed_id FROM hidden_feeds($1)))",
         )
         .bind(user_id)
         .bind(folder_id)
         .bind(feed_ids)
+        .bind(include_hidden)
         .fetch_all(&self.pool)
         .await?)
     }
@@ -508,7 +548,19 @@ mod tests {
             .unwrap();
         assert_eq!(sb.feed_id, sa.feed_id);
 
-        let folder = store.create_folder(a.id, None, "News").await.unwrap();
+        let folder = store
+            .create_folder(a.id, None, "Pictures", Some(2))
+            .await
+            .unwrap();
+        // Into a folder of another category: refused.
+        let wrong = SubscriptionPatch {
+            folder_id: Some(Some(folder.id)),
+            ..Default::default()
+        };
+        assert!(matches!(
+            store.update_subscription(a.id, sa.id, &wrong).await,
+            Err(StoreError::Invalid(_))
+        ));
         let patch = SubscriptionPatch {
             custom_title: Some(Some("Mine".into())),
             folder_id: Some(Some(folder.id)),
@@ -522,6 +574,23 @@ mod tests {
         assert_eq!(sa.title, "Mine");
         assert_eq!(sa.folder_id, Some(folder.id));
         assert_eq!(sa.view_type, 2);
+        // Another category moves it out of the folder, to the top level.
+        let moved = store
+            .update_subscription(
+                a.id,
+                sa.id,
+                &SubscriptionPatch {
+                    view_type: Some(3),
+                    ..Default::default()
+                },
+            )
+            .await
+            .unwrap();
+        assert_eq!((moved.view_type, moved.folder_id), (3, None));
+        let sa = store
+            .update_subscription(a.id, sa.id, &patch)
+            .await
+            .unwrap();
 
         // b can't use a's folder or touch a's subscription.
         let steal = SubscriptionPatch {
@@ -563,7 +632,7 @@ mod tests {
             .subscribe(b.id, a1.feed_id, &NewSubscription::default())
             .await
             .unwrap();
-        let folder = store.create_folder(a.id, None, "News").await.unwrap();
+        let folder = store.create_folder(a.id, None, "News", None).await.unwrap();
         let move_in = SubscriptionPatch {
             folder_id: Some(Some(folder.id)),
             ..Default::default()
@@ -598,7 +667,7 @@ mod tests {
             refresh_interval_secs: Some(Some(900)),
             paused: Some(true),
             full_text: Some(Some(true)),
-            hide_from_all: Some(Some(true)),
+            hidden: Some(true),
             mute_notifications: Some(true),
             ..Default::default()
         };
@@ -618,7 +687,7 @@ mod tests {
             vec![a.id]
         );
         assert_eq!(s.full_text, Some(true));
-        assert_eq!(s.hide_from_all, Some(true));
+        assert!(s.hidden);
 
         for bad in [30, 700_000] {
             let p = SubscriptionPatch {
@@ -685,7 +754,7 @@ mod tests {
             }
         );
         // b's folder asks for an hour: both set, the shortest wins.
-        let folder = store.create_folder(b.id, None, "Slow").await.unwrap();
+        let folder = store.create_folder(b.id, None, "Slow", None).await.unwrap();
         store
             .update_folder_settings(
                 b.id,
@@ -773,9 +842,12 @@ mod tests {
         assert!(!store.feed_wants_full_text(s1.feed_id).await.unwrap());
 
         // Set on the folder, overridden off on one feed.
-        let folder = store.create_folder(a.id, None, "Long reads").await.unwrap();
+        let folder = store
+            .create_folder(a.id, None, "Long reads", None)
+            .await
+            .unwrap();
         let child = store
-            .create_folder(a.id, Some(folder.id), "Inner")
+            .create_folder(a.id, Some(folder.id), "Inner", None)
             .await
             .unwrap();
         store
@@ -813,7 +885,7 @@ mod tests {
 
         // Refresh: the folder's feeds, not paused ones, not someone else's folder.
         let mut all = store
-            .refreshable_feeds(a.id, Some(folder.id), None)
+            .refreshable_feeds(a.id, Some(folder.id), None, true)
             .await
             .unwrap();
         all.sort_unstable();
@@ -830,16 +902,21 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(
-            store.refreshable_feeds(a.id, None, None).await.unwrap(),
+            store
+                .refreshable_feeds(a.id, None, None, true)
+                .await
+                .unwrap(),
             vec![s1.feed_id]
         );
         assert!(matches!(
-            store.refreshable_feeds(b.id, Some(folder.id), None).await,
+            store
+                .refreshable_feeds(b.id, Some(folder.id), None, true)
+                .await,
             Err(StoreError::NotFound)
         ));
         assert!(
             store
-                .refreshable_feeds(b.id, None, None)
+                .refreshable_feeds(b.id, None, None, true)
                 .await
                 .unwrap()
                 .is_empty()
@@ -851,7 +928,7 @@ mod tests {
             .unwrap();
         assert!(
             store
-                .refreshable_feeds(a.id, None, Some(&[s1.feed_id]))
+                .refreshable_feeds(a.id, None, Some(&[s1.feed_id]), true)
                 .await
                 .unwrap()
                 .is_empty()

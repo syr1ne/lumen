@@ -179,20 +179,39 @@ async fn preview_shows_the_feed_and_stores_nothing(pool: sqlx::PgPool) {
         "a preview stores nothing"
     );
 
-    // Following it, with a name and hidden from All.
+    // Following it, with a name and hidden.
     let r = c
         .send(
             "POST",
             "/api/v1/subscriptions",
             &me,
-            Some(json!({"url": url, "title": "Mine", "hide_from_all": true})),
+            Some(json!({"url": url, "title": "Mine", "hidden": true})),
         )
         .await;
     assert_eq!(r.status, StatusCode::CREATED, "{:?}", r.body);
     assert_eq!(r.body["title"], "Mine");
-    assert_eq!(r.body["hide_from_all"], true);
+    assert_eq!(r.body["hidden"], true);
     let feed_id = r.body["feed_id"].clone();
 
+    // A hidden feed doesn't show as followed while hidden feeds are locked.
+    let r = c
+        .send(
+            "POST",
+            "/api/v1/discover/preview",
+            &me,
+            Some(json!({"url": url})),
+        )
+        .await;
+    assert_eq!(r.body["subscribed_feed_id"], Value::Null);
+    let r = c
+        .send(
+            "POST",
+            "/api/v1/account/hidden/unlock",
+            &me,
+            Some(json!({"password": "a long password"})),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::OK, "{:?}", r.body);
     let r = c
         .send(
             "POST",
@@ -688,13 +707,13 @@ async fn page_to_feed_preview_and_follow(pool: sqlx::PgPool) {
             "POST",
             "/api/v1/scrape/subscribe",
             &me,
-            Some(json!({"url": page, "config": config, "hide_from_all": true})),
+            Some(json!({"url": page, "config": config, "view_type": 1})),
         )
         .await;
     assert_eq!(r.status, StatusCode::CREATED, "{:?}", r.body);
     let mine = r.body.clone();
     assert!(mine["url"].as_str().unwrap().starts_with("scrape://"));
-    assert_eq!(mine["hide_from_all"], true);
+    assert_eq!(mine["view_type"], 1);
     let r = c
         .send(
             "POST",
