@@ -4,7 +4,7 @@
 //! given as an environment variable, which wins over the file. Only
 //! `DATABASE_URL` is required.
 
-use std::{net::SocketAddr, path::PathBuf, time::Duration};
+use std::{net::SocketAddr, path::PathBuf};
 
 use lumen_api::fetch_settings::{
     ImageCacheSize, Outbound, RefreshIntervals, Retention, ServerDefaults,
@@ -392,14 +392,6 @@ impl Config {
         self.image_cache_dir
             .clone()
             .unwrap_or_else(|| std::env::temp_dir().join("lumen-image-cache"))
-    }
-
-    pub fn refresh_bounds(&self) -> crate::schedule::Bounds {
-        crate::schedule::Bounds {
-            min: Duration::from_secs(self.refresh_min_secs.unsigned_abs()),
-            default: Duration::from_secs(self.refresh_default_secs.unsigned_abs()),
-            max: Duration::from_secs(self.refresh_max_secs.unsigned_abs()),
-        }
     }
 }
 
