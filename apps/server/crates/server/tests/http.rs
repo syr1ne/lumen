@@ -77,3 +77,59 @@ async fn headers_and_web_fallback(pool: sqlx::PgPool) {
     assert_ne!(missing.status(), StatusCode::OK);
     std::fs::remove_dir_all(&dir).ok();
 }
+
+#[sqlx::test(migrator = "lumen_store::MIGRATOR")]
+async fn public_list_responses_stay_cacheable(pool: sqlx::PgPool) {
+    let store = Store::from_pool(pool.clone());
+    let owner = store
+        .create_user(lumen_store::NewUser {
+            email: "owner@example.com".into(),
+            name: String::new(),
+            password_hash: "x".into(),
+            invite_code_hash: None,
+        })
+        .await
+        .unwrap();
+    let slug = lumen_api::lists::new_slug();
+    let new = lumen_store::NewList {
+        title: "Shared".into(),
+        is_public: true,
+        ..Default::default()
+    };
+    store.create_list(owner.id, &new, &slug).await.unwrap();
+    let app = app(state(pool), None);
+
+    for path in [
+        format!("/api/v1/public/lists/{slug}"),
+        format!("/api/v1/public/lists/{slug}/feed.xml"),
+        format!("/api/v1/public/lists/{slug}/opml"),
+    ] {
+        let resp = app
+            .clone()
+            .oneshot(Request::get(&path).body(Body::empty()).unwrap())
+            .await
+            .unwrap();
+        assert_eq!(resp.status(), StatusCode::OK, "{path}");
+        assert_eq!(
+            resp.headers()[header::CACHE_CONTROL],
+            "public, max-age=300",
+            "{path}"
+        );
+        assert_eq!(resp.headers()[header::X_CONTENT_TYPE_OPTIONS], "nosniff");
+    }
+
+    // A miss, and every other API response, is still no-store.
+    let other = lumen_api::lists::new_slug();
+    for path in [
+        format!("/api/v1/public/lists/{other}"),
+        "/api/v1/library".to_owned(),
+        "/api/v1/meta".to_owned(),
+    ] {
+        let resp = app
+            .clone()
+            .oneshot(Request::get(&path).body(Body::empty()).unwrap())
+            .await
+            .unwrap();
+        assert_eq!(resp.headers()[header::CACHE_CONTROL], "no-store", "{path}");
+    }
+}
