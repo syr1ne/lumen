@@ -645,6 +645,21 @@ fn xml_attr(e: &quick_xml::events::BytesStart, key: &str) -> Option<String> {
     })
 }
 
+/// Append an entity reference (`&amp;`, `&#38;`) to `buf`, resolved; unknown
+/// entities are kept as written.
+pub(crate) fn push_entity(buf: &mut String, r: &quick_xml::events::BytesRef<'_>) {
+    let name: &str = r;
+    if let Ok(Some(c)) = r.resolve_char_ref() {
+        buf.push(c);
+    } else if let Some(v) = quick_xml::escape::resolve_predefined_entity(name) {
+        buf.push_str(v);
+    } else {
+        buf.push('&');
+        buf.push_str(name);
+        buf.push(';');
+    }
+}
+
 fn itunes_item_extras(body: &[u8]) -> HashMap<String, ItunesItem> {
     use quick_xml::{Reader, events::Event};
     let mut out = HashMap::new();
@@ -658,14 +673,17 @@ fn itunes_item_extras(body: &[u8]) -> HashMap<String, ItunesItem> {
         return out;
     };
     let mut r = Reader::from_str(text);
-    r.config_mut().trim_text(true);
     let (mut in_item, mut field): (bool, Option<&'static str>) = (false, None);
+    // Text of the open `<guid>` / `<itunes:duration>`, which arrives in
+    // pieces (entity references are separate events).
+    let mut buf = String::new();
     let (mut guid, mut enclosure, mut cur) =
         (None::<String>, None::<String>, ItunesItem::default());
     // Stops at EOF or at the first XML error (feed-rs already parsed what it could).
     while let Ok(ev) = r.read_event() {
         match ev {
-            Event::Start(e) | Event::Empty(e) => {
+            ref ev @ (Event::Start(ref e) | Event::Empty(ref e)) => {
+                let is_start = matches!(ev, Event::Start(_));
                 let qname = e.name();
                 let name: &str = qname.as_ref();
                 match name {
@@ -673,16 +691,16 @@ fn itunes_item_extras(body: &[u8]) -> HashMap<String, ItunesItem> {
                         in_item = true;
                         (guid, enclosure, cur) = (None, None, ItunesItem::default());
                     }
-                    "guid" if in_item => field = Some("guid"),
-                    "itunes:duration" if in_item => field = Some("duration"),
+                    "guid" if in_item && is_start => field = Some("guid"),
+                    "itunes:duration" if in_item && is_start => field = Some("duration"),
                     "podcast:transcript" if in_item => {
-                        if let Some(u) = xml_attr(&e, "url") {
-                            cur.transcripts.push((u, xml_attr(&e, "type")));
+                        if let Some(u) = xml_attr(e, "url") {
+                            cur.transcripts.push((u, xml_attr(e, "type")));
                         }
                     }
                     "enclosure" | "itunes:image" if in_item => {
                         let attr = if name == "enclosure" { "url" } else { "href" };
-                        let val = xml_attr(&e, attr);
+                        let val = xml_attr(e, attr);
                         if name == "enclosure" {
                             enclosure = enclosure.or(val);
                         } else {
@@ -691,23 +709,20 @@ fn itunes_item_extras(body: &[u8]) -> HashMap<String, ItunesItem> {
                     }
                     _ => {}
                 }
+                buf.clear();
             }
-            Event::Text(t) if field.is_some() => {
-                let v = t.xml10_content().trim().to_string();
-                match field {
-                    Some("guid") => guid = Some(v),
-                    Some("duration") => cur.duration_secs = parse_duration(&v),
+            Event::Text(t) if field.is_some() => buf.push_str(&t.xml10_content()),
+            Event::CData(t) if field.is_some() => buf.push_str(t.as_ref()),
+            Event::GeneralRef(r) if field.is_some() => push_entity(&mut buf, &r),
+            Event::End(e) => {
+                let v = buf.trim();
+                match field.take() {
+                    Some("guid") => guid = Some(v.to_string()),
+                    Some("duration") => cur.duration_secs = parse_duration(v),
                     _ => {}
                 }
-            }
-            Event::CData(t) if field == Some("guid") => {
-                let s: &str = t.as_ref();
-                guid = Some(s.trim().to_string());
-            }
-            Event::End(e) => {
-                let qname = e.name();
-                let name: &str = qname.as_ref();
-                if name == "item" {
+                buf.clear();
+                if e.name().as_ref() == "item" {
                     in_item = false;
                     if cur.duration_secs.is_some()
                         || cur.image.is_some()
@@ -718,7 +733,6 @@ fn itunes_item_extras(body: &[u8]) -> HashMap<String, ItunesItem> {
                         }
                     }
                 }
-                field = None;
             }
             Event::Eof => break,
             _ => {}
@@ -838,4 +852,22 @@ pub fn suggest_view(p: &ParsedFeed) -> ViewType {
         return ViewType::Social;
     }
     ViewType::Articles
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn itunes_extras_survive_entities_in_guids() {
+        let xml =
+            br#"<rss xmlns:itunes="http://www.itunes.com/dtds/podcast-1.0.dtd"><channel><item>
+            <guid isPermaLink="false">ep &amp; 1</guid>
+            <itunes:duration> 1:00 </itunes:duration>
+            <enclosure url="https://p.example/1.mp3" type="audio/mpeg"/>
+            </item></channel></rss>"#;
+        let map = itunes_item_extras(xml);
+        assert_eq!(map.get("ep & 1").and_then(|i| i.duration_secs), Some(60));
+        assert!(map.contains_key("https://p.example/1.mp3"));
+    }
 }

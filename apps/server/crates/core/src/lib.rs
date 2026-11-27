@@ -3,18 +3,31 @@
 //! touches the database; `lumen-store` takes the plain types defined here.
 //!
 //! Every outbound request goes through a [`fetch::Fetcher`], which is bound to
-//! a [`net::Guard`] (the SSRF policy).
+//! a [`net::Guard`] (the SSRF policy). [`source`] ties the pieces together:
+//! user input → site mapping / `rsshub://` → fetch → parse.
 
+#![warn(missing_docs)]
+
+pub mod discover;
 pub mod fetch;
 pub mod net;
+pub mod opml;
 pub mod parse;
+pub mod rsshub;
 pub mod sanitize;
+pub mod sites;
+pub mod source;
 pub mod view;
 
+pub use discover::Candidate;
 pub use fetch::{FetchError, FetchOutcome, FetchSettings, Fetched, Fetcher, Validators};
 pub use net::{Guard, PrivateNetworks};
 pub use parse::{
     Attachment, ExtraLink, Media, MediaKind, ParseError, ParsedEntry, ParsedFeed, parse_feed,
     suggest_view,
+};
+pub use rsshub::{RsshubInstance, RsshubSettings};
+pub use source::{
+    FetchedFeed, ResolvedInput, SourceError, discover_input, fetch_feed, resolve_input,
 };
 pub use view::ViewType;

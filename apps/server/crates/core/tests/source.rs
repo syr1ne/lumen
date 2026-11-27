@@ -1,0 +1,254 @@
+//! Discovery, RSSHub routes and downloads against a local mock server.
+//!
+//! The mock listens on 127.0.0.1. Tests keep private networks blocked and
+//! allow only that literal, the way an operator allows one host.
+
+use lumen_core::{
+    FetchSettings, Fetcher, Guard, PrivateNetworks, RsshubInstance, RsshubSettings, SourceError,
+    discover::discover, discover_input, fetch_feed, opml, rsshub,
+};
+use wiremock::{
+    Mock, MockServer, ResponseTemplate,
+    matchers::{method, path, query_param},
+};
+
+fn fetcher() -> Fetcher {
+    let guard = Guard::new(PrivateNetworks::Block, ["127.0.0.1"]);
+    Fetcher::new(&FetchSettings::default(), guard).unwrap()
+}
+
+fn rss(items: &[(&str, &str)]) -> String {
+    let items: String = items
+        .iter()
+        .map(|(guid, title)| {
+            format!("<item><guid>{guid}</guid><title>{title}</title><link>https://site.test/{guid}</link></item>")
+        })
+        .collect();
+    format!(
+        r#"<?xml version="1.0"?><rss version="2.0"><channel><title>Mock</title><link>https://site.test/</link><description>d</description>{items}</channel></rss>"#
+    )
+}
+
+#[tokio::test]
+async fn discovery_from_html_page() {
+    let server = MockServer::start().await;
+    Mock::given(path("/"))
+        .respond_with(ResponseTemplate::new(200).insert_header("content-type", "text/html").set_body_string(
+            r#"<html><head><title>Site</title><link rel="alternate" type="application/atom+xml" href="/atom.xml"></head></html>"#,
+        ))
+        .mount(&server)
+        .await;
+    let found = discover(&fetcher(), &server.uri()).await.unwrap();
+    assert_eq!(found.len(), 1);
+    assert_eq!(found[0].url, format!("{}/atom.xml", server.uri()));
+    assert_eq!(found[0].title.as_deref(), Some("Site"));
+}
+
+#[tokio::test]
+async fn discovery_probes_common_paths() {
+    let server = MockServer::start().await;
+    Mock::given(path("/rss.xml"))
+        .respond_with(ResponseTemplate::new(200).set_body_string(rss(&[])))
+        .mount(&server)
+        .await;
+    Mock::given(path("/"))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .set_body_string("<html><head><title>No links</title></head></html>"),
+        )
+        .mount(&server)
+        .await;
+    let found = discover(&fetcher(), &server.uri()).await.unwrap();
+    assert_eq!(
+        found.iter().map(|c| c.url.clone()).collect::<Vec<_>>(),
+        vec![format!("{}/rss.xml", server.uri())]
+    );
+    assert_eq!(found[0].title.as_deref(), Some("No links"));
+}
+
+#[tokio::test]
+async fn a_feed_url_discovers_itself() {
+    let server = MockServer::start().await;
+    Mock::given(path("/feed"))
+        .respond_with(ResponseTemplate::new(200).set_body_string(rss(&[("1", "One")])))
+        .mount(&server)
+        .await;
+    let url = format!("{}/feed", server.uri());
+    let found = discover(&fetcher(), &url).await.unwrap();
+    assert_eq!(found.len(), 1);
+    assert_eq!(found[0].url, url);
+}
+
+#[tokio::test]
+async fn popular_sites_map_to_feeds_and_explain_refusals() {
+    let server = MockServer::start().await;
+    // The instance refuses X (like the public one does) but serves Threads.
+    Mock::given(method("GET"))
+        .and(path("/twitter/user/NASA"))
+        .respond_with(ResponseTemplate::new(404))
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/threads/zuck"))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .insert_header("content-type", "application/rss+xml")
+                .set_body_string(rss(&[("t1", "Post")])),
+        )
+        .mount(&server)
+        .await;
+    let hub = RsshubSettings {
+        url: server.uri(),
+        ..Default::default()
+    };
+    let f = fetcher();
+
+    // Discovery offers the route instead of scraping the sign-in wall.
+    let found = discover_input(&f, "https://x.com/NASA", &hub)
+        .await
+        .unwrap();
+    assert_eq!(found.len(), 1);
+    assert_eq!(found[0].url, "rsshub://twitter/user/NASA");
+
+    let err = fetch_feed(&f, "https://x.com/NASA", &hub)
+        .await
+        .unwrap_err();
+    assert!(matches!(err, SourceError::Rsshub(_)));
+    let err = err.to_string();
+    assert!(err.contains("X credentials"), "{err}");
+    assert!(err.contains("404"), "{err}");
+
+    // A working route fetches, and is stored by route.
+    let feed = fetch_feed(&f, "https://www.threads.net/@zuck", &hub)
+        .await
+        .unwrap();
+    assert_eq!(feed.input.stored_url(), "rsshub://threads/zuck");
+    assert_eq!(feed.parsed.entries.len(), 1);
+
+    let err = discover_input(&f, "https://www.facebook.com/nasa", &hub)
+        .await
+        .unwrap_err()
+        .to_string();
+    assert!(err.contains("Facebook can't be followed"), "{err}");
+
+    // The shorthand itself is offered as is, titled with its URL.
+    let found = discover_input(&f, "rsshub://threads/zuck", &hub)
+        .await
+        .unwrap();
+    assert_eq!(found[0].url, "rsshub://threads/zuck");
+    assert_eq!(
+        found[0].title,
+        Some(format!("{}/threads/zuck", server.uri()))
+    );
+}
+
+#[tokio::test]
+async fn rsshub_falls_back_and_sends_keys() {
+    let primary = MockServer::start().await;
+    let fallback = MockServer::start().await;
+    Mock::given(path("/github/x"))
+        .respond_with(ResponseTemplate::new(503))
+        .expect(1)
+        .mount(&primary)
+        .await;
+    Mock::given(path("/github/x"))
+        .and(query_param("key", "k 2"))
+        .respond_with(ResponseTemplate::new(200).set_body_string(rss(&[("1", "One")])))
+        .expect(1)
+        .mount(&fallback)
+        .await;
+    let hub = RsshubSettings {
+        url: primary.uri(),
+        key: Some("k1".into()),
+        fallbacks: vec![RsshubInstance {
+            url: fallback.uri(),
+            key: Some("k 2".into()),
+        }],
+    };
+    let feed = fetch_feed(&fetcher(), "rsshub://github/x", &hub)
+        .await
+        .unwrap();
+    assert_eq!(feed.parsed.title.as_deref(), Some("Mock"));
+    // The resolved URL is for display: no key in it.
+    assert_eq!(feed.input.url, format!("{}/github/x", primary.uri()));
+}
+
+#[tokio::test]
+async fn rsshub_instances_on_the_private_network_stay_reachable() {
+    let server = MockServer::start().await;
+    Mock::given(path("/a/b"))
+        .respond_with(ResponseTemplate::new(200).set_body_string(rss(&[])))
+        .mount(&server)
+        .await;
+    // No operator allowance at all: only the admin's RSSHub instance.
+    let guard = Guard::new(PrivateNetworks::Block, [""; 0]);
+    let f = Fetcher::new(&FetchSettings::default(), guard.clone()).unwrap();
+    let hub = RsshubSettings {
+        url: server.uri(),
+        ..Default::default()
+    };
+    assert!(fetch_feed(&f, "rsshub://a/b", &hub).await.is_err());
+    guard.set_rsshub_instances(hub.instance_urls());
+    assert!(fetch_feed(&f, "rsshub://a/b", &hub).await.is_ok());
+}
+
+#[tokio::test]
+async fn catalogue_download() {
+    let server = MockServer::start().await;
+    Mock::given(path("/api/namespace"))
+        .and(query_param("key", "k"))
+        .respond_with(ResponseTemplate::new(200).set_body_string(
+            r#"{"github": {"name": "GitHub", "routes": {"/issue/:user": {"path": "/issue/:user", "name": "Issues"}}}}"#,
+        ))
+        .mount(&server)
+        .await;
+    let hub = RsshubSettings {
+        url: server.uri(),
+        key: Some("k".into()),
+        fallbacks: vec![],
+    };
+    let routes = rsshub::fetch_catalogue(&fetcher(), &hub).await.unwrap();
+    assert_eq!(routes.len(), 1);
+    assert_eq!(routes[0].path, "/github/issue/:user");
+
+    let missing = RsshubSettings {
+        url: format!("{}/nowhere", server.uri()),
+        ..Default::default()
+    };
+    let err = rsshub::fetch_catalogue(&fetcher(), &missing)
+        .await
+        .unwrap_err();
+    assert!(err.to_string().contains("404"), "{err}");
+}
+
+#[tokio::test]
+async fn opml_download() {
+    let server = MockServer::start().await;
+    Mock::given(path("/public/lists/7.opml"))
+        .respond_with(ResponseTemplate::new(200).set_body_string(
+            r#"<opml version="2.0"><body><outline xmlUrl="https://a.example/rss"/></body></opml>"#,
+        ))
+        .mount(&server)
+        .await;
+    Mock::given(path("/page"))
+        .respond_with(ResponseTemplate::new(200).set_body_string("<html></html>"))
+        .mount(&server)
+        .await;
+    let f = fetcher();
+    let text = opml::fetch_opml(&f, &format!("{}/public/lists/7", server.uri()))
+        .await
+        .unwrap();
+    assert_eq!(opml::parse(&text).unwrap().feed_count(), 1);
+    let err = opml::fetch_opml(&f, &format!("{}/page", server.uri()))
+        .await
+        .unwrap_err();
+    assert!(
+        err.to_string().contains("doesn't serve an OPML file"),
+        "{err}"
+    );
+    assert!(
+        opml::fetch_opml(&f, "ftp://x.example/a.opml")
+            .await
+            .is_err()
+    );
+}
