@@ -23,6 +23,7 @@ pub mod lists;
 pub mod manage;
 pub mod media;
 pub mod meta;
+pub mod playback;
 pub mod preferences;
 pub mod public;
 pub mod rules;
@@ -262,6 +263,12 @@ pub fn router(state: AppState) -> Router {
         .route("/entries/{id}", get(entries::get_entry))
         .route("/entries/{id}/fulltext", post(media::full_text))
         .route("/entries/{id}/transcript", get(media::transcript))
+        .route(
+            "/entries/{id}/playback",
+            get(playback::get_playback).put(playback::put_playback),
+        )
+        .route("/playback", get(playback::recent_playback))
+        .route("/playback/import", post(playback::import_playback))
         .route("/proxy/image", get(media::image))
         .route("/rules", get(rules::list_rules).post(rules::create_rule))
         .route("/rules/test", post(rules::test_rule))
@@ -340,6 +347,8 @@ pub fn router(state: AppState) -> Router {
         public::subscribe_all,
         entries::list_entries, entries::get_entry, entries::set_state, entries::mark_read,
         media::full_text, media::transcript, media::image,
+        playback::get_playback, playback::put_playback, playback::recent_playback,
+        playback::import_playback,
         rules::list_rules, rules::get_rule, rules::create_rule, rules::update_rule,
         rules::delete_rule, rules::test_rule, rules::preview_rule, rules::run_rule,
         rules::import_rules, rules::export_rules,
@@ -424,6 +433,9 @@ mod tests {
             "/api/v1/subscriptions/bulk",
             "/api/v1/folders/restore",
             "/api/v1/refresh",
+            "/api/v1/entries/{id}/playback",
+            "/api/v1/playback",
+            "/api/v1/playback/import",
         ] {
             assert!(paths.iter().any(|p| *p == expected), "{expected} missing");
         }

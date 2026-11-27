@@ -43,6 +43,14 @@ const PATHS = {
     "M18 8a3 3 0 1 0-2.8-4M6 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM18 22a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM8.6 13.5l6.8 4M15.4 6.5l-6.8 4",
   spark:
     "M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8zM19 16l.8 2.2L22 19l-2.2.8L19 22l-.8-2.2L16 19l2.2-.8z",
+  "zoom-in": "M11 18a7 7 0 1 0 0-14 7 7 0 0 0 0 14zM20 20l-4-4M8 11h6M11 8v6",
+  "zoom-out": "M11 18a7 7 0 1 0 0-14 7 7 0 0 0 0 14zM20 20l-4-4M8 11h6",
+  download: "M12 4v11M7 10l5 5 5-5M5 20h14",
+  link: "M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1",
+  volume: "M4 9h4l5-4v14l-5-4H4zM16 9a4 4 0 0 1 0 6M18.5 6.5a8 8 0 0 1 0 11",
+  "volume-off": "M4 9h4l5-4v14l-5-4H4zM17 9l5 6M22 9l-5 6",
+  expand: "M4 10V4h6M20 14v6h-6M4 4l6 6M20 20l-6-6",
+  collapse: "M10 4v6H4M14 20v-6h6M4 4l6 6M20 20l-6-6",
   "panel-left": "M3 4h18v16H3zM9 4v16M16 10l-2 2 2 2",
   "panel-right": "M3 4h18v16H3zM15 4v16M8 10l2 2-2 2",
   // Timeline (batch B2): history, masonry, sort newest / oldest first.
@@ -52,7 +60,7 @@ const PATHS = {
   "sort-up": "M7 20V4M3 8l4-4 4 4M14 6h3M14 11h5M14 16h7",
   // Accounts and admin (batch B8).
   key: "M14.5 9.5a4 4 0 1 0-1.2 2.8L20 19v2h-3v-2h-2v-2h-2l-.7-.7M7.5 9.5h.01",
-  download: "M12 4v11M7 10l5 5 5-5M5 20h14",
+  // (download: shared with media, above.)
   monitor: "M3 5h18v12H3zM8 21h8M12 17v4",
   phone: "M7 3h10v18H7zM11 18h2",
   user: "M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM4 21a8 8 0 0 1 16 0",

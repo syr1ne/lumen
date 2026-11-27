@@ -37,6 +37,11 @@ pub enum Event {
     /// The account's UI preferences were saved (possibly on another device);
     /// clients holding an older `version` load them again.
     PreferencesChanged { version: i64 },
+    /// Where the user is in an entry's audio or video changed (possibly on
+    /// another device): load that entry's playback again.
+    PlaybackChanged { entry_id: i64 },
+    /// Many entries' playback changed at once: load recent playback again.
+    PlaybackBulkChanged,
     /// A rule with a "notify" action matched a new entry. There is no push
     /// channel yet; clients show it while they are open.
     Notify {
@@ -59,6 +64,8 @@ impl Event {
             Event::LibraryChanged => "library_changed",
             Event::FeedUpdated { .. } => "feed_updated",
             Event::PreferencesChanged { .. } => "preferences_changed",
+            Event::PlaybackChanged { .. } => "playback_changed",
+            Event::PlaybackBulkChanged => "playback_bulk_changed",
             Event::Notify { .. } => "notify",
             Event::Resync => "resync",
         }
@@ -172,6 +179,8 @@ mod tests {
             Event::LibraryChanged,
             Event::FeedUpdated { feed_id: 1 },
             Event::PreferencesChanged { version: 3 },
+            Event::PlaybackChanged { entry_id: 4 },
+            Event::PlaybackBulkChanged,
             Event::Notify {
                 entry_id: 1,
                 feed_id: 2,

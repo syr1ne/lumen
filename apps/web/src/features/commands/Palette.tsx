@@ -61,6 +61,7 @@ const CATEGORY_ICONS: Record<Category, IconName> = {
   entry: "article",
   timeline: "all",
   subscriptions: "rss",
+  media: "audio",
   layout: "panel-left",
   app: "settings",
 };

@@ -1,90 +1,444 @@
-import { createEffect, createSignal, Show } from "solid-js";
+// The media viewer: images (zoom with buttons, keys, the wheel, a trackpad
+// or touch pinch, a double click; drag to pan), videos and video players.
+// Swipe or use the arrows to move between slides. A modal <dialog>, so
+// focus moves in, stays in and goes back when it closes. Loaded on first use
+// (gallery.tsx hosts it).
+
+import { createEffect, createSignal, Match, on, onCleanup, onMount, Show, Switch } from "solid-js";
+import { isDesktop } from "../../api/transport";
 import { Icon } from "../../components/Icon";
 import { t } from "../../i18n";
+import { safeUrl } from "../../lib/html";
+import { autoplayVideo } from "../../lib/prefs";
+import { closeLightbox, copyLink, gallery, type Slide, shareLink, stepLightbox } from "./gallery";
 import { imageSrc } from "./media";
+import {
+  FIT,
+  isFit,
+  pan,
+  swipeStep,
+  transform,
+  wheelFactor,
+  ZOOM_DOUBLE,
+  ZOOM_MAX,
+  ZOOM_STEP,
+  type Zoom,
+  zoomAt,
+} from "./zoom";
 
-const [gallery, setGallery] = createSignal<{ images: string[]; index: number }>();
-
-/** Opens the lightbox on `images`, starting at `index`. */
-export function openLightbox(images: string[], index = 0): void {
-  if (images.length > 0) setGallery({ images, index: Math.min(index, images.length - 1) });
+/** The image's download address: through the server, which names it as an attachment. */
+function downloadUrl(original: string): string | undefined {
+  if (isDesktop() || !/^https?:/i.test(original)) return undefined;
+  return `/api/v1/proxy/image?url=${encodeURIComponent(original)}&download=true`;
 }
 
-/**
- * Full-window image viewer: arrows move, a click zooms, Esc closes. A modal
- * <dialog>, so focus moves in, stays in and goes back when it closes.
- */
-export function Lightbox() {
-  const [zoomed, setZoomed] = createSignal(false);
-  const close = () => {
-    setGallery(undefined);
-    setZoomed(false);
-  };
-  const step = (d: number) => {
+export default function Lightbox(props: { onOpenEntry: (id: number) => void; onSeen: (id: number) => void }) {
+  let dialog: HTMLDialogElement | undefined;
+  let frame: HTMLDivElement | undefined;
+  const [zoom, setZoom] = createSignal<Zoom>(FIT);
+  const slide = (): Slide | undefined => {
     const g = gallery();
-    if (!g) return;
-    setZoomed(false);
-    setGallery({ ...g, index: (g.index + d + g.images.length) % g.images.length });
+    return g?.slides[g.index];
   };
-  let ref: HTMLDialogElement | undefined;
-  createEffect(() => {
-    if (!ref) return;
-    if (gallery() && !ref.open) ref.showModal();
-    if (!gallery() && ref.open) ref.close();
+  const count = () => gallery()?.slides.length ?? 0;
+  const index = () => gallery()?.index ?? 0;
+  const isImage = () => slide()?.kind === "image";
+
+  onMount(() => {
+    if (dialog && !dialog.open) dialog.showModal();
   });
+  // Closed from elsewhere (or unmounted): close the dialog so focus goes back.
+  onCleanup(() => {
+    if (dialog?.open) dialog.close();
+  });
+  // Each slide opens fitted, and counts as seen.
+  createEffect(
+    on(slide, (s) => {
+      setZoom(FIT);
+      if (s?.entryId !== undefined) props.onSeen(s.entryId);
+    }),
+  );
+
+  const close = () => dialog?.close();
+
+  /** The fitted image's size and its on-screen centre. */
+  const box = () => {
+    const r = frame?.getBoundingClientRect();
+    if (!r) return undefined;
+    const z = zoom();
+    return {
+      w: r.width / z.scale,
+      h: r.height / z.scale,
+      cx: r.left + r.width / 2,
+      cy: r.top + r.height / 2,
+    };
+  };
+  const zoomBy = (factor: number, at?: { x: number; y: number }) => {
+    const b = box();
+    if (!b || !isImage()) return;
+    const px = at ? at.x - b.cx : 0;
+    const py = at ? at.y - b.cy : 0;
+    setZoom(zoomAt(zoom(), factor, px, py, b.w, b.h));
+  };
+  const panBy = (dx: number, dy: number) => {
+    const b = box();
+    if (b) setZoom(pan(zoom(), dx, dy, b.w, b.h));
+  };
+  const zoomStep = (dir: -1 | 0 | 1) => {
+    if (dir === 0) setZoom(FIT);
+    else zoomBy(dir > 0 ? ZOOM_STEP : 1 / ZOOM_STEP);
+  };
+
   const onKey = (e: KeyboardEvent) => {
-    if (e.key === "ArrowRight") step(1);
-    else if (e.key === "ArrowLeft") step(-1);
-    else return;
+    if (e.metaKey || e.ctrlKey || e.altKey) return;
+    // Keys belong to a playing video's own controls.
+    if (e.target instanceof HTMLVideoElement) return;
+    switch (e.key) {
+      case "ArrowRight":
+      case "j":
+      case "l":
+      case " ":
+        stepLightbox(1);
+        break;
+      case "ArrowLeft":
+      case "k":
+      case "h":
+        stepLightbox(-1);
+        break;
+      case "+":
+      case "=":
+        zoomStep(1);
+        break;
+      case "-":
+      case "_":
+        zoomStep(-1);
+        break;
+      case "0":
+        zoomStep(0);
+        break;
+      default:
+        return;
+    }
     e.preventDefault();
   };
+
+  // Pointers: one drags a zoomed image, two pinch; a quick sideways touch
+  // swipe changes slides.
+  const pointers = new Map<number, { x: number; y: number }>();
+  let start: { x: number; y: number; type: string } | undefined;
+  let pinch: number | undefined;
+  let gestured = false;
+  const onPointerDown = (e: PointerEvent) => {
+    pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    if (pointers.size === 1) {
+      start = { x: e.clientX, y: e.clientY, type: e.pointerType };
+      gestured = false;
+    }
+    if (isImage() && (pointers.size >= 2 || !isFit(zoom()))) {
+      (e.currentTarget as Element).setPointerCapture?.(e.pointerId);
+      e.preventDefault();
+    }
+  };
+  const onPointerMove = (e: PointerEvent) => {
+    const prev = pointers.get(e.pointerId);
+    if (!prev) return;
+    pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    if (pointers.size >= 2 && isImage()) {
+      const [a, b] = [...pointers.values()];
+      if (!a || !b) return;
+      const d = Math.max(1, Math.hypot(a.x - b.x, a.y - b.y));
+      if (pinch !== undefined) zoomBy(d / pinch, { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 });
+      pinch = d;
+      gestured = true;
+    } else if (!isFit(zoom())) {
+      panBy(e.clientX - prev.x, e.clientY - prev.y);
+      gestured = true;
+    }
+  };
+  const onPointerUp = (e: PointerEvent) => {
+    pointers.delete(e.pointerId);
+    if (pointers.size < 2) pinch = undefined;
+    if (pointers.size === 0 && start && !gestured && start.type !== "mouse") {
+      const step = swipeStep(e.clientX - start.x, e.clientY - start.y, !isFit(zoom()));
+      if (step !== 0) {
+        gestured = true;
+        stepLightbox(step);
+      }
+    }
+    if (pointers.size === 0) start = undefined;
+  };
+  const onStageClick = (e: MouseEvent) => {
+    // The end of a drag, pinch or swipe isn't a click.
+    if (gestured) {
+      gestured = false;
+      return;
+    }
+    // A click beside the image closes a fitted one.
+    if (e.target === e.currentTarget && isFit(zoom())) close();
+  };
+
+  // Wheel and trackpad pinch zoom at the pointer. Added by hand: the
+  // listener must not be passive.
+  const onWheel = (e: WheelEvent) => {
+    if (!isImage()) return;
+    e.preventDefault();
+    zoomBy(wheelFactor(e.deltaY, e.deltaMode, e.ctrlKey), { x: e.clientX, y: e.clientY });
+  };
+  let stage: HTMLElement | undefined;
+  onMount(() => stage?.addEventListener("wheel", onWheel, { passive: false }));
+  onCleanup(() => stage?.removeEventListener("wheel", onWheel));
+
   return (
-    <dialog ref={ref} class="lightbox" aria-label={t("lightbox.label")} onClose={close} onKeyDown={onKey}>
-      <Show when={gallery()}>
-        {(g) => (
+    <dialog
+      ref={dialog}
+      class="lightbox"
+      aria-label={t("lightbox.label")}
+      onClose={closeLightbox}
+      onKeyDown={onKey}
+    >
+      <Show when={slide()}>
+        {(s) => (
           <>
-            <button
-              type="button"
-              class="lightbox-close icon-button"
-              aria-label={t("action.close")}
-              onClick={close}
-            >
-              <Icon name="x" />
-            </button>
-            <Show when={g().images.length > 1}>
+            <header class="lb-bar">
+              <span class="lb-count label">
+                <Show when={count() > 1}>
+                  {index() + 1} / {count()}
+                </Show>
+              </span>
+              <span class="lb-caption">{s().caption ?? ""}</span>
+              <div class="lb-actions cells">
+                <Show when={isImage()}>
+                  <button
+                    type="button"
+                    class="icon-button lb-zoom-step"
+                    aria-label={t("lightbox.zoom_out")}
+                    title={t("lightbox.zoom_out_key")}
+                    disabled={isFit(zoom())}
+                    onClick={() => zoomStep(-1)}
+                  >
+                    <Icon name="zoom-out" />
+                  </button>
+                  <button
+                    type="button"
+                    class="lb-zoom-level cell"
+                    aria-label={t("lightbox.fit")}
+                    title={t("lightbox.fit_key")}
+                    onClick={() => zoomStep(0)}
+                  >
+                    <span aria-live="polite">{Math.round(zoom().scale * 100)}%</span>
+                  </button>
+                  <button
+                    type="button"
+                    class="icon-button lb-zoom-step"
+                    aria-label={t("lightbox.zoom_in")}
+                    title={t("lightbox.zoom_in_key")}
+                    disabled={zoom().scale >= ZOOM_MAX}
+                    onClick={() => zoomStep(1)}
+                  >
+                    <Icon name="zoom-in" />
+                  </button>
+                </Show>
+                <Show when={s().entryId}>
+                  {(id) => (
+                    <button
+                      type="button"
+                      class="icon-button"
+                      aria-label={t("lightbox.open_entry")}
+                      title={t("lightbox.open_entry")}
+                      onClick={() => {
+                        const entry = id();
+                        close();
+                        props.onOpenEntry(entry);
+                      }}
+                    >
+                      <Icon name="article" />
+                    </button>
+                  )}
+                </Show>
+                <Show when={safeUrl(s().src)}>
+                  {(url) => (
+                    <>
+                      <a
+                        class="icon-button"
+                        href={url()}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        aria-label={t("lightbox.open_original")}
+                        title={t("lightbox.open_original")}
+                      >
+                        <Icon name="external" />
+                      </a>
+                      <Show when={isImage() && downloadUrl(url())}>
+                        {(href) => (
+                          <a
+                            class="icon-button"
+                            href={href()}
+                            download=""
+                            aria-label={t("lightbox.download")}
+                            title={t("lightbox.download")}
+                          >
+                            <Icon name="download" />
+                          </a>
+                        )}
+                      </Show>
+                      <button
+                        type="button"
+                        class="icon-button"
+                        aria-label={t("media.copy_link")}
+                        title={t("media.copy_link")}
+                        onClick={() => void copyLink(url())}
+                      >
+                        <Icon name="link" />
+                      </button>
+                      <button
+                        type="button"
+                        class="icon-button"
+                        aria-label={t("media.share")}
+                        title={t("media.share")}
+                        onClick={() => void shareLink(url(), s().caption)}
+                      >
+                        <Icon name="share" />
+                      </button>
+                    </>
+                  )}
+                </Show>
+              </div>
               <button
                 type="button"
-                class="lightbox-prev icon-button"
+                class="icon-button lb-close"
+                aria-label={t("action.close")}
+                title={t("lightbox.close_key")}
+                onClick={close}
+              >
+                <Icon name="x" />
+              </button>
+            </header>
+            <Show when={index() > 0}>
+              <button
+                type="button"
+                class="lb-nav prev icon-button"
                 aria-label={t("lightbox.previous")}
-                onClick={() => step(-1)}
+                onClick={() => stepLightbox(-1)}
               >
                 <Icon name="back" />
               </button>
+            </Show>
+            <Show when={index() < count() - 1}>
               <button
                 type="button"
-                class="lightbox-next icon-button"
+                class="lb-nav next icon-button"
                 aria-label={t("lightbox.next")}
-                onClick={() => step(1)}
+                onClick={() => stepLightbox(1)}
               >
                 <Icon name="chevron" />
               </button>
-              <span class="lightbox-count">
-                {g().index + 1} / {g().images.length}
-              </span>
             </Show>
-            <div class="lightbox-stage" classList={{ zoomed: zoomed() }}>
-              <button
-                type="button"
-                class="lightbox-image"
-                aria-label={zoomed() ? t("lightbox.zoom_out") : t("lightbox.zoom_in")}
-                onClick={() => setZoomed(!zoomed())}
-              >
-                <img src={imageSrc(g().images[g().index] ?? "")} alt="" referrerpolicy="no-referrer" />
-              </button>
-            </div>
+            {/* biome-ignore lint/a11y/useKeyWithClickEvents: keys are the dialog's (arrows, + − 0, Esc). */}
+            <figure
+              ref={stage}
+              class="lb-stage"
+              classList={{ zoomed: !isFit(zoom()) }}
+              onPointerDown={onPointerDown}
+              onPointerMove={onPointerMove}
+              onPointerUp={onPointerUp}
+              onPointerCancel={onPointerUp}
+              onClick={onStageClick}
+              onDblClick={(e) => {
+                if (!isImage()) return;
+                if (isFit(zoom())) zoomBy(ZOOM_DOUBLE, { x: e.clientX, y: e.clientY });
+                else setZoom(FIT);
+              }}
+            >
+              <Switch>
+                <Match when={s().kind === "image"}>
+                  <ImageSlide slide={s()} zoom={zoom()} ref={(el) => (frame = el)} />
+                </Match>
+                <Match when={s().kind === "video"}>
+                  {/* biome-ignore lint/a11y/useMediaCaption: feeds don't provide caption tracks for their videos. */}
+                  <video
+                    class="lb-video"
+                    src={s().src}
+                    poster={s().preview ? imageSrc(s().preview ?? "") : undefined}
+                    controls
+                    playsinline
+                    preload="metadata"
+                    autoplay={autoplayVideo()}
+                  />
+                </Match>
+                <Match when={s().kind === "embed"}>
+                  <iframe
+                    class="lb-embed"
+                    src={s().src}
+                    title={s().caption || t("video.player")}
+                    allow="autoplay; encrypted-media; picture-in-picture; fullscreen"
+                    referrerpolicy="strict-origin-when-cross-origin"
+                    sandbox="allow-scripts allow-same-origin allow-popups allow-presentation"
+                    allowfullscreen
+                  />
+                </Match>
+              </Switch>
+            </figure>
           </>
         )}
       </Show>
     </dialog>
+  );
+}
+
+/** One image: the preview first, then the full one; a failed load offers Retry. */
+function ImageSlide(props: { slide: Slide; zoom: Zoom; ref: (el: HTMLDivElement) => void }) {
+  const [loaded, setLoaded] = createSignal(false);
+  const [failed, setFailed] = createSignal(false);
+  const [attempt, setAttempt] = createSignal(0);
+  createEffect(
+    on(
+      () => props.slide.src,
+      () => {
+        setLoaded(false);
+        setFailed(false);
+        setAttempt(0);
+      },
+    ),
+  );
+  const src = () => {
+    const base = imageSrc(props.slide.src);
+    const n = attempt();
+    return n === 0 ? base : `${base}${base.includes("?") ? "&" : "?"}_r=${n}`;
+  };
+  return (
+    <>
+      <div class="lb-image" ref={props.ref} style={{ transform: transform(props.zoom) }}>
+        <Show when={props.slide.preview && !loaded()}>
+          <img class="lb-low" src={imageSrc(props.slide.preview ?? "")} alt="" referrerpolicy="no-referrer" />
+        </Show>
+        <Show when={!failed()}>
+          <img
+            class="lb-full"
+            classList={{ ready: loaded() }}
+            src={src()}
+            alt={props.slide.caption ?? ""}
+            draggable={false}
+            referrerpolicy="no-referrer"
+            onLoad={() => setLoaded(true)}
+            onError={() => setFailed(true)}
+          />
+        </Show>
+      </div>
+      <Show when={failed()}>
+        <div class="lb-error" role="alert">
+          <p>{props.slide.preview ? t("lightbox.load_failed_preview") : t("lightbox.load_failed")}</p>
+          <button
+            type="button"
+            class="button"
+            onClick={() => {
+              setFailed(false);
+              setAttempt(attempt() + 1);
+            }}
+          >
+            {t("action.retry")}
+          </button>
+        </div>
+      </Show>
+    </>
   );
 }

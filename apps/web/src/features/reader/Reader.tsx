@@ -1,5 +1,5 @@
 import { createQuery, useQueryClient } from "@tanstack/solid-query";
-import { createEffect, createMemo, createSignal, For, Match, on, Show, Switch } from "solid-js";
+import { createEffect, createMemo, createSignal, For, lazy, Match, on, Show, Switch } from "solid-js";
 import { api, type Entry, unwrap } from "../../api/client";
 import { fetchEntry, keys, setEntryState, toggleEntryFlag } from "../../api/queries";
 import { FormStatus } from "../../components/FormStatus";
@@ -10,19 +10,22 @@ import { toastError } from "../../components/Toasts";
 import { dateTime, t } from "../../i18n";
 import { errorText } from "../../lib/errors";
 import { safeUrl, textParagraph } from "../../lib/html";
-import { markReadOnOpen } from "../../lib/prefs";
+import { autoplayVideo, markReadOnOpen } from "../../lib/prefs";
 import { currentRules, highlightDom } from "../../lib/spotlight";
 import { provideCommand } from "../commands/handlers";
 import { AskAi } from "../layout/Chrome";
 import type { ReaderState } from "../layout/state";
 import { feedHtmlClick, prepareHtml } from "../media/article";
-import { audioOf, hasTranscript, imageSrc, videoOf } from "../media/media";
-import { episode, play, playing } from "../media/player";
-import { TranscriptView } from "../media/Transcript";
+import { audioOf, bodyHasVideo, clock, hasTranscript, imageSrc, thumbnailOf, videoOf } from "../media/media";
+import { ensurePlayback, playbackOf, resumeAt } from "../media/playback";
+import { episode, playEntry, playing } from "../media/player";
 import { takeOpenMode, WebsiteNotice } from "../rules/openMode";
 import { READER_TOOLS, shownTools } from "./tools";
 
 const WIDE = new Set(READER_TOOLS.filter((x) => x.wide).map((x) => x.id));
+
+// Loaded with the first transcript shown.
+const TranscriptView = lazy(() => import("../media/Transcript"));
 
 export function Reader(props: { state: ReaderState }) {
   const qc = useQueryClient();
@@ -282,7 +285,7 @@ export function Reader(props: { state: ReaderState }) {
                 <Show when={website()}>
                   <WebsiteNotice url={e().url} onDismiss={() => setWebsite(false)} />
                 </Show>
-                <EntryMedia entry={e()} />
+                <EntryMedia entry={e()} bodyHtml={html()} />
                 <p class="article-byline label">
                   <Show when={e().author}>
                     <span>{e().author}</span>
@@ -307,9 +310,15 @@ export function Reader(props: { state: ReaderState }) {
                 {/* Feed HTML is sanitised on the server before storage, and the CSP blocks scripts. */}
                 {/* biome-ignore lint/a11y/noStaticElementInteractions: delegates clicks on the article's own links (keyboard activation fires click too). */}
                 {/* biome-ignore lint/a11y/useKeyWithClickEvents: as above. */}
-                <div class="article-body" onClick={feedHtmlClick} ref={setBody} />
+                <div
+                  class="article-body"
+                  data-entry-id={e().id}
+                  data-title={e().title ?? ""}
+                  onClick={feedHtmlClick}
+                  ref={setBody}
+                />
                 <Show when={hasTranscript(e())}>
-                  <TranscriptView entryId={e().id} onPlay={() => playEntry(e())} />
+                  <TranscriptView entryId={e().id} onPlay={(at) => playEntry(qc, e(), at)} />
                 </Show>
               </article>
             )}
@@ -320,16 +329,14 @@ export function Reader(props: { state: ReaderState }) {
   );
 }
 
-function playEntry(e: Entry) {
-  const audio = audioOf(e);
-  if (audio) play({ entryId: e.id, title: e.title ?? "", feedTitle: e.feed_title, src: audio.url });
-}
-
-/** A video player or the episode's play button, above the text. */
-function EntryMedia(props: { entry: Entry }) {
-  const video = () => videoOf(props.entry);
+/**
+ * A video player above the text (unless the article already has one), or
+ * the episode's header: artwork, facts, and Play / Resume.
+ */
+function EntryMedia(props: { entry: Entry; bodyHtml: string }) {
+  const qc = useQueryClient();
+  const video = () => (bodyHasVideo(props.bodyHtml) ? undefined : videoOf(props.entry, autoplayVideo()));
   const audio = () => audioOf(props.entry);
-  const isPlaying = () => playing() && episode()?.entryId === props.entry.id;
   return (
     <>
       <Show when={video()}>
@@ -339,7 +346,7 @@ function EntryMedia(props: { entry: Entry }) {
             <div class="video-frame">
               <iframe
                 src={current.embed}
-                title={props.entry.title ?? ""}
+                title={props.entry.title || t("video.player")}
                 allow="autoplay; encrypted-media; picture-in-picture; fullscreen"
                 referrerpolicy="strict-origin-when-cross-origin"
                 sandbox="allow-scripts allow-same-origin allow-popups allow-presentation"
@@ -351,7 +358,9 @@ function EntryMedia(props: { entry: Entry }) {
             <video
               class="video-file"
               controls
+              playsinline
               preload="metadata"
+              autoplay={autoplayVideo()}
               src={current.src}
               poster={current.poster ? imageSrc(current.poster) : undefined}
             />
@@ -359,11 +368,57 @@ function EntryMedia(props: { entry: Entry }) {
         }}
       </Show>
       <Show when={!video() && audio()}>
-        <button type="button" class="button primary episode-play" onClick={() => playEntry(props.entry)}>
-          <Icon name={isPlaying() ? "pause" : "play"} filled />{" "}
-          {isPlaying() ? t("player.pause") : t("player.play_episode")}
-        </button>
+        {(a) => (
+          <EpisodeCard
+            entry={props.entry}
+            duration={a().duration}
+            onPlay={() => playEntry(qc, props.entry)}
+          />
+        )}
       </Show>
     </>
+  );
+}
+
+/** An episode's artwork, length, "Played" badge and Play / Resume button. */
+function EpisodeCard(props: { entry: Entry; duration?: number | undefined; onPlay: () => void }) {
+  void ensurePlayback();
+  const current = () => episode()?.entryId === props.entry.id;
+  const isPlaying = () => current() && playing();
+  const saved = () => playbackOf(props.entry.id);
+  const resume = () => resumeAt(saved(), props.duration);
+  const label = () => {
+    if (isPlaying()) return t("player.pause");
+    if (current()) return t("player.resume");
+    return resume() > 0 ? t("player.resume_from", { time: clock(resume()) }) : t("player.play_episode");
+  };
+  const length = () => props.duration ?? saved()?.duration;
+  return (
+    <div class="episode cells">
+      <Show when={thumbnailOf(props.entry)}>
+        {(src) => (
+          <img
+            class="episode-art"
+            src={imageSrc(src())}
+            alt=""
+            referrerpolicy="no-referrer"
+            onError={(e) => {
+              e.currentTarget.style.display = "none";
+            }}
+          />
+        )}
+      </Show>
+      <div class="episode-text">
+        <p class="episode-facts label">
+          <Show when={length()}>{(d) => <span>{clock(d())}</span>}</Show>
+          <Show when={saved()?.completed}>
+            <span class="badge">{t("player.played")}</span>
+          </Show>
+        </p>
+        <button type="button" class="button primary episode-play" onClick={() => props.onPlay()}>
+          <Icon name={isPlaying() ? "pause" : "play"} filled /> {label()}
+        </button>
+      </div>
+    </div>
   );
 }

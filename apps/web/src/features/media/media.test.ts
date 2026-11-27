@@ -1,8 +1,20 @@
 import { describe, expect, it } from "vitest";
 import { escapeHtml, safeUrl, textParagraph } from "../../lib/html";
 import { setProxyImages } from "../../lib/prefs";
-import { prepareHtml } from "./article";
-import { audioOf, clock, hasTranscript, imageSrc, isShort, thumbnailOf, videoOf, youtubeId } from "./media";
+import { articleSlides, prepareHtml } from "./article";
+import {
+  audioOf,
+  bodyHasVideo,
+  clock,
+  embedUrl,
+  hasTranscript,
+  imageSrc,
+  isDirectVideo,
+  isShort,
+  thumbnailOf,
+  videoOf,
+  youtubeId,
+} from "./media";
 
 describe("youtubeId", () => {
   it("reads every address form", () => {
@@ -104,5 +116,88 @@ describe("prepareHtml", () => {
     const out = prepareHtml('<img src="https://img.example/a.jpg">');
     expect(out).toContain('src="https://img.example/a.jpg"');
     expect(out).toContain('loading="lazy"');
+  });
+});
+
+describe("video players", () => {
+  const entry = (url: string | null, media: unknown[] = [], attachments: unknown[] = []) =>
+    ({ url, media, attachments }) as unknown as Parameters<typeof videoOf>[0];
+
+  it("embeds YouTube (every form), Vimeo and Bilibili privately", () => {
+    expect(youtubeId("https://www.youtube.com/v/dQw4w9WgXcQ?version=3")).toBe("dQw4w9WgXcQ");
+    expect(embedUrl("https://vimeo.com/76979871")).toBe("https://player.vimeo.com/video/76979871?dnt=1");
+    expect(embedUrl("https://player.vimeo.com/video/76979871", true)).toBe(
+      "https://player.vimeo.com/video/76979871?dnt=1&autoplay=1",
+    );
+    expect(embedUrl("https://www.bilibili.com/video/BV1GJ411x7h7/?p=2")).toBe(
+      "https://player.bilibili.com/player.html?bvid=BV1GJ411x7h7&high_quality=1&autoplay=0",
+    );
+    expect(embedUrl("https://www.bilibili.com/video/av170001")).toBe(
+      "https://player.bilibili.com/player.html?aid=170001&high_quality=1&autoplay=0",
+    );
+    expect(embedUrl("https://youtu.be/dQw4w9WgXcQ", true)).toBe(
+      "https://www.youtube-nocookie.com/embed/dQw4w9WgXcQ?autoplay=1",
+    );
+  });
+
+  it("refuses look-alikes and odd ids", () => {
+    expect(embedUrl("https://vimeo.com/channels/staffpicks")).toBeUndefined();
+    expect(embedUrl("https://evil.example/vimeo.com/123")).toBeUndefined();
+    expect(embedUrl("https://vimeo.com.evil.example/123")).toBeUndefined();
+    expect(embedUrl("https://www.bilibili.com/video/<script>")).toBeUndefined();
+    expect(embedUrl("javascript:alert(1)")).toBeUndefined();
+  });
+
+  it("finds files by type or extension, including attachments", () => {
+    expect(isDirectVideo("https://cdn.example/a.ogv")).toBe(true);
+    expect(isDirectVideo("https://cdn.example/stream?id=1", "video/mp4")).toBe(true);
+    expect(isDirectVideo("https://cdn.example/a.mp3", "audio/mpeg")).toBe(false);
+    expect(
+      videoOf(
+        entry("https://blog.example/post", [], [{ url: "https://cdn.example/clip", mime: "video/webm" }]),
+      ),
+    ).toEqual({ src: "https://cdn.example/clip" });
+    expect(videoOf(entry("https://vimeo.com/123", [{ kind: "image", url: "https://x/p.jpg" }]))).toEqual({
+      embed: "https://player.vimeo.com/video/123?dnt=1",
+      poster: "https://x/p.jpg",
+    });
+  });
+
+  it("knows when the article already plays the video", () => {
+    expect(bodyHasVideo('<p>x</p><iframe src="https://www.youtube-nocookie.com/embed/abc"></iframe>')).toBe(
+      true,
+    );
+    expect(
+      bodyHasVideo('<iframe sandbox="" src="https://player.vimeo.com/video/1?a=1&amp;b=2"></iframe>'),
+    ).toBe(true);
+    expect(bodyHasVideo('<video src="https://x/a.mp4" controls></video>')).toBe(true);
+    expect(bodyHasVideo('<iframe src="https://codepen.io/x/embed/y"></iframe><p>videos are fun</p>')).toBe(
+      false,
+    );
+    expect(bodyHasVideo("")).toBe(false);
+  });
+});
+
+describe("article pictures", () => {
+  it("skips repeats and tracking pixels, and captions from alt text or the title", () => {
+    const block = document.createElement("div");
+    block.dataset.entryId = "9";
+    block.dataset.title = "A post";
+    block.innerHTML =
+      '<img src="https://x/a.jpg" alt="A cat"><figure><img src="https://x/b.jpg"><figcaption>Dogs</figcaption></figure>' +
+      '<img src="https://x/a.jpg"><img src="https://x/pixel.gif"><img data-src="https://x/c.jpg" src="/api/v1/proxy/image?url=c">';
+    const pixel = block.querySelectorAll("img")[3] as HTMLImageElement;
+    Object.defineProperties(pixel, {
+      complete: { value: true },
+      naturalWidth: { value: 1 },
+      naturalHeight: { value: 1 },
+    });
+    expect(articleSlides(block)).toEqual([
+      { kind: "image", src: "https://x/a.jpg", caption: "A cat", entryId: 9 },
+      { kind: "image", src: "https://x/b.jpg", caption: "Dogs", entryId: 9 },
+      { kind: "image", src: "https://x/c.jpg", caption: "A post", entryId: 9 },
+    ]);
+    // The picture clicked stays, however small.
+    expect(articleSlides(block, pixel).map((s) => s.src)).toContain("https://x/pixel.gif");
   });
 });

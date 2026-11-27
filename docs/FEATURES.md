@@ -62,6 +62,10 @@ phase).
 | Reading typography: article font, size, line height, width, text colour; reset | | ✅ |
 | Reader toolbar and view tab editors (show, hide, reorder); Spotlight keyword and regex highlighting; custom CSS with safe mode (`?safe`); reset this device | | ✅ |
 | Views: Articles, Social, Pictures, Videos (Shorts filter), Audio | ✅ | ✅ (grids, social cards, lightbox, video players, podcast player, transcripts) |
+| Podcast player: resume on any device (synced position, "Played"), OS media keys and lock screen (Media Session), speed, volume and mute, skip amounts, download, buffering and error feedback, full-screen player, player commands and keys (`Space`, `Shift+←/→`) | ✅ | ✅ |
+| Transcripts: current line or full text, follow along, search within, copy | ✅ | ✅ |
+| Video: YouTube, Vimeo and Bilibili privacy embeds, video files and attachments, autoplay setting, no second player when the article embeds the video; the Videos view plays in the lightbox | | ✅ |
+| Lightbox: wheel, pinch and double-click zoom, pan, swipe, zoom keys, captions, open the entry or original, download (through the server), copy link, share, retry, video slides; Pictures browse the whole list | ✅ | ✅ |
 | Search (Postgres full text; Chinese and Japanese by substring), following the list on screen | ✅ | ✅ |
 | Rules (mark read, star, later, hide, notify, rewrite, fetch full text, open the website), smart folders with search words | ✅ | ✅ |
 | Rule editor: typed condition inputs, live "matches N of the last M entries" preview, import / export / copy as JSON, confirmations for run-on-existing and unsaved changes | ✅ | ✅ |

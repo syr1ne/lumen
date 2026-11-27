@@ -1,71 +1,223 @@
-import { Show } from "solid-js";
+import { lazy, Show } from "solid-js";
 import { Icon } from "../../components/Icon";
 import { t } from "../../i18n";
-import { clock } from "./media";
-import { duration, episode, playing, rate, seek, setRate, skip, stop, time, toggle } from "./player";
+import { safeUrl } from "../../lib/html";
+import { skipBack, skipForward } from "../../lib/prefs";
+import { clock, imageSrc } from "./media";
+import {
+  buffering,
+  duration,
+  episode,
+  expanded,
+  failed,
+  muted,
+  nextRate,
+  playing,
+  rate,
+  seek,
+  setExpanded,
+  setRate,
+  setVolume,
+  skipAhead,
+  skipBackward,
+  stop,
+  time,
+  toggle,
+  toggleMute,
+  volume,
+} from "./player";
 
-const RATES = [1, 1.25, 1.5, 1.75, 2, 0.75];
+// The full-screen player: loaded when first opened.
+const ExpandedPlayer = lazy(() => import("./ExpandedPlayer"));
+
+/** "1.25×", "2×". */
+export const rateLabel = (r: number) => `${Number(r.toFixed(2))}×`;
+
+/** Back, play / pause (with buffering) and forward. */
+export function Transport(props: { big?: boolean }) {
+  const size = () => (props.big ? 28 : 18);
+  return (
+    <div class="transport cells" classList={{ big: !!props.big }}>
+      <button
+        type="button"
+        class="icon-button"
+        aria-label={t("player.back", { n: skipBack() })}
+        title={t("player.back", { n: skipBack() })}
+        onClick={skipBackward}
+      >
+        <Icon name="rewind" size={size()} />
+      </button>
+      <button
+        type="button"
+        class="icon-button play"
+        classList={{ busy: buffering() && !failed() }}
+        aria-busy={buffering() && !failed()}
+        aria-label={playing() ? t("player.pause") : t("player.play")}
+        title={t("player.play_pause_key")}
+        onClick={toggle}
+      >
+        <Icon name={playing() ? "pause" : "play"} size={size() + 2} filled />
+      </button>
+      <button
+        type="button"
+        class="icon-button"
+        aria-label={t("player.forward", { n: skipForward() })}
+        title={t("player.forward", { n: skipForward() })}
+        onClick={skipAhead}
+      >
+        <Icon name="forward" size={size()} />
+      </button>
+    </div>
+  );
+}
+
+/** Elapsed time, the seek bar and the time left. */
+export function Scrubber() {
+  const pct = () => (duration() > 0 ? Math.min(100, (time() / duration()) * 100) : 0);
+  return (
+    <div class="scrubber">
+      <span class="player-time">{clock(time())}</span>
+      <input
+        class="player-seek"
+        type="range"
+        min="0"
+        step="1"
+        max={Math.max(1, Math.floor(duration()))}
+        value={Math.floor(time())}
+        style={{ "--pct": `${pct().toFixed(2)}%` }}
+        aria-label={t("player.position")}
+        aria-valuetext={clock(time())}
+        onInput={(e) => seek(Number(e.currentTarget.value))}
+      />
+      <span class="player-time" title={t("player.remaining")}>
+        {duration() ? `−${clock(Math.max(0, duration() - time()))}` : "–:––"}
+      </span>
+    </div>
+  );
+}
+
+/** Mute and volume, speed, download. */
+export function PlayerExtras() {
+  return (
+    <div class="player-extras cells">
+      <button
+        type="button"
+        class="icon-button small pl-wide"
+        aria-pressed={muted()}
+        aria-label={t("player.mute")}
+        title={t("player.mute")}
+        onClick={toggleMute}
+      >
+        <Icon name={muted() || volume() === 0 ? "volume-off" : "volume"} size={16} />
+      </button>
+      <input
+        class="player-volume pl-wide"
+        type="range"
+        min="0"
+        max="1"
+        step="0.05"
+        value={volume()}
+        style={{ "--pct": `${Math.round(volume() * 100)}%` }}
+        aria-label={t("player.volume")}
+        onInput={(e) => setVolume(Number(e.currentTarget.value))}
+      />
+      <button
+        type="button"
+        class="toggle player-rate"
+        aria-label={t("player.speed")}
+        title={t("player.speed")}
+        onClick={() => setRate(nextRate(rate()))}
+      >
+        {rateLabel(rate())}
+      </button>
+      <Show when={safeUrl(episode()?.src)}>
+        {(href) => (
+          <a
+            class="icon-button small"
+            href={href()}
+            target="_blank"
+            rel="noopener noreferrer"
+            download=""
+            aria-label={t("player.download")}
+            title={t("player.download")}
+          >
+            <Icon name="download" size={16} />
+          </a>
+        )}
+      </Show>
+    </div>
+  );
+}
+
+/** Artwork (or a placeholder), for the bar and the full-screen player. */
+export function Artwork(props: { src?: string | undefined; class: string }) {
+  return (
+    <span class={props.class} aria-hidden="true">
+      <Show when={props.src} fallback={<Icon name="audio" />}>
+        {(src) => (
+          <img
+            src={imageSrc(src())}
+            alt=""
+            referrerpolicy="no-referrer"
+            onError={(e) => {
+              e.currentTarget.style.visibility = "hidden";
+            }}
+          />
+        )}
+      </Show>
+    </span>
+  );
+}
 
 /** The podcast player, docked under the panes while an episode is loaded. */
-export function PlayerBar() {
+export function PlayerBar(props: { onOpenEntry: (id: number) => void }) {
   return (
     <Show when={episode()}>
       {(ep) => (
-        <section class="player-bar" aria-label={t("player.label")}>
-          <button
-            type="button"
-            class="icon-button"
-            aria-label={t("player.back15")}
-            title={t("player.back15")}
-            onClick={() => skip(-15)}
-          >
-            <Icon name="rewind" />
-          </button>
-          <button
-            type="button"
-            class="icon-button play"
-            aria-label={playing() ? t("player.pause") : t("player.play")}
-            onClick={toggle}
-          >
-            <Icon name={playing() ? "pause" : "play"} filled />
-          </button>
-          <button
-            type="button"
-            class="icon-button"
-            aria-label={t("player.forward30")}
-            title={t("player.forward30")}
-            onClick={() => skip(30)}
-          >
-            <Icon name="forward" />
-          </button>
-          <div class="player-info">
-            <span class="player-title">{ep().title}</span>
-            <span class="muted small">{ep().feedTitle}</span>
-          </div>
-          <span class="player-time">{clock(time())}</span>
-          <input
-            class="player-seek"
-            type="range"
-            min="0"
-            max={Math.max(1, Math.floor(duration()))}
-            value={Math.floor(time())}
-            aria-label={t("player.position")}
-            onInput={(e) => seek(Number(e.currentTarget.value))}
-          />
-          <span class="player-time">{duration() ? clock(duration()) : "–:––"}</span>
-          <button
-            type="button"
-            class="toggle"
-            aria-label={t("player.speed")}
-            title={t("player.speed")}
-            onClick={() => setRate(RATES[(RATES.indexOf(rate()) + 1) % RATES.length] ?? 1)}
-          >
-            {rate()}×
-          </button>
-          <button type="button" class="icon-button" aria-label={t("player.close")} onClick={stop}>
-            <Icon name="x" />
-          </button>
-        </section>
+        <>
+          <section class="player-bar" classList={{ failed: failed() }} aria-label={t("player.label")}>
+            <Transport />
+            <button
+              type="button"
+              class="player-info"
+              title={t("player.open_episode")}
+              onClick={() => props.onOpenEntry(ep().entryId)}
+            >
+              <Artwork src={ep().image} class="player-art" />
+              <span class="player-text">
+                <span class="player-title">{ep().title}</span>
+                <span class="player-feed">
+                  {failed() ? t("player.error") : buffering() ? t("player.buffering") : ep().feedTitle}
+                </span>
+              </span>
+            </button>
+            <Scrubber />
+            <PlayerExtras />
+            <div class="player-end cells">
+              <button
+                type="button"
+                class="icon-button small"
+                aria-label={t("player.expand")}
+                title={t("player.expand")}
+                onClick={() => setExpanded(true)}
+              >
+                <Icon name="expand" size={16} />
+              </button>
+              <button
+                type="button"
+                class="icon-button small"
+                aria-label={t("player.close")}
+                title={t("player.close")}
+                onClick={stop}
+              >
+                <Icon name="x" size={16} />
+              </button>
+            </div>
+          </section>
+          <Show when={expanded()}>
+            <ExpandedPlayer onOpenEntry={props.onOpenEntry} />
+          </Show>
+        </>
       )}
     </Show>
   );

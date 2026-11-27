@@ -4,17 +4,17 @@
 import { useQueryClient } from "@tanstack/solid-query";
 import { createEffect, createMemo, createSignal, onCleanup, Show } from "solid-js";
 import type { EntrySummary } from "../../api/client";
-import { setEntryState } from "../../api/queries";
 import { Icon } from "../../components/Icon";
 import { Spot } from "../../components/Spot";
 import { dateTime, relativeTime, t } from "../../i18n";
 import { textParagraph } from "../../lib/html";
-import { expandSocial, markReadOnOpen, picturesImageOnly, picturesMasonry } from "../../lib/prefs";
+import { autoplayVideo, expandSocial, picturesImageOnly, picturesMasonry } from "../../lib/prefs";
 import { currentRules, highlightDom } from "../../lib/spotlight";
 import { feedHtmlClick, prepareHtml } from "../media/article";
-import { openLightbox } from "../media/Lightbox";
-import { audioOf, clock, imageSrc, imagesOf, isShort, thumbnailOf } from "../media/media";
-import { episode, play, playing } from "../media/player";
+import { openLightbox, openStream } from "../media/gallery";
+import { audioOf, clock, imageSrc, imagesOf, isShort, thumbnailOf, videoOf } from "../media/media";
+import { ensurePlayback, playbackOf } from "../media/playback";
+import { episode, playFromList, playing } from "../media/player";
 import { EntryActions } from "./EntryActions";
 
 export interface CardProps {
@@ -48,31 +48,34 @@ function Meta(props: { entry: EntrySummary }) {
 
 /** Articles and Notifications; Audio adds a play button. */
 export function Row(props: CardProps & { audio?: boolean }) {
+  const qc = useQueryClient();
   const thumb = () => thumbnailOf(props.entry);
-  const audio = () => (props.audio ? audioOf(props.entry) : undefined);
   const isPlaying = () => playing() && episode()?.entryId === props.entry.id;
+  // Audio rows: list entries don't carry their enclosures, so the play
+  // button loads the entry; played / started marks come from the account.
+  if (props.audio) void ensurePlayback();
+  const saved = () => (props.audio ? playbackOf(props.entry.id) : undefined);
+  const length = () => audioOf(props.entry)?.duration ?? saved()?.duration;
+  /** A started episode: time left and how far along. */
+  const progress = () => {
+    const s = saved();
+    const d = length();
+    if (!s || s.completed || s.position <= 0 || !d) return undefined;
+    return { left: Math.max(0, d - s.position), pct: Math.min(100, (s.position / d) * 100).toFixed(1) };
+  };
   // A picture that fails to load is left out rather than shown broken.
   const [broken, setBroken] = createSignal(false);
   return (
     <div class="entry-row-wrap">
-      <Show when={audio()}>
-        {(a) => (
-          <button
-            type="button"
-            class="row-play icon-button"
-            aria-label={isPlaying() ? t("player.pause") : t("player.play_episode")}
-            onClick={() =>
-              play({
-                entryId: props.entry.id,
-                title: props.entry.title ?? "",
-                feedTitle: props.entry.feed_title,
-                src: a().url,
-              })
-            }
-          >
-            <Icon name={isPlaying() ? "pause" : "play"} filled />
-          </button>
-        )}
+      <Show when={props.audio}>
+        <button
+          type="button"
+          class="row-play icon-button"
+          aria-label={isPlaying() ? t("player.pause") : t("player.play_episode")}
+          onClick={() => void playFromList(qc, props.entry)}
+        >
+          <Icon name={isPlaying() ? "pause" : "play"} filled />
+        </button>
       </Show>
       <button
         type="button"
@@ -94,7 +97,30 @@ export function Row(props: CardProps & { audio?: boolean }) {
               </span>
             )}
           </Show>
-          <Show when={audio()?.duration}>{(d) => <span class="muted small">{clock(d())}</span>}</Show>
+          <Show when={props.audio && (length() || saved())}>
+            <span class="episode-status label">
+              <Show when={length()}>{(d) => <span>{clock(d())}</span>}</Show>
+              <Show
+                when={saved()?.completed}
+                fallback={
+                  <Show when={progress()}>
+                    {(p) => (
+                      <>
+                        <span>{t("player.left", { time: clock(p().left) })}</span>
+                        <span
+                          class="episode-progress"
+                          style={{ "--pct": `${p().pct}%` }}
+                          aria-hidden="true"
+                        />
+                      </>
+                    )}
+                  </Show>
+                }
+              >
+                <span class="badge">{t("player.played")}</span>
+              </Show>
+            </span>
+          </Show>
         </span>
         <Show when={!broken() && thumb()}>
           {(src) => (
@@ -197,7 +223,16 @@ export function SocialCard(props: CardProps) {
             {images()
               .slice(0, 4)
               .map((src, i) => (
-                <button type="button" class="social-image" onClick={() => openLightbox(images(), i)}>
+                <button
+                  type="button"
+                  class="social-image"
+                  onClick={() =>
+                    openLightbox(images(), i, {
+                      caption: props.entry.title || props.entry.author || undefined,
+                      entryId: props.entry.id,
+                    })
+                  }
+                >
                   <img src={imageSrc(src)} alt="" loading="lazy" referrerpolicy="no-referrer" />
                 </button>
               ))}
@@ -215,7 +250,6 @@ export function SocialCard(props: CardProps) {
  * in the grid it is cropped square.
  */
 export function PictureTile(props: CardProps) {
-  const qc = useQueryClient();
   const media = () => imagesOf(props.entry);
   const images = () => media().map((m) => m.url);
   const thumb = () => thumbnailOf(props.entry);
@@ -229,13 +263,9 @@ export function PictureTile(props: CardProps) {
     const first = media()[0];
     return first?.width && first.height ? `${first.width} / ${first.height}` : (loaded() ?? "1 / 1");
   };
+  // Every picture of the list, from this entry's first; each marks its entry read.
   const open = () => {
-    if (images().length === 0) {
-      props.onOpen();
-      return;
-    }
-    openLightbox(images());
-    if (!props.entry.read_at && markReadOnOpen()) void setEntryState(qc, [props.entry.id], { read: true });
+    if (!openStream(props.entry, "pictures")) props.onOpen();
   };
   return (
     <div class="tile-wrap" data-masonry={picturesMasonry() ? "" : undefined}>
@@ -282,32 +312,53 @@ export function PictureTile(props: CardProps) {
   );
 }
 
-/** Videos: a 16:9 thumbnail and the title; opening plays it in the reader. */
+/**
+ * Videos: a 16:9 poster that plays the list's videos in the lightbox, and
+ * the title, which opens the entry.
+ */
 export function VideoTile(props: CardProps) {
   const thumb = () => thumbnailOf(props.entry);
+  const playable = () => !!videoOf(props.entry);
+  // A poster that fails to load is left out rather than shown broken.
+  const [broken, setBroken] = createSignal(false);
   return (
     <div class="tile-wrap">
-      <button
-        type="button"
+      <div
         class="tile video"
         classList={{ unread: !props.entry.read_at, selected: props.selected, short: isShort(props.entry) }}
-        onClick={() => props.onOpen()}
       >
-        <span class="tile-frame">
-          <Show when={thumb()}>
-            {(src) => <img src={imageSrc(src())} alt="" loading="lazy" referrerpolicy="no-referrer" />}
+        <button
+          type="button"
+          class="tile-frame"
+          aria-label={t("video.play_named", { title: props.entry.title || t("entry.untitled") })}
+          onClick={() => {
+            if (!playable() || !openStream(props.entry, "videos", autoplayVideo())) props.onOpen();
+          }}
+        >
+          <Show when={!broken() && thumb()}>
+            {(src) => (
+              <img
+                src={imageSrc(src())}
+                alt=""
+                loading="lazy"
+                referrerpolicy="no-referrer"
+                onError={() => setBroken(true)}
+              />
+            )}
           </Show>
           <span class="tile-play" aria-hidden="true">
             <Icon name="play" filled />
           </span>
-        </span>
-        <span class="tile-title">
-          <Spot text={props.entry.title || t("entry.untitled")} />
-        </span>
-        <span class="muted small">
-          {props.entry.feed_title} · {relativeTime(props.entry.sort_at)}
-        </span>
-      </button>
+        </button>
+        <button type="button" class="tile-body" onClick={() => props.onOpen()}>
+          <span class="tile-title">
+            <Spot text={props.entry.title || t("entry.untitled")} />
+          </span>
+          <span class="muted small">
+            {props.entry.feed_title} · {relativeTime(props.entry.sort_at)}
+          </span>
+        </button>
+      </div>
       <EntryActions entry={props.entry} variant="hover" />
     </div>
   );

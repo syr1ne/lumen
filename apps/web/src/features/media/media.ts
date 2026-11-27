@@ -44,22 +44,26 @@ export function thumbnailOf(e: Pick<EntrySummary, "media">): string | undefined 
   return first?.preview_url ?? first?.url;
 }
 
-/** The YouTube video id in a watch, short, embed or youtu.be address. */
+/** The YouTube video id in a watch, short, embed, live, `/v/` or youtu.be address. */
 export function youtubeId(url: string | null | undefined): string | undefined {
-  if (!url) return undefined;
-  let u: URL;
-  try {
-    u = new URL(url);
-  } catch {
-    return undefined;
-  }
+  const u = parse(url);
+  if (!u) return undefined;
   const host = u.hostname.replace(/^(www|m)\./, "");
   let id: string | null | undefined;
   if (host === "youtu.be") id = u.pathname.slice(1);
   else if (host === "youtube.com" || host === "youtube-nocookie.com") {
-    id = u.searchParams.get("v") ?? u.pathname.match(/^\/(?:shorts|embed|live)\/([^/?]+)/)?.[1];
+    id = u.searchParams.get("v") ?? u.pathname.match(/^\/(?:shorts|embed|live|v)\/([^/?]+)/)?.[1];
   }
   return id && /^[\w-]{6,20}$/.test(id) ? id : undefined;
+}
+
+function parse(url: string | null | undefined): URL | undefined {
+  if (!url) return undefined;
+  try {
+    return new URL(url);
+  } catch {
+    return undefined;
+  }
 }
 
 /** YouTube Shorts are hidden from the Videos view unless asked for. */
@@ -67,19 +71,83 @@ export function isShort(e: Pick<EntrySummary, "url">): boolean {
   return !!e.url && /youtube\.com\/shorts\//.test(e.url);
 }
 
-export type Video = { embed: string } | { src: string; poster?: string | undefined };
-
-/** How to play an entry's video, if it has one. */
-export function videoOf(e: Pick<EntrySummary, "url" | "media">): Video | undefined {
-  const yt =
-    youtubeId(e.url) ??
-    mediaOf(e)
-      .map((m) => youtubeId(m.url))
-      .find(Boolean);
-  if (yt) return { embed: `https://www.youtube-nocookie.com/embed/${yt}` };
-  const file = mediaOf(e).find((m) => m.kind === "video" && /\.(mp4|webm|m4v|mov)(\?|$)/i.test(m.url));
-  if (file) return { src: file.url, poster: file.preview_url ?? thumbnailOf(e) };
+/**
+ * The privacy-friendly player address for a YouTube, Vimeo or Bilibili
+ * link (hosts the sanitiser and the CSP allow), or `undefined`.
+ */
+export function embedUrl(url: string | null | undefined, autoplay = false): string | undefined {
+  const yt = youtubeId(url);
+  if (yt) return `https://www.youtube-nocookie.com/embed/${yt}${autoplay ? "?autoplay=1" : ""}`;
+  const u = parse(url);
+  if (!u || !/^https?:$/.test(u.protocol)) return undefined;
+  const host = u.hostname.replace(/^www\./, "");
+  if (host === "vimeo.com" || host === "player.vimeo.com") {
+    const id = u.pathname.match(/^\/(?:video\/)?(\d{1,12})(?:\/|$)/)?.[1];
+    if (id) return `https://player.vimeo.com/video/${id}?dnt=1${autoplay ? "&autoplay=1" : ""}`;
+  }
+  if (host === "bilibili.com" || host === "m.bilibili.com" || host === "player.bilibili.com") {
+    const raw =
+      u.pathname.match(/^\/video\/([\w]+)/)?.[1] ?? u.searchParams.get("bvid") ?? u.searchParams.get("aid");
+    const play = `&high_quality=1&autoplay=${autoplay ? 1 : 0}`;
+    if (raw && /^BV[0-9A-Za-z]{10}$/.test(raw))
+      return `https://player.bilibili.com/player.html?bvid=${raw}${play}`;
+    const aid = raw?.match(/^(?:av)?(\d{1,12})$/i)?.[1];
+    if (aid) return `https://player.bilibili.com/player.html?aid=${aid}${play}`;
+  }
   return undefined;
+}
+
+/** A video file the browser plays itself, by MIME type or extension. */
+export function isDirectVideo(url: string, mime?: string | null): boolean {
+  if (mime?.toLowerCase().startsWith("video/")) return true;
+  const path = url.split(/[?#]/)[0]?.toLowerCase() ?? "";
+  return /\.(mp4|webm|mov|m4v|ogv)$/.test(path);
+}
+
+export type Video =
+  | { embed: string; poster?: string | undefined }
+  | { src: string; poster?: string | undefined };
+
+/**
+ * How to play an entry's video, if it has one: a video media item (a
+ * player page or a file), else the entry's own link, else a video
+ * attachment. `autoplay` asks the player to start by itself.
+ */
+export function videoOf(
+  e: Pick<EntrySummary, "url" | "media"> & { attachments?: unknown },
+  autoplay = false,
+): Video | undefined {
+  const media = mediaOf(e);
+  const poster =
+    media.find((m) => m.kind === "video" && m.preview_url)?.preview_url ??
+    media.find((m) => m.kind === "image")?.url;
+  const withPoster = <T extends Video>(v: T): T => (poster ? { ...v, poster } : v);
+  for (const m of media) {
+    if (m.kind !== "video") continue;
+    const embed = embedUrl(m.url, autoplay);
+    if (embed) return withPoster({ embed });
+    if (isDirectVideo(m.url, m.mime)) return withPoster({ src: m.url });
+  }
+  const fromLink = embedUrl(e.url, autoplay) ?? media.map((m) => embedUrl(m.url, autoplay)).find(Boolean);
+  if (fromLink) return withPoster({ embed: fromLink });
+  const file = attachmentsOf({ attachments: e.attachments }).find(
+    (a) => a.rel !== "transcript" && isDirectVideo(a.url, a.mime),
+  );
+  return file ? withPoster({ src: file.url }) : undefined;
+}
+
+/** Hosts whose frames are video players (a body framing one already shows its video). */
+const VIDEO_FRAME =
+  /^https:\/\/(?:www\.)?(?:youtube(?:-nocookie)?\.com|player\.vimeo\.com|player\.bilibili\.com|dailymotion\.com|player\.twitch\.tv)\//i;
+
+/** Whether article HTML already has a video player (`<video>`, or a video site's frame). */
+export function bodyHasVideo(html: string | null | undefined): boolean {
+  if (!html) return false;
+  if (/<video[\s>]/i.test(html)) return true;
+  for (const m of html.matchAll(/<iframe\b[^>]*?\ssrc\s*=\s*["']([^"']+)["']/gi)) {
+    if (VIDEO_FRAME.test(m[1]?.replace(/&amp;/g, "&") ?? "")) return true;
+  }
+  return false;
 }
 
 /** The episode's audio file, if any. */
