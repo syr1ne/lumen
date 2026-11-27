@@ -309,6 +309,10 @@ fn to_new_entry(e: &ParsedEntry) -> NewEntry {
         media: serde_json::to_value(&e.media).unwrap_or_default(),
         attachments: serde_json::to_value(&e.attachments).unwrap_or_default(),
         categories: e.categories.clone(),
+        author_url: e.author_url.clone(),
+        author_avatar: e.author_avatar.clone(),
+        language: e.language.clone(),
+        extra_links: serde_json::to_value(&e.extra_links).unwrap_or_default(),
     }
 }
 

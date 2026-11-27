@@ -16,6 +16,7 @@ pub mod feeds;
 pub mod jobs;
 pub mod library;
 pub mod limits;
+pub mod media;
 pub mod meta;
 pub mod settings;
 
@@ -173,6 +174,9 @@ pub fn router(state: AppState) -> Router {
         .route("/entries/state", post(entries::set_state))
         .route("/entries/mark-read", post(entries::mark_read))
         .route("/entries/{id}", get(entries::get_entry))
+        .route("/entries/{id}/fulltext", post(media::full_text))
+        .route("/entries/{id}/transcript", get(media::transcript))
+        .route("/proxy/image", get(media::image))
         .route("/events", get(events::events))
         .fallback(|| async { error::ApiError::not_found() });
     Router::new()
@@ -209,6 +213,7 @@ pub fn router(state: AppState) -> Router {
         library::delete_folder, library::subscribe, library::update_subscription,
         library::unsubscribe, library::refresh_subscription,
         entries::list_entries, entries::get_entry, entries::set_state, entries::mark_read,
+        media::full_text, media::transcript, media::image,
         events::events,
     ),
     tags(

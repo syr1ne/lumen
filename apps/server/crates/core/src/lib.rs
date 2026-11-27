@@ -10,6 +10,7 @@
 
 pub mod discover;
 pub mod fetch;
+pub mod fulltext;
 pub mod net;
 pub mod opml;
 pub mod parse;
@@ -17,6 +18,7 @@ pub mod rsshub;
 pub mod sanitize;
 pub mod sites;
 pub mod source;
+pub mod transcript;
 pub mod view;
 
 pub use discover::Candidate;

@@ -1,0 +1,268 @@
+//! Media helpers for the reader: full-text extraction, podcast transcripts
+//! and the image proxy. Every outbound request goes through the
+//! SSRF-guarded fetcher.
+
+use std::time::Duration;
+
+use axum::{
+    Json,
+    body::Body,
+    extract::{Path, Query, State},
+    http::{HeaderValue, StatusCode, header},
+    response::{IntoResponse, Response},
+};
+use lumen_core::{Attachment, FetchError, fulltext, transcript};
+use lumen_store::Entry;
+use serde::{Deserialize, Serialize};
+use utoipa::{IntoParams, ToSchema};
+
+use crate::{
+    AppState,
+    auth::CurrentUser,
+    error::{ApiError, ApiResult, ErrorBody},
+};
+
+/// Pages larger than this aren't read for full text.
+const MAX_PAGE_BYTES: usize = 5 * 1024 * 1024;
+/// Images larger than this aren't proxied.
+const MAX_IMAGE_BYTES: usize = 12 * 1024 * 1024;
+const FETCH_TIMEOUT: Duration = Duration::from_secs(20);
+
+fn fetch_error(e: &FetchError) -> ApiError {
+    ApiError::new(
+        StatusCode::UNPROCESSABLE_ENTITY,
+        "fetch_failed",
+        format!("couldn't fetch it: {e}"),
+    )
+}
+
+/// Fetch the original page of an entry and keep its article text. The result
+/// is stored on the (shared) entry, so it is fetched once for everyone.
+#[utoipa::path(post, path = "/api/v1/entries/{id}/fulltext", tag = "entries",
+    params(("id" = i64, Path)),
+    responses(
+        (status = 200, body = Entry),
+        (status = 404, body = ErrorBody),
+        (status = 422, body = ErrorBody, description = "No link, the page couldn't be fetched, or no article was found")))]
+pub async fn full_text(
+    State(s): State<AppState>,
+    me: CurrentUser,
+    Path(id): Path<i64>,
+) -> ApiResult<Json<Entry>> {
+    let entry = s.store.entry(me.id, id).await?;
+    if entry.content_full.is_some() {
+        return Ok(Json(entry));
+    }
+    let url = entry.summary.url.clone().ok_or_else(|| {
+        ApiError::new(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "no_link",
+            "this entry has no link",
+        )
+    })?;
+    let page = s
+        .fetcher
+        .get(&url, MAX_PAGE_BYTES, Some(FETCH_TIMEOUT))
+        .await
+        .map_err(|e| fetch_error(&e))?;
+    let html = String::from_utf8_lossy(&page.body).into_owned();
+    let base = page.final_url.clone();
+    let article = tokio::task::spawn_blocking(move || fulltext::extract(&html, &base))
+        .await
+        .map_err(ApiError::internal)?
+        .ok_or_else(|| {
+            ApiError::new(
+                StatusCode::UNPROCESSABLE_ENTITY,
+                "no_article",
+                "couldn't find the article text on that page",
+            )
+        })?;
+    s.store.set_full_content(id, &article).await?;
+    Ok(Json(s.store.entry(me.id, id).await?))
+}
+
+/// One timed line of a transcript.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct TranscriptCue {
+    /// Start, in seconds.
+    pub start: f64,
+    pub end: Option<f64>,
+    pub text: String,
+    pub speaker: Option<String>,
+}
+
+/// An episode's transcript: timed cues, or untimed paragraphs.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct Transcript {
+    pub url: String,
+    pub cues: Vec<TranscriptCue>,
+    pub paragraphs: Vec<String>,
+}
+
+impl From<transcript::Transcript> for Transcript {
+    fn from(t: transcript::Transcript) -> Self {
+        Self {
+            url: t.url,
+            cues: t
+                .cues
+                .into_iter()
+                .map(|c| TranscriptCue {
+                    start: c.start,
+                    end: c.end,
+                    text: c.text,
+                    speaker: c.speaker,
+                })
+                .collect(),
+            paragraphs: t.paragraphs,
+        }
+    }
+}
+
+/// The transcript an episode links to (`<podcast:transcript>`), parsed.
+#[utoipa::path(get, path = "/api/v1/entries/{id}/transcript", tag = "entries",
+    params(("id" = i64, Path)),
+    responses(
+        (status = 200, body = Transcript),
+        (status = 404, body = ErrorBody, description = "No such entry, or it has no transcript"),
+        (status = 422, body = ErrorBody)))]
+pub async fn transcript(
+    State(s): State<AppState>,
+    me: CurrentUser,
+    Path(id): Path<i64>,
+) -> ApiResult<Json<Transcript>> {
+    let entry = s.store.entry(me.id, id).await?;
+    let attachments: Vec<Attachment> =
+        serde_json::from_value(entry.attachments.clone()).unwrap_or_default();
+    let link = attachments
+        .into_iter()
+        .find(Attachment::is_transcript)
+        .ok_or_else(|| {
+            ApiError::new(
+                StatusCode::NOT_FOUND,
+                "no_transcript",
+                "this episode has no transcript",
+            )
+        })?;
+    let file = s
+        .fetcher
+        .get(
+            &link.url,
+            transcript::MAX_TRANSCRIPT_BYTES,
+            Some(FETCH_TIMEOUT),
+        )
+        .await
+        .map_err(|e| fetch_error(&e))?;
+    let body = String::from_utf8_lossy(&file.body).into_owned();
+    // The link's declared type is a better hint than a generic server header.
+    let mime = link.mime.clone().or(file.content_type.clone()).map(|m| {
+        m.split(';')
+            .next()
+            .unwrap_or_default()
+            .trim()
+            .to_ascii_lowercase()
+    });
+    let url = link.url.clone();
+    let parsed =
+        tokio::task::spawn_blocking(move || transcript::parse(&body, mime.as_deref(), url))
+            .await
+            .map_err(ApiError::internal)?;
+    Ok(Json(parsed.into()))
+}
+
+#[derive(Debug, Deserialize, IntoParams)]
+#[into_params(parameter_in = Query)]
+pub struct ImageQuery {
+    /// The image's `http(s)` address.
+    pub url: String,
+}
+
+/// Is this a raster image type the proxy may pass on? SVG is refused: it can
+/// carry scripts, and the proxy serves from Lumen's own origin.
+fn allowed_image_type(content_type: &str) -> bool {
+    let t = content_type
+        .split(';')
+        .next()
+        .unwrap_or_default()
+        .trim()
+        .to_ascii_lowercase();
+    matches!(
+        t.as_str(),
+        "image/jpeg"
+            | "image/png"
+            | "image/gif"
+            | "image/webp"
+            | "image/avif"
+            | "image/bmp"
+            | "image/x-icon"
+            | "image/vnd.microsoft.icon"
+    )
+}
+
+/// Load an image through the server: for `http:` images on an `https:`
+/// page, and for people who don't want image hosts to see their address.
+/// Signed-in only; raster images only; at most 12 MB.
+#[utoipa::path(get, path = "/api/v1/proxy/image", tag = "entries", params(ImageQuery),
+    responses(
+        (status = 200, description = "The image", content_type = "image/*"),
+        (status = 415, body = ErrorBody, description = "Not a raster image"),
+        (status = 422, body = ErrorBody)))]
+pub async fn image(
+    State(s): State<AppState>,
+    _: CurrentUser,
+    Query(q): Query<ImageQuery>,
+) -> ApiResult<Response> {
+    let parsed =
+        url::Url::parse(&q.url).map_err(|_| ApiError::invalid("not a valid image address"))?;
+    if !matches!(parsed.scheme(), "http" | "https") {
+        return Err(ApiError::invalid(
+            "only http and https images can be loaded",
+        ));
+    }
+    let img = s
+        .fetcher
+        .get(parsed.as_str(), MAX_IMAGE_BYTES, Some(FETCH_TIMEOUT))
+        .await
+        .map_err(|e| fetch_error(&e))?;
+    let content_type = img
+        .content_type
+        .clone()
+        .filter(|t| allowed_image_type(t))
+        .ok_or_else(|| {
+            ApiError::new(
+                StatusCode::UNSUPPORTED_MEDIA_TYPE,
+                "not_an_image",
+                "that address isn't a supported image",
+            )
+        })?;
+    let mut resp = Body::from(img.body).into_response();
+    let h = resp.headers_mut();
+    h.insert(
+        header::CONTENT_TYPE,
+        HeaderValue::from_str(&content_type).map_err(ApiError::internal)?,
+    );
+    // Private: the request carried the person's cookie.
+    h.insert(
+        header::CACHE_CONTROL,
+        HeaderValue::from_static("private, max-age=86400"),
+    );
+    // Opened directly, the image can't run anything.
+    h.insert(
+        header::CONTENT_SECURITY_POLICY,
+        HeaderValue::from_static("default-src 'none'; sandbox"),
+    );
+    Ok(resp)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_raster_images_pass() {
+        assert!(allowed_image_type("image/png"));
+        assert!(allowed_image_type("IMAGE/JPEG; charset=binary"));
+        assert!(!allowed_image_type("image/svg+xml"));
+        assert!(!allowed_image_type("text/html"));
+        assert!(!allowed_image_type(""));
+    }
+}

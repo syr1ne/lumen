@@ -25,6 +25,10 @@ pub struct NewEntry {
     pub media: serde_json::Value,
     pub attachments: serde_json::Value,
     pub categories: Vec<String>,
+    pub author_url: Option<String>,
+    pub author_avatar: Option<String>,
+    pub language: Option<String>,
+    pub extra_links: serde_json::Value,
 }
 
 /// An entry as listed in the timeline, with the user's state.
@@ -40,7 +44,12 @@ pub struct EntrySummary {
     pub url: Option<String>,
     pub title: Option<String>,
     pub author: Option<String>,
+    pub author_url: Option<String>,
+    pub author_avatar: Option<String>,
     pub summary: Option<String>,
+    /// The content, only for subscriptions shown in the Social view (posts
+    /// are read in the list there); otherwise absent.
+    pub inline_html: Option<String>,
     pub published_at: Option<DateTime<Utc>>,
     /// Timeline position; also the pagination cursor with `id`.
     pub sort_at: DateTime<Utc>,
@@ -59,9 +68,14 @@ pub struct Entry {
     #[serde(flatten)]
     pub summary: EntrySummary,
     pub content_html: Option<String>,
+    /// The article extracted from the original page (full text), if fetched.
+    pub content_full: Option<String>,
     #[cfg_attr(feature = "openapi", schema(value_type = Vec<Object>))]
     pub attachments: serde_json::Value,
+    #[cfg_attr(feature = "openapi", schema(value_type = Vec<Object>))]
+    pub extra_links: serde_json::Value,
     pub categories: Vec<String>,
+    pub language: Option<String>,
 }
 
 /// Timeline filters. Everything is optional; the default lists every
@@ -100,7 +114,9 @@ pub enum MarkReadScope {
 
 const SUMMARY_COLUMNS: &str = "e.id, e.feed_id, s.id AS subscription_id,
     COALESCE(NULLIF(s.custom_title, ''), NULLIF(f.title, ''), f.url) AS feed_title,
-    e.url, e.title, e.author, e.summary, e.published_at, e.sort_at, e.media,
+    e.url, e.title, e.author, e.author_url, e.author_avatar, e.summary,
+    CASE WHEN s.view_type = 1 THEN e.content_html END AS inline_html,
+    e.published_at, e.sort_at, e.media,
     st.read_at, st.starred_at, st.read_later_at";
 
 /// Entries reachable by user `$1` joined with feed, subscription and state.
@@ -129,8 +145,10 @@ fn push_folder_filter(qb: &mut QueryBuilder<Postgres>, user_id: i64, folder_id: 
 }
 
 impl Store {
-    /// Inserts new items for a feed, skipping any whose guid or dedupe hash is
-    /// already stored. Returns the ids that were inserted.
+    /// Stores a feed's items. New guids are inserted, unless another item
+    /// already has the same dedupe hash (the feed rewrote its guids). Known
+    /// guids are updated when their text, media or author changed, keeping
+    /// their timeline position. Returns the ids that were inserted.
     pub async fn insert_entries(
         &self,
         feed_id: i64,
@@ -139,15 +157,28 @@ impl Store {
         let mut tx = self.pool.begin().await?;
         let mut inserted = Vec::new();
         for entry in entries {
-            let id: Option<i64> = sqlx::query_scalar(
-                "INSERT INTO entries (feed_id, guid, dedupe_hash, url, title, author, summary,
+            let row: Option<(i64, bool)> = sqlx::query_as(
+                "INSERT INTO entries AS e (feed_id, guid, dedupe_hash, url, title, author, summary,
                                       content_html, published_at, sort_at, media, attachments,
-                                      categories)
+                                      categories, author_url, author_avatar, language, extra_links)
                  SELECT $1, $2, $3, $4, $5, $6, $7, $8, $9,
-                        LEAST(COALESCE($9, now()), now()), $10, $11, $12
-                 WHERE NOT EXISTS (SELECT 1 FROM entries WHERE feed_id = $1 AND dedupe_hash = $3)
-                 ON CONFLICT (feed_id, guid) DO NOTHING
-                 RETURNING id",
+                        LEAST(COALESCE($9, now()), now()), $10, $11, $12, $13, $14, $15, $16
+                 WHERE NOT EXISTS (SELECT 1 FROM entries
+                                   WHERE feed_id = $1 AND dedupe_hash = $3 AND guid <> $2)
+                 ON CONFLICT (feed_id, guid) DO UPDATE SET
+                    url = EXCLUDED.url, title = EXCLUDED.title, author = EXCLUDED.author,
+                    summary = EXCLUDED.summary, content_html = EXCLUDED.content_html,
+                    media = EXCLUDED.media, attachments = EXCLUDED.attachments,
+                    categories = EXCLUDED.categories, author_url = EXCLUDED.author_url,
+                    author_avatar = EXCLUDED.author_avatar, language = EXCLUDED.language,
+                    extra_links = EXCLUDED.extra_links, dedupe_hash = EXCLUDED.dedupe_hash
+                 WHERE (e.url, e.title, e.author, e.summary, e.content_html, e.media,
+                        e.attachments, e.author_avatar)
+                       IS DISTINCT FROM
+                       (EXCLUDED.url, EXCLUDED.title, EXCLUDED.author, EXCLUDED.summary,
+                        EXCLUDED.content_html, EXCLUDED.media, EXCLUDED.attachments,
+                        EXCLUDED.author_avatar)
+                 RETURNING id, (xmax = 0) AS inserted",
             )
             .bind(feed_id)
             .bind(&entry.guid)
@@ -161,12 +192,31 @@ impl Store {
             .bind(json_or_empty(&entry.media))
             .bind(json_or_empty(&entry.attachments))
             .bind(&entry.categories)
+            .bind(&entry.author_url)
+            .bind(&entry.author_avatar)
+            .bind(&entry.language)
+            .bind(json_or_empty(&entry.extra_links))
             .fetch_optional(&mut *tx)
             .await?;
-            inserted.extend(id);
+            if let Some((id, true)) = row {
+                inserted.push(id);
+            }
         }
         tx.commit().await?;
         Ok(inserted)
+    }
+
+    /// Stores the article extracted from an entry's page (full text).
+    pub async fn set_full_content(&self, entry_id: i64, html: &str) -> StoreResult<()> {
+        crate::expect_one(
+            sqlx::query(
+                "UPDATE entries SET content_full = $2, content_full_at = now() WHERE id = $1",
+            )
+            .bind(entry_id)
+            .bind(html)
+            .execute(&self.pool)
+            .await?,
+        )
     }
 
     /// The user's timeline, newest first.
@@ -208,8 +258,10 @@ impl Store {
     /// One entry with its content, if the user can see it.
     pub async fn entry(&self, user_id: i64, id: i64) -> StoreResult<Entry> {
         let mut qb = QueryBuilder::new("SELECT ");
-        qb.push(SUMMARY_COLUMNS)
-            .push(", e.content_html, e.attachments, e.categories");
+        qb.push(SUMMARY_COLUMNS).push(
+            ", e.content_html, e.content_full, e.attachments, e.extra_links, e.categories,
+                 e.language",
+        );
         from_visible(&mut qb, user_id, false);
         qb.push(" AND e.id = ").push_bind(id);
         Ok(qb.build_query_as().fetch_one(&self.pool).await?)
@@ -350,6 +402,74 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(again.len(), 1);
+    }
+
+    #[sqlx::test(migrator = "crate::MIGRATOR")]
+    async fn changed_items_update_in_place(pool: sqlx::PgPool) {
+        let store = Store::from_pool(pool);
+        let (u, feed, _) = setup(&store).await;
+        let then = Utc::now() - Duration::hours(2);
+        let ids = store.insert_entries(feed, &[item(1, then)]).await.unwrap();
+        // Same guid and title, new content: updated, not inserted, same id.
+        let mut edited = item(1, then);
+        edited.content_html = Some("<p>Corrected</p>".into());
+        edited.author_avatar = Some("https://example.com/a.png".into());
+        assert!(
+            store
+                .insert_entries(feed, &[edited.clone()])
+                .await
+                .unwrap()
+                .is_empty()
+        );
+        let e = store.entry(u, ids[0]).await.unwrap();
+        assert_eq!(e.content_html.as_deref(), Some("<p>Corrected</p>"));
+        assert_eq!(
+            e.summary.author_avatar.as_deref(),
+            Some("https://example.com/a.png")
+        );
+        // Unchanged: nothing written.
+        assert!(
+            store
+                .insert_entries(feed, &[edited])
+                .await
+                .unwrap()
+                .is_empty()
+        );
+        store.set_full_content(ids[0], "<p>Full</p>").await.unwrap();
+        assert_eq!(
+            store
+                .entry(u, ids[0])
+                .await
+                .unwrap()
+                .content_full
+                .as_deref(),
+            Some("<p>Full</p>")
+        );
+    }
+
+    #[sqlx::test(migrator = "crate::MIGRATOR")]
+    async fn social_subscriptions_get_inline_content(pool: sqlx::PgPool) {
+        let store = Store::from_pool(pool);
+        let (u, feed, sub) = setup(&store).await;
+        let mut post = item(1, Utc::now());
+        post.content_html = Some("<p>Hello</p>".into());
+        store.insert_entries(feed, &[post]).await.unwrap();
+        let q = EntryQuery {
+            limit: 10,
+            ..Default::default()
+        };
+        assert!(store.entries(u, &q).await.unwrap()[0].inline_html.is_none());
+        let social = crate::SubscriptionPatch {
+            view_type: Some(1),
+            ..Default::default()
+        };
+        store.update_subscription(u, sub, &social).await.unwrap();
+        assert_eq!(
+            store.entries(u, &q).await.unwrap()[0]
+                .inline_html
+                .as_deref(),
+            Some("<p>Hello</p>")
+        );
     }
 
     #[sqlx::test(migrator = "crate::MIGRATOR")]

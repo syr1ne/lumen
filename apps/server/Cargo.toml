@@ -22,6 +22,7 @@ axum = { version = "0.8", features = ["macros"] }
 base64 = "0.23"
 bytes = "1"
 chrono = { version = "0.4", default-features = false, features = ["clock", "serde", "std"] }
+dom_smoothie = "0.20"
 feed-rs = "3"
 futures = { version = "0.3", default-features = false, features = ["std"] }
 getrandom = "0.4"
@@ -33,12 +34,12 @@ serde_json = "1"
 sha2 = "0.11"
 sqlx = { version = "0.9", default-features = false, features = ["runtime-tokio", "tls-rustls-aws-lc-rs", "postgres", "migrate", "macros", "derive", "chrono", "json"] }
 thiserror = "2"
-toml = { version = "0.9", default-features = false, features = ["parse", "serde"] }
-tower-http = { version = "0.7", features = ["fs", "set-header"] }
-tracing-subscriber = { version = "0.3", features = ["env-filter", "fmt"] }
 tokio = { version = "1", features = ["macros", "net", "rt-multi-thread", "signal", "sync", "time"] }
 tokio-stream = { version = "0.1", features = ["sync"] }
+toml = { version = "0.9", default-features = false, features = ["parse", "serde"] }
+tower-http = { version = "0.7", features = ["fs", "set-header"] }
 tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter", "fmt"] }
 url = { version = "2", features = ["serde"] }
 utoipa = { version = "6", features = ["chrono", "axum_extras"] }
 

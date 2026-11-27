@@ -853,6 +853,106 @@
         }
       }
     },
+    "/api/v1/entries/{id}/fulltext": {
+      "post": {
+        "tags": [
+          "entries"
+        ],
+        "summary": "Fetch the original page of an entry and keep its article text. The result\nis stored on the (shared) entry, so it is fetched once for everyone.",
+        "operationId": "full_text",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Entry"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "No link, the page couldn't be fetched, or no article was found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/entries/{id}/transcript": {
+      "get": {
+        "tags": [
+          "entries"
+        ],
+        "summary": "The transcript an episode links to (`<podcast:transcript>`), parsed.",
+        "operationId": "transcript",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Transcript"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such entry, or it has no transcript",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/events": {
       "get": {
         "tags": [
@@ -1124,6 +1224,53 @@
         }
       }
     },
+    "/api/v1/proxy/image": {
+      "get": {
+        "tags": [
+          "entries"
+        ],
+        "summary": "Load an image through the server: for `http:` images on an `https:`\npage, and for people who don't want image hosts to see their address.\nSigned-in only; raster images only; at most 12 MB.",
+        "operationId": "image",
+        "parameters": [
+          {
+            "name": "url",
+            "in": "query",
+            "description": "The image's `http(s)` address.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The image",
+            "content": {
+              "image/*": {}
+            }
+          },
+          "415": {
+            "description": "Not a raster image",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/subscriptions": {
       "post": {
         "tags": [
@@ -1358,6 +1505,7 @@
             "type": "object",
             "required": [
               "attachments",
+              "extra_links",
               "categories"
             ],
             "properties": {
@@ -1373,7 +1521,26 @@
                   "type": "string"
                 }
               },
+              "content_full": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "The article extracted from the original page (full text), if fetched."
+              },
               "content_html": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "extra_links": {
+                "type": "array",
+                "items": {
+                  "type": "object"
+                }
+              },
+              "language": {
                 "type": [
                   "string",
                   "null"
@@ -1422,6 +1589,18 @@
               "null"
             ]
           },
+          "author_avatar": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "author_url": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "feed_id": {
             "type": "integer",
             "format": "int64"
@@ -1432,6 +1611,13 @@
           "id": {
             "type": "integer",
             "format": "int64"
+          },
+          "inline_html": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The content, only for subscriptions shown in the Social view (posts\nare read in the list there); otherwise absent."
           },
           "media": {
             "type": "array",
@@ -2368,6 +2554,63 @@
               "null"
             ],
             "format": "int32"
+          }
+        }
+      },
+      "Transcript": {
+        "type": "object",
+        "description": "An episode's transcript: timed cues, or untimed paragraphs.",
+        "required": [
+          "url",
+          "cues",
+          "paragraphs"
+        ],
+        "properties": {
+          "cues": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TranscriptCue"
+            }
+          },
+          "paragraphs": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "url": {
+            "type": "string"
+          }
+        }
+      },
+      "TranscriptCue": {
+        "type": "object",
+        "description": "One timed line of a transcript.",
+        "required": [
+          "start",
+          "text"
+        ],
+        "properties": {
+          "end": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double"
+          },
+          "speaker": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "start": {
+            "type": "number",
+            "format": "double",
+            "description": "Start, in seconds."
+          },
+          "text": {
+            "type": "string"
           }
         }
       },

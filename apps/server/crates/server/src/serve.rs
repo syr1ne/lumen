@@ -66,7 +66,9 @@ pub fn guard(config: &Config) -> Guard {
 
 /// The whole HTTP app: `/api/v1` and, when configured, the web client.
 pub fn app(state: AppState, web_dir: Option<&std::path::Path>) -> Router {
-    let api = lumen_api::router(state).layer(SetResponseHeaderLayer::overriding(
+    // API answers aren't cached unless a route says otherwise (the image
+    // proxy, public pages).
+    let api = lumen_api::router(state).layer(SetResponseHeaderLayer::if_not_present(
         header::CACHE_CONTROL,
         HeaderValue::from_static("no-store"),
     ));
