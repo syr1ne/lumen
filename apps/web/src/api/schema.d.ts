@@ -1529,11 +1529,12 @@ export interface components {
             customized: components["schemas"]["FetchSection"][];
             /** @description The environment's values, which a reset goes back to. */
             defaults: components["schemas"]["FetchValues"];
-            fetch_per_host: number;
             /**
-             * @description Feeds fetched at once, and at once per website (`FETCH_WORKERS`,
-             *     `FETCH_PER_HOST`; operator settings).
+             * @description Feeds fetched at once from one website (`FETCH_PER_HOST`; an
+             *     operator setting).
              */
+            fetch_per_host: number;
+            /** @description Feeds fetched at once (`FETCH_WORKERS`; an operator setting). */
             fetch_workers: number;
             /**
              * Format: int64

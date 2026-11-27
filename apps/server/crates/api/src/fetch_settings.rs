@@ -289,9 +289,10 @@ pub struct FetchSettingsView {
     /// The outbound proxy from `FETCH_PROXY`, as `scheme://host:port`
     /// (credentials left out); only the operator can change it.
     pub proxy: Option<String>,
-    /// Feeds fetched at once, and at once per website (`FETCH_WORKERS`,
-    /// `FETCH_PER_HOST`; operator settings).
+    /// Feeds fetched at once (`FETCH_WORKERS`; an operator setting).
     pub fetch_workers: usize,
+    /// Feeds fetched at once from one website (`FETCH_PER_HOST`; an
+    /// operator setting).
     pub fetch_per_host: usize,
     /// Space the image cache uses now, in bytes.
     pub image_cache_used_bytes: u64,

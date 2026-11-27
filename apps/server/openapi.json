@@ -4420,11 +4420,12 @@
               },
               "fetch_per_host": {
                 "type": "integer",
+                "description": "Feeds fetched at once from one website (`FETCH_PER_HOST`; an\noperator setting).",
                 "minimum": 0
               },
               "fetch_workers": {
                 "type": "integer",
-                "description": "Feeds fetched at once, and at once per website (`FETCH_WORKERS`,\n`FETCH_PER_HOST`; operator settings).",
+                "description": "Feeds fetched at once (`FETCH_WORKERS`; an operator setting).",
                 "minimum": 0
               },
               "image_cache_used_bytes": {

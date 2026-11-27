@@ -126,7 +126,7 @@ test.describe("signed in", () => {
     await page.goto("/settings/server");
     await page.getByPlaceholder("Who is it for? (optional)").fill("A friend");
     await page.getByRole("button", { name: "Create invite" }).click();
-    await expect(page.locator(".code-box code")).not.toBeEmpty();
+    await expect(page.getByTestId("once-secret")).not.toBeEmpty();
     await expect(page.getByText("A friend")).toBeVisible();
   });
 });

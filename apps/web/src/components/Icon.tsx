@@ -50,6 +50,12 @@ const PATHS = {
   masonry: "M4 4h7v9H4zM13 4h7v5h-7zM4 15h7v5H4zM13 11h7v9h-7z",
   "sort-down": "M7 4v16M3 16l4 4 4-4M14 6h7M14 11h5M14 16h3",
   "sort-up": "M7 20V4M3 8l4-4 4 4M14 6h3M14 11h5M14 16h7",
+  // Accounts and admin (batch B8).
+  key: "M14.5 9.5a4 4 0 1 0-1.2 2.8L20 19v2h-3v-2h-2v-2h-2l-.7-.7M7.5 9.5h.01",
+  download: "M12 4v11M7 10l5 5 5-5M5 20h14",
+  monitor: "M3 5h18v12H3zM8 21h8M12 17v4",
+  phone: "M7 3h10v18H7zM11 18h2",
+  user: "M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM4 21a8 8 0 0 1 16 0",
 } as const;
 
 export type IconName = keyof typeof PATHS;

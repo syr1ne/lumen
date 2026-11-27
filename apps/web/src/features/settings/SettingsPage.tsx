@@ -4,6 +4,7 @@ import { A, useParams } from "@solidjs/router";
 import { For, lazy, Match, Switch } from "solid-js";
 import { isDesktop } from "../../api/transport";
 import { Icon } from "../../components/Icon";
+import { MenuHost } from "../../components/Menu";
 import { type Key, t } from "../../i18n";
 import { useUser } from "../auth/AuthGate";
 import { RulesSettings } from "../rules/RulesSettings";
@@ -12,9 +13,11 @@ import { Appearance } from "./Appearance";
 import { DesktopSettings } from "./DesktopSettings";
 import { Devices } from "./Devices";
 import { LibrarySettings } from "./LibrarySettings";
-import { ServerAdmin } from "./ServerAdmin";
 
 const Shortcuts = lazy(() => import("./Shortcuts"));
+// Admin pages: only admins open them, and rarely.
+const ServerAdmin = lazy(() => import("./ServerAdmin"));
+const Users = lazy(() => import("./Users"));
 
 export const TABS: { id: string; label: Key; admin?: boolean; desktop?: boolean }[] = [
   { id: "account", label: "settings.account" },
@@ -24,6 +27,7 @@ export const TABS: { id: string; label: Key; admin?: boolean; desktop?: boolean 
   { id: "rules", label: "rules.title" },
   { id: "shortcuts", label: "shortcuts.title" },
   { id: "desktop", label: "desktop.tab", desktop: true },
+  { id: "users", label: "users.title", admin: true },
   { id: "server", label: "settings.server", admin: true },
 ];
 
@@ -69,11 +73,16 @@ export function SettingsPage() {
           <Match when={tab() === "desktop" && isDesktop()}>
             <DesktopSettings />
           </Match>
+          <Match when={tab() === "users" && user().is_admin}>
+            <Users />
+          </Match>
           <Match when={tab() === "server" && user().is_admin}>
             <ServerAdmin />
           </Match>
         </Switch>
       </main>
+      {/* Menus on this page (the user list); the reader mounts its own. */}
+      <MenuHost />
     </div>
   );
 }
