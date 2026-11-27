@@ -1,0 +1,138 @@
+import { type InfiniteData, QueryClient } from "@tanstack/solid-query";
+import { describe, expect, it, vi } from "vitest";
+import { errorText } from "../lib/errors";
+import { ApiError, type EntryPage, type EntrySummary, type Library, setTransport } from "./client";
+import { targetsFor } from "./events";
+import { fetchEntries, keys, patchEntriesInCache, setEntryState } from "./queries";
+import { shellTransport } from "./transport";
+
+function entry(id: number, feed: number, read = false): EntrySummary {
+  return {
+    id,
+    feed_id: feed,
+    feed_title: "F",
+    sort_at: "2026-11-27T00:00:00Z",
+    media: [],
+    read_at: read ? "2026-11-27T00:00:00Z" : null,
+  };
+}
+
+function library(unread: number): Library {
+  return {
+    folders: [],
+    subscriptions: [
+      {
+        id: 1,
+        feed_id: 10,
+        title: "F",
+        url: "https://f.example/feed",
+        view_type: 0,
+        sort_order: 1,
+        created_at: "2026-11-27T00:00:00Z",
+        unread_count: unread,
+        error_count: 0,
+      },
+    ],
+  };
+}
+
+describe("patchEntriesInCache", () => {
+  it("updates every cached list and the unread counts once per entry", () => {
+    const qc = new QueryClient();
+    const page: EntryPage = { entries: [entry(1, 10), entry(2, 10)] };
+    qc.setQueryData<InfiniteData<EntryPage>>(keys.entries({}), { pages: [page], pageParams: [undefined] });
+    qc.setQueryData<InfiniteData<EntryPage>>(keys.entries({ feedId: 10 }), {
+      pages: [page],
+      pageParams: [undefined],
+    });
+    qc.setQueryData(keys.library, library(2));
+
+    patchEntriesInCache(qc, [1], { read: true, starred: true });
+
+    for (const f of [{}, { feedId: 10 }]) {
+      const e = qc.getQueryData<InfiniteData<EntryPage>>(keys.entries(f))?.pages[0]?.entries[0];
+      expect(e?.read_at).toBeTruthy();
+      expect(e?.starred_at).toBeTruthy();
+    }
+    // Two cached copies of entry 1, but the count drops by one.
+    expect(qc.getQueryData<Library>(keys.library)?.subscriptions[0]?.unread_count).toBe(1);
+
+    patchEntriesInCache(qc, [1], { read: false });
+    expect(qc.getQueryData<Library>(keys.library)?.subscriptions[0]?.unread_count).toBe(2);
+  });
+
+  it("puts the server's state back when the request fails", async () => {
+    const qc = new QueryClient();
+    const invalidate = vi.spyOn(qc, "invalidateQueries");
+    setTransport(
+      async () => new Response(JSON.stringify({ error: "internal", message: "x" }), { status: 500 }),
+    );
+    await expect(setEntryState(qc, [1], { read: true })).rejects.toBeInstanceOf(ApiError);
+    expect(invalidate).toHaveBeenCalled();
+  });
+});
+
+describe("fetchEntries", () => {
+  it("sends only the filters that are set", async () => {
+    let url = "";
+    setTransport(async (req) => {
+      url = req.url;
+      return Response.json({ entries: [], next_cursor: null });
+    });
+    await fetchEntries({ folderId: 3, unread: true }, "123_4");
+    const q = new URL(url).searchParams;
+    expect(q.get("folder_id")).toBe("3");
+    expect(q.get("unread")).toBe("true");
+    expect(q.get("cursor")).toBe("123_4");
+    expect(q.has("feed_id")).toBe(false);
+  });
+});
+
+describe("live events", () => {
+  it("refetches counts but only marks lists stale", () => {
+    expect(targetsFor({ type: "entries_added", feed_id: 1, count: 2 })).toEqual(["lists", "library"]);
+    expect(targetsFor({ type: "library_changed" })).toEqual(["library"]);
+    expect(targetsFor({ type: "resync" })).toContain("details");
+  });
+});
+
+describe("shellTransport", () => {
+  it("forwards path, method, headers and body to the desktop shell", async () => {
+    const invoke = vi.fn(async () => ({
+      status: 200,
+      headers: { "content-type": "application/json" },
+      body: '{"ok":1}',
+    }));
+    const send = shellTransport(invoke);
+    const res = await send(
+      new Request("http://localhost/api/v1/entries/state?x=1", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: '{"ids":[1]}',
+      }),
+    );
+    expect(await res.json()).toEqual({ ok: 1 });
+    expect(invoke).toHaveBeenCalledWith("api_request", {
+      request: {
+        method: "POST",
+        path: "/api/v1/entries/state?x=1",
+        headers: { "content-type": "application/json" },
+        body: '{"ids":[1]}',
+      },
+    });
+  });
+
+  it("handles empty 204 answers", async () => {
+    const send = shellTransport(async () => ({ status: 204, headers: {}, body: "" }));
+    const res = await send(new Request("http://localhost/api/v1/auth/logout", { method: "POST" }));
+    expect(res.status).toBe(204);
+  });
+});
+
+describe("errorText", () => {
+  it("translates known codes and wraps validation details", () => {
+    expect(errorText(new ApiError(401, "bad_credentials", "wrong"))).toMatch(/password/i);
+    expect(errorText(new ApiError(422, "invalid", "name too long"))).toContain("name too long");
+    expect(errorText(new Error("boom"))).toMatch(/went wrong/);
+  });
+});

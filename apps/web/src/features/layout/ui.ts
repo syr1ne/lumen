@@ -1,0 +1,16 @@
+// UI-only state shared across the reader (which dialog is open, the phone
+// drawer). Server data never lives here.
+
+import { createSignal } from "solid-js";
+
+export type Editing = { kind: "subscription"; id: number } | { kind: "folder"; id: number } | undefined;
+
+export const [paletteOpen, setPaletteOpen] = createSignal(false);
+export const [helpOpen, setHelpOpen] = createSignal(false);
+export const [addFeedOpen, setAddFeedOpen] = createSignal(false);
+export const [newFolderOpen, setNewFolderOpen] = createSignal(false);
+export const [editing, setEditing] = createSignal<Editing>();
+/** The sidebar drawer on narrow screens. */
+export const [drawerOpen, setDrawerOpen] = createSignal(false);
+/** Entries arrived since the timeline was loaded (shown as a button). */
+export const [newEntries, setNewEntries] = createSignal(false);

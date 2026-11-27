@@ -1,0 +1,61 @@
+import { createSignal, onCleanup, onMount } from "solid-js";
+import type { EntrySummary } from "../../api/client";
+import { layout, sidebarSide } from "../../lib/prefs";
+import { installShortcuts } from "../../lib/shortcuts";
+import { useCommands } from "../commands/commands";
+import { HelpSheet, Palette } from "../commands/Palette";
+import {
+  AddFeedDialog,
+  EditFolderDialog,
+  EditSubscriptionDialog,
+  NewFolderDialog,
+} from "../library/LibraryDialogs";
+import { Sidebar } from "../library/Sidebar";
+import { Reader } from "../reader/Reader";
+import { Timeline } from "../timeline/Timeline";
+import { useReaderState } from "./state";
+import { drawerOpen, setDrawerOpen } from "./ui";
+import { VersionBanner } from "./VersionBanner";
+
+/**
+ * Sidebar, timeline and reader. CSS picks the arrangement: three panes on
+ * wide screens, two (timeline or reader beside the sidebar) on medium ones,
+ * one at a time on phones; `data-layout` lets people force one.
+ */
+export function ReaderLayout() {
+  const state = useReaderState();
+  const [loaded, setLoaded] = createSignal<() => EntrySummary[]>(() => []);
+  const commands = useCommands(state, () => loaded()());
+  onMount(() =>
+    onCleanup(
+      installShortcuts(() => commands().flatMap((c) => (c.keys ? [{ keys: c.keys, run: c.run }] : []))),
+    ),
+  );
+  return (
+    <div
+      class="reader-layout"
+      data-layout={layout()}
+      data-side={sidebarSide()}
+      data-reading={state.selectedId() !== undefined ? "" : undefined}
+      data-drawer={drawerOpen() ? "" : undefined}
+    >
+      <VersionBanner />
+      <Sidebar />
+      <button
+        type="button"
+        class="drawer-scrim"
+        aria-hidden="true"
+        tabIndex={-1}
+        onClick={() => setDrawerOpen(false)}
+      />
+      <Timeline state={state} onLoaded={(get) => setLoaded(() => get)} />
+      <Reader state={state} />
+      <AddFeedDialog />
+      <NewFolderDialog />
+      <EditSubscriptionDialog />
+      <EditFolderDialog />
+      <Palette commands={commands} />
+      <HelpSheet commands={commands} />
+    </div>
+  );
+}

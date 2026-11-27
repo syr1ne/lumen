@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { pickLocale, t } from "./index";
+import { format, pickLocale, tIn } from "./index";
 
 describe("pickLocale", () => {
   it("maps browser languages to supported locales", () => {
@@ -11,9 +11,15 @@ describe("pickLocale", () => {
   });
 });
 
-describe("t", () => {
-  it("translates and names the app in every locale", () => {
-    expect(t("app.title", "ja")).toBe("Lumen");
-    expect(t("app.rebuilding", "zh-CN")).not.toBe(t("app.rebuilding", "en"));
+describe("tIn", () => {
+  it("translates and fills placeholders in every locale", () => {
+    expect(tIn("ja", "app.title")).toBe("Lumen");
+    expect(tIn("zh-CN", "nav.all")).not.toBe(tIn("en", "nav.all"));
+    expect(tIn("en", "feed.edit", { name: "Blog" })).toBe("Edit Blog");
+    expect(tIn("ja", "feed.edit", { name: "Blog" })).toContain("Blog");
+  });
+
+  it("leaves unknown placeholders alone", () => {
+    expect(format("{a} and {b}", { a: 1 })).toBe("1 and {b}");
   });
 });

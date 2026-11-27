@@ -1,0 +1,10 @@
+{
+  "name": "@lumen/openapi-tool",
+  "private": true,
+  "description": "Generates src/api/schema.d.ts. Kept apart because openapi-typescript needs the TypeScript 5 compiler API, which TypeScript 7 (used by the app) doesn't ship.",
+  "packageManager": "pnpm@12.23.0",
+  "devDependencies": {
+    "openapi-typescript": "7.13.0",
+    "typescript": "5.9.3"
+  }
+}

@@ -1,0 +1,167 @@
+// Server state, only through TanStack Query. Query keys live here so
+// invalidation (live events, mutations) stays in one place.
+
+import type { InfiniteData, QueryClient } from "@tanstack/solid-query";
+import { api, type Entry, type EntryPage, type EntrySummary, type Library, unwrap } from "./client";
+
+/** What the timeline shows. All fields optional; empty means everything. */
+export interface TimelineFilter {
+  feedId?: number;
+  folderId?: number;
+  view?: number;
+  unread?: boolean;
+  starred?: boolean;
+  readLater?: boolean;
+}
+
+export const keys = {
+  meta: ["meta"] as const,
+  session: ["session"] as const,
+  library: ["library"] as const,
+  entries: (f: TimelineFilter) => ["entries", f] as const,
+  allEntries: ["entries"] as const,
+  entry: (id: number) => ["entry", id] as const,
+  allEntryDetails: ["entry"] as const,
+  sessions: ["sessions"] as const,
+  serverSettings: ["admin", "settings"] as const,
+  invites: ["admin", "invites"] as const,
+};
+
+export const PAGE_SIZE = 50;
+
+export const fetchMeta = () => unwrap(api.GET("/api/v1/meta"));
+
+export const fetchSession = () => unwrap(api.GET("/api/v1/auth/session"));
+
+export const fetchLibrary = () => unwrap(api.GET("/api/v1/library"));
+
+export function fetchEntries(f: TimelineFilter, cursor: string | undefined): Promise<EntryPage> {
+  return unwrap(
+    api.GET("/api/v1/entries", {
+      params: {
+        query: {
+          ...(f.feedId !== undefined && { feed_id: f.feedId }),
+          ...(f.folderId !== undefined && { folder_id: f.folderId }),
+          ...(f.view !== undefined && { view: f.view }),
+          unread: f.unread ?? false,
+          starred: f.starred ?? false,
+          read_later: f.readLater ?? false,
+          ...(cursor !== undefined && { cursor }),
+          limit: PAGE_SIZE,
+        },
+      },
+    }),
+  );
+}
+
+export const fetchEntry = (id: number) =>
+  unwrap(api.GET("/api/v1/entries/{id}", { params: { path: { id } } }));
+
+/** Read / starred / read-later flags to set; missing ones stay as they are. */
+export interface StatePatch {
+  read?: boolean;
+  starred?: boolean;
+  read_later?: boolean;
+}
+
+function applyPatch<T extends EntrySummary>(e: T, patch: StatePatch, now: string): T {
+  const next = { ...e };
+  if (patch.read !== undefined) next.read_at = patch.read ? (e.read_at ?? now) : null;
+  if (patch.starred !== undefined) next.starred_at = patch.starred ? (e.starred_at ?? now) : null;
+  if (patch.read_later !== undefined) next.read_later_at = patch.read_later ? (e.read_later_at ?? now) : null;
+  return next;
+}
+
+/**
+ * Applies a state change to every cached copy of the entries (lists and
+ * reader) and adjusts sidebar unread counts, before the server answers.
+ */
+export function patchEntriesInCache(qc: QueryClient, ids: readonly number[], patch: StatePatch): void {
+  const wanted = new Set(ids);
+  const now = new Date().toISOString();
+  // feed id → change in unread count
+  const unreadDelta = new Map<number, number>();
+  const seen = new Set<number>();
+  const track = (before: EntrySummary, after: EntrySummary) => {
+    if (seen.has(before.id)) return;
+    seen.add(before.id);
+    const wasUnread = !before.read_at;
+    const isUnread = !after.read_at;
+    if (wasUnread !== isUnread) {
+      unreadDelta.set(before.feed_id, (unreadDelta.get(before.feed_id) ?? 0) + (isUnread ? 1 : -1));
+    }
+  };
+  for (const id of ids) {
+    qc.setQueryData<Entry>(keys.entry(id), (old) => {
+      if (!old) return old;
+      const next = applyPatch(old, patch, now);
+      track(old, next);
+      return next;
+    });
+  }
+  qc.setQueriesData<InfiniteData<EntryPage>>({ queryKey: keys.allEntries }, (old) => {
+    if (!old) return old;
+    return {
+      ...old,
+      pages: old.pages.map((page) => ({
+        ...page,
+        entries: page.entries.map((e) => {
+          if (!wanted.has(e.id)) return e;
+          const next = applyPatch(e, patch, now);
+          track(e, next);
+          return next;
+        }),
+      })),
+    };
+  });
+  if (unreadDelta.size > 0) {
+    qc.setQueryData<Library>(keys.library, (old) =>
+      old
+        ? {
+            ...old,
+            subscriptions: old.subscriptions.map((s) => {
+              const delta = unreadDelta.get(s.feed_id);
+              return delta ? { ...s, unread_count: Math.max(0, s.unread_count + delta) } : s;
+            }),
+          }
+        : old,
+    );
+  }
+}
+
+export async function setEntryState(
+  qc: QueryClient,
+  ids: readonly number[],
+  patch: StatePatch,
+): Promise<void> {
+  if (ids.length === 0) return;
+  patchEntriesInCache(qc, ids, patch);
+  try {
+    await unwrap(api.POST("/api/v1/entries/state", { body: { ids: [...ids], ...patch } }));
+  } catch (e) {
+    // Put the server's truth back.
+    await refreshReading(qc);
+    throw e;
+  }
+}
+
+export type MarkReadScope =
+  | { scope: "all" }
+  | { scope: "feed"; id: number }
+  | { scope: "folder"; id: number }
+  | { scope: "view"; id: number };
+
+export async function markRead(qc: QueryClient, target: MarkReadScope, until: string): Promise<number> {
+  const result = await unwrap(api.POST("/api/v1/entries/mark-read", { body: { ...target, until } }));
+  await refreshReading(qc);
+  return result.count;
+}
+
+/** Refetches lists, open entries and counts. */
+export async function refreshReading(qc: QueryClient): Promise<void> {
+  await Promise.all([
+    qc.invalidateQueries({ queryKey: keys.allEntries }),
+    qc.invalidateQueries({ queryKey: keys.allEntryDetails }),
+    qc.invalidateQueries({ queryKey: keys.library }),
+  ]);
+}

@@ -1,23 +1,78 @@
+/* Design tokens. Light by default, dark from the system or data-theme. */
 :root {
   --bg: #f6f5f1;
+  --surface: #ffffff;
+  --sidebar: #efede7;
   --fg: #1c1b19;
   --muted: #6b6860;
-  color-scheme: light dark;
-  font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
+  --line: #dedbd2;
+  --accent: #b4531e;
+  --accent-fg: #ffffff;
+  --accent-soft: #f6e3d6;
+  --selected: #ebe7dd;
+  --danger: #b3261e;
+  --ok: #2e7d32;
+  --radius: 8px;
+  --font:
+    system-ui, -apple-system, "Segoe UI", "Hiragino Sans", "PingFang SC", "Noto Sans CJK SC", sans-serif;
+  --reading: ui-serif, Georgia, "Hiragino Mincho ProN", "Songti SC", serif;
+  color-scheme: light;
+  font-family: var(--font);
 }
 
 @media (prefers-color-scheme: dark) {
-  :root {
+  :root:not([data-theme="light"]) {
     --bg: #161614;
+    --surface: #1e1e1b;
+    --sidebar: #1a1a18;
     --fg: #ecebe6;
     --muted: #9a978e;
+    --line: #34332f;
+    --accent: #e08a52;
+    --accent-fg: #1a1009;
+    --accent-soft: #3a2a1f;
+    --selected: #2a2925;
+    --danger: #ef7d73;
+    --ok: #81c784;
+    color-scheme: dark;
   }
+}
+
+:root[data-theme="dark"] {
+  --bg: #161614;
+  --surface: #1e1e1b;
+  --sidebar: #1a1a18;
+  --fg: #ecebe6;
+  --muted: #9a978e;
+  --line: #34332f;
+  --accent: #e08a52;
+  --accent-fg: #1a1009;
+  --accent-soft: #3a2a1f;
+  --selected: #2a2925;
+  --danger: #ef7d73;
+  --ok: #81c784;
+  color-scheme: dark;
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html,
+body,
+#root {
+  height: 100%;
 }
 
 body {
   margin: 0;
   background: var(--bg);
   color: var(--fg);
+  font-size: 14px;
+  line-height: 1.45;
+  -webkit-font-smoothing: antialiased;
   /* Notches and home indicators (lesson from the legacy iPhone app). */
   padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom)
     env(safe-area-inset-left);
@@ -32,14 +87,20 @@ body {
   }
 }
 
-.placeholder {
-  display: grid;
-  place-content: center;
-  min-height: 100vh;
-  text-align: center;
-  padding: 0 16px;
+a {
+  color: var(--accent);
 }
 
-.placeholder p {
-  color: var(--muted);
+:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
 }

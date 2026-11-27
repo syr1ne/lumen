@@ -1,0 +1,60 @@
+import { Navigate } from "@solidjs/router";
+import { createQuery, useQueryClient } from "@tanstack/solid-query";
+import { createContext, type JSX, Match, onCleanup, onMount, Switch, useContext } from "solid-js";
+import { ApiError, type User } from "../../api/client";
+import { connectLiveEvents } from "../../api/events";
+import { fetchMeta, fetchSession, keys } from "../../api/queries";
+import { Spinner } from "../../components/Spinner";
+import { t } from "../../i18n";
+import { setNewEntries } from "../layout/ui";
+
+const UserContext = createContext<() => User>();
+
+/** The signed-in user (inside the AuthGate). */
+export function useUser(): () => User {
+  const user = useContext(UserContext);
+  if (!user) throw new Error("useUser outside AuthGate");
+  return user;
+}
+
+/** Shows its children once signed in; otherwise sends people to sign in (or set up). */
+export function AuthGate(props: { children: JSX.Element }) {
+  const session = createQuery(() => ({ queryKey: keys.session, queryFn: fetchSession, staleTime: 300_000 }));
+  const meta = createQuery(() => ({ queryKey: keys.meta, queryFn: fetchMeta, staleTime: 300_000 }));
+  const unauthorized = () => session.error instanceof ApiError && session.error.status === 401;
+  return (
+    <Switch>
+      <Match when={session.data}>
+        {(s) => (
+          <UserContext.Provider value={() => s().user}>
+            <Live />
+            {props.children}
+          </UserContext.Provider>
+        )}
+      </Match>
+      <Match when={unauthorized() && meta.data}>
+        {(m) => <Navigate href={m().setup_required ? "/signup" : "/login"} />}
+      </Match>
+      <Match when={session.error && !unauthorized()}>
+        <div class="center-page">
+          <p role="alert">{t("error.server_unreachable")}</p>
+          <button type="button" class="button" onClick={() => void session.refetch()}>
+            {t("action.retry")}
+          </button>
+        </div>
+      </Match>
+      <Match when={true}>
+        <div class="center-page">
+          <Spinner label={t("status.loading")} />
+        </div>
+      </Match>
+    </Switch>
+  );
+}
+
+/** Keeps the live event stream open while signed in. */
+function Live() {
+  const qc = useQueryClient();
+  onMount(() => onCleanup(connectLiveEvents(qc, { onNewEntries: () => setNewEntries(true) })));
+  return null;
+}

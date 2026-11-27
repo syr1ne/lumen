@@ -1,0 +1,43 @@
+// Appearance and reading preferences (per device), as Solid signals.
+
+import { createEffect, createRoot, createSignal } from "solid-js";
+import { readPref, writePref } from "./storage";
+
+export type Theme = "system" | "light" | "dark";
+export type Side = "left" | "right";
+/** `auto` picks three panes on wide screens, two on medium, one on phones. */
+export type Layout = "auto" | "three" | "wide";
+
+function pref<T>(name: string, fallback: T, valid: (v: unknown) => v is T) {
+  const saved = readPref(name);
+  const [get, set] = createSignal<T>(valid(saved) ? saved : fallback);
+  const update = (v: T) => {
+    set(() => v);
+    writePref(name, v);
+  };
+  return [get, update] as const;
+}
+
+const oneOf =
+  <T extends string>(...values: T[]) =>
+  (v: unknown): v is T =>
+    typeof v === "string" && (values as string[]).includes(v);
+const isBool = (v: unknown): v is boolean => typeof v === "boolean";
+
+export const [theme, setTheme] = pref<Theme>("theme", "system", oneOf("system", "light", "dark"));
+export const [sidebarSide, setSidebarSide] = pref<Side>("sidebarSide", "left", oneOf("left", "right"));
+export const [layout, setLayout] = pref<Layout>("layout", "auto", oneOf("auto", "three", "wide"));
+export const [markReadOnOpen, setMarkReadOnOpen] = pref("markReadOnOpen", true, isBool);
+export const [unreadOnly, setUnreadOnly] = pref("unreadOnly", false, isBool);
+
+/** Applies the theme to <html data-theme>, which the CSS tokens follow. */
+export function applyTheme(): void {
+  if (typeof document === "undefined") return;
+  createRoot(() => {
+    createEffect(() => {
+      const t = theme();
+      if (t === "system") delete document.documentElement.dataset.theme;
+      else document.documentElement.dataset.theme = t;
+    });
+  });
+}

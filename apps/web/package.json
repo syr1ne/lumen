@@ -18,13 +18,24 @@
     "format": "biome check --write .",
     "test": "vitest run",
     "check:locales": "node scripts/check-locales.mjs",
-    "check:size": "node scripts/check-size.mjs"
+    "check:size": "node scripts/check-size.mjs",
+    "gen:api": "pnpm --dir tools/openapi install --frozen-lockfile --silent && tools/openapi/node_modules/.bin/openapi-typescript ../server/openapi.json -o src/api/schema.d.ts",
+    "check:api": "node scripts/check-api.mjs",
+    "e2e": "playwright test"
   },
   "dependencies": {
+    "@solidjs/router": "0.16.3",
+    "@tanstack/solid-query": "5.108.4",
+    "@tanstack/solid-virtual": "3.13.55",
+    "openapi-fetch": "0.17.0",
     "solid-js": "1.9.20"
   },
   "devDependencies": {
     "@biomejs/biome": "2.6.9",
+    "@playwright/test": "1.65.1",
+    "@solidjs/testing-library": "0.8.10",
+    "@types/node": "^24.19.4",
+    "jsdom": "31.0.1",
     "typescript": "7.0.2",
     "vite": "8.3.8",
     "vite-plugin-solid": "2.11.17",
