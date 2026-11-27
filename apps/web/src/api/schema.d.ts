@@ -272,7 +272,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** The timeline, newest first, a page at a time; with `q`, a search within it. */
+        /** The timeline, newest first, a page at a time. */
         get: operations["list_entries"];
         put?: never;
         post?: never;
@@ -323,45 +323,11 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** One entry with its content, for the reader. */
-        get: operations["get_entry"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/entries/{id}/fulltext": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
         /**
-         * Fetch the original page of an entry and keep its article text. The result
-         *     is stored on the (shared) entry, so it is fetched once for everyone.
+         * One entry with its content, for the reader. Hidden entries open too
+         *     (`hidden_at` is set).
          */
-        post: operations["full_text"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/entries/{id}/transcript": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** The transcript an episode links to (`<podcast:transcript>`), parsed. */
-        get: operations["transcript"];
+        get: operations["get_entry"];
         put?: never;
         post?: never;
         delete?: never;
@@ -496,7 +462,104 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/v1/proxy/image": {
+    "/api/v1/rules": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Your rules, in the order they run. */
+        get: operations["list_rules"];
+        put?: never;
+        /**
+         * Create a rule. It runs on entries that arrive from now on; use
+         *     `POST /api/v1/rules/{id}/run` for existing ones.
+         */
+        post: operations["create_rule"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/rules/test": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Try conditions (and rewrites) on one entry without saving anything. */
+        post: operations["test_rule"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/rules/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["get_rule"];
+        /**
+         * Replace a rule. Send the `updated_at` you loaded: if the rule changed
+         *     since, the answer is 409 (`stale`) and nothing is saved.
+         */
+        put: operations["update_rule"];
+        post?: never;
+        delete: operations["delete_rule"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/rules/{id}/run": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Apply a rule's state actions (read, star, read later, hide) to your
+         *     newest 5,000 visible entries in its scope. Notify and rewrite actions
+         *     are not part of it: notifications are for new entries, and rewrites
+         *     already apply to everything you are shown.
+         */
+        post: operations["run_rule"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/smart-folders": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Your smart folders in sidebar order. */
+        get: operations["list_smart_folders"];
+        put?: never;
+        post: operations["create_smart_folder"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/smart-folders/counts": {
         parameters: {
             query?: never;
             header?: never;
@@ -504,14 +567,35 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * Load an image through the server: for `http:` images on an `https:`
-         *     page, and for people who don't want image hosts to see their address.
-         *     Signed-in only; raster images only; at most 12 MB.
+         * Unread counts of your smart folders. Separate from the library so the
+         *     library stays cheap: fetch this when smart folders are shown, and again
+         *     after entry events. Folders with conditions check at most the newest
+         *     1,000 unread candidates each (`exact` is false when there were more).
          */
-        get: operations["image"];
+        get: operations["smart_folder_counts"];
         put?: never;
         post?: never;
         delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/smart-folders/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["get_smart_folder"];
+        /**
+         * Replace a smart folder. Send the `updated_at` you loaded: if it changed
+         *     since, the answer is 409 (`stale`) and nothing is saved.
+         */
+        put: operations["update_smart_folder"];
+        post?: never;
+        delete: operations["delete_smart_folder"];
         options?: never;
         head?: never;
         patch?: never;
@@ -574,6 +658,57 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        /** @description What a matching rule does. */
+        Action: {
+            /** @enum {string} */
+            type: "mark_read";
+        } | {
+            /** @enum {string} */
+            type: "star";
+        } | {
+            /** @enum {string} */
+            type: "read_later";
+        } | {
+            /** @enum {string} */
+            type: "hide";
+        } | {
+            /** @enum {string} */
+            type: "notify";
+        } | {
+            /** @description Text to find (a regex when `regex` is true). */
+            from: string;
+            /**
+             * @description Treat `from` as a regular expression (case-sensitive unless it
+             *     starts with `(?i)`). Plain text matches ignoring case.
+             */
+            regex?: boolean;
+            /** @description Which text to change. */
+            target?: components["schemas"]["RewriteTarget"];
+            /** @description Replacement; with `regex`, `$1` or `${name}` insert groups. */
+            to?: string;
+            /** @enum {string} */
+            type: "rewrite";
+        };
+        /** @description One test on one field. */
+        Condition: {
+            /** @description What to look at. */
+            field: components["schemas"]["Field"];
+            /** @description How to compare. */
+            op: components["schemas"]["Op"];
+            /**
+             * @description Text, a number, a view (`articles`… or `0` to `5`) or a status
+             *     (`read`, `unread`, `starred`, `unstarred`).
+             */
+            value?: string;
+        };
+        /**
+         * @description OR of AND groups: they match when every condition of at least one group
+         *     matches. No groups means "always".
+         */
+        Conditions: {
+            /** @description The groups; each is a list of conditions that must all match. */
+            any?: components["schemas"]["Condition"][][];
+        };
         CreatedInvite: {
             /** @description The code to hand out, shown once. */
             code: string;
@@ -592,11 +727,13 @@ export interface components {
         Entry: components["schemas"]["EntrySummary"] & {
             attachments: Record<string, never>[];
             categories: string[];
-            /** @description The article extracted from the original page (full text), if fetched. */
-            content_full?: string | null;
             content_html?: string | null;
-            extra_links: Record<string, never>[];
-            language?: string | null;
+            /**
+             * Format: date-time
+             * @description When a rule (or the user) hid it: hidden entries are left out of the
+             *     user's lists and unread counts but still open by id.
+             */
+            hidden_at?: string | null;
         };
         EntryPage: {
             entries: components["schemas"]["EntrySummary"][];
@@ -606,18 +743,11 @@ export interface components {
         /** @description An entry as listed in the timeline, with the user's state. */
         EntrySummary: {
             author?: string | null;
-            author_avatar?: string | null;
-            author_url?: string | null;
             /** Format: int64 */
             feed_id: number;
             feed_title: string;
             /** Format: int64 */
             id: number;
-            /**
-             * @description The content, only for subscriptions shown in the Social view (posts
-             *     are read in the list there); otherwise absent.
-             */
-            inline_html?: string | null;
             media: Record<string, never>[];
             /** Format: date-time */
             published_at?: string | null;
@@ -673,6 +803,16 @@ export interface components {
             /** @enum {string} */
             type: "feed_updated";
         } | {
+            /** Format: int64 */
+            entry_id: number;
+            /** Format: int64 */
+            feed_id: number;
+            /** @description The user's title for the feed. */
+            feed_title: string;
+            title?: string | null;
+            /** @enum {string} */
+            type: "notify";
+        } | {
             /** @enum {string} */
             type: "resync";
         };
@@ -681,6 +821,11 @@ export interface components {
             /** @description Pass this as `url` to `POST /api/v1/subscriptions`. */
             url: string;
         };
+        /**
+         * @description What a condition looks at.
+         * @enum {string}
+         */
+        Field: "entry_title" | "entry_content" | "entry_url" | "entry_author" | "entry_category" | "feed_title" | "feed_url" | "site_url" | "folder" | "view" | "status" | "media_count" | "attachment_duration";
         Folder: {
             /** Format: date-time */
             created_at: string;
@@ -813,6 +958,12 @@ export interface components {
              */
             view_type?: number;
         };
+        /**
+         * @description How a condition compares. Text comparisons ignore case (except `regex`,
+         *     where `(?i)` does that) and `eq` / `not_eq` ignore surrounding spaces.
+         * @enum {string}
+         */
+        Op: "contains" | "not_contains" | "eq" | "not_eq" | "gt" | "lt" | "regex";
         PasswordChange: {
             current: string;
             new: string;
@@ -833,6 +984,119 @@ export interface components {
          * @enum {string}
          */
         Registration: "open" | "invite_only" | "closed";
+        /** @description The entry's text after the rule's rewrites. */
+        RewritePreview: {
+            content_html?: string | null;
+            summary?: string | null;
+            title?: string | null;
+        };
+        /**
+         * @description Which text a rewrite changes.
+         * @enum {string}
+         */
+        RewriteTarget: "all" | "title" | "content";
+        /** @description A rule. Conditions, actions and scope use the shapes in `RuleBody`. */
+        Rule: {
+            actions: components["schemas"]["Action"][];
+            conditions: components["schemas"]["Conditions"];
+            /** Format: date-time */
+            created_at: string;
+            enabled: boolean;
+            /** Format: int64 */
+            id: number;
+            name: string;
+            scope: components["schemas"]["RuleScope"];
+            /**
+             * Format: double
+             * @description Rules run in this order (ascending).
+             */
+            sort_order: number;
+            trigger: components["schemas"]["RuleTrigger"];
+            /**
+             * Format: date-time
+             * @description Also the version: send it back as `updated_at` when saving.
+             */
+            updated_at: string;
+        };
+        /** @description A rule to create, or to replace an existing one with. */
+        RuleBody: {
+            /** @description At least one, at most 20. */
+            actions: components["schemas"]["Action"][];
+            /** @description Default: no conditions (every entry in scope). */
+            conditions?: components["schemas"]["Conditions"];
+            enabled?: boolean;
+            /** @description 1 to 200 characters. */
+            name: string;
+            /** @description Default: all subscriptions. */
+            scope?: components["schemas"]["RuleScope"];
+            /**
+             * Format: double
+             * @description Default: after the others (create) or unchanged (update).
+             */
+            sort_order?: number | null;
+            trigger?: components["schemas"]["RuleTrigger"];
+            /**
+             * Format: date-time
+             * @description Updates only: the `updated_at` you loaded. If the rule changed since
+             *     (another device), the answer is 409 and nothing is saved. Leave it out
+             *     to overwrite.
+             */
+            updated_at?: string | null;
+        };
+        RuleRun: {
+            /** @description Entries looked at (newest first, at most 5,000). */
+            checked: number;
+            /** @description Entries the rule matched and changed. */
+            matched: number;
+        };
+        /** @description Which of the user's subscriptions a rule looks at. */
+        RuleScope: {
+            /** @enum {string} */
+            kind: "all";
+        } | {
+            /**
+             * Format: int64
+             * @description The folder id.
+             */
+            id: number;
+            /** @enum {string} */
+            kind: "folder";
+        } | {
+            /**
+             * Format: int64
+             * @description The feed id.
+             */
+            id: number;
+            /** @enum {string} */
+            kind: "feed";
+        };
+        /**
+         * @description Conditions (and optionally actions) to try on one entry, for the editor's
+         *     preview. Nothing is saved or changed.
+         */
+        RuleTest: {
+            /** @description Rewrite actions here are applied to the preview; others are ignored. */
+            actions?: components["schemas"]["Action"][];
+            conditions?: components["schemas"]["Conditions"];
+            /**
+             * Format: int64
+             * @description An entry you can see.
+             */
+            entry_id: number;
+            scope?: components["schemas"]["RuleScope"];
+        };
+        RuleTestResult: {
+            /** @description The entry's feed is in the scope. */
+            in_scope: boolean;
+            /** @description In scope and the conditions match. */
+            matched: boolean;
+            rewritten?: components["schemas"]["RewritePreview"] | null;
+        };
+        /**
+         * @description When a rule runs.
+         * @enum {string}
+         */
+        RuleTrigger: "new_entry";
         ServerSettings: {
             /**
              * Format: int32
@@ -892,7 +1156,87 @@ export interface components {
             token?: string | null;
             user: components["schemas"]["User"];
         };
+        /** @description A smart folder. */
+        SmartFolder: {
+            /** Format: date-time */
+            created_at: string;
+            /** Format: int64 */
+            id: number;
+            name: string;
+            /**
+             * Format: int64
+             * @description The folder it sits in, in the sidebar; `null` for the top level.
+             */
+            parent_folder_id?: number | null;
+            query: components["schemas"]["SmartQuery"];
+            /** Format: double */
+            sort_order: number;
+            /**
+             * Format: date-time
+             * @description Also the version: send it back as `updated_at` when saving.
+             */
+            updated_at: string;
+        };
+        /** @description A smart folder to create, or to replace an existing one with. */
+        SmartFolderBody: {
+            /** @description 1 to 200 characters. */
+            name: string;
+            /**
+             * Format: int64
+             * @description Where it appears in the sidebar; leave out for the top level.
+             */
+            parent_folder_id?: number | null;
+            query?: components["schemas"]["SmartQuery"];
+            /** Format: double */
+            sort_order?: number | null;
+            /**
+             * Format: date-time
+             * @description Updates only: the `updated_at` you loaded (409 if it changed since).
+             */
+            updated_at?: string | null;
+        };
+        SmartFolderCount: {
+            /**
+             * @description False when only the newest 1,000 unread candidates were checked: show
+             *     the count as "N+".
+             */
+            exact: boolean;
+            /** Format: int64 */
+            id: number;
+            /** Format: int64 */
+            unread_count: number;
+        };
+        /**
+         * @description A smart folder's saved query: SQL narrows by the simple parts, then the
+         *     rules engine checks `conditions` on each candidate.
+         */
+        SmartQuery: {
+            /** @description Rule conditions every entry must match. */
+            conditions?: components["schemas"]["Conditions"];
+            /**
+             * Format: int64
+             * @description Only feeds in this folder or its subfolders.
+             */
+            folder_id?: number | null;
+            /**
+             * Format: int32
+             * @description Only entries from the last this many days (1 to 3650).
+             */
+            max_age_days?: number | null;
+            /** @description Only unread entries. */
+            unread_only?: boolean;
+            /**
+             * Format: int32
+             * @description Only subscriptions with this view (0 to 5).
+             */
+            view?: number | null;
+        };
         StateChange: {
+            /**
+             * @description Hide from lists and unread counts (as a rule's "hide" does), or show
+             *     again.
+             */
+            hidden?: boolean | null;
             ids: number[];
             read?: boolean | null;
             read_later?: boolean | null;
@@ -945,24 +1289,6 @@ export interface components {
             title?: string | null;
             /** Format: int32 */
             view_type?: number | null;
-        };
-        /** @description An episode's transcript: timed cues, or untimed paragraphs. */
-        Transcript: {
-            cues: components["schemas"]["TranscriptCue"][];
-            paragraphs: string[];
-            url: string;
-        };
-        /** @description One timed line of a transcript. */
-        TranscriptCue: {
-            /** Format: double */
-            end?: number | null;
-            speaker?: string | null;
-            /**
-             * Format: double
-             * @description Start, in seconds.
-             */
-            start: number;
-            text: string;
         };
         /** @description An account, without its password hash. */
         User: {
@@ -1522,23 +1848,16 @@ export interface operations {
                 folder_id?: number;
                 /** @description Only subscriptions with this view (0 to 5). */
                 view?: number;
-                /**
-                 * @description Only unread entries. Ignored while searching (`q`): a search covers
-                 *     the whole list on screen, read or not.
-                 */
                 unread?: boolean;
                 starred?: boolean;
                 read_later?: boolean;
                 /**
-                 * @description Search text. Narrows the list chosen by the other filters (feed,
-                 *     folder, view, starred, read later) and keeps its newest-first order,
-                 *     so `cursor` pages through the results. Whole words in title, author,
-                 *     summary and content, with web-search syntax: `"a phrase"`, `or`,
-                 *     `-word`. No prefix matching. Text with Chinese, Japanese or Korean
-                 *     also matches substrings of the title and summary. Trimmed and cut to
-                 *     200 characters; empty means no search.
+                 * @description A smart folder's timeline. Combines only with `unread`, `cursor` and
+                 *     `limit`. Its pages are filled by checking at most 5,000 entries per
+                 *     request, so a page can be shorter than `limit` (even empty) and still
+                 *     have a `next_cursor`: keep paging until it is absent.
                  */
-                q?: string;
+                smart_folder_id?: number;
                 /** @description `next_cursor` from the previous page. */
                 cursor?: string;
                 /** @description Page size, 1 to 200 (default 50). */
@@ -1650,82 +1969,6 @@ export interface operations {
                 };
             };
             404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorBody"];
-                };
-            };
-        };
-    };
-    full_text: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                id: number;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Entry"];
-                };
-            };
-            404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorBody"];
-                };
-            };
-            /** @description No link, the page couldn't be fetched, or no article was found */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorBody"];
-                };
-            };
-        };
-    };
-    transcript: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                id: number;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Transcript"];
-                };
-            };
-            /** @description No such entry, or it has no transcript */
-            404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorBody"];
-                };
-            };
-            422: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -1969,29 +2212,78 @@ export interface operations {
             };
         };
     };
-    image: {
+    list_rules: {
         parameters: {
-            query: {
-                /** @description The image's `http(s)` address. */
-                url: string;
-            };
+            query?: never;
             header?: never;
             path?: never;
             cookie?: never;
         };
         requestBody?: never;
         responses: {
-            /** @description The image */
             200: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "image/*": unknown;
+                    "application/json": components["schemas"]["Rule"][];
                 };
             };
-            /** @description Not a raster image */
-            415: {
+        };
+    };
+    create_rule: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RuleBody"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Rule"];
+                };
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    test_rule: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RuleTest"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RuleTestResult"];
+                };
+            };
+            404: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -2000,6 +2292,322 @@ export interface operations {
                 };
             };
             422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    get_rule: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Rule"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    update_rule: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RuleBody"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Rule"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    delete_rule: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    run_rule: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RuleRun"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    list_smart_folders: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SmartFolder"][];
+                };
+            };
+        };
+    };
+    create_smart_folder: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SmartFolderBody"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SmartFolder"];
+                };
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    smart_folder_counts: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SmartFolderCount"][];
+                };
+            };
+        };
+    };
+    get_smart_folder: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SmartFolder"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    update_smart_folder: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SmartFolderBody"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SmartFolder"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    delete_smart_folder: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            404: {
                 headers: {
                     [name: string]: unknown;
                 };

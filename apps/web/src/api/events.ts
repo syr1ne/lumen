@@ -30,6 +30,9 @@ export function targetsFor(event: LiveEvent): Target[] {
       return ["library"];
     case "resync":
       return ["lists", "details", "library"];
+    // A rule's notification; showing it is a later web change.
+    case "notify":
+      return [];
   }
 }
 
