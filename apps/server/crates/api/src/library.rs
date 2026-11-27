@@ -2,14 +2,16 @@
 
 use axum::{
     Json,
-    extract::{Path, State},
+    extract::{Path, Query, State},
     http::StatusCode,
 };
 use std::collections::HashMap;
 
-use lumen_store::{Folder, List, NewSubscription, StoreError, Subscription, SubscriptionPatch};
+use lumen_store::{
+    Folder, FolderSettingsPatch, List, NewSubscription, StoreError, Subscription, SubscriptionPatch,
+};
 use serde::{Deserialize, Deserializer, Serialize};
-use utoipa::ToSchema;
+use utoipa::{IntoParams, ToSchema};
 
 use crate::{
     AppState,
@@ -46,14 +48,62 @@ pub struct NewFolder {
 }
 
 /// A partial update. Send `"parent_id": null` to move a folder to the top
-/// level; leave the field out to keep it where it is.
-#[derive(Debug, Deserialize, ToSchema)]
+/// level; leave the field out to keep it where it is. The same goes for the
+/// other nullable fields: `null` clears a setting (the folder then follows
+/// its parent), a missing field keeps it.
+#[derive(Debug, Default, Deserialize, ToSchema)]
 pub struct FolderPatch {
     pub name: Option<String>,
     #[serde(default, deserialize_with = "double_option")]
     #[schema(value_type = Option<i64>, nullable)]
     pub parent_id: Option<Option<i64>>,
     pub sort_order: Option<f64>,
+    /// A short emoji shown instead of the folder icon (1 to 16 characters).
+    #[serde(default, deserialize_with = "double_option")]
+    #[schema(value_type = Option<String>, nullable)]
+    pub icon: Option<Option<String>>,
+    /// red, orange, yellow, green, teal, blue, purple or grey.
+    #[serde(default, deserialize_with = "double_option")]
+    #[schema(value_type = Option<String>, nullable)]
+    pub color: Option<Option<String>>,
+    /// The view new subscriptions in this folder get (0 to 5).
+    #[serde(default, deserialize_with = "double_option")]
+    #[schema(value_type = Option<i16>, nullable)]
+    pub default_view: Option<Option<i16>>,
+    /// Seconds between checks for the feeds inside (60 to 604800).
+    #[serde(default, deserialize_with = "double_option")]
+    #[schema(value_type = Option<i32>, nullable)]
+    pub refresh_interval_secs: Option<Option<i32>>,
+    /// Fetch the full article for new entries of the feeds inside.
+    #[serde(default, deserialize_with = "double_option")]
+    #[schema(value_type = Option<bool>, nullable)]
+    pub full_text: Option<Option<bool>>,
+    /// Leave the feeds inside out of the All timelines.
+    #[serde(default, deserialize_with = "double_option")]
+    #[schema(value_type = Option<bool>, nullable)]
+    pub hide_from_all: Option<Option<bool>>,
+}
+
+impl FolderPatch {
+    pub fn settings(&self) -> FolderSettingsPatch {
+        FolderSettingsPatch {
+            icon: self.icon.clone(),
+            color: self.color.clone(),
+            default_view: self.default_view,
+            refresh_interval_secs: self.refresh_interval_secs,
+            full_text: self.full_text,
+            hide_from_all: self.hide_from_all,
+        }
+    }
+}
+
+#[derive(Debug, Default, Deserialize, IntoParams)]
+#[into_params(parameter_in = Query)]
+pub struct DeleteFolderQuery {
+    /// Also unsubscribe from the feeds inside (otherwise they move to the
+    /// top level).
+    #[serde(default)]
+    pub unsubscribe: bool,
 }
 
 #[derive(Debug, Deserialize, ToSchema)]
@@ -65,8 +115,8 @@ pub struct NewSubscriptionBody {
     pub folder_id: Option<i64>,
     pub title: Option<String>,
     /// 0 articles, 1 social, 2 pictures, 3 videos, 4 audio, 5 notifications.
-    #[serde(default)]
-    pub view_type: i16,
+    /// Absent: the folder's default view, else articles.
+    pub view_type: Option<i16>,
 }
 
 /// A partial update. `null` clears `title` (back to the feed's own) or
@@ -81,11 +131,44 @@ pub struct SubscriptionPatchBody {
     pub folder_id: Option<Option<i64>>,
     pub view_type: Option<i16>,
     pub sort_order: Option<f64>,
+    /// Seconds between checks (60 to 604800); `null`: the folder's, else
+    /// automatic.
+    #[serde(default, deserialize_with = "double_option")]
+    #[schema(value_type = Option<i32>, nullable)]
+    pub refresh_interval_secs: Option<Option<i32>>,
+    /// Stop fetching the feed (while nobody else who follows it is active).
+    pub paused: Option<bool>,
+    /// Fetch the full article for new entries; `null` follows the folder.
+    #[serde(default, deserialize_with = "double_option")]
+    #[schema(value_type = Option<bool>, nullable)]
+    pub full_text: Option<Option<bool>>,
+    /// Leave the feed out of the All timelines; `null` follows the folder.
+    #[serde(default, deserialize_with = "double_option")]
+    #[schema(value_type = Option<bool>, nullable)]
+    pub hide_from_all: Option<Option<bool>>,
+}
+
+impl SubscriptionPatchBody {
+    pub fn to_patch(&self) -> SubscriptionPatch {
+        SubscriptionPatch {
+            custom_title: self
+                .title
+                .clone()
+                .map(|t| t.map(|t| t.trim().chars().take(300).collect())),
+            folder_id: self.folder_id,
+            view_type: self.view_type,
+            sort_order: self.sort_order,
+            refresh_interval_secs: self.refresh_interval_secs,
+            paused: self.paused,
+            full_text: self.full_text,
+            hide_from_all: self.hide_from_all,
+        }
+    }
 }
 
 /// Distinguishes a missing field (`None`) from an explicit `null`
 /// (`Some(None)`).
-fn double_option<'de, T, D>(de: D) -> Result<Option<Option<T>>, D::Error>
+pub(crate) fn double_option<'de, T, D>(de: D) -> Result<Option<Option<T>>, D::Error>
 where
     T: Deserialize<'de>,
     D: Deserializer<'de>,
@@ -93,7 +176,7 @@ where
     Option::<T>::deserialize(de).map(Some)
 }
 
-fn check_view(view: i16) -> ApiResult<()> {
+pub(crate) fn check_view(view: i16) -> ApiResult<()> {
     if (0..=5).contains(&view) {
         Ok(())
     } else {
@@ -203,6 +286,10 @@ pub async fn update_folder(
     Path(id): Path<i64>,
     Json(body): Json<FolderPatch>,
 ) -> ApiResult<Json<Folder>> {
+    let settings = body.settings();
+    if !settings.is_empty() {
+        s.store.update_folder_settings(me.id, id, &settings).await?;
+    }
     let folder = s
         .store
         .update_folder(
@@ -213,21 +300,34 @@ pub async fn update_folder(
             body.sort_order,
         )
         .await?;
+    if body.parent_id.is_some() {
+        // Moving changes what the feeds inside inherit.
+        s.store.pull_in_checks(me.id).await?;
+    }
     s.events.send(me.id, Event::LibraryChanged);
     Ok(Json(folder))
 }
 
-/// Delete a folder and its subfolders. Subscriptions inside move to the top
-/// level.
+/// Delete a folder and its subfolders.
+///
+/// Subscriptions inside move to the top level, or are unsubscribed with
+/// `?unsubscribe=true`. Undo with `POST /api/v1/folders/restore` (and
+/// `POST /api/v1/subscriptions/restore` for unsubscribed feeds).
 #[utoipa::path(delete, path = "/api/v1/folders/{id}", tag = "library",
-    params(("id" = i64, Path)),
+    params(("id" = i64, Path), DeleteFolderQuery),
     responses((status = 204), (status = 404, body = ErrorBody)))]
 pub async fn delete_folder(
     State(s): State<AppState>,
     me: CurrentUser,
     Path(id): Path<i64>,
+    Query(q): Query<DeleteFolderQuery>,
 ) -> ApiResult<StatusCode> {
-    s.store.delete_folder(me.id, id).await?;
+    if q.unsubscribe {
+        s.store.delete_folder_and_feeds(me.id, id).await?;
+        s.events.send(me.id, Event::EntriesBulkChanged);
+    } else {
+        s.store.delete_folder(me.id, id).await?;
+    }
     s.events.send(me.id, Event::LibraryChanged);
     Ok(StatusCode::NO_CONTENT)
 }
@@ -246,7 +346,11 @@ pub async fn subscribe(
     me: CurrentUser,
     Json(body): Json<NewSubscriptionBody>,
 ) -> ApiResult<(StatusCode, Json<Subscription>)> {
-    check_view(body.view_type)?;
+    let view_type = match body.view_type {
+        Some(view) => view,
+        None => s.store.default_view_in(me.id, body.folder_id).await?,
+    };
+    check_view(view_type)?;
     let url = feed_address(&s, &body.url)?;
     check_feed_cap(&s, me.id, 1).await?;
     let feed = s.store.upsert_feed(&url).await?;
@@ -258,7 +362,7 @@ pub async fn subscribe(
             &NewSubscription {
                 folder_id: body.folder_id,
                 custom_title: body.title.map(|t| t.trim().chars().take(300).collect()),
-                view_type: body.view_type,
+                view_type,
             },
         )
         .await
@@ -289,14 +393,7 @@ pub async fn update_subscription(
     if let Some(view) = body.view_type {
         check_view(view)?;
     }
-    let patch = SubscriptionPatch {
-        custom_title: body
-            .title
-            .map(|t| t.map(|t| t.trim().chars().take(300).collect())),
-        folder_id: body.folder_id,
-        view_type: body.view_type,
-        sort_order: body.sort_order,
-    };
+    let patch = body.to_patch();
     let subscription = s.store.update_subscription(me.id, id, &patch).await?;
     s.events.send(me.id, Event::LibraryChanged);
     Ok(Json(subscription))
@@ -318,7 +415,8 @@ pub async fn unsubscribe(
 /// Fetch a subscription's feed now instead of waiting for its schedule.
 ///
 /// At most once a minute, and not while a failing feed is backing off; the
-/// request is accepted either way.
+/// request is accepted either way. A paused subscription can still be
+/// refreshed this way.
 #[utoipa::path(post, path = "/api/v1/subscriptions/{id}/refresh", tag = "library",
     params(("id" = i64, Path)),
     responses((status = 202), (status = 404, body = ErrorBody)))]

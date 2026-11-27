@@ -79,13 +79,13 @@ impl Store {
         )
     }
 
-    /// Ids of feeds that are due for a check and have at least one subscriber,
-    /// most overdue first.
+    /// Ids of feeds that are due for a check and have at least one subscriber
+    /// who hasn't paused it, most overdue first.
     pub async fn due_feed_ids(&self, limit: i64) -> StoreResult<Vec<i64>> {
         Ok(sqlx::query_scalar(
             "SELECT f.id FROM feeds f
              WHERE f.next_check_at <= now()
-               AND EXISTS (SELECT 1 FROM subscriptions s WHERE s.feed_id = f.id)
+               AND EXISTS (SELECT 1 FROM subscriptions s WHERE s.feed_id = f.id AND NOT s.paused)
              ORDER BY f.next_check_at LIMIT $1",
         )
         .bind(limit)

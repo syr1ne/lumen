@@ -5,7 +5,7 @@
 use std::{sync::Arc, time::Duration};
 
 use chrono::Utc;
-use lumen_api::jobs::{REFRESH_FEED, RefreshFeed, enqueue_refresh_job};
+use lumen_api::jobs::{FULL_TEXT, FullText, REFRESH_FEED, RefreshFeed, enqueue_refresh_job};
 use lumen_store::{Job, Store};
 use tokio::sync::{Notify, Semaphore, watch};
 
@@ -86,6 +86,14 @@ impl Worker {
                     .refresh(p.feed_id)
                     .await
                     .map(|outcome| tracing::debug!(feed_id = p.feed_id, ?outcome, "refreshed"))
+                    .map_err(|e| e.to_string()),
+                Err(e) => Err(format!("bad payload: {e}")),
+            },
+            FULL_TEXT => match serde_json::from_value::<FullText>(job.payload.clone()) {
+                Ok(p) => self
+                    .refresher
+                    .full_text(p.entry_id)
+                    .await
                     .map_err(|e| e.to_string()),
                 Err(e) => Err(format!("bad payload: {e}")),
             },

@@ -780,6 +780,7 @@
           "entries"
         ],
         "summary": "Mark everything in a scope as read.",
+        "description": "`all` and `view` leave out feeds hidden from the All timelines, as those\ntimelines do.",
         "operationId": "mark_read",
         "requestBody": {
           "content": {
@@ -1051,12 +1052,53 @@
         }
       }
     },
+    "/api/v1/folders/restore": {
+      "post": {
+        "tags": [
+          "library"
+        ],
+        "summary": "Recreate folders you just deleted (undo), with their settings.",
+        "description": "Parents are recreated before their children; subscriptions listed in\n`subscriptions` move back into the new folders. Answers with each\nfolder's new id.",
+        "operationId": "restore_folders",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RestoreFolders"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RestoredFolders"
+                }
+              }
+            }
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/folders/{id}": {
       "delete": {
         "tags": [
           "library"
         ],
-        "summary": "Delete a folder and its subfolders. Subscriptions inside move to the top\nlevel.",
+        "summary": "Delete a folder and its subfolders.",
+        "description": "Subscriptions inside move to the top level, or are unsubscribed with\n`?unsubscribe=true`. Undo with `POST /api/v1/folders/restore` (and\n`POST /api/v1/subscriptions/restore` for unsubscribed feeds).",
         "operationId": "delete_folder",
         "parameters": [
           {
@@ -1066,6 +1108,15 @@
             "schema": {
               "type": "integer",
               "format": "int64"
+            }
+          },
+          {
+            "name": "unsubscribe",
+            "in": "query",
+            "description": "Also unsubscribe from the feeds inside (otherwise they move to the\ntop level).",
+            "required": false,
+            "schema": {
+              "type": "boolean"
             }
           }
         ],
@@ -1915,6 +1966,46 @@
         }
       }
     },
+    "/api/v1/refresh": {
+      "post": {
+        "tags": [
+          "library"
+        ],
+        "summary": "Fetch the feeds of a folder, or all of your feeds, now.",
+        "description": "Paused feeds, feeds checked in the last minute and failing feeds that\nare backing off are skipped. Entries arrive as live events.",
+        "operationId": "refresh",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RefreshRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RefreshQueued"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/rules": {
       "get": {
         "tags": [
@@ -2481,6 +2572,133 @@
         }
       }
     },
+    "/api/v1/subscriptions/bulk": {
+      "post": {
+        "tags": [
+          "library"
+        ],
+        "summary": "Change many subscriptions at once.",
+        "description": "One action for every id, all or nothing. Moving, changing the view,\ninterval, pause, full text and \"hide from All\" answer with how many\nsubscriptions changed; `refresh` with how many feeds were queued;\n`mark_read` with how many entries were marked.",
+        "operationId": "bulk",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BulkChange"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BulkResult"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "An id isn't one of your subscriptions",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/subscriptions/restore": {
+      "post": {
+        "tags": [
+          "library"
+        ],
+        "summary": "Subscribe again to feeds you just unsubscribed from (undo).",
+        "description": "Each comes back with its title, folder, view, position and settings.\nOnes you already follow are skipped. Read and starred state was never\nremoved, so it comes back too.",
+        "operationId": "restore_subscriptions",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RestoreSubscriptions"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/Subscription"
+                  }
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The account reached the server's feed limit",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/subscriptions/stats": {
+      "get": {
+        "tags": [
+          "library"
+        ],
+        "summary": "How active each of your feeds is (for the feed manager).",
+        "description": "Entries in the last 30 days and the newest entry's time, per\nsubscription.",
+        "operationId": "stats",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/SubscriptionStats"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/subscriptions/{id}": {
       "delete": {
         "tags": [
@@ -2574,7 +2792,7 @@
           "library"
         ],
         "summary": "Fetch a subscription's feed now instead of waiting for its schedule.",
-        "description": "At most once a minute, and not while a failing feed is backing off; the\nrequest is accepted either way.",
+        "description": "At most once a minute, and not while a failing feed is backing off; the\nrequest is accepted either way. A paused subscription can still be\nrefreshed this way.",
         "operationId": "refresh_subscription",
         "parameters": [
           {
@@ -2715,6 +2933,222 @@
           }
         ],
         "description": "What a matching rule does."
+      },
+      "BulkAction": {
+        "oneOf": [
+          {
+            "type": "object",
+            "description": "Move to a folder, or to the top level with `folder_id: null`.",
+            "required": [
+              "op"
+            ],
+            "properties": {
+              "folder_id": {
+                "type": [
+                  "integer",
+                  "null"
+                ],
+                "format": "int64"
+              },
+              "op": {
+                "type": "string",
+                "enum": [
+                  "move"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "Show in another view (0 to 5).",
+            "required": [
+              "view_type",
+              "op"
+            ],
+            "properties": {
+              "op": {
+                "type": "string",
+                "enum": [
+                  "set_view"
+                ]
+              },
+              "view_type": {
+                "type": "integer",
+                "format": "int32"
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "Seconds between checks (60 to 604800); `null`: the folder's, else\nautomatic.",
+            "required": [
+              "op"
+            ],
+            "properties": {
+              "op": {
+                "type": "string",
+                "enum": [
+                  "set_interval"
+                ]
+              },
+              "refresh_interval_secs": {
+                "type": [
+                  "integer",
+                  "null"
+                ],
+                "format": "int32"
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "Pause or resume fetching.",
+            "required": [
+              "paused",
+              "op"
+            ],
+            "properties": {
+              "op": {
+                "type": "string",
+                "enum": [
+                  "set_paused"
+                ]
+              },
+              "paused": {
+                "type": "boolean"
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "Fetch full text for new entries; `null` follows the folder.",
+            "required": [
+              "op"
+            ],
+            "properties": {
+              "full_text": {
+                "type": [
+                  "boolean",
+                  "null"
+                ]
+              },
+              "op": {
+                "type": "string",
+                "enum": [
+                  "set_full_text"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "Leave out of the All timelines; `null` follows the folder.",
+            "required": [
+              "op"
+            ],
+            "properties": {
+              "hide_from_all": {
+                "type": [
+                  "boolean",
+                  "null"
+                ]
+              },
+              "op": {
+                "type": "string",
+                "enum": [
+                  "set_hide_from_all"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "Mark the feeds' entries read, up to `until` (default now).",
+            "required": [
+              "op"
+            ],
+            "properties": {
+              "op": {
+                "type": "string",
+                "enum": [
+                  "mark_read"
+                ]
+              },
+              "until": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "format": "date-time"
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "Fetch now (paused feeds, feeds checked in the last minute and failing\nfeeds that are backing off are skipped).",
+            "required": [
+              "op"
+            ],
+            "properties": {
+              "op": {
+                "type": "string",
+                "enum": [
+                  "refresh"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "Unsubscribe. Undo with `POST /api/v1/subscriptions/restore`.",
+            "required": [
+              "op"
+            ],
+            "properties": {
+              "op": {
+                "type": "string",
+                "enum": [
+                  "unsubscribe"
+                ]
+              }
+            }
+          }
+        ],
+        "description": "What to do to every subscription named."
+      },
+      "BulkChange": {
+        "type": "object",
+        "required": [
+          "ids",
+          "action"
+        ],
+        "properties": {
+          "action": {
+            "$ref": "#/components/schemas/BulkAction"
+          },
+          "ids": {
+            "type": "array",
+            "items": {
+              "type": "integer",
+              "format": "int64"
+            },
+            "description": "Your subscription ids, at most 1000. One that isn't yours fails the\nwhole request (404) and nothing changes."
+          }
+        }
+      },
+      "BulkResult": {
+        "type": "object",
+        "required": [
+          "count"
+        ],
+        "properties": {
+          "count": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Subscriptions changed; for `refresh`, feeds queued; for `mark_read`,\nentries marked.",
+            "minimum": 0
+          }
+        }
       },
       "Condition": {
         "type": "object",
@@ -3212,9 +3646,45 @@
           "created_at"
         ],
         "properties": {
+          "color": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "One of [`FOLDER_COLORS`]."
+          },
           "created_at": {
             "type": "string",
             "format": "date-time"
+          },
+          "default_view": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "The view new subscriptions here get; `None` follows the parent."
+          },
+          "full_text": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "Fetch full text for new entries of the feeds inside; `None` follows\nthe parent."
+          },
+          "hide_from_all": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "Leave the feeds inside out of the All timelines; `None` follows the\nparent."
+          },
+          "icon": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "A short emoji or symbol shown instead of the folder icon."
           },
           "id": {
             "type": "integer",
@@ -3230,6 +3700,14 @@
             ],
             "format": "int64"
           },
+          "refresh_interval_secs": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "Seconds between checks for the feeds inside; `None` follows the parent."
+          },
           "sort_order": {
             "type": "number",
             "format": "double"
@@ -3238,8 +3716,44 @@
       },
       "FolderPatch": {
         "type": "object",
-        "description": "A partial update. Send `\"parent_id\": null` to move a folder to the top\nlevel; leave the field out to keep it where it is.",
+        "description": "A partial update. Send `\"parent_id\": null` to move a folder to the top\nlevel; leave the field out to keep it where it is. The same goes for the\nother nullable fields: `null` clears a setting (the folder then follows\nits parent), a missing field keeps it.",
         "properties": {
+          "color": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "red, orange, yellow, green, teal, blue, purple or grey."
+          },
+          "default_view": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "The view new subscriptions in this folder get (0 to 5)."
+          },
+          "full_text": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "Fetch the full article for new entries of the feeds inside."
+          },
+          "hide_from_all": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "Leave the feeds inside out of the All timelines."
+          },
+          "icon": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "A short emoji shown instead of the folder icon (1 to 16 characters)."
+          },
           "name": {
             "type": [
               "string",
@@ -3252,6 +3766,83 @@
               "null"
             ],
             "format": "int64"
+          },
+          "refresh_interval_secs": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "Seconds between checks for the feeds inside (60 to 604800)."
+          },
+          "sort_order": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double"
+          }
+        }
+      },
+      "FolderSnapshot": {
+        "type": "object",
+        "description": "A deleted folder as it was. `id` and `parent_id` are the old ids: a\n`parent_id` that names another folder in the same request is mapped to\nits new id; otherwise it must be one of your folders (or it goes to the\ntop level).",
+        "required": [
+          "id",
+          "name"
+        ],
+        "properties": {
+          "color": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "default_view": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32"
+          },
+          "full_text": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "hide_from_all": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "icon": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "name": {
+            "type": "string"
+          },
+          "parent_id": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "refresh_interval_secs": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32"
           },
           "sort_order": {
             "type": [
@@ -3270,6 +3861,23 @@
         "properties": {
           "status": {
             "type": "string"
+          }
+        }
+      },
+      "IdChange": {
+        "type": "object",
+        "required": [
+          "old_id",
+          "new_id"
+        ],
+        "properties": {
+          "new_id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "old_id": {
+            "type": "integer",
+            "format": "int64"
           }
         }
       },
@@ -3708,9 +4316,12 @@
             "description": "The feed: an `http(s)://` URL, an `rsshub://route`, or a profile\naddress on a popular site that maps to its feed. Use\n`POST /api/v1/discover` first to find the feed of other web pages."
           },
           "view_type": {
-            "type": "integer",
+            "type": [
+              "integer",
+              "null"
+            ],
             "format": "int32",
-            "description": "0 articles, 1 social, 2 pictures, 3 videos, 4 audio, 5 notifications."
+            "description": "0 articles, 1 social, 2 pictures, 3 videos, 4 audio, 5 notifications.\nAbsent: the folder's default view, else articles."
           }
         }
       },
@@ -3870,6 +4481,32 @@
           }
         }
       },
+      "RefreshQueued": {
+        "type": "object",
+        "required": [
+          "queued"
+        ],
+        "properties": {
+          "queued": {
+            "type": "integer",
+            "description": "Feeds queued for a fetch.",
+            "minimum": 0
+          }
+        }
+      },
+      "RefreshRequest": {
+        "type": "object",
+        "properties": {
+          "folder_id": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Only the feeds in this folder and its subfolders; absent: all."
+          }
+        }
+      },
       "Registration": {
         "type": "string",
         "description": "Who may create an account. The very first account can always be created\n(it becomes the admin).",
@@ -3878,6 +4515,58 @@
           "invite_only",
           "closed"
         ]
+      },
+      "RestoreFolders": {
+        "type": "object",
+        "required": [
+          "folders"
+        ],
+        "properties": {
+          "folders": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/FolderSnapshot"
+            },
+            "description": "At most 2000."
+          },
+          "subscriptions": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SubscriptionPlacement"
+            },
+            "description": "Subscriptions to move back in (ones that are gone are skipped)."
+          }
+        }
+      },
+      "RestoreSubscriptions": {
+        "type": "object",
+        "required": [
+          "subscriptions"
+        ],
+        "properties": {
+          "subscriptions": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SubscriptionSnapshot"
+            },
+            "description": "At most 1000."
+          }
+        }
+      },
+      "RestoredFolders": {
+        "type": "object",
+        "required": [
+          "folders"
+        ],
+        "properties": {
+          "folders": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/IdChange"
+            },
+            "description": "The new id of every folder restored."
+          }
+        }
       },
       "RewritePreview": {
         "type": "object",
@@ -4534,7 +5223,8 @@
           "sort_order",
           "created_at",
           "unread_count",
-          "error_count"
+          "error_count",
+          "paused"
         ],
         "properties": {
           "created_at": {
@@ -4551,6 +5241,14 @@
             "type": "integer",
             "format": "int32"
           },
+          "error_since": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "When the current run of failures started."
+          },
           "feed_id": {
             "type": "integer",
             "format": "int64"
@@ -4562,6 +5260,20 @@
             ],
             "format": "int64"
           },
+          "full_text": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "Fetch the article from the website for new entries; `None` follows\nthe folder."
+          },
+          "hide_from_all": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "Leave the feed out of the All timelines; `None` follows the folder."
+          },
           "id": {
             "type": "integer",
             "format": "int64"
@@ -4571,6 +5283,14 @@
               "string",
               "null"
             ]
+          },
+          "last_checked_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "When the server last tried to fetch the feed."
           },
           "last_error": {
             "type": [
@@ -4584,6 +5304,18 @@
               "null"
             ],
             "format": "date-time"
+          },
+          "paused": {
+            "type": "boolean",
+            "description": "Not fetched while paused (unless another subscriber still follows\nthe feed)."
+          },
+          "refresh_interval_secs": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "Seconds between checks; `None` follows the folder, else automatic."
           },
           "site_url": {
             "type": [
@@ -4624,6 +5356,35 @@
             ],
             "format": "int64"
           },
+          "full_text": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "Fetch the full article for new entries; `null` follows the folder."
+          },
+          "hide_from_all": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "Leave the feed out of the All timelines; `null` follows the folder."
+          },
+          "paused": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "Stop fetching the feed (while nobody else who follows it is active)."
+          },
+          "refresh_interval_secs": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "Seconds between checks (60 to 604800); `null`: the folder's, else\nautomatic."
+          },
           "sort_order": {
             "type": [
               "number",
@@ -4643,6 +5404,119 @@
               "null"
             ],
             "format": "int32"
+          }
+        }
+      },
+      "SubscriptionPlacement": {
+        "type": "object",
+        "description": "Puts a subscription back into a restored folder.",
+        "required": [
+          "subscription_id",
+          "folder_id"
+        ],
+        "properties": {
+          "folder_id": {
+            "type": "integer",
+            "format": "int64",
+            "description": "The folder's old id (from the snapshot)."
+          },
+          "subscription_id": {
+            "type": "integer",
+            "format": "int64"
+          }
+        }
+      },
+      "SubscriptionSnapshot": {
+        "type": "object",
+        "description": "A subscription as it was, to subscribe again with all its settings.",
+        "required": [
+          "url",
+          "view_type"
+        ],
+        "properties": {
+          "folder_id": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "The folder; an unknown one puts it at the top level."
+          },
+          "full_text": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "hide_from_all": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "paused": {
+            "type": "boolean"
+          },
+          "refresh_interval_secs": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32"
+          },
+          "sort_order": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double"
+          },
+          "title": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The custom title (`custom_title`), if any."
+          },
+          "url": {
+            "type": "string",
+            "description": "The feed address (`url` of the subscription)."
+          },
+          "view_type": {
+            "type": "integer",
+            "format": "int32"
+          }
+        }
+      },
+      "SubscriptionStats": {
+        "type": "object",
+        "description": "A feed's activity, for the feed manager.",
+        "required": [
+          "subscription_id",
+          "feed_id",
+          "entries_30d"
+        ],
+        "properties": {
+          "entries_30d": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Entries in the last 30 days."
+          },
+          "feed_id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "latest_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "When the newest entry was published (timeline time)."
+          },
+          "subscription_id": {
+            "type": "integer",
+            "format": "int64"
           }
         }
       },

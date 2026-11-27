@@ -406,3 +406,105 @@ async fn rules_act_for_their_owner_only(pool: sqlx::PgPool) {
     assert_eq!(theirs_listed.len(), 2);
     assert!(theirs_listed.iter().all(|e| e.read_at.is_none()));
 }
+
+#[sqlx::test(migrator = "lumen_store::MIGRATOR")]
+async fn subscriber_settings_shape_schedule_and_full_text(pool: sqlx::PgPool) {
+    let s = setup(pool).await;
+    let server = MockServer::start().await;
+    let base = server.uri();
+    let rss = format!(
+        r#"<?xml version="1.0"?><rss version="2.0"><channel><title>Long reads</title>
+        <item><guid>a</guid><title>Article</title><link>{base}/article</link>
+          <description>Teaser.</description></item></channel></rss>"#
+    );
+    let page = format!(
+        "<html><body><nav>Home</nav><article><h1>Article</h1>{}</article></body></html>",
+        "<p>The whole article text goes on for a while so the extractor keeps it.</p>".repeat(6)
+    );
+    Mock::given(method("GET"))
+        .and(path("/feed.xml"))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .insert_header("content-type", "application/rss+xml")
+                .set_body_string(rss),
+        )
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/article"))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .insert_header("content-type", "text/html")
+                .set_body_string(page),
+        )
+        .mount(&server)
+        .await;
+    let feed = s
+        .store
+        .upsert_feed(&format!("{base}/feed.xml"))
+        .await
+        .unwrap();
+    let sub = s
+        .store
+        .subscribe(s.user, feed.id, &NewSubscription::default())
+        .await
+        .unwrap();
+    // Every subscriber asks for a day, and for full text.
+    s.store
+        .update_subscription(
+            s.user,
+            sub.id,
+            &lumen_store::SubscriptionPatch {
+                refresh_interval_secs: Some(Some(86_400)),
+                full_text: Some(Some(true)),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        s.refresher.refresh(feed.id).await.unwrap(),
+        Outcome::Updated { new_entries: 1 }
+    );
+    let next = s.store.feed(feed.id).await.unwrap().next_check_at - chrono::Utc::now();
+    assert!(
+        next > chrono::Duration::hours(21) && next < chrono::Duration::hours(27),
+        "{next}"
+    );
+
+    // The new entry's full text was queued; running the job stores it.
+    assert_eq!(s.store.job_count().await.unwrap(), 1);
+    let entry = s
+        .store
+        .entries(
+            s.user,
+            &EntryQuery {
+                limit: 1,
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap()[0]
+        .id;
+    s.refresher.full_text(entry).await.unwrap();
+    let full = s.store.entry(s.user, entry).await.unwrap().content_full;
+    assert!(full.unwrap_or_default().contains("whole article text"));
+
+    // Paused by its only subscriber: not scheduled.
+    s.store
+        .update_subscription(
+            s.user,
+            sub.id,
+            &lumen_store::SubscriptionPatch {
+                paused: Some(true),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+    s.store
+        .record_not_modified(feed.id, chrono::Utc::now() - chrono::Duration::minutes(1))
+        .await
+        .unwrap();
+    assert!(s.store.due_feed_ids(10).await.unwrap().is_empty());
+}
