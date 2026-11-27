@@ -54,12 +54,16 @@ unread counts.
 
 ## Release
 
-Push a tag `desktop-vX.Y.Z` matching `version` in `tauri.conf.json`.
-`release-desktop.yml` then builds the web client and bundles for macOS (Apple
-silicon and Intel), Windows and Linux into a draft release. For signed
-updates, set these:
-- the `TAURI_SIGNING_PRIVATE_KEY` and `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`
-  secrets
-- the `LUMEN_UPDATER_PUBKEY` variable
+There is no hosted CI (the repository is private on GitHub's free plan), so
+releases are built by hand on each platform:
 
-For macOS signing and notarisation, also set the `APPLE_*` secrets.
+1. Run `scripts/check.sh all` from the repository root.
+2. Set `version` in `tauri.conf.json`, then on each OS run
+   `cargo tauri build` in `apps/desktop` (it builds the web client first).
+   macOS: build on Apple silicon and Intel, or pass
+   `--target universal-apple-darwin`.
+3. For signed updates, export `TAURI_SIGNING_PRIVATE_KEY` and
+   `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` and build with `LUMEN_UPDATER_PUBKEY`
+   set; for macOS signing and notarisation, the `APPLE_*` variables.
+4. Publish: `gh release create desktop-vX.Y.Z <bundles> latest.json --draft`
+   (the updater reads `latest.json` from the latest release).

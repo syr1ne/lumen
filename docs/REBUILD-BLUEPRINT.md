@@ -70,7 +70,7 @@ lumen/
 │  │  ├─ src/ capabilities/ icons/ tauri.conf.json
 │  ├─ android/README.md        "Native Kotlin client, not started"
 │  └─ ios/README.md            "Native Swift client, not started"
-├─ .github/workflows/          one workflow per app (§8)
+├─ scripts/check.sh           every check, run locally (§8: no hosted CI)
 ├─ docs/ ARCHITECTURE.md FEATURES.md PERFORMANCE.md ADR/
 ├─ rust-toolchain.toml         pinned stable version (both workspaces)
 └─ README.md
@@ -160,6 +160,11 @@ self-contained module.
   gzip, first paint from cache ≤ 300 ms, timeline 60 fps at 10k entries.
 
 ## 8. CI: one workflow per app
+
+**Update (2026-11-27): hosted CI removed.** The repository is private on
+GitHub's free plan and Actions jobs were refused for minutes/billing, so the
+owner chose no hosted CI. `scripts/check.sh` runs these checks locally and
+releases are built by hand (see ADR 0014). The table below is the original plan.
 
 | Workflow | Runs when these change | Does |
 |---|---|---|
