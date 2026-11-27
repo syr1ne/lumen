@@ -172,25 +172,6 @@ impl Guard {
             guard: self.clone(),
         })
     }
-
-    /// Resolve `host:port` for a non-HTTP connection, keeping only addresses
-    /// the server may reach.
-    pub async fn resolve_host(&self, host: &str, port: u16) -> Result<Vec<SocketAddr>, String> {
-        let addrs: Vec<SocketAddr> = tokio::net::lookup_host((host, port))
-            .await
-            .map_err(|e| format!("couldn't find {host}: {e}"))?
-            .collect();
-        let ok: Vec<SocketAddr> = addrs
-            .into_iter()
-            .filter(|a| self.allows(host, a.ip()))
-            .collect();
-        if ok.is_empty() {
-            return Err(format!(
-                "Lumen doesn't connect to {host} (a refused address)"
-            ));
-        }
-        Ok(ok)
-    }
 }
 
 fn v4_allowed(v: Ipv4Addr, block_private: bool) -> bool {
@@ -273,24 +254,6 @@ impl Resolve for GuardedResolver {
             Ok(Box::new(ok.into_iter()) as Addrs)
         })
     }
-}
-
-/// Most bytes read from a response whose size the server doesn't control
-/// (AI providers, MCP servers, notification services…).
-pub const BODY_LIMIT: usize = 8 * 1024 * 1024;
-
-/// Read at most `max` bytes of a response body; anything beyond is dropped,
-/// so an endless or huge answer can't exhaust memory.
-pub async fn bytes_limited(mut resp: reqwest::Response, max: usize) -> reqwest::Result<Vec<u8>> {
-    let mut out = Vec::new();
-    while let Some(chunk) = resp.chunk().await? {
-        let room = max.saturating_sub(out.len());
-        out.extend_from_slice(&chunk[..chunk.len().min(room)]);
-        if out.len() >= max {
-            break;
-        }
-    }
-    Ok(out)
 }
 
 #[cfg(test)]
@@ -403,14 +366,14 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn resolver_and_resolve_host_drop_refused_addresses() {
-        let g = Guard::new(PrivateNetworks::Block, [""; 0]);
-        assert!(g.resolve_host("localhost", 80).await.is_err());
+    async fn resolver_drops_refused_addresses() {
+        let blocked = Guard::new(PrivateNetworks::Block, [""; 0]);
         let name: Name = "localhost".parse().unwrap();
-        assert!(g.resolver().resolve(name).await.is_err());
+        assert!(blocked.resolver().resolve(name).await.is_err());
 
         let open = Guard::new(PrivateNetworks::Allow, [""; 0]);
-        let addrs = open.resolve_host("localhost", 80).await.unwrap();
-        assert!(addrs.iter().all(|a| a.ip().is_loopback()));
+        let name: Name = "localhost".parse().unwrap();
+        let addrs: Vec<_> = open.resolver().resolve(name).await.unwrap().collect();
+        assert!(!addrs.is_empty() && addrs.iter().all(|a| a.ip().is_loopback()));
     }
 }

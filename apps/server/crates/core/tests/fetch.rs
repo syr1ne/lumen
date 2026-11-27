@@ -57,7 +57,16 @@ async fn conditional_get_round_trip() {
     assert_eq!(first.max_age, Some(600));
     assert_eq!(first.moved_permanently_to, None);
 
-    let again = f.fetch(&url, &first.validators()).await.unwrap();
+    let again = f
+        .fetch(
+            &url,
+            &Validators {
+                etag: first.etag.clone(),
+                last_modified: first.last_modified.clone(),
+            },
+        )
+        .await
+        .unwrap();
     // (wiremock's header matcher splits on commas, so check the date here.)
     let sent = server.received_requests().await.unwrap();
     assert_eq!(

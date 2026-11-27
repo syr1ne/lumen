@@ -142,15 +142,7 @@ pub struct Fetched {
     pub moved_permanently_to: Option<String>,
 }
 
-impl Fetched {
-    /// The validators to send on the next fetch of the same URL.
-    pub fn validators(&self) -> Validators {
-        Validators {
-            etag: self.etag.clone(),
-            last_modified: self.last_modified.clone(),
-        }
-    }
-}
+impl Fetched {}
 
 /// An HTTP client bound to a [`Guard`]. Cheap to clone.
 #[derive(Debug, Clone)]

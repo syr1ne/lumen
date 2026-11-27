@@ -28,10 +28,7 @@ pub use fetch::{FetchError, FetchOutcome, FetchSettings, Fetched, Fetcher, Valid
 pub use net::{Guard, PrivateNetworks};
 pub use parse::{
     Attachment, ExtraLink, Media, MediaKind, ParseError, ParsedEntry, ParsedFeed, parse_feed,
-    suggest_view,
 };
 pub use rsshub::{RsshubInstance, RsshubSettings};
-pub use source::{
-    FetchedFeed, ResolvedInput, SourceError, discover_input, fetch_feed, resolve_input,
-};
+pub use source::{ResolvedInput, SourceError, discover_input, resolve_input};
 pub use view::ViewType;

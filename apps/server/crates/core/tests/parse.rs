@@ -1,6 +1,6 @@
 //! Feed parsing against fixture documents.
 
-use lumen_core::{MediaKind, ViewType, parse::updates_per_week, parse_feed, suggest_view};
+use lumen_core::{MediaKind, parse_feed};
 
 fn fixture(name: &str) -> Vec<u8> {
     std::fs::read(format!(
@@ -21,10 +21,6 @@ fn rss2_relative_urls_sanitising_and_metadata() {
     assert_eq!(f.site_url.as_deref(), Some("https://blog.example.com/"));
     assert_eq!(f.language.as_deref(), Some("en-gb"));
     assert_eq!(f.ttl, Some(90));
-    assert_eq!(
-        f.websub_hub.as_deref(),
-        Some("https://pubsubhubbub.appspot.com/")
-    );
 
     let first = &f.entries[0];
     assert_eq!(first.title.as_deref(), Some("First <post>"));
@@ -122,7 +118,6 @@ fn youtube_media_rss_suggests_videos() {
             .iter()
             .any(|m| m.preview_url.as_deref() == Some("https://i1.ytimg.com/vi/abc/hqdefault.jpg"))
     );
-    assert_eq!(suggest_view(&f), ViewType::Videos);
 }
 
 #[test]
@@ -189,7 +184,6 @@ fn podcast_itunes_duration_and_artwork() {
     assert_eq!(ep2.attachments[0].duration_secs, Some(3723));
     assert_eq!(ep2.media[0].url, "https://pod.example/ep2.jpg");
     assert_eq!(f.entries[1].attachments[0].duration_secs, Some(754));
-    assert_eq!(suggest_view(&f), ViewType::Audio);
     // `<podcast:transcript>`: the timed (VTT) one wins, resolved against the feed.
     let t = ep2.attachments.iter().find(|a| a.is_transcript()).unwrap();
     assert_eq!(t.url, "https://pod.example/ep2.vtt");
@@ -198,7 +192,6 @@ fn podcast_itunes_duration_and_artwork() {
         ep2.attachments.iter().filter(|a| a.is_transcript()).count(),
         1
     );
-    assert!(ep2.attachments[0].is_audio());
     assert!(f.entries[1].attachments.iter().all(|a| !a.is_transcript()));
 }
 
@@ -210,20 +203,6 @@ fn duration_formats() {
     assert_eq!(parse_duration("754.4"), Some(754));
     assert_eq!(parse_duration(""), None);
     assert_eq!(parse_duration("abc"), None);
-}
-
-#[test]
-fn update_rate_from_entry_dates() {
-    let mut f = lumen_core::ParsedFeed::default();
-    assert_eq!(updates_per_week(&f), None);
-    let week = 7 * 86_400_000;
-    for t in [0, week, 2 * week] {
-        f.entries.push(lumen_core::ParsedEntry {
-            published_at: Some(t),
-            ..Default::default()
-        });
-    }
-    assert_eq!(updates_per_week(&f), Some(1.0));
 }
 
 #[test]

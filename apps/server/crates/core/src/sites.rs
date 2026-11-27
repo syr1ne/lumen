@@ -33,52 +33,6 @@ pub enum SiteFeed {
     },
 }
 
-/// RSSHub route prefixes for sites whose routes only work on an instance
-/// that has the site's credentials configured. The public instance refuses
-/// them (X answers 404, Instagram 403).
-const NEEDS_LOGIN: &[(&str, &str)] = &[("twitter/", "X"), ("instagram/", "Instagram")];
-
-/// Other routes this module produces, for clearer error messages.
-const ROUTE_SITES: &[(&str, &str)] = &[
-    ("threads/", "Threads"),
-    ("tiktok/", "TikTok"),
-    ("telegram/", "Telegram"),
-];
-
-/// The site an RSSHub route belongs to, and whether it needs credentials on
-/// the instance.
-pub fn route_site(route: &str) -> Option<(&'static str, bool)> {
-    let route = route.trim_start_matches('/');
-    NEEDS_LOGIN
-        .iter()
-        .find(|(p, _)| route.starts_with(p))
-        .map(|(_, s)| (*s, true))
-        .or_else(|| {
-            ROUTE_SITES
-                .iter()
-                .find(|(p, _)| route.starts_with(p))
-                .map(|(_, s)| (*s, false))
-        })
-}
-
-/// The message shown when RSSHub can't serve a route.
-pub fn rsshub_failure(route: &str, instance: &str, error: &str) -> String {
-    match route_site(route) {
-        Some((site, true)) => format!(
-            "{site} has no RSS feed of its own, so Lumen asked RSSHub ({instance}), which \
-             refused ({error}). {site} feeds need an RSSHub instance with {site} credentials \
-             set up; the public instance doesn't serve them. Add your own instance under \
-             Settings › Feeds › RSSHub instance."
-        ),
-        Some((site, false)) => format!(
-            "{site} has no RSS feed of its own, and RSSHub ({instance}) couldn't provide one \
-             ({error}). Try again later, or use another instance under Settings › Feeds › \
-             RSSHub instance."
-        ),
-        None => format!("RSSHub ({instance}) couldn't provide this feed ({error})."),
-    }
-}
-
 impl SiteFeed {
     /// What to fetch or subscribe to: a feed URL or an `rsshub://` address.
     pub fn address(&self) -> Option<String> {
@@ -342,20 +296,5 @@ mod tests {
             map("https://www.facebook.com/nasa"),
             Some(SiteFeed::Unsupported { site: "Facebook" })
         );
-    }
-
-    #[test]
-    fn explains_rsshub_failures() {
-        let m = rsshub_failure(
-            "twitter/user/nasa",
-            "https://rsshub.app",
-            "HTTP 404 Not Found",
-        );
-        assert!(m.contains("X credentials"), "{m}");
-        assert!(m.contains("https://rsshub.app"));
-        let m = rsshub_failure("threads/zuck", "https://rsshub.app", "HTTP 503");
-        assert!(m.contains("Threads") && !m.contains("credentials"), "{m}");
-        assert_eq!(route_site("instagram/user/x"), Some(("Instagram", true)));
-        assert_eq!(route_site("github/repos/x"), None);
     }
 }

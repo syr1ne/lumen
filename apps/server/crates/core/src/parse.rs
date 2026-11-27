@@ -9,10 +9,7 @@ use feed_rs::model::{self, Text};
 use serde::{Deserialize, Serialize};
 use url::Url;
 
-use crate::{
-    sanitize::{collapse_ws, extract_images, html_to_text, sanitize_html, truncate},
-    view::ViewType,
-};
+use crate::sanitize::{collapse_ws, extract_images, html_to_text, sanitize_html, truncate};
 
 const DESCRIPTION_CHARS: usize = 400;
 const FEED_DESCRIPTION_CHARS: usize = 1000;
@@ -33,10 +30,6 @@ pub struct ParsedFeed {
     pub language: Option<String>,
     /// Minutes, from `<ttl>`.
     pub ttl: Option<i64>,
-    /// WebSub hub (`rel="hub"`).
-    pub websub_hub: Option<String>,
-    /// WebSub topic (`rel="self"`).
-    pub websub_self: Option<String>,
     /// Entries in document order (duplicates included; the store dedupes).
     pub entries: Vec<ParsedEntry>,
 }
@@ -157,21 +150,6 @@ impl Attachment {
     pub fn is_transcript(&self) -> bool {
         self.rel.as_deref() == Some("transcript")
     }
-
-    /// Playable in an `<audio>` element.
-    pub fn is_audio(&self) -> bool {
-        const EXTENSIONS: [&str; 7] = [".mp3", ".m4a", ".aac", ".ogg", ".opus", ".wav", ".flac"];
-        if self.is_transcript() {
-            return false;
-        }
-        match self.mime.as_deref() {
-            Some(m) => m.starts_with("audio/"),
-            None => {
-                let path = url_path(&self.url);
-                EXTENSIONS.iter().any(|ext| path.ends_with(ext))
-            }
-        }
-    }
 }
 
 /// A related link attached to an entry (JSON Feed `_extra.links`): e.g. the
@@ -226,13 +204,6 @@ pub fn parse_feed(body: &[u8], feed_url: &str) -> Result<ParsedFeed, ParseError>
         .and_then(|s| Url::parse(s).ok())
         .or(feed_base.clone());
 
-    let link_with_rel = |rel: &str| {
-        feed.links
-            .iter()
-            .find(|l| l.rel.as_deref() == Some(rel))
-            .and_then(|l| resolve(&l.href, feed_base.as_ref()))
-    };
-
     let now = chrono::Utc::now().timestamp_millis();
     let json_extras = json_feed_extras(body);
     let itunes = itunes_item_extras(body);
@@ -286,8 +257,6 @@ pub fn parse_feed(body: &[u8], feed_url: &str) -> Result<ParsedFeed, ParseError>
             .and_then(|i| resolve(&i.uri, site_base.as_ref())),
         language: feed.language.clone(),
         ttl: feed.ttl.map(i64::from),
-        websub_hub: link_with_rel("hub"),
-        websub_self: link_with_rel("self"),
         site_url,
         entries,
     })
@@ -504,10 +473,13 @@ pub fn resolve(href: &str, base: Option<&Url>) -> Option<String> {
     if href.is_empty() {
         return None;
     }
-    match Url::parse(href) {
-        Ok(u) => Some(u.to_string()),
-        Err(_) => base.and_then(|b| b.join(href).ok()).map(|u| u.to_string()),
-    }
+    let url = match Url::parse(href) {
+        Ok(u) => u,
+        Err(_) => base.and_then(|b| b.join(href).ok())?,
+    };
+    // Only web addresses: links from feeds end up in `href`s and players,
+    // so `javascript:`, `data:` and the like are dropped here.
+    matches!(url.scheme(), "http" | "https").then(|| url.to_string())
 }
 
 fn is_html(t: &Text) -> bool {
@@ -798,56 +770,27 @@ pub fn parse_duration(s: &str) -> Option<u64> {
     (total.is_finite() && total >= 0.0).then_some(total.round() as u64)
 }
 
-/// Average posts per week across the feed's dated entries.
-pub fn updates_per_week(p: &ParsedFeed) -> Option<f64> {
-    let mut ts: Vec<i64> = p.entries.iter().filter_map(|e| e.published_at).collect();
-    if ts.len() < 2 {
-        return None;
-    }
-    ts.sort_unstable();
-    let span_weeks = (ts[ts.len() - 1] - ts[0]) as f64 / (7.0 * 86_400_000.0);
-    if span_weeks <= 0.0 {
-        return None;
-    }
-    Some(((ts.len() - 1) as f64 / span_weeks * 10.0).round() / 10.0)
-}
-
-/// Guess the best view from a feed's contents.
-pub fn suggest_view(p: &ParsedFeed) -> ViewType {
-    let n = p.entries.len().max(1);
-    let most =
-        |pred: &dyn Fn(&ParsedEntry) -> bool| p.entries.iter().filter(|e| pred(e)).count() * 2 > n;
-    let host = p.site_url.as_deref().unwrap_or("");
-    if host.contains("youtube.com") || host.contains("bilibili.com") || host.contains("vimeo.com") {
-        return ViewType::Videos;
-    }
-    if most(&|e| {
-        e.attachments
-            .iter()
-            .any(|a| a.mime.as_deref().is_some_and(|m| m.starts_with("audio/")))
-    }) {
-        return ViewType::Audio;
-    }
-    if most(&|e| e.media.iter().any(|m| m.kind == MediaKind::Video)) {
-        return ViewType::Videos;
-    }
-    // Picture feeds: images and almost no text.
-    if most(&|e| {
-        e.media.iter().any(|m| m.kind == MediaKind::Image)
-            && e.description.as_deref().map_or(0, |d| d.chars().count()) < 80
-    }) {
-        return ViewType::Pictures;
-    }
-    // Social: short posts, mostly no titles.
-    if most(&|e| e.title.is_none() || e.title == e.description) {
-        return ViewType::Social;
-    }
-    ViewType::Articles
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn links_are_web_addresses_only() {
+        let base = Url::parse("https://blog.example/posts/").ok();
+        assert_eq!(
+            resolve("a.html", base.as_ref()).as_deref(),
+            Some("https://blog.example/posts/a.html")
+        );
+        for bad in [
+            "javascript:alert(1)",
+            " JAVASCRIPT:alert(1)",
+            "data:text/html,x",
+            "file:///etc/passwd",
+            "vbscript:x",
+        ] {
+            assert_eq!(resolve(bad, base.as_ref()), None, "{bad}");
+        }
+    }
 
     #[test]
     fn itunes_extras_survive_entities_in_guids() {
