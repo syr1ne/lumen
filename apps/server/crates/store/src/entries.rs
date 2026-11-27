@@ -76,6 +76,9 @@ pub struct Entry {
     pub extra_links: serde_json::Value,
     pub categories: Vec<String>,
     pub language: Option<String>,
+    /// When a rule (or the user) hid it: hidden entries are left out of the
+    /// user's lists and unread counts but still open by id.
+    pub hidden_at: Option<DateTime<Utc>>,
 }
 
 /// Timeline filters. Everything is optional; the default lists every
@@ -107,6 +110,51 @@ pub struct EntryStatePatch {
     pub read: Option<bool>,
     pub starred: Option<bool>,
     pub read_later: Option<bool>,
+}
+
+/// Candidates for the rules engine: a smart folder page, "run on existing".
+/// Like the timeline, only subscribed feeds and never hidden entries.
+#[derive(Debug, Clone, Default)]
+pub struct ScanQuery {
+    pub feed_id: Option<i64>,
+    /// A folder and all of its subfolders.
+    pub folder_id: Option<i64>,
+    pub view_type: Option<i16>,
+    pub unread_only: bool,
+    /// Only entries whose timeline time is at or after this.
+    pub since: Option<DateTime<Utc>>,
+    /// Keyset cursor, as in [`EntryQuery::before`].
+    pub before: Option<(DateTime<Utc>, i64)>,
+    pub limit: i64,
+    /// Load `content_html` (only when a condition looks at the content;
+    /// otherwise it comes back `None`).
+    pub with_content: bool,
+}
+
+/// An entry's shared data, as the rules engine sees it.
+#[derive(Debug, Clone, sqlx::FromRow)]
+pub struct RuleEntry {
+    pub id: i64,
+    pub feed_id: i64,
+    pub title: Option<String>,
+    pub url: Option<String>,
+    pub author: Option<String>,
+    pub summary: Option<String>,
+    pub content_html: Option<String>,
+    pub media: serde_json::Value,
+    pub attachments: serde_json::Value,
+    pub categories: Vec<String>,
+}
+
+/// State changes rules make to one entry for one user. Flags only ever set
+/// state (a rule never marks unread or unstars).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct RuleEffect {
+    pub entry_id: i64,
+    pub read: bool,
+    pub star: bool,
+    pub read_later: bool,
+    pub hide: bool,
 }
 
 /// What "mark all as read" covers.
@@ -271,6 +319,13 @@ fn from_visible(qb: &mut QueryBuilder<Postgres>, user_id: i64, subscribed_only: 
         .push(" WHERE (s.id IS NOT NULL OR st.starred_at IS NOT NULL OR st.read_later_at IS NOT NULL)");
 }
 
+/// The entry is one `user_id` can see: a subscribed feed's, or saved.
+const VISIBLE_TO_USER_1: &str = "(EXISTS (SELECT 1 FROM subscriptions s
+                  WHERE s.feed_id = e.feed_id AND s.user_id = $1)
+         OR EXISTS (SELECT 1 FROM entry_states x
+                    WHERE x.entry_id = e.id AND x.user_id = $1
+                      AND (x.starred_at IS NOT NULL OR x.read_later_at IS NOT NULL)))";
+
 /// `AND s.folder_id IN (folder and descendants, owned by the user)`.
 fn push_folder_filter(qb: &mut QueryBuilder<Postgres>, user_id: i64, folder_id: i64) {
     qb.push(
@@ -374,6 +429,7 @@ impl Store {
         let mut qb = QueryBuilder::new("SELECT ");
         qb.push(SUMMARY_COLUMNS);
         from_visible(&mut qb, user_id, !saved);
+        qb.push(" AND st.hidden_at IS NULL");
         if let Some(feed_id) = q.feed_id {
             qb.push(" AND e.feed_id = ").push_bind(feed_id);
         }
@@ -415,7 +471,7 @@ impl Store {
         let mut qb = QueryBuilder::new("SELECT ");
         qb.push(SUMMARY_COLUMNS).push(
             ", e.content_html, e.content_full, e.attachments, e.extra_links, e.categories,
-                 e.language",
+                 e.language, st.hidden_at",
         );
         from_visible(&mut qb, user_id, false);
         qb.push(" AND e.id = ").push_bind(id);
@@ -487,7 +543,7 @@ impl Store {
             .push_bind(until)
             .push("::TIMESTAMPTZ, now()) AND NOT EXISTS (SELECT 1 FROM entry_states x WHERE x.entry_id = e.id AND x.user_id = ")
             .push_bind(user_id)
-            .push(" AND x.read_at IS NOT NULL)");
+            .push(" AND (x.read_at IS NOT NULL OR x.hidden_at IS NOT NULL))");
         match scope {
             MarkReadScope::All => {}
             MarkReadScope::Feed(feed_id) => {
@@ -502,6 +558,151 @@ impl Store {
             " ON CONFLICT (user_id, entry_id) DO UPDATE SET read_at = COALESCE(st.read_at, now())",
         );
         Ok(qb.build().execute(&self.pool).await?.rows_affected())
+    }
+}
+
+impl Store {
+    /// Hides or un-hides entries the user can see. Returns the ids changed.
+    pub async fn set_hidden(
+        &self,
+        user_id: i64,
+        ids: &[i64],
+        hidden: bool,
+    ) -> StoreResult<Vec<i64>> {
+        Ok(sqlx::query_scalar(sql!(
+            "INSERT INTO entry_states AS st (user_id, entry_id, hidden_at)
+             SELECT $1, e.id, CASE WHEN $3 THEN now() END
+             FROM entries e
+             WHERE e.id = ANY($2) AND {VISIBLE_TO_USER_1}
+             ON CONFLICT (user_id, entry_id) DO UPDATE SET
+                hidden_at = CASE WHEN $3 THEN COALESCE(st.hidden_at, now()) END
+             RETURNING entry_id"
+        ))
+        .bind(user_id)
+        .bind(ids)
+        .bind(hidden)
+        .fetch_all(&self.pool)
+        .await?)
+    }
+
+    /// Applies rule state changes for one user in one statement. Existing
+    /// times are kept; entries the user can't see are skipped. Returns the
+    /// ids written.
+    pub async fn apply_rule_effects(
+        &self,
+        user_id: i64,
+        effects: &[RuleEffect],
+    ) -> StoreResult<Vec<i64>> {
+        // One row per entry (a row can't be updated twice in one statement).
+        let mut merged = std::collections::BTreeMap::<i64, RuleEffect>::new();
+        for fx in effects
+            .iter()
+            .filter(|f| f.read || f.star || f.read_later || f.hide)
+        {
+            let m = merged.entry(fx.entry_id).or_insert(RuleEffect {
+                entry_id: fx.entry_id,
+                ..Default::default()
+            });
+            m.read |= fx.read;
+            m.star |= fx.star;
+            m.read_later |= fx.read_later;
+            m.hide |= fx.hide;
+        }
+        if merged.is_empty() {
+            return Ok(Vec::new());
+        }
+        let col = |f: fn(&RuleEffect) -> bool| merged.values().map(f).collect::<Vec<bool>>();
+        let ids: Vec<i64> = merged.keys().copied().collect();
+        Ok(sqlx::query_scalar(sql!(
+            "INSERT INTO entry_states AS st
+                 (user_id, entry_id, read_at, starred_at, read_later_at, hidden_at)
+             SELECT $1, e.id, CASE WHEN x.r THEN now() END, CASE WHEN x.s THEN now() END,
+                    CASE WHEN x.l THEN now() END, CASE WHEN x.h THEN now() END
+             FROM unnest($2::BIGINT[], $3::BOOL[], $4::BOOL[], $5::BOOL[], $6::BOOL[])
+                  AS x (id, r, s, l, h)
+             JOIN entries e ON e.id = x.id
+             WHERE {VISIBLE_TO_USER_1}
+             ON CONFLICT (user_id, entry_id) DO UPDATE SET
+                read_at = COALESCE(st.read_at, EXCLUDED.read_at),
+                starred_at = COALESCE(st.starred_at, EXCLUDED.starred_at),
+                read_later_at = COALESCE(st.read_later_at, EXCLUDED.read_later_at),
+                hidden_at = COALESCE(st.hidden_at, EXCLUDED.hidden_at)
+             RETURNING entry_id"
+        ))
+        .bind(user_id)
+        .bind(&ids)
+        .bind(col(|f| f.read))
+        .bind(col(|f| f.star))
+        .bind(col(|f| f.read_later))
+        .bind(col(|f| f.hide))
+        .fetch_all(&self.pool)
+        .await?)
+    }
+
+    /// Shared data of entries for the rules engine, by id. Not scoped to a
+    /// user: callers pass ids they already know the user can see (new
+    /// entries of a feed they follow, or rows of their own timeline).
+    pub async fn rule_entries(&self, ids: &[i64]) -> StoreResult<Vec<RuleEntry>> {
+        Ok(sqlx::query_as(
+            "SELECT id, feed_id, title, url, author, summary, content_html, media, attachments,
+                    categories
+             FROM entries WHERE id = ANY($1) ORDER BY id",
+        )
+        .bind(ids)
+        .fetch_all(&self.pool)
+        .await?)
+    }
+
+    /// Visible, unhidden entries of the user's subscriptions in timeline
+    /// order, for the rules engine to filter further.
+    pub async fn scan_entries(&self, user_id: i64, q: &ScanQuery) -> StoreResult<Vec<Entry>> {
+        let mut qb = QueryBuilder::new("SELECT ");
+        qb.push(SUMMARY_COLUMNS)
+            .push(if q.with_content {
+                ", e.content_html"
+            } else {
+                ", NULL::TEXT AS content_html"
+            })
+            .push(", e.attachments, e.categories, st.hidden_at");
+        push_scan(&mut qb, user_id, q);
+        if let Some((at, id)) = q.before {
+            qb.push(" AND (e.sort_at, e.id) < (")
+                .push_bind(at)
+                .push(", ")
+                .push_bind(id)
+                .push(")");
+        }
+        qb.push(" ORDER BY e.sort_at DESC, e.id DESC LIMIT ")
+            .push_bind(q.limit.clamp(1, 5000));
+        Ok(qb.build_query_as().fetch_all(&self.pool).await?)
+    }
+
+    /// How many entries [`Store::scan_entries`] would list without a limit
+    /// or cursor (smart folders without conditions count this way).
+    pub async fn count_scan(&self, user_id: i64, q: &ScanQuery) -> StoreResult<i64> {
+        let mut qb = QueryBuilder::new("SELECT count(*)");
+        push_scan(&mut qb, user_id, q);
+        Ok(qb.build_query_scalar().fetch_one(&self.pool).await?)
+    }
+}
+
+fn push_scan(qb: &mut QueryBuilder<Postgres>, user_id: i64, q: &ScanQuery) {
+    from_visible(qb, user_id, true);
+    qb.push(" AND st.hidden_at IS NULL");
+    if let Some(feed_id) = q.feed_id {
+        qb.push(" AND e.feed_id = ").push_bind(feed_id);
+    }
+    if let Some(folder_id) = q.folder_id {
+        push_folder_filter(qb, user_id, folder_id);
+    }
+    if let Some(view) = q.view_type {
+        qb.push(" AND s.view_type = ").push_bind(view);
+    }
+    if q.unread_only {
+        qb.push(" AND st.read_at IS NULL");
+    }
+    if let Some(since) = q.since {
+        qb.push(" AND e.sort_at >= ").push_bind(since);
     }
 }
 
@@ -1130,5 +1331,141 @@ mod tests {
                 "Rust news 8"
             ]
         );
+    }
+
+    #[sqlx::test(migrator = "crate::MIGRATOR")]
+    async fn rule_effects_and_hidden_entries(pool: sqlx::PgPool) {
+        let store = Store::from_pool(pool);
+        let (a, feed, sub) = setup(&store).await;
+        let b = user(&store, "b@example.com").await.id;
+        store
+            .subscribe(b, feed, &NewSubscription::default())
+            .await
+            .unwrap();
+        let now = Utc::now();
+        let ids = store
+            .insert_entries(feed, &[item(1, now), item(2, now), item(3, now)])
+            .await
+            .unwrap();
+
+        // a's rules: read + star the first, hide the second (listed twice,
+        // merged into one row).
+        let written = store
+            .apply_rule_effects(
+                a,
+                &[
+                    RuleEffect {
+                        entry_id: ids[0],
+                        read: true,
+                        star: true,
+                        ..Default::default()
+                    },
+                    RuleEffect {
+                        entry_id: ids[1],
+                        hide: true,
+                        ..Default::default()
+                    },
+                    RuleEffect {
+                        entry_id: ids[1],
+                        read_later: true,
+                        ..Default::default()
+                    },
+                    RuleEffect {
+                        entry_id: ids[2],
+                        ..Default::default()
+                    },
+                ],
+            )
+            .await
+            .unwrap();
+        assert_eq!(written, vec![ids[0], ids[1]]);
+        let all = EntryQuery {
+            limit: 10,
+            ..Default::default()
+        };
+        let listed: Vec<i64> = store
+            .entries(a, &all)
+            .await
+            .unwrap()
+            .iter()
+            .map(|e| e.id)
+            .collect();
+        assert!(!listed.contains(&ids[1]), "hidden entries leave the list");
+        assert_eq!(listed.len(), 2);
+        // Hidden and read entries don't count as unread.
+        assert_eq!(store.subscription(a, sub).await.unwrap().unread_count, 1);
+        // Still readable by id, with the hidden time.
+        let hidden = store.entry(a, ids[1]).await.unwrap();
+        assert!(hidden.hidden_at.is_some());
+        assert!(hidden.summary.read_later_at.is_some());
+        // Mark all as read leaves hidden entries alone.
+        assert_eq!(
+            store.mark_read(a, MarkReadScope::All, None).await.unwrap(),
+            1
+        );
+
+        // b's state is untouched.
+        assert_eq!(store.entries(b, &all).await.unwrap().len(), 3);
+        let b_sub = store.subscription_for_feed(b, feed).await.unwrap().unwrap();
+        assert_eq!(b_sub.unread_count, 3);
+
+        // Scans skip hidden entries and honour filters and cursors.
+        let scan = ScanQuery {
+            limit: 10,
+            ..Default::default()
+        };
+        assert_eq!(store.scan_entries(a, &scan).await.unwrap().len(), 2);
+        assert_eq!(store.count_scan(a, &scan).await.unwrap(), 2);
+        let unread_b = ScanQuery {
+            unread_only: true,
+            feed_id: Some(feed),
+            since: Some(now - Duration::days(1)),
+            limit: 2,
+            ..Default::default()
+        };
+        let page = store.scan_entries(b, &unread_b).await.unwrap();
+        assert_eq!(page.len(), 2);
+        assert!(page[0].content_html.is_none());
+        let last = &page[1].summary;
+        let rest = store
+            .scan_entries(
+                b,
+                &ScanQuery {
+                    before: Some((last.sort_at, last.id)),
+                    ..unread_b.clone()
+                },
+            )
+            .await
+            .unwrap();
+        assert_eq!(rest.len(), 1);
+        assert_eq!(store.count_scan(b, &unread_b).await.unwrap(), 3);
+
+        // A stranger can't touch any of it; a can un-hide.
+        let c = user(&store, "c@example.com").await.id;
+        assert!(store.set_hidden(c, &ids, true).await.unwrap().is_empty());
+        assert!(
+            store
+                .apply_rule_effects(
+                    c,
+                    &[RuleEffect {
+                        entry_id: ids[0],
+                        read: true,
+                        ..Default::default()
+                    }]
+                )
+                .await
+                .unwrap()
+                .is_empty()
+        );
+        assert_eq!(
+            store.set_hidden(a, &[ids[1]], false).await.unwrap(),
+            vec![ids[1]]
+        );
+        assert_eq!(store.entries(a, &all).await.unwrap().len(), 3);
+
+        // Rule data is loaded once for all users.
+        let data = store.rule_entries(&ids).await.unwrap();
+        assert_eq!(data.len(), 3);
+        assert_eq!(data[0].title.as_deref(), Some("Item 1"));
     }
 }

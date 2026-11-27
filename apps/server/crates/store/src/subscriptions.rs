@@ -53,7 +53,8 @@ const SUBSCRIPTION_SELECT: &str = "
              WHERE e.feed_id = s.feed_id
                AND NOT EXISTS (SELECT 1 FROM entry_states st
                                WHERE st.user_id = s.user_id AND st.entry_id = e.id
-                                 AND st.read_at IS NOT NULL)) AS unread_count,
+                                 AND (st.read_at IS NOT NULL OR st.hidden_at IS NOT NULL)))
+           AS unread_count,
            f.last_success_at, f.error_count, f.last_error
     FROM subscriptions s JOIN feeds f ON f.id = s.feed_id";
 
@@ -190,11 +191,7 @@ impl Store {
     }
 
     /// Fails with `Invalid` unless `folder_id` is `None` or one of the user's.
-    pub(crate) async fn check_folder(
-        &self,
-        user_id: i64,
-        folder_id: Option<i64>,
-    ) -> StoreResult<()> {
+    pub async fn check_folder(&self, user_id: i64, folder_id: Option<i64>) -> StoreResult<()> {
         let Some(folder_id) = folder_id else {
             return Ok(());
         };

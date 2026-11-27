@@ -27,6 +27,7 @@ pub mod folders;
 pub mod invites;
 pub mod jobs;
 pub mod lists;
+pub mod rules;
 pub mod sessions;
 pub mod settings;
 pub mod subscriptions;
@@ -35,13 +36,14 @@ pub mod users;
 pub use chrono::{DateTime, Utc};
 pub use entries::{
     Entry, EntryQuery, EntryStatePatch, EntrySummary, MAX_SEARCH_CHARS, MarkReadScope, NewEntry,
-    search_text,
+    RuleEffect, RuleEntry, ScanQuery, search_text,
 };
 pub use feeds::{Feed, FetchError, FetchSuccess};
 pub use folders::Folder;
 pub use invites::Invite;
 pub use jobs::Job;
 pub use lists::{List, ListPatch, NewList, PublicList, PublicListEntry, PublicListFeed};
+pub use rules::{Rule, RuleInput, RuleSource, SmartFolder, SmartFolderInput};
 pub use sessions::{Session, SessionKind};
 pub use subscriptions::{NewSubscription, Subscription, SubscriptionPatch};
 pub use users::{NewUser, User};
@@ -63,6 +65,10 @@ pub enum StoreError {
     /// folder moved into its own descendant, or a used invite code).
     #[error("{0}")]
     Invalid(String),
+    /// An update named a version (`updated_at`) that is no longer current:
+    /// the row changed since the client loaded it.
+    #[error("{0}")]
+    Stale(String),
     #[error("database: {0}")]
     Db(sqlx::Error),
     #[error("migration: {0}")]
