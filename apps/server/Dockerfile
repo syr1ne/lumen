@@ -1,0 +1,36 @@
+# syntax=docker/dockerfile:1.7
+# lumen-server: a static musl binary on an empty distroless base, built for
+# linux/amd64 and linux/arm64 (release builds use native runners, no QEMU).
+# Build context: apps/server.
+#
+#   docker build -t lumen-server apps/server
+
+ARG RUST_VERSION=1.100.0
+FROM rust:${RUST_VERSION}-alpine AS chef
+# musl-dev: static libc; perl, make, cmake: building aws-lc (TLS).
+RUN apk add --no-cache musl-dev perl make cmake \
+ && cargo install cargo-chef --locked --version 0.1.78
+WORKDIR /src
+
+FROM chef AS planner
+COPY . .
+RUN cargo chef prepare --recipe-path recipe.json
+
+FROM chef AS builder
+COPY --from=planner /src/recipe.json recipe.json
+RUN cargo chef cook --release --locked --recipe-path recipe.json -p lumen-server
+COPY . .
+RUN cargo build --release --locked -p lumen-server \
+ && cp target/release/lumen-server /lumen-server
+
+# Empty base: CA certificates, tzdata, /etc/passwd, non-root user (uid 65532).
+# No libc, no shell.
+FROM gcr.io/distroless/static-debian12:nonroot
+COPY --from=builder /lumen-server /usr/local/bin/lumen-server
+ENV LUMEN_LISTEN=0.0.0.0:8080 \
+    RUST_LOG=info,sqlx=warn
+EXPOSE 8080
+HEALTHCHECK --interval=30s --timeout=5s --start-period=20s --retries=3 \
+  CMD ["/usr/local/bin/lumen-server", "healthcheck"]
+ENTRYPOINT ["/usr/local/bin/lumen-server"]
+CMD ["serve"]

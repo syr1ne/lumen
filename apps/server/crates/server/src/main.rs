@@ -50,6 +50,8 @@ fn main() -> ExitCode {
 
 fn run(migrate_only: bool) -> ExitCode {
     tracing_subscriber::fmt()
+        // Plain text in containers and log files; colour on a terminal.
+        .with_ansi(std::io::IsTerminal::is_terminal(&std::io::stdout()))
         .with_env_filter(
             tracing_subscriber::EnvFilter::try_from_default_env()
                 .unwrap_or_else(|_| "info,sqlx=warn".into()),

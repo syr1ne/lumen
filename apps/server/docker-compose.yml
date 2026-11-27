@@ -1,0 +1,55 @@
+# Lumen server + PostgreSQL (with pgvector).
+#
+#   cd apps/server
+#   echo "LUMEN_DB_PASSWORD=$(openssl rand -hex 24)" > .env
+#   docker compose up -d          →   http://localhost:8080/api/v1/meta
+#
+# The port is published on 127.0.0.1 only. To reach Lumen from other
+# machines, put a reverse proxy with TLS in front, then set LUMEN_PUBLIC_URL
+# (https://…) and LUMEN_TRUST_PROXY=true. The first account you create is the
+# admin; after that, registration is invite-only until the admin changes it.
+services:
+  lumen:
+    image: ghcr.io/syr1ne/lumen-server:latest
+    build: .
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    ports:
+      - "127.0.0.1:${LUMEN_PORT:-8080}:8080"
+    environment:
+      DATABASE_URL: postgres://lumen:${LUMEN_DB_PASSWORD:?set LUMEN_DB_PASSWORD in .env}@db:5432/lumen
+      LUMEN_PUBLIC_URL: ${LUMEN_PUBLIC_URL:-}
+      LUMEN_TRUST_PROXY: ${LUMEN_TRUST_PROXY:-false}
+      # Set to http://rsshub:1200 when running the rsshub profile below.
+      RSSHUB_URL: ${RSSHUB_URL:-}
+      RUST_LOG: ${RUST_LOG:-info,sqlx=warn}
+
+  db:
+    image: pgvector/pgvector:pg17
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: lumen
+      POSTGRES_PASSWORD: ${LUMEN_DB_PASSWORD:?set LUMEN_DB_PASSWORD in .env}
+      POSTGRES_DB: lumen
+    volumes:
+      - lumen-db:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U lumen -d lumen"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+
+  # Optional self-hosted RSSHub for rsshub:// feeds:
+  #   docker compose --profile rsshub up -d   (and set RSSHUB_URL=http://rsshub:1200)
+  rsshub:
+    profiles: ["rsshub"]
+    image: diygod/rsshub:latest
+    restart: unless-stopped
+    environment:
+      NODE_ENV: production
+      CACHE_TYPE: memory
+
+volumes:
+  lumen-db:
