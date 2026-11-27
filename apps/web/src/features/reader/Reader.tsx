@@ -380,6 +380,10 @@ export function Reader(props: { state: ReaderState; step: (delta: number) => voi
                   onBody={setBody}
                   onHeadings={setHeadings}
                   onNext={() => props.step(1)}
+                  annotate
+                  onWantFull={() => {
+                    if (!showFull()) void loadFull(e().id);
+                  }}
                 >
                   <Show when={e().url}>
                     <button

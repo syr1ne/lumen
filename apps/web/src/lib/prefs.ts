@@ -178,6 +178,12 @@ export const [codeHighlight, setCodeHighlight] = pref("codeHighlight", true, isB
 export const [inlineStyles, setInlineStyles] = pref("renderInlineStyles", true, isBool);
 /** Hide the reader's toolbar while scrolling down an article. */
 export const [autoHideToolbar, setAutoHideToolbar] = pref("autoHideReaderToolbar", false, isBool);
+/** The colour new highlights get (features/highlights). */
+export const [highlightColor, setHighlightColor] = pref(
+  "highlightColor",
+  "yellow",
+  oneOf("yellow", "green", "blue", "pink", "purple"),
+);
 
 // Rows of cells
 const noChoice = { order: [], hidden: [] };

@@ -1,3 +1,4 @@
+import { useLocation } from "@solidjs/router";
 import { createEffect, createMemo, createSignal, lazy, onCleanup, onMount, Show } from "solid-js";
 import { MenuHost } from "../../components/Menu";
 import { layout, sidebarHidden, sidebarSide } from "../../lib/prefs";
@@ -27,6 +28,8 @@ import { VersionBanner } from "./VersionBanner";
 
 // Rarely open: loaded on first use.
 const FeedManager = lazy(() => import("../library/FeedManager"));
+// The Highlights view takes the timeline's place.
+const HighlightsPane = lazy(() => import("../highlights/HighlightsPane"));
 
 /**
  * Sidebar, timeline and reader. CSS picks the arrangement: three panes on
@@ -35,8 +38,14 @@ const FeedManager = lazy(() => import("../library/FeedManager"));
  */
 export function ReaderLayout() {
   const state = useReaderState();
+  const location = useLocation();
   const [timeline, setTimeline] = createSignal<TimelineHandle>();
   const commands = useCommands(state, timeline);
+  // No list in the Highlights view: list commands (mark all read) do nothing there.
+  const onHighlights = () => location.pathname === "/highlights";
+  createEffect(() => {
+    if (onHighlights()) setTimeline(undefined);
+  });
   // The player's title and the lightbox's "Open entry" open it in the reader.
   const openEntry = (id: number) => {
     state.open(id);
@@ -87,7 +96,9 @@ export function ReaderLayout() {
         tabIndex={-1}
         onClick={() => setDrawerOpen(false)}
       />
-      <Timeline state={state} onLoaded={setTimeline} />
+      <Show when={onHighlights()} fallback={<Timeline state={state} onLoaded={setTimeline} />}>
+        <HighlightsPane state={state} />
+      </Show>
       <Reader
         state={state}
         step={(delta) =>
