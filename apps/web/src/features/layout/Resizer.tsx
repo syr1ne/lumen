@@ -1,0 +1,125 @@
+// Resizable panes (legacy main.rs:137-146, 219-277): drag the rule between
+// the sidebar and the list, or between the list and the reader; arrow keys
+// move it (Shift for big steps), Home / End go to the limits, a double
+// click puts it back. Widths are per device (they depend on the screen) and
+// mirror with the sidebar side.
+
+import { createSignal } from "solid-js";
+import { t } from "../../i18n";
+import { readPref, writePref } from "../../lib/storage";
+
+export interface PaneSize {
+  min: number;
+  max: number;
+  fallback: number;
+}
+
+export const SIDEBAR_SIZE: PaneSize = { min: 200, max: 420, fallback: 300 };
+export const LIST_SIZE: PaneSize = { min: 300, max: 640, fallback: 420 };
+
+export function clampWidth(size: PaneSize, width: number): number {
+  return Math.round(Math.min(size.max, Math.max(size.min, width)));
+}
+
+/**
+ * The width a key asks for, or undefined for other keys. `sign` is 1 when
+ * the pane grows to the right (sidebar on the left), -1 when it grows to the
+ * left (sidebar on the right).
+ */
+export function keyWidth(size: PaneSize, width: number, key: string, shift: boolean, sign: 1 | -1) {
+  const step = shift ? 40 : 10;
+  switch (key) {
+    case "ArrowRight":
+      return clampWidth(size, width + step * sign);
+    case "ArrowLeft":
+      return clampWidth(size, width - step * sign);
+    case "Home":
+      return size.min;
+    case "End":
+      return size.max;
+    default:
+      return undefined;
+  }
+}
+
+/** A saved pane width (per device); `undefined` for the layout's own. */
+function paneWidth(name: string, size: PaneSize) {
+  const read = () => {
+    const v = readPref(name);
+    return typeof v === "number" && Number.isFinite(v) ? clampWidth(size, v) : undefined;
+  };
+  const [get, set] = createSignal<number | undefined>(read());
+  return [
+    get,
+    (v: number | undefined) => {
+      set(v);
+      writePref(name, v);
+    },
+  ] as const;
+}
+
+export const [sidebarWidth, setSidebarWidth] = paneWidth("device.sidebarWidth", SIDEBAR_SIZE);
+export const [listWidth, setListWidth] = paneWidth("device.listWidth", LIST_SIZE);
+
+/** The rule people drag: a vertical separator over a pane's edge. */
+export function Resizer(props: {
+  pane: "sidebar" | "list";
+  side: "left" | "right";
+  width: number | undefined;
+  onWidth: (w: number | undefined) => void;
+}) {
+  const size = () => (props.pane === "sidebar" ? SIDEBAR_SIZE : LIST_SIZE);
+  // The sidebar grows away from its side; the list grows towards the reader.
+  const sign = (): 1 | -1 => (props.side === "left" ? 1 : -1);
+  let el: HTMLDivElement | undefined;
+  const current = () => {
+    const target = el?.parentElement?.querySelector<HTMLElement>(
+      props.pane === "sidebar" ? ":scope > .sidebar" : ":scope > .timeline",
+    );
+    return props.width ?? target?.getBoundingClientRect().width ?? size().fallback;
+  };
+  const onPointerDown = (e: PointerEvent) => {
+    if (e.button !== 0 || !el) return;
+    e.preventDefault();
+    const startX = e.clientX;
+    const start = current();
+    el.setPointerCapture(e.pointerId);
+    el.dataset.dragging = "";
+    const move = (ev: PointerEvent) =>
+      props.onWidth(clampWidth(size(), start + (ev.clientX - startX) * sign()));
+    const up = () => {
+      el?.removeEventListener("pointermove", move);
+      el?.removeEventListener("pointerup", up);
+      el?.removeEventListener("pointercancel", up);
+      if (el) delete el.dataset.dragging;
+    };
+    el.addEventListener("pointermove", move);
+    el.addEventListener("pointerup", up);
+    el.addEventListener("pointercancel", up);
+  };
+  return (
+    // biome-ignore lint/a11y/useSemanticElements: a focusable, movable separator has no HTML element (<hr> can't take focus or keys).
+    <div
+      ref={el}
+      role="separator"
+      tabIndex={0}
+      class="pane-resizer"
+      data-pane={props.pane}
+      aria-orientation="vertical"
+      aria-label={props.pane === "sidebar" ? t("layout.resize_sidebar") : t("layout.resize_list")}
+      aria-valuemin={size().min}
+      aria-valuemax={size().max}
+      aria-valuenow={Math.round(props.width ?? size().fallback)}
+      title={t("layout.resize_hint")}
+      onPointerDown={onPointerDown}
+      onDblClick={() => props.onWidth(undefined)}
+      onKeyDown={(e) => {
+        const next = keyWidth(size(), current(), e.key, e.shiftKey, sign());
+        if (next === undefined) return;
+        e.preventDefault();
+        e.stopPropagation();
+        props.onWidth(next);
+      }}
+    />
+  );
+}

@@ -4469,7 +4469,7 @@
           "library"
         ],
         "summary": "Fetch a subscription's feed now instead of waiting for its schedule.",
-        "description": "At most once a minute, and not while a failing feed is backing off; the\nrequest is accepted either way. A paused subscription can still be\nrefreshed this way.",
+        "description": "At most once a minute, and not while a failing feed is backing off; the\nrequest is accepted either way. A paused subscription can still be\nrefreshed this way. With `force`, the feed is fetched whatever its\ncaches say, and a `feed_refreshed` event reports how it went.",
         "operationId": "refresh_subscription",
         "parameters": [
           {
@@ -4480,11 +4480,29 @@
               "type": "integer",
               "format": "int64"
             }
+          },
+          {
+            "name": "force",
+            "in": "query",
+            "description": "Re-fetch ignoring HTTP caches (and a failing feed's back-off), and\nsend a `feed_refreshed` event with the result. At most once every\n10 seconds per feed (429 otherwise).",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
           }
         ],
         "responses": {
           "202": {},
           "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "429": {
             "content": {
               "application/json": {
                 "schema": {
@@ -5485,6 +5503,41 @@
           },
           {
             "type": "object",
+            "description": "A re-fetch this user asked for finished: how many new entries it\nstored, or why it failed.",
+            "required": [
+              "feed_id",
+              "type"
+            ],
+            "properties": {
+              "error": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "Why the fetch failed, when it did."
+              },
+              "feed_id": {
+                "type": "integer",
+                "format": "int64"
+              },
+              "new_entries": {
+                "type": [
+                  "integer",
+                  "null"
+                ],
+                "description": "New entries stored (0 when the feed had nothing new).",
+                "minimum": 0
+              },
+              "type": {
+                "type": "string",
+                "enum": [
+                  "feed_refreshed"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
             "description": "The account's UI preferences were saved (possibly on another device);\nclients holding an older `version` load them again.",
             "required": [
               "version",
@@ -5948,6 +6001,13 @@
             "format": "int32",
             "description": "The view new subscriptions here get; `None` follows the parent."
           },
+          "entry_order": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The order of the entries inside: one of [`ENTRY_ORDERS`]; `None`\nfollows the parent, then the account."
+          },
           "full_text": {
             "type": [
               "boolean",
@@ -5983,6 +6043,13 @@
             ],
             "format": "int64"
           },
+          "pictures_layout": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The Pictures layout inside: one of [`PICTURES_LAYOUTS`]; `None`\nfollows the parent, then the account."
+          },
           "refresh_interval_secs": {
             "type": [
               "integer",
@@ -6015,6 +6082,13 @@
             ],
             "format": "int32",
             "description": "The view new subscriptions in this folder get (0 to 5)."
+          },
+          "entry_order": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The order of the entries inside: `newest` or `oldest` (null follows\nthe parent folder, then the account)."
           },
           "full_text": {
             "type": [
@@ -6049,6 +6123,13 @@
               "null"
             ],
             "format": "int64"
+          },
+          "pictures_layout": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The Pictures layout inside: `masonry` or `grid` (null follows the\nparent folder, then the account)."
           },
           "refresh_interval_secs": {
             "type": [
@@ -6088,6 +6169,12 @@
             ],
             "format": "int32"
           },
+          "entry_order": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "full_text": {
             "type": [
               "boolean",
@@ -6119,6 +6206,12 @@
               "null"
             ],
             "format": "int64"
+          },
+          "pictures_layout": {
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "refresh_interval_secs": {
             "type": [

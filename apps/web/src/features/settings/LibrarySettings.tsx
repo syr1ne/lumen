@@ -1,10 +1,11 @@
 import { useNavigate } from "@solidjs/router";
 import { createSignal, For, lazy, Show, Suspense } from "solid-js";
 import { useLibrary } from "../../api/queries";
-import { t } from "../../i18n";
+import { dateTime, t } from "../../i18n";
 import { downloadOpml } from "../discover/download";
 import type { ExportLayout, ExportRsshub } from "../discover/exportLink";
-import { type DiscoverTab, setDiscover, setFeedManagerOpen } from "../layout/ui";
+import { type DiscoverTab, setDiscover, setEditing, setFeedManagerOpen } from "../layout/ui";
+import { refetchSubscription } from "../library/actions";
 import { folderChoices } from "../library/tree";
 
 // The import preview is only needed once a file is chosen.
@@ -35,8 +36,52 @@ export function LibrarySettings() {
     navigate("/");
     setDiscover({ tab });
   };
+  // Feeds whose last fetches failed (legacy settings.rs:819-841).
+  const failing = () =>
+    (library.data?.subscriptions ?? [])
+      .filter((s) => s.error_count > 0)
+      .sort((a, b) => (a.error_since ?? "").localeCompare(b.error_since ?? ""));
   return (
     <>
+      <section class="settings-section stack" aria-labelledby="health-h">
+        <h2 id="health-h">{t("health.title")}</h2>
+        <Show when={failing().length > 0} fallback={<p class="muted">{t("health.all_good")}</p>}>
+          <ul class="feed-health">
+            <For each={failing()}>
+              {(s) => (
+                <li>
+                  <div class="feed-health-text">
+                    <strong>{s.title}</strong>
+                    <span class="muted small">
+                      {s.error_since
+                        ? t("feed.failing_since", {
+                            date: dateTime(s.error_since),
+                            error: s.last_error ?? "",
+                          })
+                        : t("feed.error", { error: s.last_error ?? "" })}
+                    </span>
+                  </div>
+                  <div class="cells">
+                    <button type="button" class="cell" onClick={() => void refetchSubscription(s)}>
+                      {t("health.refetch")}
+                    </button>
+                    <button
+                      type="button"
+                      class="cell"
+                      onClick={() => {
+                        navigate("/");
+                        setEditing({ kind: "subscription", id: s.id });
+                      }}
+                    >
+                      {t("action.edit")}
+                    </button>
+                  </div>
+                </li>
+              )}
+            </For>
+          </ul>
+        </Show>
+      </section>
       <section class="settings-section stack">
         <h2>{t("manager.title")}</h2>
         <p class="muted">{t("manager.hint")}</p>

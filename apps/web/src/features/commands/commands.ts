@@ -20,20 +20,18 @@ import { leaveThisDevice } from "../../lib/notify";
 import {
   groupByDate,
   layout,
-  picturesMasonry,
+  picturesImageOnly,
   setGroupByDate,
   setLayout,
-  setPicturesMasonry,
+  setPicturesImageOnly,
   setShowShorts,
   setSidebarHidden,
   setSidebarSide,
-  setSortOrder,
   setTheme,
   setUnreadOnly,
   showShorts,
   sidebarHidden,
   sidebarSide,
-  sortOrder,
   toggleTheme,
   unreadOnly,
 } from "../../lib/prefs";
@@ -51,6 +49,7 @@ import {
   setFeedManagerOpen,
   setHelpOpen,
   setListDialog,
+  setMoveTarget,
   setNewFolderOpen,
   setPaletteOpen,
   setPane,
@@ -58,8 +57,8 @@ import {
   setSmartDialog,
 } from "../layout/ui";
 import { visibleViews } from "../layout/views";
-import { refreshFeeds } from "../library/actions";
-import { collapseAll, collapsed, expandAll, toggleFolder } from "../library/sidebarState";
+import { refetchSubscription, refreshFeeds, refreshScope } from "../library/actions";
+import { collapseAll, collapsed, expandAll, selectedIds, toggleFolder } from "../library/sidebarState";
 import { buildTree } from "../library/tree";
 import { rateLabel } from "../media/PlayerBar";
 import {
@@ -79,8 +78,9 @@ import {
 import { copyEntry, openGallery, shareEntry } from "../reader/actions";
 import { openExternal } from "../reader/links";
 import { pointedEntry, quickLook, setQuickLook } from "../reader/peek";
+import { toggleMasonry, toggleOrder } from "../timeline/display";
 import { runProvided } from "./handlers";
-import { folderAndBelow, scopeRow, stepRow, stepView, type TreeKey, visibleRows } from "./nav";
+import { scopeRow, stepRow, stepView, type TreeKey, visibleRows } from "./nav";
 import { COMMANDS, type CommandDef, type CommandId, type Pane } from "./registry";
 
 export interface Command extends CommandDef {
@@ -126,22 +126,6 @@ function linkRow(el: Element | undefined): TreeKey | undefined {
 function openUrl(url: string | null | undefined): void {
   const safe = safeUrl(url);
   if (safe) window.open(safe, "_blank", "noopener,noreferrer");
-}
-
-/** Runs `work` over `items`, a few at a time. */
-async function pool<T>(
-  items: readonly T[],
-  size: number,
-  work: (item: T) => Promise<unknown>,
-): Promise<void> {
-  let next = 0;
-  const lane = async () => {
-    while (next < items.length) {
-      const item = items[next++];
-      if (item !== undefined) await work(item);
-    }
-  };
-  await Promise.all(Array.from({ length: Math.min(size, items.length) }, lane));
 }
 
 export function useCommands(state: ReaderState, timeline: () => TimelineHandle | undefined): () => Command[] {
@@ -244,35 +228,8 @@ export function useCommands(state: ReaderState, timeline: () => TimelineHandle |
     goRow(stepRow(visibleRows(buildTree(lib), collapsed()), scopeRow(state.scope()), delta));
   };
 
-  /** `r`: ask the server to fetch the open feed or folder now. */
-  const refresh = async () => {
-    const lib = library();
-    const scope = state.scope();
-    let subs: Subscription[] = [];
-    if (lib && scope.kind === "feed") subs = lib.subscriptions.filter((s) => s.feed_id === scope.feedId);
-    if (lib && scope.kind === "folder") {
-      const folders = folderAndBelow(lib, scope.folderId);
-      subs = lib.subscriptions.filter((s) => s.folder_id != null && folders.has(s.folder_id));
-    }
-    if (subs.length === 0) {
-      // No endpoint fetches everything yet: reload what's on screen.
-      await refreshReading(qc);
-      return;
-    }
-    toast({
-      title:
-        subs.length === 1 ? t("command.refreshing_one") : t("command.refreshing_many", { n: subs.length }),
-    });
-    try {
-      await pool(subs, 4, (s) =>
-        unwrap(api.POST("/api/v1/subscriptions/{id}/refresh", { params: { path: { id: s.id } } })),
-      );
-    } catch (err) {
-      toastError(err);
-    }
-    // New entries arrive live; counts and errors may have changed too.
-    await refreshReading(qc);
-  };
+  /** `r`: ask the server to fetch the open feed, folder, or everything now. */
+  const refresh = () => refreshScope(qc, state.scope(), library());
 
   const unsubscribe = async () => {
     const row = needRow();
@@ -307,6 +264,11 @@ export function useCommands(state: ReaderState, timeline: () => TimelineHandle |
   };
 
   const view = (n: number) => () => navigate(`/view/${n}`);
+  /** The n-th view in the strip's order (hidden views skipped). */
+  const tab = (n: number) => () => {
+    const v = visibleViews()[n];
+    if (v !== undefined) navigate(`/view/${v}`);
+  };
 
   /** Runs `work` with the episode loaded in the player, or says nothing is. */
   const withEpisode = (work: () => void) => () => {
@@ -359,6 +321,12 @@ export function useCommands(state: ReaderState, timeline: () => TimelineHandle |
     "view.videos": view(3),
     "view.audio": view(4),
     "view.notifications": view(5),
+    "view.tab1": tab(0),
+    "view.tab2": tab(1),
+    "view.tab3": tab(2),
+    "view.tab4": tab(3),
+    "view.tab5": tab(4),
+    "view.tab6": tab(5),
     "entry.star": () => toggle("starred"),
     "entry.read": () => toggle("read"),
     "entry.later": () => toggle("read_later"),
@@ -434,9 +402,10 @@ export function useCommands(state: ReaderState, timeline: () => TimelineHandle |
     "timeline.unread": () => setUnreadOnly(!unreadOnly()),
     "timeline.search": () => setSearchOpen(true),
     "timeline.shorts": () => setShowShorts(!showShorts()),
-    "timeline.sort": () => setSortOrder(sortOrder() === "oldest" ? "newest" : "oldest"),
+    "timeline.sort": () => toggleOrder(state.scope(), library()),
     "timeline.group_date": () => setGroupByDate(!groupByDate()),
-    "timeline.masonry": () => setPicturesMasonry(!picturesMasonry()),
+    "timeline.masonry": () => toggleMasonry(state.scope(), library()),
+    "timeline.images_only": () => setPicturesImageOnly(!picturesImageOnly()),
     "app.undo": () => undoLast(),
     "sub.edit": () => {
       const row = needRow();
@@ -458,6 +427,21 @@ export function useCommands(state: ReaderState, timeline: () => TimelineHandle |
     "sub.collapse_all": () => collapseAll(library()?.folders.map((f) => f.id) ?? []),
     "sub.expand_all": () => expandAll(),
     "sub.manager": () => setFeedManagerOpen(true),
+    "sub.refetch": () => {
+      const row = needRow();
+      const sub = row?.kind === "feed" ? currentSub() : undefined;
+      if (sub) void refetchSubscription(sub);
+    },
+    "sub.move": () => {
+      // The sidebar's selection, else the feed or folder at the cursor / on screen.
+      const subs = selectedIds("s");
+      const folders = selectedIds("f");
+      if (subs.length + folders.length > 0) return setMoveTarget({ subscriptions: subs, folders });
+      const row = needRow();
+      if (row?.kind === "folder") setMoveTarget({ subscriptions: [], folders: [row.id] });
+      const sub = row?.kind === "feed" ? currentSub() : undefined;
+      if (sub) setMoveTarget({ subscriptions: [sub.id], folders: [] });
+    },
     "app.refresh_all": () => void refreshFeeds(),
     "app.new_folder": () => setNewFolderOpen(true),
     "focus.sidebar": () => focusPane("sidebar"),

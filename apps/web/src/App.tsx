@@ -1,17 +1,19 @@
 import { Navigate, Route, Router, type RouteSectionProps, useLocation, useNavigate } from "@solidjs/router";
 import { QueryCache, QueryClient, QueryClientProvider } from "@tanstack/solid-query";
-import { createEffect, lazy, onCleanup, onMount } from "solid-js";
+import { createEffect, ErrorBoundary, lazy, onCleanup, onMount } from "solid-js";
 import { ApiError } from "./api/client";
 import { type DeepLink, desktop, onShellEvent, shellLabels, type UpdateNotice } from "./api/desktop";
 import { keys } from "./api/queries";
 import { isDesktop } from "./api/transport";
 import { ConfirmHost } from "./components/Confirm";
+import { CrashProbe, CrashScreen } from "./components/CrashScreen";
 import { SafeModeBanner } from "./components/SafeModeBanner";
 import { Toasts, toast } from "./components/Toasts";
 import { AuthGate } from "./features/auth/AuthGate";
 import { SignIn, SignUp } from "./features/auth/AuthPages";
 import { ConnectPage, NeedsServer } from "./features/auth/ConnectPage";
 import { listenShellCommands } from "./features/commands/shellCommands";
+import { legacyPath } from "./features/layout/legacy";
 import { ReaderLayout } from "./features/layout/ReaderLayout";
 import { setAddFeedInput, setAddFeedOpen } from "./features/layout/ui";
 import { SettingsPage } from "./features/settings/SettingsPage";
@@ -161,28 +163,34 @@ function TrayLabels() {
 export function App(props: { client?: QueryClient }) {
   const client = props.client ?? makeQueryClient();
   return (
-    <QueryClientProvider client={client}>
-      {isDesktop() && <TrayLabels />}
-      <Router root={Shell}>
-        <Route path="/connect" component={ConnectPage} />
-        <Route path="/l/:slug" component={PublicList} />
-        <Route path="/login" component={GuardedSignIn} />
-        <Route path="/signup" component={GuardedSignUp} />
-        <Route path="/" component={Signed}>
-          <Route path="/" component={ReaderLayout} />
-          <Route path="/feed/:feedId" component={ReaderLayout} />
-          <Route path="/folder/:folderId" component={ReaderLayout} />
-          <Route path="/view/:view" component={ReaderLayout} />
-          <Route path="/smart/:smartId" component={ReaderLayout} />
-          <Route path="/list/:listId" component={ReaderLayout} />
-          <Route path="/starred" component={ReaderLayout} />
-          <Route path="/later" component={ReaderLayout} />
-          <Route path="/history" component={ReaderLayout} />
-          <Route path="/highlights" component={ReaderLayout} />
-          <Route path="/settings/:tab?" component={SettingsPage} />
-          <Route path="*" component={() => <Navigate href="/" />} />
-        </Route>
-      </Router>
-    </QueryClientProvider>
+    // An error nothing else caught replaces the page with a way out (reload,
+    // copy the details, safe mode) instead of leaving it blank.
+    <ErrorBoundary fallback={(error) => <CrashScreen error={error} />}>
+      <QueryClientProvider client={client}>
+        {isDesktop() && <TrayLabels />}
+        <CrashProbe />
+        <Router root={Shell}>
+          <Route path="/connect" component={ConnectPage} />
+          <Route path="/l/:slug" component={PublicList} />
+          <Route path="/login" component={GuardedSignIn} />
+          <Route path="/signup" component={GuardedSignUp} />
+          <Route path="/" component={Signed}>
+            <Route path="/" component={ReaderLayout} />
+            <Route path="/feed/:feedId" component={ReaderLayout} />
+            <Route path="/folder/:folderId" component={ReaderLayout} />
+            <Route path="/view/:view" component={ReaderLayout} />
+            <Route path="/smart/:smartId" component={ReaderLayout} />
+            <Route path="/list/:listId" component={ReaderLayout} />
+            <Route path="/starred" component={ReaderLayout} />
+            <Route path="/later" component={ReaderLayout} />
+            <Route path="/history" component={ReaderLayout} />
+            <Route path="/highlights" component={ReaderLayout} />
+            <Route path="/settings/:tab?" component={SettingsPage} />
+            {/* Old bookmarks (legacy paths) land on today's route; anything else on All. */}
+            <Route path="*" component={() => <Navigate href={legacyPath(useLocation().pathname)} />} />
+          </Route>
+        </Router>
+      </QueryClientProvider>
+    </ErrorBoundary>
   );
 }

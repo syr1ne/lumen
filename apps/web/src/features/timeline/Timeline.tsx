@@ -7,6 +7,7 @@ import {
   createSignal,
   For,
   type JSX,
+  lazy,
   Match,
   on,
   onCleanup,
@@ -25,6 +26,7 @@ import {
   useSmartFolders,
 } from "../../api/queries";
 import { Icon } from "../../components/Icon";
+import { menuTrigger } from "../../components/Menu";
 import { Spinner } from "../../components/Spinner";
 import { toastError } from "../../components/Toasts";
 import { locale, t } from "../../i18n";
@@ -36,27 +38,30 @@ import {
   markReadOnRender,
   markReadOnScroll,
   picturesImageOnly,
-  picturesMasonry,
-  setPicturesMasonry,
   setShowShorts,
-  setSortOrder,
   setUnreadOnly,
   showShorts,
-  sortOrder,
   unreadOnly,
+  welcomeDone,
 } from "../../lib/prefs";
 import type { TimelineHandle } from "../commands/commands";
-import { isCollection, type ReaderState, scopeTitle, scopeView, VIEW } from "../layout/state";
+import { effectiveOrder, isCollection, type ReaderState, scopeTitle, scopeView, VIEW } from "../layout/state";
 import { arrivals, searchOpen, setSearchOpen } from "../layout/ui";
+import { refreshScope } from "../library/actions";
 import { isShort } from "../media/media";
 import { markAll, markRelative } from "./actions";
 import { PictureTile, Row, SocialCard, VideoTile } from "./Cards";
+import { effectiveMasonry, setMasonryOn, toggleMasonry, toggleOrder } from "./display";
+import { type EntryMenuContext, entryMenu } from "./entryMenu";
 import { entriesToMark, newCount, type Placed, type TimelineItem, timelineItems } from "./grouping";
+
+// First-run hints: only new accounts see them.
+const WelcomePanel = lazy(() => import("../layout/Welcome").then((m) => ({ default: m.WelcomePanel })));
 
 /** The loaded entries of the current timeline query, for keyboard navigation. */
 export type LoadedEntries = () => EntrySummary[];
 
-type Layout = "list" | "audio" | "social" | "pictures" | "videos";
+type Layout = "list" | "audio" | "social" | "pictures" | "videos" | "notifications";
 
 function layoutFor(view: number): Layout {
   switch (view) {
@@ -68,6 +73,8 @@ function layoutFor(view: number): Layout {
       return "videos";
     case VIEW.audio:
       return "audio";
+    case VIEW.notifications:
+      return "notifications";
     default:
       return "list";
   }
@@ -115,7 +122,7 @@ export function Timeline(props: {
   const grouped = () =>
     groupByDate() &&
     !props.state.query() &&
-    (layout() === "list" || layout() === "audio" || layout() === "social");
+    (layout() === "list" || layout() === "audio" || layout() === "social" || layout() === "notifications");
   const dateOf = (e: EntrySummary) => (scope().kind === "history" ? (e.read_at ?? e.sort_at) : e.sort_at);
   const items = createMemo<TimelineItem[]>(() =>
     timelineItems(entries(), grouped(), dateOf, now(), {
@@ -134,9 +141,13 @@ export function Timeline(props: {
     onCleanup(() => observer.disconnect());
   });
   const lanes = createMemo(() => columnsFor(layout(), width()));
-  const masonry = () => layout() === "pictures" && picturesMasonry();
+  // The folder's own layout and order win over the account's (Edit folder).
+  const masonryNow = () => effectiveMasonry(scope(), library.data);
+  createEffect(() => setMasonryOn(masonryNow()));
+  const oldest = () => effectiveOrder(scope(), library.data) === "oldest";
+  const masonry = () => layout() === "pictures" && masonryNow();
   /** Tiles all the same size (no measuring): videos, and pictures in the square grid. */
-  const fixedGrid = () => layout() === "videos" || (layout() === "pictures" && !picturesMasonry());
+  const fixedGrid = () => layout() === "videos" || (layout() === "pictures" && !masonryNow());
   const rowHeight = () => {
     const column = width() / lanes();
     switch (layout()) {
@@ -146,6 +157,8 @@ export function Timeline(props: {
         return (column * 9) / 16 + 64;
       case "social":
         return 160;
+      case "notifications":
+        return 56;
       default:
         return 88;
     }
@@ -165,7 +178,7 @@ export function Timeline(props: {
   // Grid tiles are sized from the pane: re-measure when it changes (the
   // virtualizer caches sizes per count and lanes, not per estimate).
   createEffect(
-    on([lanes, layout, width, picturesMasonry, picturesImageOnly, grouped], () => virtual.measure(), {
+    on([lanes, layout, width, masonryNow, picturesImageOnly, grouped], () => virtual.measure(), {
       defer: true,
     }),
   );
@@ -281,6 +294,18 @@ export function Timeline(props: {
     void query.refetch();
   };
   const collection = () => isCollection(scope());
+  // The entries' right-click menu.
+  const menuContext = (): EntryMenuContext => ({
+    qc,
+    open: (id) => props.state.open(id),
+    goToFeed: (e) => navigate(`/feed/${e.feed_id}?entry=${e.id}`),
+    audio: layout() === "audio",
+    markRelative: collection()
+      ? undefined
+      : (id, above) => void markRelative(context(), id, above).catch(toastError),
+  });
+  // A new account's empty list holds the welcome hints until they're dismissed.
+  const firstRun = () => !welcomeDone() && library.data?.subscriptions.length === 0;
 
   return (
     <section class="timeline" aria-label={t("timeline.label")}>
@@ -304,6 +329,17 @@ export function Timeline(props: {
         >
           <Icon name="search" />
         </button>
+        <Show when={!collection()}>
+          <button
+            type="button"
+            class="icon-button"
+            aria-label={t("command.refresh")}
+            title={`${t("command.refresh")} (R)`}
+            onClick={() => void refreshScope(qc, scope(), library.data).catch(toastError)}
+          >
+            <Icon name="refresh" />
+          </button>
+        </Show>
         <Show when={layout() === "videos"}>
           <button
             type="button"
@@ -319,10 +355,10 @@ export function Timeline(props: {
           <button
             type="button"
             class="icon-button"
-            aria-pressed={picturesMasonry()}
+            aria-pressed={masonryNow()}
             aria-label={t("timeline.masonry")}
             title={t("timeline.masonry")}
-            onClick={() => setPicturesMasonry(!picturesMasonry())}
+            onClick={() => toggleMasonry(scope(), library.data)}
           >
             <Icon name="masonry" />
           </button>
@@ -331,12 +367,12 @@ export function Timeline(props: {
           <button
             type="button"
             class="icon-button"
-            aria-pressed={sortOrder() === "oldest"}
+            aria-pressed={oldest()}
             aria-label={t("timeline.oldest_first")}
-            title={sortOrder() === "oldest" ? t("timeline.sorted_oldest") : t("timeline.sorted_newest")}
-            onClick={() => setSortOrder(sortOrder() === "oldest" ? "newest" : "oldest")}
+            title={oldest() ? t("timeline.sorted_oldest") : t("timeline.sorted_newest")}
+            onClick={() => toggleOrder(scope(), library.data)}
           >
-            <Icon name={sortOrder() === "oldest" ? "sort-up" : "sort-down"} />
+            <Icon name={oldest() ? "sort-up" : "sort-down"} />
           </button>
           <button
             type="button"
@@ -383,7 +419,10 @@ export function Timeline(props: {
             </button>
           </div>
         </Show>
-        <Show when={query.isSuccess && entries().length === 0}>
+        <Show when={query.isSuccess && entries().length === 0 && firstRun()}>
+          <WelcomePanel />
+        </Show>
+        <Show when={query.isSuccess && entries().length === 0 && !firstRun()}>
           <div class="pane-center muted">
             <p>{emptyText(props.state, library.data?.subscriptions.length === 0)}</p>
             <Show when={props.state.query() && scope().kind !== "all"}>
@@ -440,6 +479,7 @@ export function Timeline(props: {
                             data-entry-id={e().id}
                             onPointerEnter={(ev) => hoverStart(ev, e())}
                             onPointerLeave={hoverEnd}
+                            ref={(el) => menuTrigger(el, () => entryMenu(menuContext(), e()))}
                           >
                             <Card
                               layout={layout()}
@@ -489,6 +529,9 @@ function Card(props: { layout: Layout } & Parameters<typeof Row>[0]): JSX.Elemen
     <Switch fallback={<Row {...props} />}>
       <Match when={props.layout === "audio"}>
         <Row {...props} audio />
+      </Match>
+      <Match when={props.layout === "notifications"}>
+        <Row {...props} compact />
       </Match>
       <Match when={props.layout === "social"}>
         <SocialCard {...props} />

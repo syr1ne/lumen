@@ -1,0 +1,210 @@
+import { expect, type Page, test } from "@playwright/test";
+
+// The app shell (batch B13): old bookmarks, the crash screen, the welcome
+// hints, Settings › About, and a few list details. Runs after the reader
+// specs (it needs the E2E Gazette feed) and leaves one account behind.
+test.describe.configure({ mode: "serial" });
+
+const EMAIL = "admin@example.com";
+const PASSWORD = "correct horse battery";
+
+async function signIn(page: Page, email = EMAIL) {
+  const res = await page.request.post("/api/v1/auth/login", { data: { email, password: PASSWORD } });
+  expect(res.ok()).toBe(true);
+}
+
+/** The Gazette's feed id and its entries' ids, newest first. */
+async function gazette(page: Page): Promise<{ feed: number; entries: { id: number; title: string }[] }> {
+  const library = await (await page.request.get("/api/v1/library")).json();
+  const sub = library.subscriptions.find((s: { title: string }) => s.title.includes("E2E Gazette"));
+  expect(sub).toBeTruthy();
+  const page1 = await (await page.request.get(`/api/v1/entries?feed_id=${sub.feed_id}`)).json();
+  return { feed: sub.feed_id, entries: page1.entries };
+}
+
+test("old bookmarks land on today's routes", async ({ page }) => {
+  await signIn(page);
+  const { feed, entries } = await gazette(page);
+  const first = entries.find((e) => e.title === "First story");
+  expect(first).toBeTruthy();
+
+  await page.goto(`/articles/feed/${feed}/entry/${first?.id}`);
+  await expect(page).toHaveURL(new RegExp(`/feed/${feed}\\?entry=${first?.id}$`));
+  await expect(
+    page.getByRole("region", { name: "Reader" }).getByRole("heading", { name: "First story" }),
+  ).toBeVisible();
+
+  await page.goto("/pictures");
+  await expect(page).toHaveURL(/\/view\/2$/);
+
+  await page.goto("/search/story");
+  await expect(page).toHaveURL(/\/\?q=story$/);
+  await expect(page.getByRole("searchbox", { name: "Search this list" })).toHaveValue("story");
+
+  await page.goto("/inbox/3");
+  await expect(page).toHaveURL(/\/$/);
+});
+
+test("a crash shows a way out", async ({ page }) => {
+  await signIn(page);
+  await page.addInitScript(() => localStorage.setItem("lumen.dev", "1"));
+  await page.goto("/?crash");
+  const crash = page.getByRole("alert");
+  await expect(crash.getByRole("heading", { name: "Something went wrong" })).toBeVisible();
+  await expect(crash.getByRole("button", { name: "Reload" })).toBeVisible();
+  await expect(crash.getByRole("link", { name: "Open in safe mode" })).toHaveAttribute("href", "/?safe");
+  await crash.getByText("Details", { exact: true }).click();
+  await expect(crash.locator("pre")).toContainText("Crash test (?crash)");
+  // Without the test flag, ?crash does nothing.
+  const plain = await page.context().browser()?.newContext();
+  if (plain) {
+    const p = await plain.newPage();
+    await signIn(p);
+    await p.goto("/?crash");
+    await expect(p.getByRole("navigation", { name: "Library" })).toBeVisible();
+    await plain.close();
+  }
+});
+
+test("a new account gets the welcome hints until it dismisses them", async ({ page, browser }) => {
+  await signIn(page);
+  const email = "welcome@example.com";
+  const existing = await (await page.request.get(`/api/v1/admin/users?q=${email}`)).json();
+  for (const u of existing.users ?? []) await page.request.delete(`/api/v1/admin/users/${u.id}`);
+  const invite = await (await page.request.post("/api/v1/admin/invites", { data: { note: "e2e" } })).json();
+
+  const context = await browser.newContext();
+  const other = await context.newPage();
+  try {
+    const res = await other.request.post("/api/v1/auth/signup", {
+      data: { email, password: PASSWORD, invite_code: invite.code },
+      headers: { "sec-fetch-site": "same-origin" },
+    });
+    expect(res.ok()).toBe(true);
+    await other.goto("/");
+    const hints = other.getByRole("region", { name: "Welcome to Lumen" });
+    await expect(hints).toBeVisible();
+    await expect(hints.getByRole("button", { name: /Add a feed/ })).toBeVisible();
+    await expect(hints.getByRole("button", { name: /Discover/ })).toBeVisible();
+    await hints.getByRole("button", { name: "Hide these tips" }).click();
+    await expect(hints).toBeHidden();
+    await expect(other.getByText(/No feeds yet/)).toBeVisible();
+    // Dismissed for good: synced to the account, so a reload keeps it.
+    await expect
+      .poll(async () => (await (await other.request.get("/api/v1/account/preferences")).json()).prefs)
+      .toMatchObject({ welcomeDone: true });
+    await other.reload();
+    await expect(other.getByText(/No feeds yet/)).toBeVisible();
+    await expect(other.getByRole("region", { name: "Welcome to Lumen" })).toBeHidden();
+  } finally {
+    await context.close();
+    const users = await (await page.request.get(`/api/v1/admin/users?q=${email}`)).json();
+    for (const u of users.users ?? []) await page.request.delete(`/api/v1/admin/users/${u.id}`);
+  }
+});
+
+test("Settings › About: versions, diagnostics and the welcome tips again", async ({ page }) => {
+  await signIn(page);
+  await page.goto("/settings/about");
+  await expect(page.locator(".about-versions")).toContainText("Server");
+  await expect(page.getByRole("button", { name: "Copy diagnostics" })).toBeVisible();
+  await page.getByRole("button", { name: "Show the welcome tips again" }).click();
+  await expect(page).toHaveURL(/\/$/);
+  const dialog = page.getByRole("dialog", { name: "Welcome to Lumen" });
+  await expect(dialog).toBeVisible();
+  await dialog.getByRole("button", { name: "Hide these tips" }).click();
+  await expect(dialog).toBeHidden();
+});
+
+test("entry menu goes to the feed; lists from the feed menu", async ({ page }) => {
+  await signIn(page);
+  await page.goto("/");
+  const list = page.getByRole("region", { name: "Entries" });
+  await list.getByText("Second story", { exact: true }).click({ button: "right" });
+  const menu = page.getByRole("menu");
+  await expect(menu.getByRole("menuitem", { name: "Quick look" })).toBeVisible();
+  await menu.getByRole("menuitem", { name: /Go to E2E Gazette/ }).click();
+  await expect(page).toHaveURL(/\/feed\/\d+\?entry=\d+$/);
+
+  // A list to put the feed in, from the feed's own menu.
+  const created = await page.request.post("/api/v1/lists", { data: { title: "B13 list", view_type: 0 } });
+  const listId = (await created.json()).id;
+  try {
+    await page.reload();
+    const library = page.getByRole("navigation", { name: "Library" });
+    await library.getByRole("link", { name: /E2E Gazette/ }).click({ button: "right" });
+    await page.getByRole("menuitemcheckbox", { name: "B13 list" }).click();
+    await expect(page.getByText("Added to “B13 list”")).toBeVisible();
+    await expect
+      .poll(async () => (await (await page.request.get(`/api/v1/lists/${listId}`)).json()).feed_ids.length)
+      .toBe(1);
+  } finally {
+    await page.request.delete(`/api/v1/lists/${listId}`);
+  }
+});
+
+test("rename a feed in place, and resize the sidebar", async ({ page }) => {
+  await signIn(page);
+  await page.goto("/");
+  const library = page.getByRole("navigation", { name: "Library" });
+  await library.getByRole("link", { name: /E2E Gazette/ }).dblclick();
+  const field = library.getByRole("textbox", { name: "Rename" });
+  await field.fill("Gazette renamed");
+  await field.press("Enter");
+  await expect(library.getByRole("link", { name: /Gazette renamed/ })).toBeVisible();
+  // Empty restores the feed's own title.
+  await library.getByRole("link", { name: /Gazette renamed/ }).dblclick();
+  await library.getByRole("textbox", { name: "Rename" }).fill("");
+  await library.getByRole("textbox", { name: "Rename" }).press("Enter");
+  await expect(library.getByRole("link", { name: /E2E Gazette/ })).toBeVisible();
+
+  const rule = page.getByRole("separator", { name: "Sidebar width" });
+  const before = (await library.boundingBox())?.width ?? 0;
+  await rule.focus();
+  // The sidebar is on the right by default: ← widens it.
+  await page.keyboard.press("Shift+ArrowLeft");
+  await expect.poll(async () => (await library.boundingBox())?.width ?? 0).toBeGreaterThan(before + 30);
+  await rule.dblclick();
+  await expect
+    .poll(async () => Math.round((await library.boundingBox())?.width ?? 0))
+    .toBe(Math.round(before));
+});
+
+test("re-fetch ignoring the cache says how it went", async ({ page }) => {
+  await signIn(page);
+  await page.goto("/");
+  const library = page.getByRole("navigation", { name: "Library" });
+  const toasts = page.locator(".toasts");
+  // At most once every 10 s per feed: try again if the feed was just fetched.
+  await expect(async () => {
+    await library.getByRole("link", { name: /E2E Gazette/ }).click({ button: "right" });
+    await page.getByRole("menuitem", { name: "Re-fetch (ignore cache)" }).click();
+    await expect(toasts.getByText(/The feed is up to date|new entr/)).toBeVisible({ timeout: 8000 });
+  }).toPass({ timeout: 40_000, intervals: [3000] });
+});
+
+test("a folder's own entry order wins over the account's", async ({ page }) => {
+  await signIn(page);
+  const { feed } = await gazette(page);
+  const folder = (await (await page.request.post("/api/v1/folders", { data: { name: "B13 order" } })).json())
+    .id;
+  const lib = await (await page.request.get("/api/v1/library")).json();
+  const sub = lib.subscriptions.find((s: { feed_id: number }) => s.feed_id === feed);
+  try {
+    await page.request.patch(`/api/v1/subscriptions/${sub.id}`, { data: { folder_id: folder } });
+    await page.request.patch(`/api/v1/folders/${folder}`, { data: { entry_order: "oldest" } });
+    await page.goto(`/folder/${folder}`);
+    const list = page.getByRole("region", { name: "Entries" });
+    const rows = list.locator("[data-entry-id] .entry-title");
+    await expect(rows.first()).toHaveText("First story");
+    // The list's sort button says the folder decides.
+    await page.getByRole("button", { name: "Oldest first" }).click();
+    await expect(page.locator(".toasts").getByText(/The folder “B13 order” sets this/)).toBeVisible();
+    await expect(rows.first()).toHaveText("First story");
+  } finally {
+    await page.request.patch(`/api/v1/subscriptions/${sub.id}`, {
+      data: { folder_id: sub.folder_id ?? null },
+    });
+    await page.request.delete(`/api/v1/folders/${folder}`);
+  }
+});

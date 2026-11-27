@@ -28,6 +28,7 @@ export function targetsFor(event: LiveEvent): Target[] {
       return ["lists", "details", "library"];
     case "library_changed":
     case "feed_updated":
+    case "feed_refreshed":
       return ["library"];
     case "highlights_changed":
       return ["highlights"];
@@ -45,6 +46,16 @@ export function targetsFor(event: LiveEvent): Target[] {
   }
 }
 
+/** A re-fetch someone here asked for finished (`feed_refreshed`). */
+export type FeedRefreshed = Extract<LiveEvent, { type: "feed_refreshed" }>;
+const refetchListeners = new Set<(e: FeedRefreshed) => void>();
+
+/** Hears how re-fetches end; returns a function that stops listening. */
+export function onFeedRefreshed(listener: (e: FeedRefreshed) => void): () => void {
+  refetchListeners.add(listener);
+  return () => refetchListeners.delete(listener);
+}
+
 /** Whether the live stream is connected (the "live" mark in the header). */
 export const [liveConnected, setLiveConnected] = createSignal(false);
 
@@ -54,6 +65,7 @@ const EVENT_NAMES = [
   "entries_bulk_changed",
   "library_changed",
   "feed_updated",
+  "feed_refreshed",
   "notify",
   "preferences_changed",
   "playback_changed",
@@ -93,6 +105,7 @@ export function connectLiveEvents(
     for (const t of targetsFor(event)) pending.add(t);
     if (event.type === "entries_added") hooks.onNewEntries?.(event.feed_id, event.count);
     if (event.type === "notify") hooks.onNotify?.(event);
+    if (event.type === "feed_refreshed") for (const l of refetchListeners) l(event);
     if (event.type === "preferences_changed") hooks.onPreferences?.(event.version);
     if (event.type === "playback_changed") hooks.onPlayback?.(event.entry_id);
     if (event.type === "playback_bulk_changed") hooks.onPlayback?.();

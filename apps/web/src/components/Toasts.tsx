@@ -1,5 +1,6 @@
 // Small in-app notifications (rules with "Notify me" send them live).
-// Each stays 8 seconds; a click runs its action.
+// Each stays 8 seconds (errors 12, and they look different); a click runs
+// its action.
 
 import { createSignal, For, Show } from "solid-js";
 import { t } from "../i18n";
@@ -13,6 +14,8 @@ export interface Toast {
   action?: (() => void) | undefined;
   /** What the action does ("Undo"), shown as the toast's button text. */
   actionLabel?: string | undefined;
+  /** Something failed: marked as an error and kept longer. */
+  error?: boolean | undefined;
 }
 
 const [toasts, setToasts] = createSignal<Toast[]>([]);
@@ -21,12 +24,12 @@ let next = 1;
 export function toast(t: Omit<Toast, "id">): void {
   const id = next++;
   setToasts((all) => [...all.slice(-4), { ...t, id }]);
-  setTimeout(() => dismiss(id), 8000);
+  setTimeout(() => dismiss(id), t.error ? 12_000 : 8000);
 }
 
 /** Shows why an action failed (instead of `alert()`, which the macOS app lacks). */
 export function toastError(err: unknown): void {
-  toast({ title: errorText(err) });
+  toast({ title: errorText(err), error: true });
 }
 
 function dismiss(id: number) {
@@ -38,7 +41,7 @@ export function Toasts() {
     <div class="toasts" role="status" aria-live="polite">
       <For each={toasts()}>
         {(item) => (
-          <div class="toast">
+          <div class="toast" classList={{ error: !!item.error }} role={item.error ? "alert" : undefined}>
             <button
               type="button"
               class="toast-body"

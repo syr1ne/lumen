@@ -82,6 +82,16 @@ pub struct FolderPatch {
     #[serde(default, deserialize_with = "double_option")]
     #[schema(value_type = Option<bool>, nullable)]
     pub hide_from_all: Option<Option<bool>>,
+    /// The order of the entries inside: `newest` or `oldest` (null follows
+    /// the parent folder, then the account).
+    #[serde(default, deserialize_with = "double_option")]
+    #[schema(value_type = Option<String>, nullable)]
+    pub entry_order: Option<Option<String>>,
+    /// The Pictures layout inside: `masonry` or `grid` (null follows the
+    /// parent folder, then the account).
+    #[serde(default, deserialize_with = "double_option")]
+    #[schema(value_type = Option<String>, nullable)]
+    pub pictures_layout: Option<Option<String>>,
 }
 
 impl FolderPatch {
@@ -93,6 +103,8 @@ impl FolderPatch {
             refresh_interval_secs: self.refresh_interval_secs,
             full_text: self.full_text,
             hide_from_all: self.hide_from_all,
+            entry_order: self.entry_order.clone(),
+            pictures_layout: self.pictures_layout.clone(),
         }
     }
 }
@@ -449,32 +461,54 @@ pub async fn unsubscribe(
     Ok(StatusCode::NO_CONTENT)
 }
 
+/// Options for fetching a subscription now.
+#[derive(Debug, Default, Deserialize, IntoParams)]
+#[into_params(parameter_in = Query)]
+pub struct RefreshOptions {
+    /// Re-fetch ignoring HTTP caches (and a failing feed's back-off), and
+    /// send a `feed_refreshed` event with the result. At most once every
+    /// 10 seconds per feed (429 otherwise).
+    #[serde(default)]
+    pub force: bool,
+}
+
 /// Fetch a subscription's feed now instead of waiting for its schedule.
 ///
 /// At most once a minute, and not while a failing feed is backing off; the
 /// request is accepted either way. A paused subscription can still be
-/// refreshed this way.
+/// refreshed this way. With `force`, the feed is fetched whatever its
+/// caches say, and a `feed_refreshed` event reports how it went.
 #[utoipa::path(post, path = "/api/v1/subscriptions/{id}/refresh", tag = "library",
-    params(("id" = i64, Path)),
-    responses((status = 202), (status = 404, body = ErrorBody)))]
+    params(("id" = i64, Path), RefreshOptions),
+    responses((status = 202), (status = 404, body = ErrorBody), (status = 429, body = ErrorBody)))]
 pub async fn refresh_subscription(
     State(s): State<AppState>,
     me: CurrentUser,
     Path(id): Path<i64>,
+    Query(options): Query<RefreshOptions>,
 ) -> ApiResult<StatusCode> {
     let subscription = s.store.subscription(me.id, id).await?;
     let feed = s.store.feed(subscription.feed_id).await?;
+    let since_check = feed.last_checked_at.map(|t| chrono::Utc::now() - t);
+    if options.force {
+        if since_check.is_some_and(|d| d < chrono::Duration::seconds(REFETCH_EVERY_SECS)) {
+            return Err(ApiError::too_many("this feed was fetched a moment ago"));
+        }
+        jobs::enqueue_refetch(&s, subscription.feed_id, me.id).await?;
+        return Ok(StatusCode::ACCEPTED);
+    }
     // Not more than once a minute, and not while a failing feed backs off
     // (it may have asked us to wait with Retry-After).
-    let just_checked = feed
-        .last_checked_at
-        .is_some_and(|t| chrono::Utc::now() - t < chrono::Duration::seconds(60));
+    let just_checked = since_check.is_some_and(|d| d < chrono::Duration::seconds(60));
     let backing_off = feed.error_count > 0 && feed.next_check_at > chrono::Utc::now();
     if !just_checked && !backing_off {
         jobs::enqueue_refresh(&s, subscription.feed_id).await?;
     }
     Ok(StatusCode::ACCEPTED)
 }
+
+/// The shortest time between two re-fetches of one feed.
+const REFETCH_EVERY_SECS: i64 = 10;
 
 #[cfg(test)]
 mod tests {

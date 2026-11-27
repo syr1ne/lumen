@@ -10,6 +10,7 @@ import { toast } from "../../components/Toasts";
 import { t } from "../../i18n";
 import { offline } from "../../lib/offline/network";
 import { changesWaiting } from "../../lib/offline/sync";
+import { showUnreadCounts } from "../../lib/prefs";
 import type { Command } from "../commands/commands";
 import { allUnread } from "../library/tree";
 import { type ReaderState, VIEW_KEYS } from "./state";
@@ -60,16 +61,16 @@ export function ViewStrip() {
   return (
     <nav class="view-strip" aria-label={t("nav.views")}>
       <For each={visibleViews()}>
-        {(view) => (
+        {(view, i) => (
           <A
             href={`/view/${view}`}
             class="cell"
             activeClass="active"
-            title={t(VIEW_KEYS[view] ?? "view.articles")}
+            title={`${t(VIEW_KEYS[view] ?? "view.articles")} (${i() + 1})`}
           >
             <Icon name={VIEW_ICONS[view] ?? "article"} size={16} />
             <span class="label-text">{t(VIEW_KEYS[view] ?? "view.articles")}</span>
-            <Show when={(unread()[view] ?? 0) > 0}>
+            <Show when={(unread()[view] ?? 0) > 0 && showUnreadCounts()}>
               <span class="count">{unread()[view]}</span>
             </Show>
           </A>

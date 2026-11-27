@@ -3,18 +3,31 @@
 
 import { useQueryClient } from "@tanstack/solid-query";
 import { createEffect, createMemo, createSignal, onCleanup, Show } from "solid-js";
-import type { EntrySummary } from "../../api/client";
+import type { EntrySummary, Library } from "../../api/client";
+import { keys } from "../../api/queries";
 import { Icon } from "../../components/Icon";
 import { Spot } from "../../components/Spot";
 import { dateTime, relativeTime, t } from "../../i18n";
 import { textParagraph } from "../../lib/html";
-import { autoplayVideo, expandSocial, picturesImageOnly, picturesMasonry } from "../../lib/prefs";
+import { autoplayVideo, expandSocial, picturesImageOnly } from "../../lib/prefs";
 import { currentRules, highlightDom } from "../../lib/spotlight";
+import { Favicon } from "../library/Sidebar";
 import { feedHtmlClick, prepareHtml } from "../media/article";
 import { openLightbox, openStream } from "../media/gallery";
-import { audioOf, clock, imageSrc, imagesOf, isShort, thumbnailOf, videoOf } from "../media/media";
+import {
+  audioOf,
+  clock,
+  directVideoOf,
+  imageSrc,
+  imagesOf,
+  isShort,
+  thumbnailOf,
+  videoDurationOf,
+  videoOf,
+} from "../media/media";
 import { ensurePlayback, playbackOf } from "../media/playback";
 import { episode, playFromList, playing } from "../media/player";
+import { masonryOn } from "./display";
 import { EntryActions } from "./EntryActions";
 
 export interface CardProps {
@@ -46,10 +59,19 @@ function Meta(props: { entry: EntrySummary }) {
   );
 }
 
-/** Articles and Notifications; Audio adds a play button. */
-export function Row(props: CardProps & { audio?: boolean }) {
+/**
+ * Articles; Audio adds a play cover (the episode's picture or the feed's
+ * logo, with a play / pause badge); Notifications are compact (feed icon,
+ * title, time at the end; legacy views.rs:140-179).
+ */
+export function Row(props: CardProps & { audio?: boolean; compact?: boolean }) {
   const qc = useQueryClient();
   const thumb = () => thumbnailOf(props.entry);
+  const feedImage = () =>
+    qc.getQueryData<Library>(keys.library)?.subscriptions.find((s) => s.feed_id === props.entry.feed_id)
+      ?.image ?? undefined;
+  const [coverBroken, setCoverBroken] = createSignal(false);
+  const cover = () => (coverBroken() ? undefined : (thumb() ?? feedImage()));
   const isPlaying = () => playing() && episode()?.entryId === props.entry.id;
   // Audio rows: list entries don't carry their enclosures, so the play
   // button loads the entry; played / started marks come from the account.
@@ -71,70 +93,113 @@ export function Row(props: CardProps & { audio?: boolean }) {
         <button
           type="button"
           class="row-play icon-button"
+          classList={{ cover: !!cover() }}
           aria-label={isPlaying() ? t("player.pause") : t("player.play_episode")}
           onClick={() => void playFromList(qc, props.entry)}
         >
-          <Icon name={isPlaying() ? "pause" : "play"} filled />
-        </button>
-      </Show>
-      <button
-        type="button"
-        class="entry-row"
-        classList={{ unread: !props.entry.read_at, selected: props.selected }}
-        aria-current={props.selected ? "true" : undefined}
-        onClick={() => props.onOpen()}
-      >
-        <span class="entry-dot" aria-hidden="true" />
-        <span class="entry-text">
-          <Meta entry={props.entry} />
-          <span class="entry-title">
-            <Spot text={props.entry.title || t("entry.untitled")} />
-          </span>
-          <Show when={props.entry.summary}>
-            {(summary) => (
-              <span class="entry-summary">
-                <Spot text={summary()} />
-              </span>
+          <Show when={cover()}>
+            {(src) => (
+              <img
+                src={imageSrc(src())}
+                alt=""
+                loading="lazy"
+                referrerpolicy="no-referrer"
+                onError={() => setCoverBroken(true)}
+              />
             )}
           </Show>
-          <Show when={props.audio && (length() || saved())}>
-            <span class="episode-status label">
-              <Show when={length()}>{(d) => <span>{clock(d())}</span>}</Show>
-              <Show
-                when={saved()?.completed}
-                fallback={
-                  <Show when={progress()}>
-                    {(p) => (
-                      <>
-                        <span>{t("player.left", { time: clock(p().left) })}</span>
-                        <span
-                          class="episode-progress"
-                          style={{ "--pct": `${p().pct}%` }}
-                          aria-hidden="true"
-                        />
-                      </>
-                    )}
-                  </Show>
-                }
-              >
-                <span class="badge">{t("player.played")}</span>
-              </Show>
-            </span>
+          <span class="row-play-badge">
+            <Icon name={isPlaying() ? "pause" : "play"} filled />
+          </span>
+        </button>
+      </Show>
+      <Show when={props.compact}>
+        <button
+          type="button"
+          class="entry-row compact"
+          classList={{ unread: !props.entry.read_at, selected: props.selected }}
+          aria-current={props.selected ? "true" : undefined}
+          onClick={() => props.onOpen()}
+        >
+          <span class="entry-dot" aria-hidden="true" />
+          <Show when={feedImage()} fallback={<Icon name="bell" size={16} />}>
+            {(src) => <Favicon src={src()} />}
           </Show>
-        </span>
-        <Show when={!broken() && thumb()}>
-          {(src) => (
-            <img
-              class="entry-thumb"
-              src={imageSrc(src())}
-              alt=""
-              loading="lazy"
-              referrerpolicy="no-referrer"
-              onError={() => setBroken(true)}
-            />
-          )}
-        </Show>
-      </button>
+          <span class="entry-text">
+            <span class="entry-title">
+              <Spot text={props.entry.title || t("entry.untitled")} />
+            </span>
+            <span class="entry-feed muted small">{props.entry.feed_title}</span>
+          </span>
+          <time
+            class="compact-time label"
+            dateTime={props.entry.sort_at}
+            title={dateTime(props.entry.sort_at)}
+          >
+            {relativeTime(props.entry.sort_at)}
+          </time>
+        </button>
+      </Show>
+      <Show when={!props.compact}>
+        <button
+          type="button"
+          class="entry-row"
+          classList={{ unread: !props.entry.read_at, selected: props.selected }}
+          aria-current={props.selected ? "true" : undefined}
+          onClick={() => props.onOpen()}
+        >
+          <span class="entry-dot" aria-hidden="true" />
+          <span class="entry-text">
+            <Meta entry={props.entry} />
+            <span class="entry-title">
+              <Spot text={props.entry.title || t("entry.untitled")} />
+            </span>
+            <Show when={props.entry.summary}>
+              {(summary) => (
+                <span class="entry-summary">
+                  <Spot text={summary()} />
+                </span>
+              )}
+            </Show>
+            <Show when={props.audio && (length() || saved())}>
+              <span class="episode-status label">
+                <Show when={length()}>{(d) => <span>{clock(d())}</span>}</Show>
+                <Show
+                  when={saved()?.completed}
+                  fallback={
+                    <Show when={progress()}>
+                      {(p) => (
+                        <>
+                          <span>{t("player.left", { time: clock(p().left) })}</span>
+                          <span
+                            class="episode-progress"
+                            style={{ "--pct": `${p().pct}%` }}
+                            aria-hidden="true"
+                          />
+                        </>
+                      )}
+                    </Show>
+                  }
+                >
+                  <span class="badge">{t("player.played")}</span>
+                </Show>
+              </span>
+            </Show>
+          </span>
+          <Show when={!broken() && thumb()}>
+            {(src) => (
+              <img
+                class="entry-thumb"
+                src={imageSrc(src())}
+                alt=""
+                loading="lazy"
+                referrerpolicy="no-referrer"
+                onError={() => setBroken(true)}
+              />
+            )}
+          </Show>
+        </button>
+      </Show>
       <EntryActions entry={props.entry} variant="hover" />
     </div>
   );
@@ -145,7 +210,16 @@ const expanded = new Set<number>();
 
 /** Social: who posted, the post itself and its pictures, read in the list. */
 export function SocialCard(props: CardProps) {
-  const images = () => imagesOf(props.entry).map((m) => m.url);
+  // Pictures that fail to load are left out (legacy media.rs:361-377).
+  const [broken, setBroken] = createSignal<ReadonlySet<string>>(new Set());
+  const images = () =>
+    imagesOf(props.entry)
+      .map((m) => m.url)
+      .filter((u) => !broken().has(u));
+  const hide = (src: string) => setBroken(new Set([...broken(), src]));
+  // A video post without pictures shows its poster (legacy views.rs:452-455).
+  const video = () => (images().length === 0 ? videoOf(props.entry) : undefined);
+  const [posterBroken, setPosterBroken] = createSignal(false);
   const initial = () => (props.entry.author || props.entry.feed_title || "?").slice(0, 1).toUpperCase();
   const html = createMemo(() =>
     prepareHtml(props.entry.inline_html ?? (props.entry.summary ? textParagraph(props.entry.summary) : "")),
@@ -233,10 +307,47 @@ export function SocialCard(props: CardProps) {
                     })
                   }
                 >
-                  <img src={imageSrc(src)} alt="" loading="lazy" referrerpolicy="no-referrer" />
+                  <img
+                    src={imageSrc(src)}
+                    alt=""
+                    loading="lazy"
+                    referrerpolicy="no-referrer"
+                    onError={() => hide(src)}
+                  />
+                  <Show when={i === 3 && images().length > 4}>
+                    <span class="more-images">
+                      <span aria-hidden="true">+{images().length - 4}</span>
+                      <span class="visually-hidden">
+                        {t("media.more_images", { n: images().length - 4 })}
+                      </span>
+                    </span>
+                  </Show>
                 </button>
               ))}
           </div>
+        </Show>
+        <Show when={!posterBroken() && video()?.poster}>
+          {(poster) => (
+            <button
+              type="button"
+              class="social-video tile-frame"
+              aria-label={t("video.play_named", { title: props.entry.title || t("entry.untitled") })}
+              onClick={() => {
+                if (!openStream(props.entry, "videos", autoplayVideo())) props.onOpen();
+              }}
+            >
+              <img
+                src={imageSrc(poster())}
+                alt=""
+                loading="lazy"
+                referrerpolicy="no-referrer"
+                onError={() => setPosterBroken(true)}
+              />
+              <span class="tile-play" aria-hidden="true">
+                <Icon name="play" filled />
+              </span>
+            </button>
+          )}
         </Show>
         <EntryActions entry={props.entry} variant="bar" />
       </div>
@@ -259,7 +370,7 @@ export function PictureTile(props: CardProps) {
   // square until then.
   const [loaded, setLoaded] = createSignal<string>();
   const ratio = () => {
-    if (!picturesMasonry()) return undefined;
+    if (!masonryOn()) return undefined;
     const first = media()[0];
     return first?.width && first.height ? `${first.width} / ${first.height}` : (loaded() ?? "1 / 1");
   };
@@ -268,7 +379,7 @@ export function PictureTile(props: CardProps) {
     if (!openStream(props.entry, "pictures")) props.onOpen();
   };
   return (
-    <div class="tile-wrap" data-masonry={picturesMasonry() ? "" : undefined}>
+    <div class="tile-wrap" data-masonry={masonryOn() ? "" : undefined}>
       <button
         type="button"
         class="tile picture"
@@ -319,8 +430,22 @@ export function PictureTile(props: CardProps) {
 export function VideoTile(props: CardProps) {
   const thumb = () => thumbnailOf(props.entry);
   const playable = () => !!videoOf(props.entry);
+  const duration = () => videoDurationOf(props.entry);
   // A poster that fails to load is left out rather than shown broken.
   const [broken, setBroken] = createSignal(false);
+  // A video file plays silently under the pointer after a moment, when
+  // videos may start by themselves (legacy views.rs:296-308).
+  const [previewing, setPreviewing] = createSignal(false);
+  let hover: ReturnType<typeof setTimeout> | undefined;
+  const startPreview = (e: PointerEvent) => {
+    if (e.pointerType !== "mouse" || !autoplayVideo() || !directVideoOf(props.entry)) return;
+    hover = setTimeout(() => setPreviewing(true), 450);
+  };
+  const stopPreview = () => {
+    clearTimeout(hover);
+    setPreviewing(false);
+  };
+  onCleanup(() => clearTimeout(hover));
   return (
     <div class="tile-wrap">
       <div
@@ -332,8 +457,11 @@ export function VideoTile(props: CardProps) {
           class="tile-frame"
           aria-label={t("video.play_named", { title: props.entry.title || t("entry.untitled") })}
           onClick={() => {
+            stopPreview();
             if (!playable() || !openStream(props.entry, "videos", autoplayVideo())) props.onOpen();
           }}
+          onPointerEnter={startPreview}
+          onPointerLeave={stopPreview}
         >
           <Show when={!broken() && thumb()}>
             {(src) => (
@@ -346,9 +474,19 @@ export function VideoTile(props: CardProps) {
               />
             )}
           </Show>
+          <Show when={previewing() && directVideoOf(props.entry)}>
+            {(src) => <video class="tile-preview" src={src()} muted autoplay loop playsinline />}
+          </Show>
           <span class="tile-play" aria-hidden="true">
             <Icon name="play" filled />
           </span>
+          <Show when={duration()}>{(d) => <span class="tile-badge">{clock(d())}</span>}</Show>
+          <Show when={props.entry.starred_at}>
+            <span class="tile-star">
+              <Icon name="star" size={14} filled />
+              <span class="visually-hidden">{t("entry.starred")}</span>
+            </span>
+          </Show>
         </button>
         <button type="button" class="tile-body" onClick={() => props.onOpen()}>
           <span class="tile-title">

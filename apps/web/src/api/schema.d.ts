@@ -1652,7 +1652,8 @@ export interface paths {
          * Fetch a subscription's feed now instead of waiting for its schedule.
          * @description At most once a minute, and not while a failing feed is backing off; the
          *     request is accepted either way. A paused subscription can still be
-         *     refreshed this way.
+         *     refreshed this way. With `force`, the feed is fetched whatever its
+         *     caches say, and a `feed_refreshed` event reports how it went.
          */
         post: operations["refresh_subscription"];
         delete?: never;
@@ -1967,6 +1968,15 @@ export interface components {
             /** @enum {string} */
             type: "feed_updated";
         } | {
+            /** @description Why the fetch failed, when it did. */
+            error?: string | null;
+            /** Format: int64 */
+            feed_id: number;
+            /** @description New entries stored (0 when the feed had nothing new). */
+            new_entries?: number | null;
+            /** @enum {string} */
+            type: "feed_refreshed";
+        } | {
             /** @enum {string} */
             type: "preferences_changed";
             /** Format: int64 */
@@ -2107,6 +2117,11 @@ export interface components {
              */
             default_view?: number | null;
             /**
+             * @description The order of the entries inside: one of [`ENTRY_ORDERS`]; `None`
+             *     follows the parent, then the account.
+             */
+            entry_order?: string | null;
+            /**
              * @description Fetch full text for new entries of the feeds inside; `None` follows
              *     the parent.
              */
@@ -2123,6 +2138,11 @@ export interface components {
             name: string;
             /** Format: int64 */
             parent_id?: number | null;
+            /**
+             * @description The Pictures layout inside: one of [`PICTURES_LAYOUTS`]; `None`
+             *     follows the parent, then the account.
+             */
+            pictures_layout?: string | null;
             /**
              * Format: int32
              * @description Seconds between checks for the feeds inside; `None` follows the parent.
@@ -2145,6 +2165,11 @@ export interface components {
              * @description The view new subscriptions in this folder get (0 to 5).
              */
             default_view?: number | null;
+            /**
+             * @description The order of the entries inside: `newest` or `oldest` (null follows
+             *     the parent folder, then the account).
+             */
+            entry_order?: string | null;
             /** @description Fetch the full article for new entries of the feeds inside. */
             full_text?: boolean | null;
             /** @description Leave the feeds inside out of the All timelines. */
@@ -2154,6 +2179,11 @@ export interface components {
             name?: string | null;
             /** Format: int64 */
             parent_id?: number | null;
+            /**
+             * @description The Pictures layout inside: `masonry` or `grid` (null follows the
+             *     parent folder, then the account).
+             */
+            pictures_layout?: string | null;
             /**
              * Format: int32
              * @description Seconds between checks for the feeds inside (60 to 604800).
@@ -2172,6 +2202,7 @@ export interface components {
             color?: string | null;
             /** Format: int32 */
             default_view?: number | null;
+            entry_order?: string | null;
             full_text?: boolean | null;
             hide_from_all?: boolean | null;
             icon?: string | null;
@@ -2180,6 +2211,7 @@ export interface components {
             name: string;
             /** Format: int64 */
             parent_id?: number | null;
+            pictures_layout?: string | null;
             /** Format: int32 */
             refresh_interval_secs?: number | null;
             /** Format: double */
@@ -7041,7 +7073,14 @@ export interface operations {
     };
     refresh_subscription: {
         parameters: {
-            query?: never;
+            query?: {
+                /**
+                 * @description Re-fetch ignoring HTTP caches (and a failing feed's back-off), and
+                 *     send a `feed_refreshed` event with the result. At most once every
+                 *     10 seconds per feed (429 otherwise).
+                 */
+                force?: boolean;
+            };
             header?: never;
             path: {
                 id: number;
@@ -7057,6 +7096,14 @@ export interface operations {
                 content?: never;
             };
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            429: {
                 headers: {
                     [name: string]: unknown;
                 };

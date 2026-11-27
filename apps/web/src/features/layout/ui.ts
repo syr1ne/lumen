@@ -38,3 +38,5 @@ export const [smartDialog, setSmartDialog] = createSignal<number | "new">();
 export const [listDialog, setListDialog] = createSignal<number | "new">();
 /** Which pane has the keyboard (some keys depend on it; see commands/registry.ts). */
 export const [pane, setPane] = createSignal<Pane>("list");
+/** The welcome hints, opened again from Settings › About (they also show by themselves in an empty library). */
+export const [welcomeOpen, setWelcomeOpen] = createSignal(false);

@@ -21,6 +21,7 @@ import "./styles/media.css";
 import "./styles/discover.css";
 import "./styles/reader.css";
 import "./styles/rules.css";
+import "./styles/misc.css";
 import "./styles/offline.css";
 
 const root = document.getElementById("root");

@@ -6,8 +6,10 @@ import { useLocation, useNavigate, useParams, useSearchParams } from "@solidjs/r
 import { createMemo } from "solid-js";
 import type { Library, SmartFolder } from "../../api/client";
 import type { MarkReadScope, TimelineFilter } from "../../api/queries";
+import { useLibrary } from "../../api/queries";
 import { t } from "../../i18n";
-import { sortOrder, unreadOnly } from "../../lib/prefs";
+import { type SortOrder, sortOrder, unreadOnly } from "../../lib/prefs";
+import { folderSubtree, scopeFolderSetting } from "../library/tree";
 
 export type Scope =
   | { kind: "all" }
@@ -128,12 +130,33 @@ export function scopeTitle(s: Scope, library: Library | undefined, smart?: Smart
  * Which view's layout a list uses: the view itself, a feed's or list's own
  * view, or the view a smart folder's query asks for.
  */
+/** The one view every feed in a folder (and its subfolders) has, else Articles. */
+export function folderView(library: Library, folderId: number): number {
+  const inside = folderSubtree(library, folderId);
+  const views = new Set(
+    library.subscriptions
+      .filter((s) => s.folder_id != null && inside.has(s.folder_id))
+      .map((s) => s.view_type),
+  );
+  const [only] = views;
+  return views.size === 1 && only !== undefined ? only : VIEW.articles;
+}
+
 export function scopeView(s: Scope, library: Library | undefined, smart?: SmartFolder[]): number {
   if (s.kind === "view") return s.view;
   if (s.kind === "feed") return library?.subscriptions.find((x) => x.feed_id === s.feedId)?.view_type ?? 0;
   if (s.kind === "list") return library?.lists.find((x) => x.id === s.id)?.view_type ?? 0;
   if (s.kind === "smart") return smart?.find((x) => x.id === s.id)?.query.view ?? VIEW.articles;
+  // A folder whose feeds are all one view (a folder of podcasts, of
+  // YouTube channels) shows as that view; a mixed folder as rows.
+  if (s.kind === "folder" && library) return folderView(library, s.folderId);
   return VIEW.articles;
+}
+
+/** The entry order a list uses: its folder's (Edit folder), else the account's. */
+export function effectiveOrder(s: Scope, library: Library | undefined): SortOrder {
+  const folder = scopeFolderSetting(library, s, "entry_order");
+  return folder === "oldest" || folder === "newest" ? folder : sortOrder();
 }
 
 export function useReaderState() {
@@ -147,6 +170,7 @@ export function useReaderState() {
   const location = useLocation();
   const navigate = useNavigate();
   const [search, setSearch] = useSearchParams<{ entry?: string; q?: string }>();
+  const library = useLibrary();
 
   const scope = createMemo<Scope>(() => {
     if (params.feedId) return { kind: "feed", feedId: Number(params.feedId) };
@@ -172,7 +196,7 @@ export function useReaderState() {
       // Search results keep newest first (legacy hid the sort while searching).
       return q
         ? { ...scopeFilter(s, false, false), q }
-        : scopeFilter(s, unreadOnly(), sortOrder() === "oldest");
+        : scopeFilter(s, unreadOnly(), effectiveOrder(s, library.data) === "oldest");
     },
     undefined,
     { equals: (a, b) => JSON.stringify(a) === JSON.stringify(b) },

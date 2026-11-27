@@ -34,6 +34,15 @@ pub enum Event {
     LibraryChanged,
     /// A feed's fetch status (title, error) changed.
     FeedUpdated { feed_id: i64 },
+    /// A re-fetch this user asked for finished: how many new entries it
+    /// stored, or why it failed.
+    FeedRefreshed {
+        feed_id: i64,
+        /// New entries stored (0 when the feed had nothing new).
+        new_entries: Option<usize>,
+        /// Why the fetch failed, when it did.
+        error: Option<String>,
+    },
     /// The account's UI preferences were saved (possibly on another device);
     /// clients holding an older `version` load them again.
     PreferencesChanged { version: i64 },
@@ -67,6 +76,7 @@ impl Event {
             Event::EntriesBulkChanged => "entries_bulk_changed",
             Event::LibraryChanged => "library_changed",
             Event::FeedUpdated { .. } => "feed_updated",
+            Event::FeedRefreshed { .. } => "feed_refreshed",
             Event::PreferencesChanged { .. } => "preferences_changed",
             Event::PlaybackChanged { .. } => "playback_changed",
             Event::PlaybackBulkChanged => "playback_bulk_changed",

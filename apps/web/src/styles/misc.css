@@ -1,0 +1,479 @@
+/* Batch B13: the crash screen, Settings › About, the welcome hints, the
+   reconnecting banner, error toasts and the pane resizers. */
+
+/* ── Crash screen ─────────────────────────────────────────────────────────── */
+.crash-page {
+  display: grid;
+  place-items: center;
+  min-height: 100%;
+  padding: 24px 16px;
+  background: var(--bg);
+}
+.crash-card {
+  width: min(560px, 100%);
+  background: var(--surface);
+  border: 1px solid var(--line-strong);
+  padding: 28px;
+  animation: rise var(--slow) var(--ease) both;
+}
+.crash-card h1 {
+  margin: 18px 0 8px;
+  font-size: 20px;
+}
+.crash-card > p {
+  margin: 0 0 18px;
+  color: var(--muted);
+}
+.crash-details {
+  margin-top: 18px;
+}
+.crash-details summary {
+  cursor: pointer;
+  min-height: 36px;
+  display: flex;
+  align-items: center;
+}
+.crash-details pre {
+  margin: 8px 0 0;
+  padding: 12px;
+  max-height: 40vh;
+  overflow: auto;
+  border: 1px solid var(--line);
+  background: var(--bg);
+  font: 12px / 1.5 var(--mono);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+/* ── Welcome hints ────────────────────────────────────────────────────────── */
+.welcome-panel {
+  padding: 24px 20px 32px;
+  animation: rise var(--slow) var(--ease) both;
+}
+.welcome-panel h2 {
+  margin: 0 0 8px;
+  font-size: 20px;
+}
+.welcome > .muted {
+  margin: 0;
+}
+/* Four large cells in a hairline grid. */
+.welcome-steps {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  border-top: 1px solid var(--line);
+  border-inline-start: 1px solid var(--line);
+}
+.welcome-step.cell {
+  justify-content: flex-start;
+  align-items: flex-start;
+  gap: 12px;
+  min-height: var(--cell-tall);
+  padding: 14px 16px;
+  border-inline-end: 1px solid var(--line);
+  border-bottom: 1px solid var(--line);
+  color: var(--fg);
+  font: inherit;
+  letter-spacing: normal;
+  text-transform: none;
+  text-align: start;
+}
+.welcome-step.cell:hover {
+  background: var(--hover);
+}
+.welcome-step .icon {
+  margin-top: 2px;
+  color: var(--accent);
+}
+.welcome-step-text {
+  display: grid;
+  gap: 3px;
+}
+.welcome-step-text .muted {
+  font-size: 13px;
+}
+.welcome-section {
+  display: grid;
+  gap: 10px;
+}
+.welcome-section h3 {
+  margin: 8px 0 0;
+}
+.welcome-starters {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+  gap: 4px 16px;
+}
+.welcome-starters .check {
+  min-height: 36px;
+}
+.welcome-choices {
+  border: 1px solid var(--line);
+}
+.welcome-choices > .cell {
+  flex: 1 1 0;
+}
+.welcome-choices > .cell + .cell {
+  border-inline-start: 1px solid var(--line);
+}
+.welcome-choices.vertical {
+  flex-direction: column;
+}
+.welcome-choices.vertical > .cell {
+  justify-content: flex-start;
+}
+.welcome-choices.vertical > .cell + .cell {
+  border-inline-start: 0;
+  border-top: 1px solid var(--line);
+}
+.welcome-done {
+  justify-content: flex-end;
+}
+.welcome-dialog {
+  width: min(640px, calc(100vw - 32px));
+}
+
+/* ── Settings › About ─────────────────────────────────────────────────────── */
+.about .brand {
+  margin-bottom: 4px;
+}
+.about-versions,
+.about-credits {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: 8px 24px;
+  margin: 0;
+  align-items: baseline;
+}
+.about-versions dd,
+.about-credits dd {
+  margin: 0;
+  font-family: var(--mono);
+}
+/* Two by two, with hairlines between (the gap shows the rule colour). */
+.about-links,
+.crash-actions {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 1px;
+  border: 1px solid var(--line);
+  background: var(--line);
+}
+.about-links > .cell,
+.crash-actions > .cell {
+  border: 0;
+}
+.about-links > .cell:not(.primary),
+.crash-actions > .cell:not(.primary) {
+  background: var(--surface);
+}
+.about-tips {
+  margin: 0;
+  padding-inline-start: 20px;
+  display: grid;
+  gap: 6px;
+}
+
+/* ── Error toasts: a danger rule and a tinted face ────────────────────────── */
+.toast.error {
+  border-inline-start: 4px solid var(--danger);
+  background: color-mix(in srgb, var(--danger) 7%, var(--surface));
+}
+.toast.error strong {
+  color: var(--danger);
+}
+
+/* ── Reconnecting: a pill at the top, over the panes ──────────────────────── */
+.reconnecting {
+  position: fixed;
+  top: calc(var(--strip) + 12px + env(safe-area-inset-top));
+  inset-inline: 0;
+  margin: 0 auto;
+  width: fit-content;
+  z-index: 35;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 36px;
+  padding: 0 14px;
+  border: 1px solid var(--line-strong);
+  background: var(--surface);
+  color: var(--muted);
+  animation: fade var(--slow) var(--ease);
+}
+.reconnecting .spinner {
+  width: 14px;
+  height: 14px;
+}
+
+/* ── The sidebar's foot: rules, OPML, keys, theme ─────────────────────────── */
+.sidebar-foot {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  border-top: 1px solid var(--line);
+}
+
+/* ── Pane resizers: a thin hit strip over the rule between two panes ──────── */
+.pane-resizer {
+  z-index: 5;
+  width: 9px;
+  margin-inline: -4px;
+  cursor: col-resize;
+  touch-action: none;
+  position: relative;
+  align-self: stretch;
+}
+.pane-resizer::after {
+  content: "";
+  position: absolute;
+  inset-block: 0;
+  inset-inline-start: 4px;
+  width: 1px;
+  background: transparent;
+  transition: background var(--fast) var(--ease);
+}
+.pane-resizer:hover::after,
+.pane-resizer:focus-visible::after,
+.pane-resizer[data-dragging]::after {
+  width: 2px;
+  background: var(--accent);
+}
+.pane-resizer:focus-visible {
+  outline: none;
+}
+/* On the sidebar's inner edge, and on the list's edge towards the reader. */
+.pane-resizer[data-pane="sidebar"] {
+  grid-area: sidebar;
+  justify-self: end;
+  margin-inline-end: -5px;
+  margin-inline-start: 0;
+}
+[data-side="right"] > .pane-resizer[data-pane="sidebar"] {
+  justify-self: start;
+  margin-inline-start: -5px;
+  margin-inline-end: 0;
+}
+.pane-resizer[data-pane="list"] {
+  grid-area: timeline;
+  justify-self: end;
+  margin-inline-end: -5px;
+  margin-inline-start: 0;
+}
+[data-side="right"] > .pane-resizer[data-pane="list"] {
+  justify-self: start;
+  margin-inline-start: -5px;
+  margin-inline-end: 0;
+}
+/* The list rule only where the list and the reader sit side by side. */
+.reader-layout[data-layout="wide"] > .pane-resizer[data-pane="list"] {
+  display: none;
+}
+@media (max-width: 1100px) {
+  .reader-layout[data-layout="auto"] > .pane-resizer[data-pane="list"] {
+    display: none;
+  }
+}
+@media (max-width: 700px) {
+  .reader-layout > .pane-resizer {
+    display: none;
+  }
+}
+
+/* ── Collapsible sidebar sections (Smart folders, Lists) ──────────────────── */
+.section-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 36px;
+  margin-inline-start: -16px;
+  padding: 0 4px 0 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  letter-spacing: inherit;
+  text-transform: inherit;
+  cursor: pointer;
+}
+.section-toggle .icon {
+  transition: transform var(--fast) var(--ease);
+}
+.section-toggle[aria-expanded="true"] .icon {
+  transform: rotate(90deg);
+}
+.section-toggle:hover {
+  color: var(--fg);
+}
+
+/* ── Notifications: compact rows (icon, title, time at the end) ───────────── */
+.entry-row.compact {
+  align-items: center;
+  gap: 12px;
+  padding-block: 10px;
+}
+.entry-row.compact .entry-dot {
+  margin-top: 0;
+}
+.entry-row.compact .entry-text {
+  gap: 2px;
+}
+.entry-row.compact .entry-title {
+  font-size: 14px;
+  -webkit-line-clamp: 1;
+}
+.entry-row.compact .entry-feed {
+  font-size: 12px;
+}
+.compact-time {
+  flex: none;
+  color: var(--faint);
+}
+
+/* ── Audio rows: the play cover (artwork with a play / pause badge) ───────── */
+.row-play.cover {
+  position: relative;
+  width: var(--cell);
+  height: var(--cell);
+  padding: 0;
+  overflow: hidden;
+  border: 1px solid var(--line);
+}
+.row-play.cover img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.row-play.cover .row-play-badge {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  background: rgb(0 0 0 / 0.62);
+  color: #fff;
+}
+.row-play-badge {
+  display: inline-grid;
+}
+
+/* ── Video tiles: duration, star, hover preview; Social video posters ─────── */
+.tile-star {
+  position: absolute;
+  top: 8px;
+  inset-inline-end: 8px;
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  background: rgb(0 0 0 / 0.62);
+  color: var(--star);
+}
+.tile-preview {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  background: #000;
+  animation: fade var(--fast) var(--ease);
+}
+.social-video {
+  display: block;
+  width: 100%;
+  padding: 0;
+  border: 0;
+  cursor: pointer;
+}
+.social-image {
+  position: relative;
+}
+.more-images {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  background: rgb(0 0 0 / 0.55);
+  color: #fff;
+  font: 600 20px / 1 var(--mono);
+}
+
+/* ── Renaming a feed or folder in place ───────────────────────────────────── */
+.tree-row .nav-item[hidden] {
+  display: none;
+}
+.rename-field {
+  flex: 1;
+  min-width: 0;
+  min-height: 38px;
+  margin-inline: 10px 4px;
+  padding: 0 8px;
+  border: 1px solid var(--accent);
+  border-radius: 0;
+  background: var(--surface);
+  color: var(--fg);
+  font: inherit;
+}
+
+/* ── The reader's picture grid (Pictures and Social entries) ──────────────── */
+.reader-gallery {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(160px, 1fr));
+  gap: 4px;
+  margin: 0 0 20px;
+}
+.reader-gallery[data-count="1"] {
+  grid-template-columns: minmax(0, 1fr);
+}
+.reader-gallery[data-count="2"] {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+.reader-gallery-image {
+  display: block;
+  padding: 0;
+  border: 1px solid var(--line);
+  background: var(--bg);
+  cursor: zoom-in;
+}
+.reader-gallery-image img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  max-height: 70vh;
+  object-fit: cover;
+}
+.reader-gallery[data-count="1"] .reader-gallery-image img {
+  object-fit: contain;
+}
+/* A Pictures entry: the grid shows its pictures, so its text's are hidden. */
+.article[data-pictures] .article-body img {
+  display: none;
+}
+
+/* ── Settings › Library: feed health ──────────────────────────────────────── */
+.feed-health {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  border-top: 1px solid var(--line);
+}
+.feed-health li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 16px;
+  padding: 10px 0;
+  border-bottom: 1px solid var(--line);
+}
+.feed-health-text {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+  flex: 1 1 240px;
+  overflow-wrap: anywhere;
+}
+.feed-health .cells {
+  border: 1px solid var(--line);
+}

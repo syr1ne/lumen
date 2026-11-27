@@ -63,6 +63,9 @@ export function toggledTheme(current: Theme, deviceDark: boolean): Theme {
   return want ? "dark" : "light";
 }
 
+/** Whether the page shows the dark theme right now. */
+export const isDark = (): boolean => (theme() === "system" ? systemDark() : theme() === "dark");
+
 /** Flips what is on screen between light and dark (the theme command). */
 export function toggleTheme(): void {
   setTheme(toggledTheme(theme(), systemDark()));
@@ -97,6 +100,12 @@ export const [markReadOnOpen, setMarkReadOnOpen] = pref("markReadOnOpen", true, 
 export const [unreadOnly, setUnreadOnly] = pref("unreadOnly", false, isBool);
 /** Load images through the server (hides your address from image hosts). */
 export const [proxyImages, setProxyImages] = pref("proxyImages", false, isBool);
+/** The first-run hints were finished or dismissed (features/about). */
+export const [welcomeDone, setWelcomeDone] = pref("welcomeDone", false, isBool);
+/** The server version whose "Lumen was updated" note was shown ("" before the first). */
+export const [seenVersion, setSeenVersion] = pref("seenServerVersion", "", isString);
+/** Unread counts in the sidebar and the view strip (legacy `show_unread_counts`). */
+export const [showUnreadCounts, setShowUnreadCounts] = pref("showUnreadCounts", true, isBool);
 /** The RSSHub route browser's language filter ("all", "en", "zh"…). */
 export const [discoverLang, setDiscoverLang] = pref("discoverLang", "all", isString);
 /** Show YouTube Shorts in the Videos view. */

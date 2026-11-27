@@ -1,17 +1,19 @@
 import { A, useLocation, useNavigate } from "@solidjs/router";
 import { useQueryClient } from "@tanstack/solid-query";
 import { createMemo, createSignal, For, type JSX, Show } from "solid-js";
-import type { Folder, Subscription } from "../../api/client";
-import { useLibrary, useSmartCounts, useSmartFolders } from "../../api/queries";
+import { api, type Folder, type Subscription, unwrap } from "../../api/client";
+import { keys, useLibrary, useSmartCounts, useSmartFolders } from "../../api/queries";
 import { Icon, type IconName } from "../../components/Icon";
 import { type MenuSpec, menuTrigger, openMenu } from "../../components/Menu";
+import { toastError } from "../../components/Toasts";
 import { t } from "../../i18n";
-import { setSidebarSide, sidebarSide } from "../../lib/prefs";
+import { isDark, setSidebarSide, showUnreadCounts, sidebarSide, toggleTheme } from "../../lib/prefs";
 import { displayKeys } from "../../lib/shortcuts";
 import {
   setAddFeedOpen,
   setDrawerOpen,
   setEditing,
+  setHelpOpen,
   setListDialog,
   setNewFolderOpen,
   setPaletteOpen,
@@ -29,6 +31,7 @@ import {
 } from "./menus";
 import {
   clearSelection,
+  closedSections,
   collapseAll,
   collapsed,
   expandAll,
@@ -36,18 +39,21 @@ import {
   hideReadFeeds,
   openGroups,
   type RowKey,
+  renaming,
   selection,
   selectRange,
+  setRenaming,
   subscriptionSort,
   toggleFolder,
   toggleGroup,
+  toggleSection,
   toggleSelected,
 } from "./sidebarState";
 import { buildTree, type FolderNode, groupBySite, isSiteGroup, type SiteGroup } from "./tree";
 
 function Count(props: { n: number; atLeast?: boolean }) {
   return (
-    <Show when={props.n > 0}>
+    <Show when={props.n > 0 && showUnreadCounts()}>
       <span class="count">
         {props.n > 999 ? "999+" : props.n}
         {props.atLeast ? "+" : ""}
@@ -76,6 +82,43 @@ export function Favicon(props: { src: string | null | undefined }) {
   );
 }
 
+/**
+ * Renaming a feed or folder in place (legacy sidebar.rs:430-495): Enter or
+ * leaving the field saves, Escape cancels. An empty feed name goes back to
+ * the feed's own title; an empty folder name changes nothing.
+ */
+function RenameField(props: { value: string; label: string; onSave: (name: string) => Promise<void> }) {
+  let done = false;
+  const finish = async (input: HTMLInputElement, save: boolean) => {
+    if (done) return;
+    done = true;
+    const name = input.value.trim();
+    if (save && name !== props.value) await props.onSave(name).catch(toastError);
+    setRenaming(undefined);
+  };
+  return (
+    <input
+      class="rename-field"
+      type="text"
+      value={props.value}
+      maxLength={200}
+      aria-label={props.label}
+      ref={(el) =>
+        queueMicrotask(() => {
+          el.focus();
+          el.select();
+        })
+      }
+      onKeyDown={(e) => {
+        e.stopPropagation();
+        if (e.key === "Enter") void finish(e.currentTarget, true);
+        else if (e.key === "Escape") void finish(e.currentTarget, false);
+      }}
+      onBlur={(e) => void finish(e.currentTarget, true)}
+    />
+  );
+}
+
 /** A sidebar row with an edit button and a context menu (smart folders, lists). */
 function EditableLink(props: {
   href: string;
@@ -98,6 +141,22 @@ function EditableLink(props: {
         <Icon name="edit" size={14} />
       </button>
     </div>
+  );
+}
+
+/** A section's name, which opens and closes it (remembered on the account). */
+function SectionToggle(props: { name: string; label: string }) {
+  const open = () => !closedSections().has(props.name);
+  return (
+    <button
+      type="button"
+      class="section-toggle"
+      aria-expanded={open()}
+      onClick={() => toggleSection(props.name)}
+    >
+      <Icon name="chevron" size={12} />
+      <span>{props.label}</span>
+    </button>
   );
 }
 
@@ -155,12 +214,32 @@ function FeedItem(props: RowProps & { sub: Subscription }) {
       data-selected={selection().has(key()) ? "" : undefined}
       ref={(el) => menuTrigger(el, () => rowMenu(props.ctx, key(), () => feedMenu(props.ctx, props.sub)))}
     >
+      <Show when={renaming() === key()}>
+        <RenameField
+          value={props.sub.custom_title ?? props.sub.title}
+          label={t("library.rename")}
+          onSave={async (name) => {
+            await unwrap(
+              api.PATCH("/api/v1/subscriptions/{id}", {
+                params: { path: { id: props.sub.id } },
+                body: { title: name || null },
+              }),
+            );
+            await props.ctx.qc.invalidateQueries({ queryKey: keys.library });
+          }}
+        />
+      </Show>
       <A
         href={`/feed/${props.sub.feed_id}`}
         class="nav-item feed"
         activeClass="active"
+        hidden={renaming() === key()}
         title={props.sub.last_error ? t("feed.error", { error: props.sub.last_error }) : props.sub.title}
         onClick={(e) => selectOnClick(e, key(), props.order)}
+        onDblClick={(e) => {
+          e.preventDefault();
+          setRenaming(key());
+        }}
       >
         <Favicon src={props.sub.image} />
         <span class="nav-label">{props.sub.title}</span>
@@ -279,11 +358,32 @@ function FolderItem(props: RowProps & { node: FolderNode }): JSX.Element {
         >
           <Icon name="chevron" size={14} />
         </button>
+        <Show when={renaming() === key()}>
+          <RenameField
+            value={props.node.folder.name}
+            label={t("library.rename")}
+            onSave={async (name) => {
+              if (!name) return;
+              await unwrap(
+                api.PATCH("/api/v1/folders/{id}", {
+                  params: { path: { id: props.node.folder.id } },
+                  body: { name },
+                }),
+              );
+              await props.ctx.qc.invalidateQueries({ queryKey: keys.library });
+            }}
+          />
+        </Show>
         <A
           href={`/folder/${props.node.folder.id}`}
           class="nav-item folder"
           activeClass="active"
+          hidden={renaming() === key()}
           onClick={(e) => selectOnClick(e, key(), props.order)}
+          onDblClick={(e) => {
+            e.preventDefault();
+            setRenaming(key());
+          }}
         >
           <FolderIcon folder={props.node.folder} />
           <span class="nav-label">{props.node.folder.name}</span>
@@ -436,7 +536,7 @@ export function Sidebar() {
         <NavLink href="/history" icon="history" label={t("nav.history")} />
         <NavLink href="/highlights" icon="highlight" label={t("nav.highlights")} />
         <div class="sidebar-section">
-          <span>{t("nav.smart_folders")}</span>
+          <SectionToggle name="smart" label={t("nav.smart_folders")} />
           <button
             type="button"
             class="icon-button small"
@@ -446,7 +546,7 @@ export function Sidebar() {
             <Icon name="plus" size={14} />
           </button>
         </div>
-        <For each={smartFolders.data ?? []}>
+        <For each={closedSections().has("smart") ? [] : (smartFolders.data ?? [])}>
           {(f) => {
             const count = () => smartCounts.data?.find((c) => c.id === f.id);
             return (
@@ -464,7 +564,7 @@ export function Sidebar() {
           }}
         </For>
         <div class="sidebar-section">
-          <span>{t("nav.lists")}</span>
+          <SectionToggle name="lists" label={t("nav.lists")} />
           <button
             type="button"
             class="icon-button small"
@@ -474,7 +574,7 @@ export function Sidebar() {
             <Icon name="plus" size={14} />
           </button>
         </div>
-        <For each={library.data?.lists ?? []}>
+        <For each={closedSections().has("lists") ? [] : (library.data?.lists ?? [])}>
           {(l) => (
             <EditableLink
               href={`/list/${l.id}`}
@@ -559,6 +659,48 @@ export function Sidebar() {
             </button>
           </div>
         </Show>
+      </div>
+      {/* Legacy's corner toolbar: rules, OPML, the keys and the theme a click away. */}
+      <div class="sidebar-foot cells">
+        <A
+          href="/settings/rules"
+          class="cell"
+          aria-label={t("rules.title")}
+          title={t("rules.title")}
+          onClick={() => setDrawerOpen(false)}
+        >
+          <Icon name="sliders" size={18} />
+        </A>
+        <A
+          href="/settings/library"
+          class="cell"
+          aria-label={t("settings.opml")}
+          title={t("settings.opml")}
+          onClick={() => setDrawerOpen(false)}
+        >
+          <Icon name="download" size={18} />
+        </A>
+        <button
+          type="button"
+          class="cell"
+          aria-label={t("command.help")}
+          title={`${t("command.help")} (?)`}
+          onClick={() => {
+            setDrawerOpen(false);
+            setHelpOpen(true);
+          }}
+        >
+          <Icon name="keyboard" size={18} />
+        </button>
+        <button
+          type="button"
+          class="cell"
+          aria-label={t("command.toggle_theme")}
+          title={t("command.toggle_theme")}
+          onClick={toggleTheme}
+        >
+          <Icon name={isDark() ? "sun" : "moon"} size={18} />
+        </button>
       </div>
       <Show when={selection().size > 0}>
         <div class="selection-bar cells" role="status">

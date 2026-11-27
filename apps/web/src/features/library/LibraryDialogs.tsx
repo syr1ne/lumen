@@ -7,9 +7,10 @@ import { confirmAction } from "../../components/Confirm";
 import { Dialog } from "../../components/Dialog";
 import { FormStatus } from "../../components/FormStatus";
 import { toast } from "../../components/Toasts";
-import { dateTime, relativeTime, t } from "../../i18n";
+import { dateTime, type Key, relativeTime, t } from "../../i18n";
 import { errorText } from "../../lib/errors";
 import { safeUrl } from "../../lib/html";
+import { picturesMasonry, sortOrder } from "../../lib/prefs";
 import { VIEW_KEYS } from "../layout/state";
 import {
   editing,
@@ -23,6 +24,7 @@ import {
   deleteFolderWithUndo,
   INTERVALS,
   intervalLabel,
+  refetchSubscription,
   refreshSubscription,
   unsubscribeWithUndo,
 } from "./actions";
@@ -198,6 +200,10 @@ function FeedFacts(props: { sub: Subscription }) {
           {" "}
           <span class="chip">{t("feed.rsshub")}</span>
         </Show>
+        <Show when={props.sub.url.startsWith("scrape://")}>
+          {" "}
+          <span class="chip">{t("feed.page_to_feed")}</span>
+        </Show>
       </p>
       <p class="muted small">
         {props.sub.last_checked_at
@@ -257,6 +263,8 @@ export function EditSubscriptionDialog() {
             paused: form.get("paused") === "on",
             full_text: triValue(form, "full_text"),
             hide_from_all: triValue(form, "hide_from_all"),
+            entry_order: String(form.get("entry_order") ?? "") || null,
+            pictures_layout: String(form.get("pictures_layout") ?? "") || null,
             mute_notifications: form.get("mute") === "on",
           },
         }),
@@ -333,6 +341,9 @@ export function EditSubscriptionDialog() {
               <button class="button" type="button" onClick={() => void refreshSubscription(s().id)}>
                 {t("feed.refresh")}
               </button>
+              <button class="button" type="button" onClick={() => void refetchSubscription(s())}>
+                {t("refetch.menu")}
+              </button>
               <button
                 class="button"
                 type="button"
@@ -394,6 +405,52 @@ function ColorSwatches(props: { value: string | null | undefined }) {
   );
 }
 
+const ORDER_CHOICES: [string, Key][] = [
+  ["newest", "timeline.sorted_newest"],
+  ["oldest", "timeline.sorted_oldest"],
+];
+const LAYOUT_CHOICES: [string, Key][] = [
+  ["masonry", "folder.layout_masonry"],
+  ["grid", "folder.layout_grid"],
+];
+
+/**
+ * A folder's display setting (legacy dialogs.rs:271-294): its own value,
+ * or the parent folder's, else the account's (named in the first option).
+ */
+function DisplaySelect(props: {
+  name: string;
+  label: string;
+  value: string | null | undefined;
+  inherits: string | undefined;
+  account: string;
+  choices: [string, Key][];
+}) {
+  const nameOf = (v: string) => {
+    const key = props.choices.find(([id]) => id === v)?.[1];
+    return key ? t(key) : v;
+  };
+  return (
+    <label>
+      {props.label}
+      <select name={props.name}>
+        <option value="" selected={props.value == null}>
+          {props.inherits
+            ? t("folder.display_inherit_parent", { value: nameOf(props.inherits) })
+            : t("folder.display_inherit_account", { value: nameOf(props.account) })}
+        </option>
+        <For each={props.choices}>
+          {([id, key]) => (
+            <option value={id} selected={props.value === id}>
+              {t(key)}
+            </option>
+          )}
+        </For>
+      </select>
+    </label>
+  );
+}
+
 export function EditFolderDialog() {
   const qc = useQueryClient();
   const navigate = useNavigate();
@@ -434,6 +491,8 @@ export function EditFolderDialog() {
             refresh_interval_secs: numberOrNull(form, "interval"),
             full_text: triValue(form, "full_text"),
             hide_from_all: triValue(form, "hide_from_all"),
+            entry_order: String(form.get("entry_order") ?? "") || null,
+            pictures_layout: String(form.get("pictures_layout") ?? "") || null,
           },
         }),
       );
@@ -511,6 +570,22 @@ export function EditFolderDialog() {
               name="interval"
               value={f().refresh_interval_secs}
               inherits={inherited(lib(), parent(), "refresh_interval_secs")}
+            />
+            <DisplaySelect
+              name="entry_order"
+              label={t("folder.entry_order")}
+              value={f().entry_order}
+              inherits={inherited(lib(), parent(), "entry_order")}
+              account={sortOrder()}
+              choices={ORDER_CHOICES}
+            />
+            <DisplaySelect
+              name="pictures_layout"
+              label={t("folder.pictures_layout")}
+              value={f().pictures_layout}
+              inherits={inherited(lib(), parent(), "pictures_layout")}
+              account={picturesMasonry() ? "masonry" : "grid"}
+              choices={LAYOUT_CHOICES}
             />
             <TriState
               name="full_text"

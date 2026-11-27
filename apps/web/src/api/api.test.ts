@@ -3,7 +3,14 @@ import { describe, expect, it, vi } from "vitest";
 import { errorText } from "../lib/errors";
 import { ApiError, type EntryPage, type EntrySummary, type Library, setTransport } from "./client";
 import { targetsFor } from "./events";
-import { fetchEntries, keys, patchEntriesInCache, setEntryState } from "./queries";
+import {
+  fetchEntries,
+  keys,
+  patchEntriesInCache,
+  rememberFeedTitle,
+  setEntryState,
+  withProvisionalTitles,
+} from "./queries";
 import { shellTransport } from "./transport";
 
 function entry(id: number, feed: number, read = false): EntrySummary {
@@ -146,5 +153,29 @@ describe("errorText", () => {
     expect(errorText(new ApiError(401, "bad_credentials", "wrong"))).toMatch(/password/i);
     expect(errorText(new ApiError(422, "invalid", "name too long"))).toContain("name too long");
     expect(errorText(new Error("boom"))).toMatch(/went wrong/);
+  });
+});
+
+describe("provisional feed titles (lu-chd)", () => {
+  it("shows the preview's title until the feed is named", () => {
+    const lib = library(0);
+    const sub = lib.subscriptions[0];
+    if (!sub) throw new Error("no subscription");
+    sub.title = sub.url;
+    rememberFeedTitle(10, " Gazette ");
+    expect(withProvisionalTitles(lib).subscriptions[0]?.title).toBe("Gazette");
+    // The first fetch named it: the server's title wins, for good.
+    sub.title = "The Gazette";
+    expect(withProvisionalTitles(lib).subscriptions[0]?.title).toBe("The Gazette");
+    sub.title = sub.url;
+    expect(withProvisionalTitles(lib).subscriptions[0]?.title).toBe(sub.url);
+  });
+  it("ignores blank titles", () => {
+    const lib = library(0);
+    const sub = lib.subscriptions[0];
+    if (!sub) throw new Error("no subscription");
+    sub.title = sub.url;
+    rememberFeedTitle(10, "  ");
+    expect(withProvisionalTitles(lib).subscriptions[0]?.title).toBe(sub.url);
   });
 });
