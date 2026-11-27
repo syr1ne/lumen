@@ -12,6 +12,7 @@ pub mod auth;
 pub mod entries;
 pub mod error;
 pub mod events;
+pub mod feeds;
 pub mod jobs;
 pub mod library;
 pub mod limits;
@@ -26,6 +27,7 @@ use axum::{
     middleware,
     routing::{delete, get, patch, post},
 };
+use lumen_core::{Fetcher, Guard, RsshubSettings};
 use lumen_store::Store;
 use tokio::sync::Notify;
 use utoipa::{
@@ -48,8 +50,9 @@ pub struct ApiConfig {
     pub public_url: Option<url::Url>,
     /// Trust `X-Forwarded-For` / `X-Forwarded-Proto` from a reverse proxy.
     pub trust_proxy: bool,
-    /// Whether an RSSHub instance is configured (`rsshub://` feeds work).
-    pub rsshub_enabled: bool,
+    /// The RSSHub instance `rsshub://` feeds are fetched from; `None`
+    /// disables them.
+    pub rsshub: Option<RsshubSettings>,
 }
 
 /// Shared state for every handler. Cheap to clone.
@@ -59,6 +62,10 @@ pub struct AppState(Arc<Inner>);
 pub struct Inner {
     pub store: Store,
     pub config: ApiConfig,
+    /// Outbound HTTP, always through the SSRF guard.
+    pub fetcher: Fetcher,
+    /// The SSRF guard's policy (told when the account count changes).
+    pub guard: Guard,
     pub events: events::Events,
     pub limits: limits::RateLimits,
     /// Woken when a job is queued, so the worker doesn't wait for its poll.
@@ -77,16 +84,35 @@ impl AppState {
     pub fn new(
         store: Store,
         config: ApiConfig,
+        fetcher: Fetcher,
+        guard: Guard,
         events: events::Events,
         job_wakeup: Arc<Notify>,
     ) -> Self {
         Self(Arc::new(Inner {
             store,
             config,
+            fetcher,
+            guard,
             events,
             limits: limits::RateLimits::default(),
             job_wakeup,
         }))
+    }
+
+    /// Tells the SSRF guard whether the server has more than one account
+    /// (with `BLOCK_PRIVATE_NETWORKS` unset, private addresses are refused
+    /// once it has).
+    pub async fn refresh_network_policy(&self) -> error::ApiResult<()> {
+        self.guard
+            .set_multi_user(self.store.user_count().await? > 1);
+        Ok(())
+    }
+
+    /// RSSHub settings for resolving input; an unusable placeholder when no
+    /// instance is configured (`rsshub://` input is refused before use).
+    pub fn rsshub(&self) -> RsshubSettings {
+        self.config.rsshub.clone().unwrap_or_default()
     }
 }
 
@@ -122,6 +148,13 @@ pub fn router(state: AppState) -> Router {
             get(settings::get_settings).put(settings::put_settings),
         )
         .route("/library", get(library::library))
+        .route("/discover", post(feeds::discover))
+        .route(
+            "/opml",
+            get(feeds::export_opml)
+                .post(feeds::import_opml)
+                .layer(DefaultBodyLimit::max(feeds::OPML_LIMIT)),
+        )
         .route("/folders", post(library::create_folder))
         .route(
             "/folders/{id}",
@@ -170,7 +203,8 @@ pub fn router(state: AppState) -> Router {
         admin::list_users, admin::update_user, admin::delete_user, admin::reset_password,
         admin::list_invites, admin::create_invite, admin::delete_invite,
         settings::get_settings, settings::put_settings,
-        library::library, library::create_folder, library::update_folder,
+        library::library, feeds::discover, feeds::export_opml, feeds::import_opml,
+        library::create_folder, library::update_folder,
         library::delete_folder, library::subscribe, library::update_subscription,
         library::unsubscribe, library::refresh_subscription,
         entries::list_entries, entries::get_entry, entries::set_state, entries::mark_read,
@@ -181,7 +215,7 @@ pub fn router(state: AppState) -> Router {
         (name = "auth", description = "Sign-up, sign-in and sign-out"),
         (name = "account", description = "The signed-in account, its sessions and devices"),
         (name = "admin", description = "Accounts, invites and server settings (admin only)"),
-        (name = "library", description = "Folders and subscriptions"),
+        (name = "library", description = "Folders, subscriptions, discovery and OPML"),
         (name = "entries", description = "Timeline, reader and entry state"),
         (name = "events", description = "Live updates (Server-Sent Events)"),
     )

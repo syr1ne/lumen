@@ -10,6 +10,7 @@ use axum::{
 };
 use http_body_util::BodyExt;
 use lumen_api::{ApiConfig, AppState, events::Events, router};
+use lumen_core::{FetchSettings, Fetcher, Guard, PrivateNetworks, RsshubSettings};
 use lumen_store::{NewEntry, Store};
 use serde_json::{Value, json};
 use tokio::sync::Notify;
@@ -29,10 +30,20 @@ struct Reply {
 
 impl Client {
     fn new(pool: sqlx::PgPool) -> Self {
+        Self::with_config(pool, ApiConfig::default())
+    }
+
+    /// The guard blocks private networks except the `127.0.0.1` literal, so
+    /// tests can reach wiremock and nothing else local.
+    fn with_config(pool: sqlx::PgPool, config: ApiConfig) -> Self {
         let store = Store::from_pool(pool);
+        let guard = Guard::new(PrivateNetworks::Block, ["127.0.0.1"]);
+        let fetcher = Fetcher::new(&FetchSettings::default(), guard.clone()).unwrap();
         let state = AppState::new(
             store.clone(),
-            ApiConfig::default(),
+            config,
+            fetcher,
+            guard,
             Events::default(),
             Arc::new(Notify::new()),
         );
@@ -509,4 +520,175 @@ async fn feed_cap_applies(pool: sqlx::PgPool) {
         )
         .await;
     assert_eq!(second.status, StatusCode::FORBIDDEN);
+}
+
+#[sqlx::test(migrator = "lumen_store::MIGRATOR")]
+async fn opml_round_trip(pool: sqlx::PgPool) {
+    let c = Client::new(pool);
+    let me = c.signup("me@example.com", json!({})).await.cookie.unwrap();
+    let opml = r#"<?xml version="1.0"?>
+<opml version="2.0"><head><title>x</title></head><body>
+  <outline text="Tech">
+    <outline text="Inner"><outline type="rss" text="A" xmlUrl="https://a.example/feed"/></outline>
+    <outline type="rss" text="B" xmlUrl="https://b.example/feed"/>
+  </outline>
+  <outline type="rss" text="C" xmlUrl="https://c.example/feed"/>
+  <outline type="rss" text="Bad" xmlUrl="ftp://bad.example/feed"/>
+  <outline type="rss" text="Hub" xmlUrl="rsshub://github/issue/a/b"/>
+</body></opml>"#;
+    let req = Request::builder()
+        .method("POST")
+        .uri("/api/v1/opml")
+        .header("sec-fetch-site", "same-origin")
+        .header(header::COOKIE, &me)
+        .header(header::CONTENT_TYPE, "text/x-opml")
+        .body(Body::from(opml))
+        .unwrap();
+    let resp = c.app.clone().oneshot(req).await.unwrap();
+    assert_eq!(resp.status(), StatusCode::OK);
+    let report: Value =
+        serde_json::from_slice(&resp.into_body().collect().await.unwrap().to_bytes()).unwrap();
+    assert_eq!(report["added"], 3, "{report}");
+    // ftp is refused; rsshub:// needs an RSSHub instance on the server.
+    assert_eq!(report["failed"].as_array().unwrap().len(), 2, "{report}");
+    assert_eq!(c.store.job_count().await.unwrap(), 3);
+
+    let library = c.send("GET", "/api/v1/library", Some(&me), None).await;
+    assert_eq!(library.body["folders"].as_array().unwrap().len(), 2);
+
+    // Importing again adds nothing.
+    let req = Request::builder()
+        .method("POST")
+        .uri("/api/v1/opml")
+        .header("sec-fetch-site", "same-origin")
+        .header(header::COOKIE, &me)
+        .body(Body::from(opml))
+        .unwrap();
+    let resp = c.app.clone().oneshot(req).await.unwrap();
+    let report: Value =
+        serde_json::from_slice(&resp.into_body().collect().await.unwrap().to_bytes()).unwrap();
+    assert_eq!(report["added"], 0);
+    assert_eq!(report["existing"], 3);
+    let library = c.send("GET", "/api/v1/library", Some(&me), None).await;
+    assert_eq!(library.body["folders"].as_array().unwrap().len(), 2);
+
+    // Export keeps the nesting.
+    let req = Request::builder()
+        .uri("/api/v1/opml")
+        .header(header::COOKIE, &me)
+        .body(Body::empty())
+        .unwrap();
+    let resp = c.app.clone().oneshot(req).await.unwrap();
+    assert_eq!(resp.status(), StatusCode::OK);
+    assert!(
+        resp.headers()[header::CONTENT_TYPE]
+            .to_str()
+            .unwrap()
+            .starts_with("text/x-opml")
+    );
+    let text = String::from_utf8(
+        resp.into_body()
+            .collect()
+            .await
+            .unwrap()
+            .to_bytes()
+            .to_vec(),
+    )
+    .unwrap();
+    let doc = lumen_core::opml::parse(&text).unwrap();
+    assert_eq!(doc.feed_count(), 3);
+    assert!(text.find("Tech").unwrap() < text.find("Inner").unwrap());
+    assert!(text.find("Inner").unwrap() < text.find("a.example").unwrap());
+}
+
+#[sqlx::test(migrator = "lumen_store::MIGRATOR")]
+async fn rsshub_routes_need_an_instance(pool: sqlx::PgPool) {
+    let off = Client::new(pool.clone());
+    let me = off
+        .signup("me@example.com", json!({}))
+        .await
+        .cookie
+        .unwrap();
+    let r = off
+        .send(
+            "POST",
+            "/api/v1/subscriptions",
+            Some(&me),
+            Some(json!({"url": "rsshub://github/issue/a/b"})),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(r.body["error"], "rsshub_disabled");
+
+    let on = Client::with_config(
+        pool,
+        ApiConfig {
+            rsshub: Some(RsshubSettings {
+                url: "https://rsshub.internal".into(),
+                ..Default::default()
+            }),
+            ..Default::default()
+        },
+    );
+    let meta = on.send("GET", "/api/v1/meta", None, None).await;
+    assert_eq!(meta.body["features"], json!(["rsshub"]));
+    let r = on
+        .send(
+            "POST",
+            "/api/v1/subscriptions",
+            Some(&me),
+            Some(json!({"url": "rsshub://github/issue/a/b"})),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::CREATED, "{:?}", r.body);
+    assert_eq!(r.body["url"], "rsshub://github/issue/a/b");
+}
+
+#[sqlx::test(migrator = "lumen_store::MIGRATOR")]
+async fn discovery_goes_through_the_ssrf_guard(pool: sqlx::PgPool) {
+    use wiremock::{Mock, MockServer, ResponseTemplate, matchers::path};
+
+    let c = Client::new(pool);
+    let me = c.signup("me@example.com", json!({})).await.cookie.unwrap();
+    let server = MockServer::start().await;
+    Mock::given(path("/"))
+        .respond_with(ResponseTemplate::new(200).insert_header("content-type", "text/html").set_body_string(
+            r#"<html><head><link rel="alternate" type="application/rss+xml" title="Posts" href="/feed.xml"></head></html>"#,
+        ))
+        .mount(&server)
+        .await;
+    let found = c
+        .send(
+            "POST",
+            "/api/v1/discover",
+            Some(&me),
+            Some(json!({"input": server.uri()})),
+        )
+        .await;
+    assert_eq!(found.status, StatusCode::OK, "{:?}", found.body);
+    assert_eq!(found.body[0]["url"], format!("{}/feed.xml", server.uri()));
+    assert_eq!(found.body[0]["title"], "Posts");
+
+    // Loopback by name, private and metadata addresses are refused.
+    for target in [
+        "http://localhost:9/",
+        "http://10.0.0.1/",
+        "http://169.254.169.254/latest/meta-data/",
+        "http://[::1]/",
+    ] {
+        let r = c
+            .send(
+                "POST",
+                "/api/v1/discover",
+                Some(&me),
+                Some(json!({"input": target})),
+            )
+            .await;
+        assert_eq!(
+            r.status,
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "{target}: {:?}",
+            r.body
+        );
+    }
 }

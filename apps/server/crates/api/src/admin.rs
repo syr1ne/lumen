@@ -93,6 +93,7 @@ pub async fn delete_user(
         ));
     }
     s.store.delete_user(id).await?;
+    s.refresh_network_policy().await?;
     Ok(StatusCode::NO_CONTENT)
 }
 

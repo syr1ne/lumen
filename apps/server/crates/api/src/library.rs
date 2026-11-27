@@ -14,6 +14,7 @@ use crate::{
     auth::CurrentUser,
     error::{ApiError, ApiResult, ErrorBody},
     events::Event,
+    feeds::feed_address,
     jobs,
     settings::ServerSettings,
 };
@@ -44,8 +45,9 @@ pub struct FolderPatch {
 
 #[derive(Debug, Deserialize, ToSchema)]
 pub struct NewSubscriptionBody {
-    /// The feed URL: `http(s)://…` or `rsshub://route`. Use
-    /// `POST /api/v1/discover` first to find the feed of a web page.
+    /// The feed: an `http(s)://` URL, an `rsshub://route`, or a profile
+    /// address on a popular site that maps to its feed. Use
+    /// `POST /api/v1/discover` first to find the feed of other web pages.
     pub url: String,
     pub folder_id: Option<i64>,
     pub title: Option<String>,
@@ -121,6 +123,20 @@ pub fn normalize_feed_url(raw: &str) -> ApiResult<String> {
     }
     url.set_fragment(None);
     Ok(url.into())
+}
+
+/// Fails when adding `adding` subscriptions would pass the server's
+/// per-account limit.
+pub async fn check_feed_cap(s: &AppState, user_id: i64, adding: i64) -> ApiResult<()> {
+    let cap = ServerSettings::load(s).await?.max_feeds_per_user;
+    if cap > 0 && s.store.subscription_count(user_id).await? + adding > i64::from(cap) {
+        return Err(ApiError::new(
+            StatusCode::FORBIDDEN,
+            "feed_limit",
+            format!("this server allows at most {cap} subscriptions per account"),
+        ));
+    }
+    Ok(())
 }
 
 #[utoipa::path(get, path = "/api/v1/library", tag = "library",
@@ -200,13 +216,8 @@ pub async fn subscribe(
     Json(body): Json<NewSubscriptionBody>,
 ) -> ApiResult<(StatusCode, Json<Subscription>)> {
     check_view(body.view_type)?;
-    let url = normalize_feed_url(&body.url)?;
-    let cap = ServerSettings::load(&s).await?.max_feeds_per_user;
-    if cap > 0 && s.store.subscription_count(me.id).await? >= i64::from(cap) {
-        return Err(ApiError::forbidden(format!(
-            "this server allows at most {cap} subscriptions per account"
-        )));
-    }
+    let url = feed_address(&s, &body.url)?;
+    check_feed_cap(&s, me.id, 1).await?;
     let feed = s.store.upsert_feed(&url).await?;
     let subscription = s
         .store

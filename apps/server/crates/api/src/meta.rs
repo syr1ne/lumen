@@ -35,7 +35,7 @@ pub async fn meta(State(s): State<AppState>) -> ApiResult<Json<Meta>> {
         ServerSettings::load(&s).await?.registration
     };
     let mut features = Vec::new();
-    if s.config.rsshub_enabled {
+    if s.config.rsshub.is_some() {
         features.push("rsshub");
     }
     Ok(Json(Meta {

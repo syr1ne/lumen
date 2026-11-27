@@ -188,6 +188,7 @@ pub async fn signup(
             StoreError::Invalid(m) => ApiError::new(StatusCode::FORBIDDEN, "invalid_invite", m),
             other => other.into(),
         })?;
+    s.refresh_network_policy().await?;
     sign_in(&s, &headers, user, body.device_name.as_deref()).await
 }
 

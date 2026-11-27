@@ -1423,6 +1423,7 @@ dependencies = [
  "futures",
  "getrandom 0.4.3",
  "http-body-util",
+ "lumen-core",
  "lumen-store",
  "serde",
  "serde_json",
@@ -1434,6 +1435,7 @@ dependencies = [
  "tracing",
  "url",
  "utoipa",
+ "wiremock",
 ]
 
 [[package]]

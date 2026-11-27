@@ -12,6 +12,7 @@ publish = false
 workspace = true
 
 [dependencies]
+lumen-core.workspace = true
 lumen-store = { workspace = true, features = ["openapi"] }
 argon2.workspace = true
 axum.workspace = true
@@ -32,4 +33,5 @@ utoipa.workspace = true
 http-body-util = "0.1"
 sqlx.workspace = true
 tower = { version = "0.5", features = ["util"] }
+wiremock.workspace = true
 
