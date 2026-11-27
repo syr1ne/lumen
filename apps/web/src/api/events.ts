@@ -58,7 +58,8 @@ const EVENT_NAMES = [
 export function connectLiveEvents(
   qc: QueryClient,
   hooks: {
-    onNewEntries?: () => void;
+    /** A refresh stored `count` new entries in a feed the user follows. */
+    onNewEntries?: (feedId: number, count: number) => void;
     onNotify?: (event: Extract<LiveEvent, { type: "notify" }>) => void;
     /** The account's preferences may have changed (`version` when known). */
     onPreferences?: (version?: number) => void;
@@ -78,7 +79,7 @@ export function connectLiveEvents(
   };
   const dispatch = (event: LiveEvent) => {
     for (const t of targetsFor(event)) pending.add(t);
-    if (event.type === "entries_added") hooks.onNewEntries?.();
+    if (event.type === "entries_added") hooks.onNewEntries?.(event.feed_id, event.count);
     if (event.type === "notify") hooks.onNotify?.(event);
     if (event.type === "preferences_changed") hooks.onPreferences?.(event.version);
     if (event.type === "resync") hooks.onPreferences?.();

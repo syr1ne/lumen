@@ -77,6 +77,7 @@ import {
 } from "../../lib/prefs";
 import { syncError, syncStatus } from "../../lib/prefsync";
 import { clearDevice } from "../../lib/storage";
+import { TimelineSettings } from "../timeline/TimelineSettings";
 import { ReaderToolbarSettings, ViewTabSettings } from "./CellSettings";
 import { Choice, RadioCell, Setting, SwitchRow } from "./controls";
 import { SpotlightSettings } from "./SpotlightSettings";
@@ -360,6 +361,7 @@ export function Appearance() {
           onChange={setMarkReadOnOpen}
         />
         <SwitchRow label={t("appearance.dim_read")} checked={dimRead()} onChange={setDimRead} />
+        <TimelineSettings />
         <SwitchRow
           label={t("appearance.thumbnails")}
           checked={showThumbnails()}

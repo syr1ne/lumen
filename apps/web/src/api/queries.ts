@@ -16,6 +16,10 @@ export interface TimelineFilter {
   q?: string;
   smartFolderId?: number;
   listId?: number;
+  /** Oldest first (the default is newest first). */
+  order?: "oldest";
+  /** Entries you have read, most recently read first. */
+  history?: boolean;
 }
 
 export const keys = {
@@ -75,6 +79,8 @@ export function fetchEntries(f: TimelineFilter, cursor: string | undefined): Pro
           ...(f.q && { q: f.q }),
           ...(f.smartFolderId !== undefined && { smart_folder_id: f.smartFolderId }),
           ...(f.listId !== undefined && { list_id: f.listId }),
+          ...(f.order && { order: f.order }),
+          ...(f.history && { history: true }),
           ...(cursor !== undefined && { cursor }),
           limit: PAGE_SIZE,
         },
@@ -187,12 +193,58 @@ export type MarkReadScope =
   | { scope: "all" }
   | { scope: "feed"; id: number }
   | { scope: "folder"; id: number }
-  | { scope: "view"; id: number };
+  | { scope: "view"; id: number }
+  | { scope: "list"; id: number };
+
+/** Limits on a mark-read: load time, and an entry above or below which to mark. */
+export interface MarkReadBounds {
+  until: string;
+  older_than?: number;
+  newer_than?: number;
+}
 
 export async function markRead(qc: QueryClient, target: MarkReadScope, until: string): Promise<number> {
-  const result = await unwrap(api.POST("/api/v1/entries/mark-read", { body: { ...target, until } }));
-  await refreshReading(qc);
-  return result.count;
+  return (await markReadIds(qc, target, { until })).length;
+}
+
+/**
+ * Marks a scope read on the server and returns the ids it changed (for
+ * undo). With `refetch`, lists are reloaded; otherwise the changed entries
+ * are updated in place (so the list doesn't move) and only counts reload.
+ */
+export async function markReadIds(
+  qc: QueryClient,
+  target: MarkReadScope,
+  bounds: MarkReadBounds,
+  refetch = true,
+): Promise<number[]> {
+  const result = await unwrap(api.POST("/api/v1/entries/mark-read", { body: { ...target, ...bounds } }));
+  if (refetch) {
+    await refreshReading(qc);
+  } else {
+    patchEntriesInCache(qc, result.ids, { read: true });
+    await refreshCounts(qc);
+  }
+  return result.ids;
+}
+
+/** Sets a flag on many entries, 1000 (the server's limit) at a time. */
+export async function setEntryStateMany(
+  qc: QueryClient,
+  ids: readonly number[],
+  patch: StatePatch,
+): Promise<void> {
+  for (let i = 0; i < ids.length; i += 1000) {
+    await setEntryState(qc, ids.slice(i, i + 1000), patch);
+  }
+}
+
+/** Refetches the sidebar's counts (not the lists, which would move). */
+export async function refreshCounts(qc: QueryClient): Promise<void> {
+  await Promise.all([
+    qc.invalidateQueries({ queryKey: keys.library }),
+    qc.invalidateQueries({ queryKey: keys.smartCounts }),
+  ]);
 }
 
 /** Refetches lists, open entries and counts. */

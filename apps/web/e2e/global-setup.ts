@@ -64,6 +64,20 @@ const BLOG = `<?xml version="1.0"?>
     <pubDate>Wed, 25 Nov 2026 05:00:00 GMT</pubDate></item>
 </channel></rss>`;
 
+// Five stories a day apart (Many 1 is the newest), for sorting, marking
+// above / below and history.
+const MANY = `<?xml version="1.0"?>
+<rss version="2.0"><channel>
+  <title>E2E Many</title><link>${BASE}/</link>
+${[1, 2, 3, 4, 5]
+  .map(
+    (n) => `  <item><guid>m${n}</guid><title>Many ${n}</title><link>${BASE}/m${n}</link>
+    <description>Story number ${n}.</description>
+    <pubDate>${new Date(Date.UTC(2026, 10, 20 - n, 12)).toUTCString()}</pubDate></item>`,
+  )
+  .join("\n")}
+</channel></rss>`;
+
 const LONG = `<!doctype html><html><head><title>A long read</title></head><body>
 <nav><a href="/">Home</a></nav><article><h1>A long read</h1>
 ${"<p>The whole article continues here with plenty of words so readability keeps it as the main content of the page.</p>".repeat(6)}
@@ -81,6 +95,7 @@ export default async function globalSetup() {
       "/podcast.xml": ["application/rss+xml", PODCAST],
       "/social.xml": ["application/rss+xml", SOCIAL],
       "/blog.xml": ["application/rss+xml", BLOG],
+      "/many.xml": ["application/rss+xml", MANY],
       "/long": ["text/html", LONG],
       "/ep1.vtt": ["text/vtt", TRANSCRIPT],
       "/p1.png": ["image/png", PNG],

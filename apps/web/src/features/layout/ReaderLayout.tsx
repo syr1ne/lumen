@@ -79,7 +79,7 @@ export function ReaderLayout() {
         tabIndex={-1}
         onClick={() => setDrawerOpen(false)}
       />
-      <Timeline state={state} onLoaded={(entries, markAllRead) => setTimeline({ entries, markAllRead })} />
+      <Timeline state={state} onLoaded={setTimeline} />
       <Reader state={state} />
       <PlayerBar />
       <BottomBar state={state} commands={commands} />

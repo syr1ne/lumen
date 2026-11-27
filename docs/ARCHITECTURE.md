@@ -215,7 +215,11 @@ gzip. It is the only UI: browsers load it from the server
     copy and the sidebar counts at once, and refetch if the server refuses.
   - **Live events:** they refetch counts and open entries, but only mark
     lists stale, so the list being read never shifts. New entries show a
-    button instead.
+    button instead, counting the `entries_added` events for the list on
+    screen since it loaded.
+  - **Undo:** `lib/undo.ts` keeps one stack (20 deep) for toast Undo
+    buttons and ⌘Z; each undo runs once. Mark-read undo uses the ids
+    `POST /entries/mark-read` returns, so it unmarks exactly what changed.
   - **UI state** (dialogs, drawer, preferences) is in Solid signals.
   - **Preferences** are read from localStorage (instant first paint, works
     offline) and synced to the account: everything written through
@@ -232,7 +236,7 @@ gzip. It is the only UI: browsers load it from the server
     in its own `<style>`; opening the app with `?safe` keeps it off for the
     session.
 - **URL.** The scope is in the path (`/`, `/feed/:id`, `/folder/:id`,
-  `/starred`, `/later`) and the open entry in `?entry=`. Back, forward and
+  `/starred`, `/later`, `/history`) and the open entry in `?entry=`. Back, forward and
   links all work.
 - **Layouts.** CSS picks the arrangement from `data-layout`, `data-side`
   and `data-reading`:

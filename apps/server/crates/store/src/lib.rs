@@ -36,8 +36,8 @@ pub mod users;
 
 pub use chrono::{DateTime, Utc};
 pub use entries::{
-    Entry, EntryQuery, EntryStatePatch, EntrySummary, MAX_SEARCH_CHARS, MarkReadScope, NewEntry,
-    RuleEffect, RuleEntry, ScanQuery, search_text,
+    Entry, EntryQuery, EntryStatePatch, EntrySummary, MAX_SEARCH_CHARS, MarkReadBounds,
+    MarkReadScope, NewEntry, RuleEffect, RuleEntry, ScanQuery, search_text,
 };
 pub use feeds::{Feed, FetchError, FetchSuccess};
 pub use folders::{FOLDER_COLORS, Folder, FolderSettingsPatch};
