@@ -16,8 +16,10 @@ pub mod feeds;
 pub mod jobs;
 pub mod library;
 pub mod limits;
+pub mod lists;
 pub mod media;
 pub mod meta;
+pub mod public;
 pub mod settings;
 
 use std::{ops::Deref, sync::Arc};
@@ -26,7 +28,7 @@ use axum::{
     Router,
     extract::DefaultBodyLimit,
     middleware,
-    routing::{delete, get, patch, post},
+    routing::{delete, get, patch, post, put},
 };
 use lumen_core::{Fetcher, Guard, RsshubSettings};
 use lumen_store::Store;
@@ -170,6 +172,28 @@ pub fn router(state: AppState) -> Router {
             "/subscriptions/{id}/refresh",
             post(library::refresh_subscription),
         )
+        .route("/lists", get(lists::list_lists).post(lists::create_list))
+        .route(
+            "/lists/{id}",
+            get(lists::get_list)
+                .patch(lists::update_list)
+                .delete(lists::delete_list),
+        )
+        .route("/lists/{id}/slug", post(lists::regenerate_slug))
+        .route("/lists/{id}/feeds", post(lists::add_feeds))
+        .route("/lists/{id}/feeds/order", put(lists::reorder_feeds))
+        .route("/lists/{id}/feeds/{feed_id}", delete(lists::remove_feed))
+        // Public: GET needs no account (auth::is_public); POST does.
+        .route("/public/lists/{slug}", get(public::public_list))
+        .route(
+            "/public/lists/{slug}/feed.xml",
+            get(public::public_list_rss),
+        )
+        .route("/public/lists/{slug}/opml", get(public::public_list_opml))
+        .route(
+            "/public/lists/{slug}/subscribe",
+            post(public::subscribe_all),
+        )
         .route("/entries", get(entries::list_entries))
         .route("/entries/state", post(entries::set_state))
         .route("/entries/mark-read", post(entries::mark_read))
@@ -212,6 +236,11 @@ pub fn router(state: AppState) -> Router {
         library::create_folder, library::update_folder,
         library::delete_folder, library::subscribe, library::update_subscription,
         library::unsubscribe, library::refresh_subscription,
+        lists::list_lists, lists::create_list, lists::get_list, lists::update_list,
+        lists::delete_list, lists::regenerate_slug, lists::add_feeds, lists::remove_feed,
+        lists::reorder_feeds,
+        public::public_list, public::public_list_rss, public::public_list_opml,
+        public::subscribe_all,
         entries::list_entries, entries::get_entry, entries::set_state, entries::mark_read,
         media::full_text, media::transcript, media::image,
         events::events,
@@ -222,6 +251,8 @@ pub fn router(state: AppState) -> Router {
         (name = "account", description = "The signed-in account, its sessions and devices"),
         (name = "admin", description = "Accounts, invites and server settings (admin only)"),
         (name = "library", description = "Folders, subscriptions, discovery and OPML"),
+        (name = "lists", description = "Your lists of feeds and their public links"),
+        (name = "public", description = "Public list pages (no sign-in) and subscribing to a list"),
         (name = "entries", description = "Timeline, reader and entry state"),
         (name = "events", description = "Live updates (Server-Sent Events)"),
     )
@@ -273,6 +304,8 @@ mod tests {
             "/api/v1/entries",
             "/api/v1/events",
             "/api/v1/subscriptions/{id}/refresh",
+            "/api/v1/lists/{id}/feeds/order",
+            "/api/v1/public/lists/{slug}/feed.xml",
         ] {
             assert!(paths.iter().any(|p| *p == expected), "{expected} missing");
         }

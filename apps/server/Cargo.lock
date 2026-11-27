@@ -1499,6 +1499,7 @@ dependencies = [
  "http-body-util",
  "lumen-core",
  "lumen-store",
+ "quick-xml",
  "serde",
  "serde_json",
  "sha2",

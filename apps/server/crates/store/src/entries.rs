@@ -85,6 +85,8 @@ pub struct EntryQuery {
     pub feed_id: Option<i64>,
     /// A folder and all of its subfolders.
     pub folder_id: Option<i64>,
+    /// One of the user's lists: only the feeds in it.
+    pub list_id: Option<i64>,
     pub view_type: Option<i16>,
     pub unread_only: bool,
     pub starred_only: bool,
@@ -280,6 +282,17 @@ fn push_folder_filter(qb: &mut QueryBuilder<Postgres>, user_id: i64, folder_id: 
     .push(" UNION SELECT c.id FROM folders c JOIN sub ON c.parent_id = sub.id) SELECT id FROM sub)");
 }
 
+/// `AND e.feed_id IN (the feeds of one of the user's lists)`.
+fn push_list_filter(qb: &mut QueryBuilder<Postgres>, user_id: i64, list_id: i64) {
+    qb.push(
+        " AND e.feed_id IN (SELECT lf.feed_id FROM list_feeds lf JOIN lists l ON l.id = lf.list_id WHERE l.id = ",
+    )
+    .push_bind(list_id)
+    .push(" AND l.user_id = ")
+    .push_bind(user_id)
+    .push(")");
+}
+
 impl Store {
     /// Stores a feed's items. New guids are inserted, unless another item
     /// already has the same dedupe hash (the feed rewrote its guids). Known
@@ -366,6 +379,9 @@ impl Store {
         }
         if let Some(folder_id) = q.folder_id {
             push_folder_filter(&mut qb, user_id, folder_id);
+        }
+        if let Some(list_id) = q.list_id {
+            push_list_filter(&mut qb, user_id, list_id);
         }
         if let Some(view) = q.view_type {
             qb.push(" AND s.view_type = ").push_bind(view);

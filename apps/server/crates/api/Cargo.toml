@@ -31,6 +31,7 @@ utoipa.workspace = true
 
 [dev-dependencies]
 http-body-util = "0.1"
+quick-xml.workspace = true
 sqlx.workspace = true
 tower = { version = "0.5", features = ["util"] }
 wiremock.workspace = true

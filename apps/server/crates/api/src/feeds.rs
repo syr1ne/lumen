@@ -212,7 +212,7 @@ async fn import_feed(
     Ok(true)
 }
 
-fn message(e: &ApiError) -> String {
+pub(crate) fn message(e: &ApiError) -> String {
     format!("{} ({})", e.code(), e.status().as_u16())
 }
 
@@ -263,15 +263,18 @@ fn opml_level(
     nodes
 }
 
-fn opml_feed(s: &AppState, sub: &Subscription) -> OpmlFeed {
-    // Other readers can't fetch rsshub:// addresses: export the instance URL
-    // (never with the access key).
-    let xml_url = match (rsshub::parse_shorthand(&sub.url), &s.config.rsshub) {
+/// A feed address as other readers can use it: an `rsshub://` route becomes
+/// the configured instance's URL, never with the access key.
+pub(crate) fn export_url(s: &AppState, url: &str) -> String {
+    match (rsshub::parse_shorthand(url), &s.config.rsshub) {
         (Some(route), Some(settings)) => rsshub::route_url(&settings.url, &route),
-        _ => sub.url.clone(),
-    };
+        _ => url.to_owned(),
+    }
+}
+
+fn opml_feed(s: &AppState, sub: &Subscription) -> OpmlFeed {
     OpmlFeed {
-        xml_url,
+        xml_url: export_url(s, &sub.url),
         title: Some(sub.title.clone()),
         html_url: sub.site_url.clone(),
         view: Some(ViewType::from_i64(i64::from(sub.view_type))),

@@ -28,6 +28,8 @@ pub struct EntryListQuery {
     pub feed_id: Option<i64>,
     /// Only feeds in this folder or its subfolders.
     pub folder_id: Option<i64>,
+    /// Only feeds in this list (one of yours; another's answers 404).
+    pub list_id: Option<i64>,
     /// Only subscriptions with this view (0 to 5).
     pub view: Option<i16>,
     /// Only unread entries. Ignored while searching (`q`): a search covers
@@ -99,10 +101,14 @@ pub struct MarkedRead {
 
 /// A cursor is `<sort_at in microseconds>_<id>`.
 fn encode_cursor(entry: &EntrySummary) -> String {
-    format!("{}_{}", entry.sort_at.timestamp_micros(), entry.id)
+    cursor(entry.sort_at, entry.id)
 }
 
-fn decode_cursor(cursor: &str) -> ApiResult<(DateTime<Utc>, i64)> {
+pub(crate) fn cursor(sort_at: DateTime<Utc>, id: i64) -> String {
+    format!("{}_{}", sort_at.timestamp_micros(), id)
+}
+
+pub(crate) fn decode_cursor(cursor: &str) -> ApiResult<(DateTime<Utc>, i64)> {
     let bad = || ApiError::invalid("bad cursor");
     let (micros, id) = cursor.split_once('_').ok_or_else(bad)?;
     let at = DateTime::from_timestamp_micros(micros.parse().map_err(|_| bad())?).ok_or_else(bad)?;
@@ -111,7 +117,8 @@ fn decode_cursor(cursor: &str) -> ApiResult<(DateTime<Utc>, i64)> {
 
 /// The timeline, newest first, a page at a time; with `q`, a search within it.
 #[utoipa::path(get, path = "/api/v1/entries", tag = "entries", params(EntryListQuery),
-    responses((status = 200, body = EntryPage), (status = 422, body = ErrorBody)))]
+    responses((status = 200, body = EntryPage), (status = 404, body = ErrorBody),
+        (status = 422, body = ErrorBody)))]
 pub async fn list_entries(
     State(s): State<AppState>,
     me: CurrentUser,
@@ -119,9 +126,14 @@ pub async fn list_entries(
 ) -> ApiResult<Json<EntryPage>> {
     let limit = q.limit.unwrap_or(DEFAULT_PAGE).clamp(1, MAX_PAGE);
     let search = q.q.as_deref().and_then(search_text);
+    if let Some(list_id) = q.list_id {
+        // Someone else's list is "not found", not an empty timeline.
+        s.store.list(me.id, list_id).await?;
+    }
     let query = EntryQuery {
         feed_id: q.feed_id,
         folder_id: q.folder_id,
+        list_id: q.list_id,
         view_type: q.view,
         // ADR 0013: the list's own toggles don't filter search results.
         unread_only: q.unread && search.is_none(),

@@ -199,12 +199,14 @@ impl Store {
         )
     }
 
-    /// Deletes feeds nobody follows, unless someone starred or saved one of
-    /// their entries for later. Returns how many were deleted.
+    /// Deletes feeds nobody follows, unless one is in a list or someone
+    /// starred or saved one of their entries for later. Returns how many were
+    /// deleted.
     pub async fn delete_orphan_feeds(&self) -> StoreResult<u64> {
         let done = sqlx::query(
             "DELETE FROM feeds f
              WHERE NOT EXISTS (SELECT 1 FROM subscriptions s WHERE s.feed_id = f.id)
+               AND NOT EXISTS (SELECT 1 FROM list_feeds lf WHERE lf.feed_id = f.id)
                AND NOT EXISTS (
                    SELECT 1 FROM entries e JOIN entry_states st ON st.entry_id = e.id
                    WHERE e.feed_id = f.id

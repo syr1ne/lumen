@@ -301,16 +301,30 @@ pub async fn resolve(
         }))
 }
 
-/// Routes under `/api/v1` that work without signing in.
-fn is_public(path: &str) -> bool {
-    matches!(
+/// Where the read-only public pages live. Only `GET` under it is public; a
+/// `POST` there (subscribing to a list's feeds) needs an account.
+pub const PUBLIC_PREFIX: &str = "/api/v1/public/";
+
+/// Routes under `/api/v1` that work without signing in: a fixed set, plus
+/// `GET` on [`PUBLIC_PREFIX`]. The prefix only counts for plain segments: an
+/// empty, `.`, `..` or percent-encoded segment needs an account, so no
+/// spelling of the path can step out of it.
+fn is_public(method: &Method, path: &str) -> bool {
+    if matches!(
         path,
         "/api/v1/meta"
             | "/api/v1/health"
             | "/api/v1/auth/signup"
             | "/api/v1/auth/login"
             | "/api/v1/auth/logout"
-    )
+    ) {
+        return true;
+    }
+    *method == Method::GET
+        && path.strip_prefix(PUBLIC_PREFIX).is_some_and(|rest| {
+            rest.split('/')
+                .all(|seg| !seg.is_empty() && seg != "." && seg != ".." && !seg.contains('%'))
+        })
 }
 
 fn is_unsafe(method: &Method) -> bool {
@@ -328,7 +342,7 @@ pub async fn require_auth(State(s): State<AppState>, mut req: Request, next: Nex
         return next.run(req).await;
     }
     let unsafe_method = is_unsafe(req.method());
-    if is_public(path) {
+    if is_public(req.method(), path) {
         if unsafe_method && cross_site(req.headers()) {
             return cross_site_error().into_response();
         }
@@ -374,6 +388,49 @@ mod tests {
             ("origin", "https://evil.example")
         ])));
         assert!(cross_site(&headers(&[("origin", "https://evil.example")])));
+    }
+
+    #[test]
+    fn public_paths_are_exact() {
+        let get = Method::GET;
+        for open in [
+            "/api/v1/meta",
+            "/api/v1/auth/login",
+            "/api/v1/public/lists/abc",
+            "/api/v1/public/lists/abc/feed.xml",
+            "/api/v1/public/lists/abc/opml",
+        ] {
+            assert!(is_public(&get, open), "{open}");
+        }
+        for closed in [
+            "/api/v1/public",
+            "/api/v1/public/",
+            "/api/v1/publicity",
+            "/api/v1/public//lists",
+            "/api/v1/public/lists/",
+            "/api/v1/public/../library",
+            "/api/v1/public/lists/../../library",
+            "/api/v1/public/./lists/a",
+            "/api/v1/public/%2e%2e/library",
+            "/api/v1/library",
+            "/api/v1/lists",
+            "/api/v2/public/lists/abc",
+            "/api/v1/PUBLIC/lists/abc",
+            "/api/v1/meta/x",
+        ] {
+            assert!(!is_public(&get, closed), "{closed}");
+        }
+        // Only GET: subscribing (POST) and every other method need an account.
+        for method in [
+            Method::POST,
+            Method::PUT,
+            Method::PATCH,
+            Method::DELETE,
+            Method::HEAD,
+        ] {
+            assert!(!is_public(&method, "/api/v1/public/lists/abc/subscribe"));
+            assert!(!is_public(&method, "/api/v1/public/lists/abc"));
+        }
     }
 
     #[test]

@@ -1,4 +1,4 @@
-//! In-memory rate limits for sign-in and sign-up.
+//! In-memory rate limits for sign-in, sign-up and the public list pages.
 //!
 //! Counts live in this process. With several replicas each keeps its own
 //! counts, which loosens the limit by the replica count; that is acceptable
@@ -28,6 +28,9 @@ const LOGIN_WINDOW: Duration = Duration::from_secs(15 * 60);
 /// Sign-ups allowed per address in the window.
 const SIGNUPS: u32 = 5;
 const SIGNUP_WINDOW: Duration = Duration::from_secs(60 * 60);
+/// Requests to the public list pages allowed per address in the window.
+const PUBLIC_REQUESTS: u32 = 120;
+const PUBLIC_WINDOW: Duration = Duration::from_secs(60);
 /// Most keys remembered; past this the oldest are dropped.
 const MAX_TRACKED: usize = 50_000;
 
@@ -94,6 +97,7 @@ impl Counter {
 pub struct RateLimits {
     login: Counter,
     signup: Counter,
+    public: Counter,
 }
 
 impl Default for RateLimits {
@@ -101,6 +105,7 @@ impl Default for RateLimits {
         Self {
             login: Counter::new(LOGIN_WINDOW),
             signup: Counter::new(SIGNUP_WINDOW),
+            public: Counter::new(PUBLIC_WINDOW),
         }
     }
 }
@@ -157,6 +162,23 @@ impl RateLimits {
     }
 }
 
+impl RateLimits {
+    /// Counts a request to the public list pages (or "subscribe to all")
+    /// from `addr`.
+    pub fn take_public(&self, addr: &str) -> Result<(), ApiError> {
+        if self
+            .public
+            .try_take(&[(format!("addr:{addr}"), PUBLIC_REQUESTS)])
+        {
+            Ok(())
+        } else {
+            Err(ApiError::too_many(
+                "too many requests from this address; try again in a minute",
+            ))
+        }
+    }
+}
+
 /// The client's address (see [`client_addr`]).
 pub struct ClientAddr(pub String);
 
@@ -187,6 +209,16 @@ mod tests {
         let attempt = limits.begin_login("A@x.io", "5.6.7.8").unwrap();
         attempt.succeeded();
         assert!(limits.begin_login("a@x.io", "5.6.7.8").is_ok());
+    }
+
+    #[test]
+    fn public_limit_per_address() {
+        let limits = RateLimits::default();
+        for _ in 0..PUBLIC_REQUESTS {
+            limits.take_public("1.1.1.1").unwrap();
+        }
+        assert!(limits.take_public("1.1.1.1").is_err());
+        assert!(limits.take_public("2.2.2.2").is_ok());
     }
 
     #[test]
