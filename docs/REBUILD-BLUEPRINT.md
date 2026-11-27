@@ -60,8 +60,7 @@ lumen/
 │  │  │  ├─ api/               Axum routes, auth, SSE, OpenAPI (utoipa)
 │  │  │  └─ server/            binary: config, jobs, startup
 │  │  ├─ openapi.json          generated, committed, CI checks it is current
-│  │  ├─ Dockerfile
-│  │  └─ docker-compose.yml
+│  │  └─ Dockerfile
 │  ├─ web/                     pnpm package: the UI
 │  │  ├─ src/{api,features,components,i18n,lib,styles}
 │  │  ├─ locales/{en,zh-CN,ja}.json
@@ -71,6 +70,7 @@ lumen/
 │  ├─ android/README.md        "Native Kotlin client, not started"
 │  └─ ios/README.md            "Native Swift client, not started"
 ├─ scripts/check.sh           every check, run locally (§8: no hosted CI)
+├─ docker-compose.yml         server + PostgreSQL (pgvector), run from the root
 ├─ docs/ ARCHITECTURE.md FEATURES.md PERFORMANCE.md ADR/
 ├─ rust-toolchain.toml         pinned stable version (both workspaces)
 └─ README.md

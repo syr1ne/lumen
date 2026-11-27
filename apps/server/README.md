@@ -6,8 +6,9 @@ contract is [`openapi.json`](openapi.json), generated from the code.
 
 ## Run it
 
+From the repository root, where [`docker-compose.yml`](../../docker-compose.yml) is:
+
 ```bash
-cd apps/server
 echo "LUMEN_DB_PASSWORD=$(openssl rand -hex 24)" > .env
 docker compose up -d
 curl http://localhost:8080/api/v1/meta
@@ -76,7 +77,7 @@ HTTP. Each person can download their own data in Settings → Account
 folders, lists and preferences).
 
 ```bash
-# With the bundled docker compose (service `db`):
+# With the bundled docker compose (service `db`; run from the repository root):
 docker compose exec -T db pg_dump -U lumen -Fc lumen > lumen-$(date +%F).dump
 # Restore into an empty database:
 docker compose exec -T db pg_restore -U lumen -d lumen --clean --if-exists < lumen-2026-11-27.dump

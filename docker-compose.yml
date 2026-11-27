@@ -1,6 +1,6 @@
 # Lumen server + PostgreSQL (with pgvector).
 #
-#   cd apps/server
+# From the repository root:
 #   echo "LUMEN_DB_PASSWORD=$(openssl rand -hex 24)" > .env
 #   docker compose up -d          →   http://localhost:8080
 #
@@ -12,10 +12,10 @@ services:
   lumen:
     image: ghcr.io/syr1ne/lumen-server:latest
     build:
-      context: .
+      context: apps/server
       # The web client is built into the image from apps/web.
       additional_contexts:
-        web: ../web
+        web: apps/web
     restart: unless-stopped
     depends_on:
       db:

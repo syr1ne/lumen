@@ -29,8 +29,9 @@ money.
 
 ## Run the server
 
+From the repository root (where `docker-compose.yml` is):
+
 ```bash
-cd apps/server
 echo "LUMEN_DB_PASSWORD=$(openssl rand -hex 24)" > .env
 docker compose up -d
 ```

@@ -1,5 +1,4 @@
 # Build output
-/target/
 apps/*/target/
 apps/web/dist/
 apps/web/coverage/
@@ -19,9 +18,6 @@ secret.key
 .env.*
 !.env.example
 
-# Test output
-apps/web/test-results/
-apps/web/playwright-report/
 
 # Editors, OS and local tool settings
 .DS_Store
