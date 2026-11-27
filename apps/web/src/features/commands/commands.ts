@@ -51,6 +51,21 @@ import {
 import { visibleViews } from "../layout/views";
 import { collapseAll, collapsed, expandAll, toggleFolder } from "../library/sidebarState";
 import { buildTree } from "../library/tree";
+import { rateLabel } from "../media/PlayerBar";
+import {
+  episode,
+  expanded,
+  nextRate,
+  playFromList,
+  rate,
+  setExpanded,
+  setRate,
+  skipAhead,
+  skipBackward,
+  stop,
+  toggleMute,
+  toggle as togglePlayer,
+} from "../media/player";
 import { runProvided } from "./handlers";
 import { folderAndBelow, scopeRow, stepRow, stepView, type TreeKey, visibleRows } from "./nav";
 import { COMMANDS, type CommandDef, type CommandId, type Pane } from "./registry";
@@ -263,6 +278,12 @@ export function useCommands(state: ReaderState, timeline: () => TimelineHandle |
 
   const view = (n: number) => () => navigate(`/view/${n}`);
 
+  /** Runs `work` with the episode loaded in the player, or says nothing is. */
+  const withEpisode = (work: () => void) => () => {
+    if (episode()) work();
+    else toast({ title: t("player.nothing_playing") });
+  };
+
   const runs: Record<CommandId, () => void> = {
     "entry.next": () => step(1),
     "entry.prev": () => step(-1),
@@ -313,6 +334,29 @@ export function useCommands(state: ReaderState, timeline: () => TimelineHandle |
     "entry.full_text": () => {
       if (needEntry()) runProvided("entry.full_text");
     },
+    "player.toggle": () => {
+      // The player if it has an episode, else the open entry's audio.
+      if (episode()) return togglePlayer();
+      const e = current();
+      if (e) void playFromList(qc, e);
+      else toast({ title: t("player.nothing_playing") });
+    },
+    "player.back": () => skipBackward(),
+    "player.forward": () => skipAhead(),
+    "player.mute": withEpisode(toggleMute),
+    "player.speed": () => {
+      setRate(nextRate(rate()));
+      toast({ title: t("player.speed_now", { rate: rateLabel(rate()) }) });
+    },
+    "player.expand": withEpisode(() => setExpanded(!expanded())),
+    "player.open_entry": withEpisode(() => {
+      const id = episode()?.entryId;
+      if (id === undefined) return;
+      setExpanded(false);
+      state.open(id);
+      setPane("reader");
+    }),
+    "player.close": () => stop(),
     "timeline.mark_all": () => void timeline()?.markAllRead(),
     "timeline.refresh": () => void refresh(),
     "timeline.unread": () => setUnreadOnly(!unreadOnly()),

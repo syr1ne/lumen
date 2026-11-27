@@ -45,6 +45,36 @@ const PODCAST = `<?xml version="1.0"?>
 const TRANSCRIPT =
   "WEBVTT\n\n00:00:01.000 --> 00:00:04.000\n<v Ana>Welcome to the show.\n\n00:00:05.000 --> 00:00:09.000\n<v Ben>Glad to be here, thanks for having me on today.\n";
 
+/** One minute of silence as 8 kHz 8-bit mono WAV: a file every browser plays. */
+function silentWav(seconds: number): Buffer {
+  const rate = 8000;
+  const data = rate * seconds;
+  const b = Buffer.alloc(44 + data, 0x80);
+  b.write("RIFF", 0);
+  b.writeUInt32LE(36 + data, 4);
+  b.write("WAVEfmt ", 8);
+  b.writeUInt32LE(16, 16);
+  b.writeUInt16LE(1, 20);
+  b.writeUInt16LE(1, 22);
+  b.writeUInt32LE(rate, 24);
+  b.writeUInt32LE(rate, 28);
+  b.writeUInt16LE(1, 32);
+  b.writeUInt16LE(8, 34);
+  b.write("data", 36);
+  b.writeUInt32LE(data, 40);
+  return b;
+}
+const WAV = silentWav(60);
+
+const SOUNDS = `<?xml version="1.0"?>
+<rss version="2.0"><channel>
+  <title>E2E Sounds</title><link>${BASE}/</link>
+  <item><guid>snd1</guid><title>Quiet hour</title><link>${BASE}/snd1</link>
+    <description>Sixty seconds of quiet.</description>
+    <enclosure url="${BASE}/quiet.wav" type="audio/wav" length="${WAV.length}"/>
+    <pubDate>Wed, 25 Nov 2026 04:00:00 GMT</pubDate></item>
+</channel></rss>`;
+
 const SOCIAL = `<?xml version="1.0"?>
 <rss version="2.0"><channel>
   <title>E2E Social</title><link>${BASE}/</link>
@@ -81,12 +111,32 @@ export default async function globalSetup() {
       "/podcast.xml": ["application/rss+xml", PODCAST],
       "/social.xml": ["application/rss+xml", SOCIAL],
       "/blog.xml": ["application/rss+xml", BLOG],
+      "/sounds.xml": ["application/rss+xml", SOUNDS],
       "/long": ["text/html", LONG],
       "/ep1.vtt": ["text/vtt", TRANSCRIPT],
       "/p1.png": ["image/png", PNG],
       "/p2.png": ["image/png", PNG],
       "/ep1.mp3": ["audio/mpeg", Buffer.alloc(0)],
     };
+    // Media files answer byte ranges, as real hosts do (seeking needs them).
+    if (req.url === "/quiet.wav") {
+      const range = /bytes=(\d+)-(\d*)/.exec(req.headers.range ?? "");
+      const start = range ? Number(range[1]) : 0;
+      const end = range?.[2] ? Math.min(Number(range[2]), WAV.length - 1) : WAV.length - 1;
+      const head = { "content-type": "audio/wav", "accept-ranges": "bytes" };
+      if (!range) {
+        res.writeHead(200, { ...head, "content-length": WAV.length }).end(WAV);
+        return;
+      }
+      res
+        .writeHead(206, {
+          ...head,
+          "content-range": `bytes ${start}-${end}/${WAV.length}`,
+          "content-length": end - start + 1,
+        })
+        .end(WAV.subarray(start, end + 1));
+      return;
+    }
     const hit = routes[req.url ?? ""];
     if (hit) {
       res.writeHead(200, { "content-type": hit[0] }).end(hit[1]);

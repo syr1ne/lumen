@@ -14,7 +14,7 @@ import {
 import { ListDialog } from "../library/ListDialog";
 import { MoveDialog } from "../library/MoveDialog";
 import { Sidebar } from "../library/Sidebar";
-import { Lightbox } from "../media/Lightbox";
+import { LightboxHost, setLightboxList } from "../media/gallery";
 import { PlayerBar } from "../media/PlayerBar";
 import { Reader } from "../reader/Reader";
 import { SmartFolderDialog } from "../rules/SmartFolderDialog";
@@ -36,6 +36,13 @@ export function ReaderLayout() {
   const state = useReaderState();
   const [timeline, setTimeline] = createSignal<TimelineHandle>();
   const commands = useCommands(state, timeline);
+  // The player's title and the lightbox's "Open entry" open it in the reader.
+  const openEntry = (id: number) => {
+    state.open(id);
+    setPane("reader");
+  };
+  // The lightbox can browse the whole list's pictures or videos.
+  setLightboxList(() => timeline()?.entries() ?? []);
   // Every key of every command (custom or default) that works in the pane
   // with the keyboard.
   const shortcuts = createMemo<Shortcut[]>(() => shortcutsFor(commands(), pane()));
@@ -81,9 +88,9 @@ export function ReaderLayout() {
       />
       <Timeline state={state} onLoaded={(entries, markAllRead) => setTimeline({ entries, markAllRead })} />
       <Reader state={state} />
-      <PlayerBar />
+      <PlayerBar onOpenEntry={openEntry} />
       <BottomBar state={state} commands={commands} />
-      <Lightbox />
+      <LightboxHost onOpenEntry={openEntry} />
       <SmartFolderDialog />
       <ListDialog />
       <AddFeedDialog />

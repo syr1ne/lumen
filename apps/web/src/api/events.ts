@@ -33,6 +33,9 @@ export function targetsFor(event: LiveEvent): Target[] {
     case "notify":
     // Preferences are merged by lib/prefsync.ts, not refetched as queries.
     case "preferences_changed":
+    // Playback is merged by features/media/playback.ts.
+    case "playback_changed":
+    case "playback_bulk_changed":
       return [];
     // `resync`, and anything newer than this client: refetch everything.
     default:
@@ -51,6 +54,8 @@ const EVENT_NAMES = [
   "feed_updated",
   "notify",
   "preferences_changed",
+  "playback_changed",
+  "playback_bulk_changed",
   "resync",
 ] as const;
 
@@ -62,6 +67,8 @@ export function connectLiveEvents(
     onNotify?: (event: Extract<LiveEvent, { type: "notify" }>) => void;
     /** The account's preferences may have changed (`version` when known). */
     onPreferences?: (version?: number) => void;
+    /** Playback changed on another device: one entry's, or many (no id). */
+    onPlayback?: (entryId?: number) => void;
   } = {},
 ): () => void {
   const pending = new Set<Target>();
@@ -81,7 +88,12 @@ export function connectLiveEvents(
     if (event.type === "entries_added") hooks.onNewEntries?.();
     if (event.type === "notify") hooks.onNotify?.(event);
     if (event.type === "preferences_changed") hooks.onPreferences?.(event.version);
-    if (event.type === "resync") hooks.onPreferences?.();
+    if (event.type === "playback_changed") hooks.onPlayback?.(event.entry_id);
+    if (event.type === "playback_bulk_changed") hooks.onPlayback?.();
+    if (event.type === "resync") {
+      hooks.onPreferences?.();
+      hooks.onPlayback?.();
+    }
     timer ??= setTimeout(flush, 300);
   };
   const stopTimer = () => {

@@ -11,7 +11,15 @@
 
 import type { Key } from "../../i18n";
 
-export const CATEGORIES = ["navigate", "entry", "timeline", "subscriptions", "layout", "app"] as const;
+export const CATEGORIES = [
+  "navigate",
+  "entry",
+  "timeline",
+  "subscriptions",
+  "media",
+  "layout",
+  "app",
+] as const;
 export type Category = (typeof CATEGORIES)[number];
 
 export const CATEGORY_LABELS: Record<Category, Key> = {
@@ -19,6 +27,7 @@ export const CATEGORY_LABELS: Record<Category, Key> = {
   entry: "shortcuts.category_entry",
   timeline: "shortcuts.category_timeline",
   subscriptions: "shortcuts.category_subscriptions",
+  media: "shortcuts.category_media",
   layout: "shortcuts.category_layout",
   app: "shortcuts.category_app",
 };
@@ -185,6 +194,16 @@ export const COMMANDS = [
   { id: "sub.expand_all", label: "command.expand_all", category: "subscriptions", keys: ["shift+e"] },
   { id: "sub.manager", label: "command.feed_manager", category: "subscriptions", keys: [] },
   { id: "app.new_folder", label: "command.new_folder", category: "subscriptions", keys: [] },
+  // Media (the podcast player). Space plays from the list; in the reader
+  // it scrolls, as legacy.
+  { id: "player.toggle", label: "command.player_toggle", category: "media", keys: ["space"], pane: "list" },
+  { id: "player.back", label: "command.player_back", category: "media", keys: ["shift+arrowleft"] },
+  { id: "player.forward", label: "command.player_forward", category: "media", keys: ["shift+arrowright"] },
+  { id: "player.mute", label: "command.player_mute", category: "media", keys: [] },
+  { id: "player.speed", label: "command.player_speed", category: "media", keys: [] },
+  { id: "player.expand", label: "command.player_expand", category: "media", keys: [] },
+  { id: "player.open_entry", label: "command.player_open", category: "media", keys: [] },
+  { id: "player.close", label: "command.player_close", category: "media", keys: [] },
   // Layout
   { id: "focus.sidebar", label: "command.focus_sidebar", category: "layout", keys: ["g f"] },
   { id: "focus.timeline", label: "command.focus_timeline", category: "layout", keys: ["g t"] },

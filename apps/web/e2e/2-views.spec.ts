@@ -42,7 +42,7 @@ test("pictures: a grid of tiles and a lightbox", async ({ page }) => {
   await expect(tile).toBeVisible();
   await expect(tile).toContainText("2");
   await tile.click();
-  const box = page.getByRole("dialog", { name: "Image viewer" });
+  const box = page.getByRole("dialog", { name: "Media viewer" });
   await expect(box).toBeVisible();
   await expect(box.getByText("1 / 2")).toBeVisible();
   await page.keyboard.press("ArrowRight");

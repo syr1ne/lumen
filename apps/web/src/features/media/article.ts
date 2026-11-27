@@ -3,7 +3,7 @@
 // and clicks on links open outside Lumen.
 
 import { safeUrl } from "../../lib/html";
-import { openLightbox } from "./Lightbox";
+import { openLightbox, type Slide } from "./gallery";
 import { imageSrc } from "./media";
 
 /** Matches the server's sanitiser (lumen-core `IFRAME_SANDBOX`), for HTML stored before it. */
@@ -46,9 +46,37 @@ export function prepareHtml(html: string): string {
   return tpl.innerHTML;
 }
 
+/** Images smaller than this are tracking pixels or icons, not pictures. */
+const MIN_PICTURE = 48;
+
+/**
+ * The block's pictures as lightbox slides: original addresses, without
+ * tracking pixels or repeats, captioned with their alt text (or figure
+ * caption, or the entry's title). `clicked` always stays.
+ */
+export function articleSlides(block: HTMLElement, clicked?: HTMLImageElement): Slide[] {
+  const entryId = Number(block.dataset.entryId) || undefined;
+  const title = block.dataset.title || undefined;
+  const seen = new Set<string>();
+  const slides: Slide[] = [];
+  for (const img of block.querySelectorAll("img")) {
+    const src = img.dataset.src ?? img.getAttribute("src") ?? "";
+    if (!src || seen.has(src)) continue;
+    const tiny =
+      img.complete &&
+      img.naturalWidth > 0 &&
+      (img.naturalWidth < MIN_PICTURE || img.naturalHeight < MIN_PICTURE);
+    if (tiny && img !== clicked) continue;
+    seen.add(src);
+    const figure = img.closest("figure")?.querySelector("figcaption")?.textContent?.trim();
+    slides.push({ kind: "image", src, caption: img.alt.trim() || figure || title, entryId });
+  }
+  return slides;
+}
+
 /**
  * Clicks inside feed HTML: an image opens the lightbox with all of the
- * block's images; a link opens in a new tab (the desktop shell sends it to
+ * block's pictures; a link opens in a new tab (the desktop shell sends it to
  * the system browser). Unsafe links do nothing.
  */
 export function feedHtmlClick(e: MouseEvent) {
@@ -56,8 +84,12 @@ export function feedHtmlClick(e: MouseEvent) {
   const block = e.currentTarget as HTMLElement;
   const img = target.closest("img");
   if (img && !target.closest("a")) {
-    const all = [...block.querySelectorAll("img")].map((i) => i.dataset.src ?? i.src);
-    openLightbox(all, all.indexOf(img.dataset.src ?? img.src));
+    const slides = articleSlides(block, img);
+    const src = img.dataset.src ?? img.getAttribute("src") ?? "";
+    openLightbox(
+      slides,
+      slides.findIndex((s) => s.src === src),
+    );
     return;
   }
   const a = target.closest("a");
