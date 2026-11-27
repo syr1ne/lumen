@@ -634,6 +634,8 @@ struct OpmlQuery {
     folder: Option<String>,
     layout: Option<String>,
     rsshub: Option<String>,
+    /// Hidden feeds too (the server allows it only while they are unlocked).
+    include_hidden: Option<String>,
 }
 
 impl OpmlQuery {
@@ -654,6 +656,11 @@ impl OpmlQuery {
             None => {}
             Some(r @ ("url" | "route")) => parts.push(format!("rsshub={r}")),
             Some(_) => return Err("unknown RSSHub option".into()),
+        }
+        match self.include_hidden.as_deref() {
+            None | Some("false") => {}
+            Some("true") => parts.push("include_hidden=true".into()),
+            Some(_) => return Err("unknown hidden-feeds option".into()),
         }
         Ok(if parts.is_empty() {
             String::new()
@@ -1012,6 +1019,7 @@ mod tests {
             folder: folder.map(Into::into),
             layout: layout.map(Into::into),
             rsshub: rsshub.map(Into::into),
+            include_hidden: None,
         };
         assert_eq!(OpmlQuery::default().to_query().unwrap(), "");
         assert_eq!(
@@ -1023,6 +1031,13 @@ mod tests {
         assert!(q(Some("1&x=y"), None, None).to_query().is_err());
         assert!(q(None, Some("flat&x"), None).to_query().is_err());
         assert!(q(None, None, Some("key")).to_query().is_err());
+        let hidden = |v: &str| OpmlQuery {
+            include_hidden: Some(v.into()),
+            ..OpmlQuery::default()
+        };
+        assert_eq!(hidden("true").to_query().unwrap(), "?include_hidden=true");
+        assert_eq!(hidden("false").to_query().unwrap(), "");
+        assert!(hidden("1&x=y").to_query().is_err());
     }
 
     /// The UI is bundled: the shell never loads a remote page.
