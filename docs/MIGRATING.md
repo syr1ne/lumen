@@ -2,45 +2,49 @@
 
 Every reader below can export your subscriptions as **OPML**. In Lumen:
 
-1. Open **Import & export**. It's in the command palette (⌘K → "Import or export OPML…"), under **Settings → Data**, and on the upload button at the bottom left.
-2. Choose the file.
-3. Lumen shows every feed and folder in it. Feeds you already follow are greyed out.
-4. Untick anything you don't want. The filter box plus **Matching** is handy for picking a few feeds out of a big file.
-5. Press **Import**.
+1. Open **Settings › Library**.
+2. Press **Import OPML…** and choose the file.
 
-Folders keep their nesting at any depth. New feeds are fetched in the background, so entries appear within a minute or so.
+Folders keep their nesting at any depth, and importing the same file again
+adds nothing twice. Feeds you already follow are counted, not duplicated.
+New feeds are fetched in the background, so entries appear within a minute or
+so. A short report says how many feeds were added and which failed.
 
-Only subscriptions move over. Starred and read state stay in the old reader, because none of these readers export them in a standard format.
+Only subscriptions move over. Starred and read state stay in the old reader,
+because none of these readers export them in a standard format.
+
+## From the first Lumen build (`legacy-v0`)
+
+In the old app, export OPML (Import & export → Export OPML, nested folders),
+then import the file into the new server. `rsshub://` routes keep working when
+the new server has an RSSHub instance (`RSSHUB_URL`).
 
 ## Feedly
 
-Open the left menu and choose **Organize** (the gear icon), then **OPML** → **Export OPML**. Feedly's categories become folders. A feed in several categories appears in each; Lumen keeps the first and skips the rest as duplicates.
+Open the left menu and choose **Organize** (the gear icon), then **OPML** →
+**Export OPML**. Feedly's categories become folders.
 
 ## Inoreader
 
-Go to **Preferences → Import/Export → Export → OPML**. Inoreader exports one level of folders, and tags aren't included. After importing, drag folders into each other to nest them again.
-
-## Folo
-
-Go to **Settings → Data control → Export subscriptions (OPML)**. Categories become folders, and `rsshub://` routes keep working. Lumen resolves them against your RSSHub instance, set under Settings → Feeds.
+Go to **Preferences → Import/Export → Export → OPML**. Inoreader exports one
+level of folders; tags aren't included.
 
 ## NetNewsWire
 
-Choose **File → Export Subscriptions…**. Each account exports separately, so import each file. Folders map one-to-one.
+Choose **File → Export Subscriptions…**. Each account exports separately, so
+import each file.
 
 ## Miniflux
 
-Go to **Settings → Import → Export subscriptions**, or call `GET /v1/export` with your API key. Categories become folders.
+Go to **Settings → Import → Export subscriptions**. Categories become folders.
 
 ## FreshRSS
 
-Go to **Subscription management → Import / export → Export OPML**. Categories become folders.
+Go to **Subscription management → Import / export → Export OPML**. Categories
+become folders.
 
 ## Moving out again
 
-**Import & export → Export OPML** writes your whole tree. You can choose a structure:
-- **nested folders**
-- **one folder per view**, for readers that don't support nesting
-- **no folders**
-
-Tick **Write RSSHub routes as full URLs** if the other reader doesn't understand `rsshub://`. To export a single folder, right-click it.
+**Settings › Library › Export OPML** writes your whole tree with its folders.
+`rsshub://` feeds are written as addresses on your RSSHub instance (without
+its access key), so other readers can fetch them.
