@@ -72,21 +72,29 @@ export function Resizer(props: {
   // The sidebar grows away from its side; the list grows towards the reader.
   const sign = (): 1 | -1 => (props.side === "left" ? 1 : -1);
   let el: HTMLDivElement | undefined;
-  const current = () => {
-    const target = el?.parentElement?.querySelector<HTMLElement>(
+  const pane = () =>
+    el?.parentElement?.querySelector<HTMLElement>(
       props.pane === "sidebar" ? ":scope > .sidebar" : ":scope > .timeline",
     );
-    return props.width ?? target?.getBoundingClientRect().width ?? size().fallback;
+  // Widths are CSS pixels. With an interface size other than 100% the page is
+  // zoomed, so on-screen measures (bounding boxes, pointer moves) differ by
+  // that scale: use the pane's CSS width, and convert pointer movement.
+  const current = () => props.width ?? pane()?.offsetWidth ?? size().fallback;
+  const scale = () => {
+    const target = pane();
+    const css = target?.offsetWidth ?? 0;
+    return css > 0 && target ? target.getBoundingClientRect().width / css || 1 : 1;
   };
   const onPointerDown = (e: PointerEvent) => {
     if (e.button !== 0 || !el) return;
     e.preventDefault();
     const startX = e.clientX;
     const start = current();
+    const k = scale();
     el.setPointerCapture(e.pointerId);
     el.dataset.dragging = "";
     const move = (ev: PointerEvent) =>
-      props.onWidth(clampWidth(size(), start + (ev.clientX - startX) * sign()));
+      props.onWidth(clampWidth(size(), start + ((ev.clientX - startX) / k) * sign()));
     const up = () => {
       el?.removeEventListener("pointermove", move);
       el?.removeEventListener("pointerup", up);
