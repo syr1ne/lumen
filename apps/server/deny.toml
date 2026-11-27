@@ -6,6 +6,11 @@ all-features = true
 [advisories]
 # Known vulnerabilities fail the build; yanked crates too.
 yanked = "deny"
+ignore = [
+  # chrono is unmaintained (no vulnerability). It is threaded through sqlx,
+  # the store and the API types; moving to jiff or time is tracked in beads.
+  { id = "RUSTSEC-2026-0543", reason = "unmaintained, no vulnerability; migration tracked" },
+]
 
 [licenses]
 allow = [

@@ -173,7 +173,8 @@ pub fn router(state: AppState) -> Router {
         .route("/entries/state", post(entries::set_state))
         .route("/entries/mark-read", post(entries::mark_read))
         .route("/entries/{id}", get(entries::get_entry))
-        .route("/events", get(events::events));
+        .route("/events", get(events::events))
+        .fallback(|| async { error::ApiError::not_found() });
     Router::new()
         .nest("/api/v1", api)
         .layer(middleware::from_fn_with_state(

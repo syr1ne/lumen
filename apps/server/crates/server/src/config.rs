@@ -1,0 +1,359 @@
+//! Configuration: environment variables, optionally on top of a TOML file.
+//!
+//! The file is read from `LUMEN_CONFIG` when set. Every setting can also be
+//! given as an environment variable, which wins over the file. Only
+//! `DATABASE_URL` is required.
+
+use std::{net::SocketAddr, path::PathBuf, time::Duration};
+
+use lumen_core::{FetchSettings, PrivateNetworks, RsshubSettings};
+use serde::Deserialize;
+
+/// Everything the server reads at startup.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Config {
+    /// `postgres://user:password@host:port/database` (`DATABASE_URL`).
+    pub database_url: String,
+    /// Connections in the pool (`DATABASE_MAX_CONNECTIONS`).
+    pub database_max_connections: u32,
+    /// Address to listen on (`LUMEN_LISTEN`).
+    pub listen: SocketAddr,
+    /// The URL people reach the server at, e.g. `https://reader.example.com`
+    /// (`LUMEN_PUBLIC_URL`). An https URL makes cookies `Secure`.
+    pub public_url: Option<url::Url>,
+    /// Trust `X-Forwarded-For` / `X-Forwarded-Proto` from a reverse proxy
+    /// (`LUMEN_TRUST_PROXY`). Only enable behind a proxy that sets them.
+    pub trust_proxy: bool,
+    /// The web client's built files to serve at `/` (`LUMEN_WEB_DIR`).
+    pub web_dir: Option<PathBuf>,
+    /// Loopback and private networks: `auto` (refused once the server has
+    /// two accounts), `block` or `allow` (`BLOCK_PRIVATE_NETWORKS`:
+    /// true / false / unset).
+    pub private_networks: PrivateNetworks,
+    /// Host names that may resolve to private addresses, e.g. a feed server
+    /// on the LAN (`ALLOWED_PRIVATE_HOSTS`, comma-separated).
+    pub allowed_private_hosts: Vec<String>,
+    /// The RSSHub instance for `rsshub://` feeds (`RSSHUB_URL`); none
+    /// disables them.
+    pub rsshub_url: Option<String>,
+    /// Its access key, if it needs one (`RSSHUB_KEY`).
+    pub rsshub_key: Option<String>,
+    /// Outbound request timeout in seconds (`FETCH_TIMEOUT_SECS`).
+    pub fetch_timeout_secs: u64,
+    /// `User-Agent` for outbound requests (`FETCH_USER_AGENT`).
+    pub fetch_user_agent: Option<String>,
+    /// Proxy for outbound requests (`FETCH_PROXY`). Note: a proxy resolves
+    /// host names itself, so only IP-literal SSRF checks apply through it.
+    pub fetch_proxy: Option<String>,
+    /// Feeds fetched at once (`FETCH_WORKERS`).
+    pub fetch_workers: usize,
+    /// Feeds fetched at once from one host (`FETCH_PER_HOST`).
+    pub fetch_per_host: usize,
+    /// Refresh interval bounds and default, in seconds
+    /// (`REFRESH_MIN_SECS`, `REFRESH_DEFAULT_SECS`, `REFRESH_MAX_SECS`).
+    pub refresh_min_secs: i64,
+    pub refresh_default_secs: i64,
+    pub refresh_max_secs: i64,
+}
+
+impl Default for Config {
+    fn default() -> Self {
+        Self {
+            database_url: String::new(),
+            database_max_connections: 16,
+            listen: SocketAddr::from(([0, 0, 0, 0], 8080)),
+            public_url: None,
+            trust_proxy: false,
+            web_dir: None,
+            private_networks: PrivateNetworks::Auto,
+            allowed_private_hosts: Vec::new(),
+            rsshub_url: None,
+            rsshub_key: None,
+            fetch_timeout_secs: 30,
+            fetch_user_agent: None,
+            fetch_proxy: None,
+            fetch_workers: 16,
+            fetch_per_host: 2,
+            refresh_min_secs: 600,
+            refresh_default_secs: 1800,
+            refresh_max_secs: 86_400,
+        }
+    }
+}
+
+#[derive(Debug, thiserror::Error)]
+pub enum ConfigError {
+    #[error("reading {path}: {source}")]
+    Read {
+        path: String,
+        source: std::io::Error,
+    },
+    #[error("{path}: {source}")]
+    Toml {
+        path: String,
+        source: toml::de::Error,
+    },
+    #[error("{name}: {message}")]
+    Env { name: &'static str, message: String },
+    #[error("DATABASE_URL is required (postgres://user:password@host:5432/lumen)")]
+    MissingDatabase,
+    #[error("{0}")]
+    Invalid(String),
+}
+
+impl Config {
+    /// Loads the configuration from `LUMEN_CONFIG` (if set) and the process
+    /// environment.
+    pub fn load() -> Result<Self, ConfigError> {
+        Self::from_sources(std::env::var("LUMEN_CONFIG").ok().as_deref(), |name| {
+            std::env::var(name).ok()
+        })
+    }
+
+    /// Loads from an optional TOML file and an environment lookup (tests pass
+    /// their own).
+    pub fn from_sources(
+        file: Option<&str>,
+        env: impl Fn(&str) -> Option<String>,
+    ) -> Result<Self, ConfigError> {
+        let mut config = match file.filter(|p| !p.trim().is_empty()) {
+            Some(path) => {
+                let text = std::fs::read_to_string(path).map_err(|source| ConfigError::Read {
+                    path: path.to_owned(),
+                    source,
+                })?;
+                toml::from_str(&text).map_err(|source| ConfigError::Toml {
+                    path: path.to_owned(),
+                    source,
+                })?
+            }
+            None => Config::default(),
+        };
+        config.apply_env(&env)?;
+        config.validate()?;
+        Ok(config)
+    }
+
+    fn apply_env(&mut self, env: &impl Fn(&str) -> Option<String>) -> Result<(), ConfigError> {
+        let get = |name: &str| {
+            env(name)
+                .map(|v| v.trim().to_owned())
+                .filter(|v| !v.is_empty())
+        };
+        fn parse<T: std::str::FromStr>(name: &'static str, v: &str) -> Result<T, ConfigError>
+        where
+            T::Err: std::fmt::Display,
+        {
+            v.parse().map_err(|e: T::Err| ConfigError::Env {
+                name,
+                message: e.to_string(),
+            })
+        }
+        fn flag(name: &'static str, v: &str) -> Result<bool, ConfigError> {
+            match v.to_ascii_lowercase().as_str() {
+                "1" | "true" | "yes" | "on" => Ok(true),
+                "0" | "false" | "no" | "off" => Ok(false),
+                _ => Err(ConfigError::Env {
+                    name,
+                    message: "use true or false".into(),
+                }),
+            }
+        }
+        if let Some(v) = get("DATABASE_URL") {
+            self.database_url = v;
+        }
+        if let Some(v) = get("DATABASE_MAX_CONNECTIONS") {
+            self.database_max_connections = parse("DATABASE_MAX_CONNECTIONS", &v)?;
+        }
+        if let Some(v) = get("LUMEN_LISTEN") {
+            self.listen = parse("LUMEN_LISTEN", &v)?;
+        }
+        if let Some(v) = get("LUMEN_PUBLIC_URL") {
+            self.public_url = Some(parse("LUMEN_PUBLIC_URL", &v)?);
+        }
+        if let Some(v) = get("LUMEN_TRUST_PROXY") {
+            self.trust_proxy = flag("LUMEN_TRUST_PROXY", &v)?;
+        }
+        if let Some(v) = get("LUMEN_WEB_DIR") {
+            self.web_dir = Some(PathBuf::from(v));
+        }
+        if let Some(v) = get("BLOCK_PRIVATE_NETWORKS") {
+            self.private_networks = PrivateNetworks::from_setting(&v);
+        }
+        if let Some(v) = get("ALLOWED_PRIVATE_HOSTS") {
+            self.allowed_private_hosts = v
+                .split(',')
+                .map(|h| h.trim().to_owned())
+                .filter(|h| !h.is_empty())
+                .collect();
+        }
+        if let Some(v) = get("RSSHUB_URL") {
+            self.rsshub_url = Some(v);
+        }
+        if let Some(v) = get("RSSHUB_KEY") {
+            self.rsshub_key = Some(v);
+        }
+        if let Some(v) = get("FETCH_TIMEOUT_SECS") {
+            self.fetch_timeout_secs = parse("FETCH_TIMEOUT_SECS", &v)?;
+        }
+        if let Some(v) = get("FETCH_USER_AGENT") {
+            self.fetch_user_agent = Some(v);
+        }
+        if let Some(v) = get("FETCH_PROXY") {
+            self.fetch_proxy = Some(v);
+        }
+        if let Some(v) = get("FETCH_WORKERS") {
+            self.fetch_workers = parse("FETCH_WORKERS", &v)?;
+        }
+        if let Some(v) = get("FETCH_PER_HOST") {
+            self.fetch_per_host = parse("FETCH_PER_HOST", &v)?;
+        }
+        if let Some(v) = get("REFRESH_MIN_SECS") {
+            self.refresh_min_secs = parse("REFRESH_MIN_SECS", &v)?;
+        }
+        if let Some(v) = get("REFRESH_DEFAULT_SECS") {
+            self.refresh_default_secs = parse("REFRESH_DEFAULT_SECS", &v)?;
+        }
+        if let Some(v) = get("REFRESH_MAX_SECS") {
+            self.refresh_max_secs = parse("REFRESH_MAX_SECS", &v)?;
+        }
+        Ok(())
+    }
+
+    fn validate(&self) -> Result<(), ConfigError> {
+        if self.database_url.is_empty() {
+            return Err(ConfigError::MissingDatabase);
+        }
+        if self.fetch_workers == 0 || self.fetch_per_host == 0 {
+            return Err(ConfigError::Invalid(
+                "FETCH_WORKERS and FETCH_PER_HOST must be at least 1".into(),
+            ));
+        }
+        if !(60 <= self.refresh_min_secs
+            && self.refresh_min_secs <= self.refresh_default_secs
+            && self.refresh_default_secs <= self.refresh_max_secs)
+        {
+            return Err(ConfigError::Invalid(
+                "refresh intervals need 60 <= REFRESH_MIN_SECS <= REFRESH_DEFAULT_SECS <= REFRESH_MAX_SECS"
+                    .into(),
+            ));
+        }
+        if let Some(u) = &self.rsshub_url {
+            let parsed =
+                url::Url::parse(u).map_err(|e| ConfigError::Invalid(format!("RSSHUB_URL: {e}")))?;
+            if !matches!(parsed.scheme(), "http" | "https") {
+                return Err(ConfigError::Invalid("RSSHUB_URL must be http(s)".into()));
+            }
+        }
+        Ok(())
+    }
+
+    pub fn fetch_settings(&self) -> FetchSettings {
+        FetchSettings {
+            request_timeout_secs: self.fetch_timeout_secs,
+            user_agent: self.fetch_user_agent.clone(),
+            proxy: self.fetch_proxy.clone(),
+        }
+    }
+
+    pub fn rsshub(&self) -> Option<RsshubSettings> {
+        self.rsshub_url.as_ref().map(|url| RsshubSettings {
+            url: url.trim_end_matches('/').to_owned(),
+            key: self.rsshub_key.clone(),
+            fallbacks: Vec::new(),
+        })
+    }
+
+    pub fn refresh_bounds(&self) -> crate::schedule::Bounds {
+        crate::schedule::Bounds {
+            min: Duration::from_secs(self.refresh_min_secs.unsigned_abs()),
+            default: Duration::from_secs(self.refresh_default_secs.unsigned_abs()),
+            max: Duration::from_secs(self.refresh_max_secs.unsigned_abs()),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::HashMap;
+
+    use super::*;
+
+    fn env(pairs: &[(&str, &str)]) -> impl Fn(&str) -> Option<String> {
+        let map: HashMap<String, String> = pairs
+            .iter()
+            .map(|(k, v)| ((*k).to_owned(), (*v).to_owned()))
+            .collect();
+        move |k| map.get(k).cloned()
+    }
+
+    #[test]
+    fn database_url_is_required() {
+        assert!(matches!(
+            Config::from_sources(None, env(&[])),
+            Err(ConfigError::MissingDatabase)
+        ));
+    }
+
+    #[test]
+    fn env_overrides_defaults() {
+        let c = Config::from_sources(
+            None,
+            env(&[
+                ("DATABASE_URL", "postgres://x"),
+                ("LUMEN_LISTEN", "127.0.0.1:9000"),
+                ("LUMEN_TRUST_PROXY", "yes"),
+                ("BLOCK_PRIVATE_NETWORKS", "true"),
+                ("ALLOWED_PRIVATE_HOSTS", "nas.lan, ,feeds.lan"),
+                ("RSSHUB_URL", "http://rsshub:1200/"),
+            ]),
+        )
+        .unwrap();
+        assert_eq!(c.listen.port(), 9000);
+        assert!(c.trust_proxy);
+        assert_eq!(c.private_networks, PrivateNetworks::Block);
+        assert_eq!(c.allowed_private_hosts, ["nas.lan", "feeds.lan"]);
+        assert_eq!(c.rsshub().unwrap().url, "http://rsshub:1200");
+    }
+
+    #[test]
+    fn file_then_env() {
+        let dir = std::env::temp_dir().join(format!("lumen-config-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("lumen.toml");
+        std::fs::write(
+            &path,
+            "database_url = \"postgres://file\"\nfetch_workers = 4\nprivate_networks = \"allow\"\n",
+        )
+        .unwrap();
+        let c = Config::from_sources(path.to_str(), env(&[("DATABASE_URL", "postgres://env")]))
+            .unwrap();
+        assert_eq!(c.database_url, "postgres://env");
+        assert_eq!(c.fetch_workers, 4);
+        assert_eq!(c.private_networks, PrivateNetworks::Allow);
+
+        std::fs::write(&path, "nonsense_key = 1\n").unwrap();
+        assert!(matches!(
+            Config::from_sources(path.to_str(), env(&[])),
+            Err(ConfigError::Toml { .. })
+        ));
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn bad_values_are_explained() {
+        let err = Config::from_sources(
+            None,
+            env(&[("DATABASE_URL", "postgres://x"), ("FETCH_WORKERS", "many")]),
+        )
+        .unwrap_err();
+        assert!(err.to_string().starts_with("FETCH_WORKERS"));
+        let err = Config::from_sources(
+            None,
+            env(&[("DATABASE_URL", "postgres://x"), ("REFRESH_MIN_SECS", "5")]),
+        )
+        .unwrap_err();
+        assert!(matches!(err, ConfigError::Invalid(_)));
+    }
+}

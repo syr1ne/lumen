@@ -172,6 +172,23 @@ impl Store {
         .await?)
     }
 
+    /// When the feed's newest entries were published (newest first), to
+    /// estimate how often it posts.
+    pub async fn recent_entry_times(
+        &self,
+        feed_id: i64,
+        limit: i64,
+    ) -> StoreResult<Vec<DateTime<Utc>>> {
+        Ok(sqlx::query_scalar(
+            "SELECT sort_at FROM entries WHERE feed_id = $1
+             ORDER BY sort_at DESC, id DESC LIMIT $2",
+        )
+        .bind(feed_id)
+        .bind(limit)
+        .fetch_all(&self.pool)
+        .await?)
+    }
+
     /// Makes a feed due now (a user asked for a refresh).
     pub async fn make_feed_due(&self, id: i64) -> StoreResult<()> {
         expect_one(

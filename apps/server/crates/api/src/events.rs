@@ -13,7 +13,7 @@ use axum::{
 };
 use futures::{Stream, StreamExt};
 use serde::Serialize;
-use tokio::sync::broadcast;
+use tokio::sync::{broadcast, watch};
 use tokio_stream::wrappers::{BroadcastStream, errors::BroadcastStreamRecvError};
 use utoipa::ToSchema;
 
@@ -55,12 +55,15 @@ impl Event {
 #[derive(Debug, Clone)]
 pub struct Events {
     tx: broadcast::Sender<Arc<(i64, Event)>>,
+    /// Turns true at shutdown; open streams end so connections can close.
+    closed: Arc<watch::Sender<bool>>,
 }
 
 impl Default for Events {
     fn default() -> Self {
         Self {
             tx: broadcast::channel(1024).0,
+            closed: Arc::new(watch::channel(false).0),
         }
     }
 }
@@ -78,16 +81,29 @@ impl Events {
         }
     }
 
+    /// Ends every open stream (at shutdown, so graceful shutdown doesn't
+    /// wait for clients that never disconnect).
+    pub fn close(&self) {
+        self.closed.send_replace(true);
+    }
+
     /// A stream of `user_id`'s events. A lagging receiver gets one
-    /// [`Event::Resync`] instead of the events it missed.
+    /// [`Event::Resync`] instead of the events it missed. Ends at
+    /// [`Events::close`].
     pub fn stream(&self, user_id: i64) -> impl Stream<Item = Event> + Send + use<> {
-        BroadcastStream::new(self.tx.subscribe()).filter_map(move |item| async move {
-            match item {
-                Ok(msg) if msg.0 == user_id => Some(msg.1.clone()),
-                Ok(_) => None,
-                Err(BroadcastStreamRecvError::Lagged(_)) => Some(Event::Resync),
-            }
-        })
+        let mut closed = self.closed.subscribe();
+        let until_closed = async move {
+            let _ = closed.wait_for(|c| *c).await;
+        };
+        BroadcastStream::new(self.tx.subscribe())
+            .filter_map(move |item| async move {
+                match item {
+                    Ok(msg) if msg.0 == user_id => Some(msg.1.clone()),
+                    Ok(_) => None,
+                    Err(BroadcastStreamRecvError::Lagged(_)) => Some(Event::Resync),
+                }
+            })
+            .take_until(until_closed)
     }
 }
 
@@ -120,6 +136,14 @@ mod tests {
         events.send(2, Event::LibraryChanged);
         events.send(1, Event::EntriesChanged { ids: vec![7] });
         assert_eq!(a.next().await, Some(Event::EntriesChanged { ids: vec![7] }));
+    }
+
+    #[tokio::test]
+    async fn close_ends_streams() {
+        let events = Events::default();
+        let mut a = Box::pin(events.stream(1));
+        events.close();
+        assert_eq!(a.next().await, None);
     }
 
     #[test]

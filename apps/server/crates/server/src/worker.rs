@@ -1,0 +1,160 @@
+//! Background work, in-process: the job runner, the refresh scheduler and
+//! housekeeping. Jobs live in Postgres (`lumen-store::jobs`), so several
+//! server processes can share them.
+
+use std::{sync::Arc, time::Duration};
+
+use chrono::Utc;
+use lumen_api::jobs::{REFRESH_FEED, RefreshFeed, enqueue_refresh_job};
+use lumen_store::{Job, Store};
+use tokio::sync::{Notify, Semaphore, watch};
+
+use crate::refresh::Refresher;
+
+/// A claimed job whose worker went quiet this long is given to another.
+const STALE_AFTER: Duration = Duration::from_secs(10 * 60);
+/// How often the runner looks for jobs when nobody wakes it.
+const POLL: Duration = Duration::from_secs(5);
+/// How often due feeds are queued.
+const SCHEDULE_EVERY: Duration = Duration::from_secs(30);
+/// Most feeds queued per scheduler pass.
+const SCHEDULE_BATCH: i64 = 1000;
+const HOUSEKEEPING_EVERY: Duration = Duration::from_secs(60 * 60);
+/// A job that failed for an internal reason (database trouble) retries after this.
+const RETRY_AFTER: chrono::Duration = chrono::Duration::minutes(1);
+
+pub struct Worker {
+    pub store: Store,
+    pub refresher: Arc<Refresher>,
+    pub wakeup: Arc<Notify>,
+    pub concurrency: usize,
+    /// Identifies this process in `jobs.locked_by`.
+    pub id: String,
+}
+
+impl Worker {
+    /// Runs the job loop, the scheduler and housekeeping until `shutdown`
+    /// turns true. Jobs in flight at shutdown are reclaimed later.
+    pub async fn run(self: Arc<Self>, shutdown: watch::Receiver<bool>) {
+        let jobs = tokio::spawn(self.clone().run_jobs(shutdown.clone()));
+        let schedule = tokio::spawn(self.clone().run_scheduler(shutdown.clone()));
+        let housekeeping = tokio::spawn(self.clone().run_housekeeping(shutdown));
+        let _ = tokio::join!(jobs, schedule, housekeeping);
+    }
+
+    async fn run_jobs(self: Arc<Self>, mut shutdown: watch::Receiver<bool>) {
+        let slots = Arc::new(Semaphore::new(self.concurrency));
+        loop {
+            if *shutdown.borrow() {
+                return;
+            }
+            let free = slots.available_permits();
+            if free > 0 {
+                match self
+                    .store
+                    .claim_jobs(&self.id, free as i64, STALE_AFTER)
+                    .await
+                {
+                    Ok(jobs) if !jobs.is_empty() => {
+                        for job in jobs {
+                            let permit = slots.clone().acquire_owned().await.expect("never closed");
+                            let me = self.clone();
+                            tokio::spawn(async move {
+                                me.run_job(job).await;
+                                drop(permit);
+                            });
+                        }
+                        continue;
+                    }
+                    Ok(_) => {}
+                    Err(e) => tracing::warn!(error = %e, "claiming jobs failed"),
+                }
+            }
+            tokio::select! {
+                () = self.wakeup.notified() => {}
+                () = tokio::time::sleep(POLL) => {}
+                _ = shutdown.changed() => {}
+            }
+        }
+    }
+
+    async fn run_job(&self, job: Job) {
+        let result = match job.kind.as_str() {
+            REFRESH_FEED => match serde_json::from_value::<RefreshFeed>(job.payload.clone()) {
+                Ok(p) => self
+                    .refresher
+                    .refresh(p.feed_id)
+                    .await
+                    .map(|outcome| tracing::debug!(feed_id = p.feed_id, ?outcome, "refreshed"))
+                    .map_err(|e| e.to_string()),
+                Err(e) => Err(format!("bad payload: {e}")),
+            },
+            other => Err(format!("unknown job kind {other:?}")),
+        };
+        let done = match result {
+            Ok(()) => self.store.complete_job(job.id).await,
+            Err(error) => {
+                tracing::warn!(job = job.id, kind = %job.kind, %error, "job failed");
+                self.store
+                    .fail_job(job.id, &error, Utc::now() + RETRY_AFTER)
+                    .await
+                    .map(|_| ())
+            }
+        };
+        if let Err(e) = done {
+            tracing::warn!(job = job.id, error = %e, "couldn't record the job's result");
+        }
+    }
+
+    /// Queues a refresh for every due feed that has subscribers.
+    pub async fn schedule_due(&self) -> Result<usize, lumen_store::StoreError> {
+        let due = self.store.due_feed_ids(SCHEDULE_BATCH).await?;
+        let mut queued = 0;
+        for feed_id in due {
+            if enqueue_refresh_job(&self.store, feed_id).await?.is_some() {
+                queued += 1;
+            }
+        }
+        if queued > 0 {
+            self.wakeup.notify_one();
+        }
+        Ok(queued)
+    }
+
+    async fn run_scheduler(self: Arc<Self>, mut shutdown: watch::Receiver<bool>) {
+        loop {
+            if *shutdown.borrow() {
+                return;
+            }
+            if let Err(e) = self.schedule_due().await {
+                tracing::warn!(error = %e, "scheduling due feeds failed");
+            }
+            tokio::select! {
+                () = tokio::time::sleep(SCHEDULE_EVERY) => {}
+                _ = shutdown.changed() => {}
+            }
+        }
+    }
+
+    async fn run_housekeeping(self: Arc<Self>, mut shutdown: watch::Receiver<bool>) {
+        loop {
+            tokio::select! {
+                () = tokio::time::sleep(HOUSEKEEPING_EVERY) => {}
+                _ = shutdown.changed() => {}
+            }
+            if *shutdown.borrow() {
+                return;
+            }
+            match self.store.delete_expired_sessions().await {
+                Ok(n) if n > 0 => tracing::info!(sessions = n, "removed expired sessions"),
+                Ok(_) => {}
+                Err(e) => tracing::warn!(error = %e, "removing expired sessions failed"),
+            }
+            match self.store.delete_orphan_feeds().await {
+                Ok(n) if n > 0 => tracing::info!(feeds = n, "removed feeds nobody follows"),
+                Ok(_) => {}
+                Err(e) => tracing::warn!(error = %e, "removing unfollowed feeds failed"),
+            }
+        }
+    }
+}

@@ -323,6 +323,10 @@ fn is_unsafe(method: &Method) -> bool {
 /// so must the public sign-in and sign-up forms.
 pub async fn require_auth(State(s): State<AppState>, mut req: Request, next: Next) -> Response {
     let path = req.uri().path();
+    // The web client's files (served by the binary) are public.
+    if !path.starts_with("/api/") {
+        return next.run(req).await;
+    }
     let unsafe_method = is_unsafe(req.method());
     if is_public(path) {
         if unsafe_method && cross_site(req.headers()) {

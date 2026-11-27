@@ -58,9 +58,8 @@ jobs:
       # Run every test binary even after a failure, so all failures show.
       - run: cargo test --workspace --locked --no-fail-fast
       # Clients are built against the committed contract; it must match the
-      # code. Active once Phase 1 adds openapi.json and the `openapi` command.
+      # code (regenerate: cargo run -p lumen-server -- openapi > openapi.json).
       - name: openapi.json is current
-        if: hashFiles('apps/server/openapi.json') != ''
         run: |
           cargo run --locked -q -p lumen-server -- openapi > "$RUNNER_TEMP/openapi.json"
           diff -u openapi.json "$RUNNER_TEMP/openapi.json"
@@ -74,3 +73,31 @@ jobs:
         with:
           manifest-path: apps/server/Cargo.toml
           command: check
+
+  docker:
+    name: Docker image builds
+    # Only for pull requests that touch the image's inputs.
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: .
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dorny/paths-filter@v3
+        id: changes
+        with:
+          filters: |
+            image:
+              - 'apps/server/Dockerfile'
+              - 'apps/server/.dockerignore'
+              - 'apps/server/Cargo.lock'
+      - if: steps.changes.outputs.image == 'true'
+        uses: docker/setup-buildx-action@v3
+      - if: steps.changes.outputs.image == 'true'
+        uses: docker/build-push-action@v6
+        with:
+          context: apps/server
+          push: false
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
