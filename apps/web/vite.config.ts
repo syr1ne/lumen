@@ -1,4 +1,7 @@
+import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
+import { join, resolve } from "node:path";
+import { build, type Plugin } from "vite";
 import solid from "vite-plugin-solid";
 import { defineConfig } from "vitest/config";
 
@@ -6,8 +9,52 @@ const pkg = JSON.parse(readFileSync(new URL("./package.json", import.meta.url), 
   version: string;
 };
 
+/**
+ * Builds the service worker (src/sw/sw.ts) after the app, on its own, into
+ * dist/sw.js (served at /sw.js, scope /). It learns this build's version
+ * and the files index.html loads, to keep them for offline use.
+ */
+function serviceWorker(): Plugin {
+  let outDir = "dist";
+  let root = ".";
+  return {
+    name: "lumen-service-worker",
+    apply: "build",
+    configResolved(config) {
+      root = config.root;
+      outDir = resolve(config.root, config.build.outDir);
+    },
+    async closeBundle() {
+      const html = readFileSync(join(outDir, "index.html"), "utf8");
+      const shell = [...new Set([...html.matchAll(/(?:src|href)="(\/assets\/[^"]+)"/g)].map((m) => m[1]))];
+      const version = createHash("sha256").update(html).digest("hex").slice(0, 12);
+      await build({
+        configFile: false,
+        root,
+        logLevel: "warn",
+        define: {
+          __SW_VERSION__: JSON.stringify(version),
+          __SW_SHELL__: JSON.stringify(shell),
+        },
+        build: {
+          outDir,
+          emptyOutDir: false,
+          copyPublicDir: false,
+          target: "es2022",
+          lib: {
+            entry: resolve(root, "src/sw/sw.ts"),
+            formats: ["iife"],
+            name: "lumenSw",
+            fileName: () => "sw.js",
+          },
+        },
+      });
+    },
+  };
+}
+
 export default defineConfig({
-  plugins: [solid()],
+  plugins: [solid(), serviceWorker()],
   define: {
     __APP_VERSION__: JSON.stringify(pkg.version),
   },

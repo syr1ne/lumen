@@ -14,6 +14,8 @@ export default defineConfig({
     baseURL: process.env.LUMEN_E2E_URL ?? "http://127.0.0.1:18080",
     locale: "en-US",
     trace: "retain-on-failure",
+    // The offline worker would cache across tests; e2e/9-offline.spec.ts allows it.
+    serviceWorkers: "block",
   },
   projects: [
     { name: "desktop", use: { ...devices["Desktop Chrome"], viewport: { width: 1400, height: 900 } } },

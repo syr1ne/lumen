@@ -6,6 +6,7 @@ import { keys, useMeta } from "../../api/queries";
 import { FormStatus } from "../../components/FormStatus";
 import { t } from "../../i18n";
 import { errorText } from "../../lib/errors";
+import { clearCachedAccountData } from "../../lib/offline/worker";
 import { ServerLine } from "./ConnectPage";
 
 function AuthCard(props: { title: string; children: JSX.Element }) {
@@ -41,6 +42,8 @@ export function SignIn() {
     setBusy(true);
     setError(undefined);
     try {
+      // Another account's cached answers never show for this one.
+      clearCachedAccountData();
       await unwrap(
         api.POST("/api/v1/auth/login", {
           body: { email: String(form.get("email")), password: String(form.get("password")) },

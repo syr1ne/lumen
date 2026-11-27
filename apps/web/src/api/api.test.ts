@@ -33,6 +33,7 @@ function library(unread: number): Library {
         unread_count: unread,
         error_count: 0,
         paused: false,
+        mute_notifications: false,
       },
     ],
   };

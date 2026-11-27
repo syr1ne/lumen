@@ -1,0 +1,70 @@
+/* Offline reading (B11): the brand cell's live mark and the changes waiting
+   to sync; the notification settings. */
+
+.brand-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+[data-side="right"] > .brand-cell .brand-status {
+  flex-direction: row-reverse;
+}
+/* Offline: a hollow mark in the danger colour, so it reads at a glance. */
+.live[data-offline] {
+  color: var(--danger);
+}
+.live[data-offline]::before {
+  background: transparent;
+  box-shadow: inset 0 0 0 1.5px var(--danger);
+}
+.sync-waiting {
+  padding: 3px 7px;
+  border: 1px solid var(--line-strong);
+  color: var(--fg);
+  white-space: nowrap;
+  animation: fade var(--slow) var(--ease);
+}
+
+/* Settings → Notifications */
+.notify-state {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 0;
+  padding: 14px 18px;
+  border-bottom: 1px solid var(--line);
+}
+.notify-state[data-state="denied"] {
+  color: var(--danger);
+}
+.notify-triggers {
+  margin: 0;
+  padding: 14px 18px 14px calc(18px + 1.2em);
+  border-bottom: 1px solid var(--line);
+  display: grid;
+  gap: 6px;
+}
+.notify-actions {
+  display: flex;
+  flex-wrap: wrap;
+}
+.notify-actions > .cell {
+  min-height: var(--cell);
+}
+.device-row .device-error {
+  color: var(--danger);
+}
+/* The rule editor: notify is on, the browser hasn't been asked yet. */
+.notify-rule-hint {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding-block: 8px;
+  padding-inline: 12px 0;
+  border-top: 1px solid var(--line);
+}
+.notify-rule-hint > .cell {
+  min-height: 36px;
+}

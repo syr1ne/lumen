@@ -45,8 +45,9 @@ pub enum Event {
     /// A highlight in this entry was added, changed or deleted (possibly on
     /// another device): load its highlights, and the Highlights view, again.
     HighlightsChanged { entry_id: i64 },
-    /// A rule with a "notify" action matched a new entry. There is no push
-    /// channel yet; clients show it while they are open.
+    /// A rule with a "notify" action matched a new entry. Open clients show
+    /// it; browsers that turned push on also get it as a Web Push (see
+    /// `push`).
     Notify {
         entry_id: i64,
         feed_id: i64,

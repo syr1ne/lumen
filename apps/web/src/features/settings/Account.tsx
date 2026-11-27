@@ -11,6 +11,7 @@ import { confirmAction } from "../../components/Confirm";
 import { FormStatus, useFormStatus } from "../../components/FormStatus";
 import { Icon } from "../../components/Icon";
 import { t } from "../../i18n";
+import { leaveThisDevice } from "../../lib/notify";
 import { saveBlob } from "../../lib/save";
 import { useUser } from "../auth/AuthGate";
 import { FieldCell, FormActions } from "./forms";
@@ -199,6 +200,7 @@ function Leave() {
   const navigate = useNavigate();
   const status = useFormStatus();
   const signOut = async () => {
+    await leaveThisDevice();
     await unwrap(api.POST("/api/v1/auth/logout")).catch(() => {});
     qc.clear();
     navigate("/login", { replace: true });

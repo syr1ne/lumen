@@ -16,6 +16,7 @@ lumen-api = { path = "crates/api" }
 lumen-core = { path = "crates/core" }
 lumen-store = { path = "crates/store" }
 
+aes-gcm = "0.11"
 ammonia = "4"
 argon2 = "0.6"
 axum = { version = "0.8", features = ["macros"] }
@@ -27,6 +28,9 @@ encoding_rs = "0.8"
 feed-rs = "3"
 futures = { version = "0.3", default-features = false, features = ["std"] }
 getrandom = "0.4"
+hkdf = "0.13"
+# Web Push (RFC 8291/8292): ECDH and ES256 on P-256.
+p256 = { version = "0.14", features = ["ecdh", "ecdsa"] }
 quick-xml = "0.42"
 # Linear-time matching: rule regexes come from users.
 regex = "1"
