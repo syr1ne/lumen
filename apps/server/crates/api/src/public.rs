@@ -36,6 +36,7 @@ use utoipa::{IntoParams, ToSchema};
 use crate::{
     AppState,
     auth::CurrentUser,
+    discovery::SCRAPE_SCHEME,
     entries::{decode_cursor, encode_cursor},
     error::{ApiError, ApiResult, ErrorBody},
     events::Event,
@@ -90,8 +91,19 @@ pub struct PublicFeed {
     /// The feed's own title, else its address.
     pub title: String,
     pub site_url: Option<String>,
-    /// The address to follow it at in any reader.
-    pub feed_url: String,
+    /// The address to follow it at in any reader; absent for a page-to-feed
+    /// feed, which only works in Lumen (`site_url` is its page).
+    pub feed_url: Option<String>,
+}
+
+impl PublicFeed {
+    /// The feed's address, else its page (for reports and feed sources).
+    fn address(&self) -> String {
+        self.feed_url
+            .clone()
+            .or_else(|| self.site_url.clone())
+            .unwrap_or_default()
+    }
 }
 
 #[derive(Debug, Serialize, ToSchema)]
@@ -130,13 +142,17 @@ async fn feeds(s: &AppState, list: &PublicList) -> ApiResult<Vec<(PublicListFeed
         .await?
         .into_iter()
         .map(|row| {
-            let feed_url = export_url(s, &row.url);
+            // Never a `scrape://` address: other readers can't use it.
+            let feed_url = (!row.url.starts_with(SCRAPE_SCHEME)).then(|| export_url(s, &row.url));
             let title = row
                 .title
                 .as_deref()
                 .map(str::trim)
                 .filter(|t| !t.is_empty())
-                .map_or_else(|| feed_url.clone(), str::to_owned);
+                .map(str::to_owned)
+                .or_else(|| feed_url.clone())
+                .or_else(|| row.site_url.clone())
+                .unwrap_or_default();
             let public = PublicFeed {
                 title,
                 site_url: row.site_url.clone(),
@@ -173,7 +189,7 @@ async fn channel(s: &AppState, slug: &str, file: &str) -> ApiResult<Channel> {
     let feeds = feeds(s, &list).await?;
     let sources: HashMap<i64, (String, String)> = feeds
         .iter()
-        .map(|(row, public)| (row.feed_id, (public.title.clone(), public.feed_url.clone())))
+        .map(|(row, public)| (row.feed_id, (public.title.clone(), public.address())))
         .collect();
     let rows = s
         .store
@@ -349,9 +365,11 @@ pub async fn public_list_opml(
         root: feeds(&s, &list)
             .await?
             .into_iter()
-            .map(|(_, f)| {
+            // Page-to-feed feeds only work inside Lumen.
+            .filter_map(|(_, f)| Some((f.feed_url.clone()?, f)))
+            .map(|(xml_url, f)| {
                 OpmlNode::Feed(OpmlFeed {
-                    xml_url: f.feed_url,
+                    xml_url,
                     title: Some(f.title),
                     html_url: f.site_url,
                     view: Some(view),
@@ -401,7 +419,7 @@ pub async fn subscribe_all(
         }
         if cap > 0 && count >= cap {
             report.failed.push(ImportFailure {
-                url: public.feed_url,
+                url: public.address(),
                 reason: message(&ApiError::new(
                     axum::http::StatusCode::FORBIDDEN,
                     "feed_limit",
@@ -425,7 +443,7 @@ pub async fn subscribe_all(
             }
             Err(StoreError::Conflict(_)) => report.existing += 1,
             Err(e) => report.failed.push(ImportFailure {
-                url: public.feed_url,
+                url: public.address(),
                 reason: message(&e.into()),
             }),
         }

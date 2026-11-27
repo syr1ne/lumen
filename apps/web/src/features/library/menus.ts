@@ -18,6 +18,7 @@ import type { MenuEntry, MenuSpec } from "../../components/Menu";
 import { toast, toastError } from "../../components/Toasts";
 import { t } from "../../i18n";
 import { safeUrl } from "../../lib/html";
+import { downloadOpml } from "../discover/download";
 import {
   setEditing,
   setFeedManagerOpen,
@@ -202,6 +203,11 @@ export function folderMenu(ctx: MenuContext, folder: Folder): MenuSpec {
         label: t("library.move_to"),
         icon: "folder",
         run: () => setMoveTarget({ subscriptions: [], folders: [folder.id] }),
+      },
+      {
+        label: t("opml.export_folder_menu"),
+        icon: "share",
+        run: () => void downloadOpml({ folder: folder.id, layout: "folders", rsshub: "url" }),
       },
       SEP,
       { label: t("folder.delete"), icon: "trash", danger: true, run: () => remove(false) },

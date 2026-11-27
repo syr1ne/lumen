@@ -70,6 +70,65 @@ impl Store {
         .await?)
     }
 
+    /// The feed stored for `url`, if anyone follows (or followed) it.
+    pub async fn feed_by_url(&self, url: &str) -> StoreResult<Option<Feed>> {
+        Ok(
+            sqlx::query_as(sql!("SELECT {FEED_COLUMNS} FROM feeds WHERE url = $1"))
+                .bind(url)
+                .fetch_optional(&self.pool)
+                .await?,
+        )
+    }
+
+    /// Returns the page-to-feed feed for `url` (`scrape://…`), creating it
+    /// with its page and configuration when it is new. An existing feed
+    /// keeps its configuration (the URL is derived from it). A new feed is
+    /// named after `title` until its first fetch names it after the page.
+    pub async fn upsert_scrape_feed(
+        &self,
+        url: &str,
+        page_url: &str,
+        config: &serde_json::Value,
+        title: &str,
+    ) -> StoreResult<Feed> {
+        let mut tx = self.pool.begin().await?;
+        let feed: Feed = sqlx::query_as(sql!(
+            "INSERT INTO feeds (url, site_url, title) VALUES ($1, $2, $3)
+             ON CONFLICT (url) DO UPDATE SET url = EXCLUDED.url
+             RETURNING {FEED_COLUMNS}"
+        ))
+        .bind(url)
+        .bind(page_url)
+        .bind(title)
+        .fetch_one(&mut *tx)
+        .await?;
+        sqlx::query(
+            "INSERT INTO feed_scrapes (feed_id, page_url, config) VALUES ($1, $2, $3)
+             ON CONFLICT (feed_id) DO NOTHING",
+        )
+        .bind(feed.id)
+        .bind(page_url)
+        .bind(config)
+        .execute(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        Ok(feed)
+    }
+
+    /// The page and configuration of a page-to-feed feed; `None` for other
+    /// feeds.
+    pub async fn feed_scrape(
+        &self,
+        feed_id: i64,
+    ) -> StoreResult<Option<(String, serde_json::Value)>> {
+        Ok(
+            sqlx::query_as("SELECT page_url, config FROM feed_scrapes WHERE feed_id = $1")
+                .bind(feed_id)
+                .fetch_optional(&self.pool)
+                .await?,
+        )
+    }
+
     pub async fn feed(&self, id: i64) -> StoreResult<Feed> {
         Ok(
             sqlx::query_as(sql!("SELECT {FEED_COLUMNS} FROM feeds WHERE id = $1"))
@@ -248,6 +307,39 @@ mod tests {
         assert_eq!(feed.title.as_deref(), Some("Example"));
         assert_eq!(feed.etag.as_deref(), Some("\"v1\""));
         assert!(feed.last_error.is_none());
+    }
+
+    #[sqlx::test(migrator = "crate::MIGRATOR")]
+    async fn scrape_feeds_keep_their_first_configuration(pool: sqlx::PgPool) {
+        let store = Store::from_pool(pool);
+        let cfg = serde_json::json!({"item": "li"});
+        let a = store
+            .upsert_scrape_feed("scrape://abc", "https://a.example/news", &cfg, "a.example")
+            .await
+            .unwrap();
+        assert_eq!(a.site_url.as_deref(), Some("https://a.example/news"));
+        assert_eq!(a.title.as_deref(), Some("a.example"));
+        let other = serde_json::json!({"item": "article"});
+        let b = store
+            .upsert_scrape_feed("scrape://abc", "https://b.example/", &other, "b.example")
+            .await
+            .unwrap();
+        assert_eq!(a.id, b.id);
+        let (page, config) = store.feed_scrape(a.id).await.unwrap().unwrap();
+        assert_eq!((page.as_str(), config), ("https://a.example/news", cfg));
+        assert_eq!(
+            store
+                .feed_by_url("scrape://abc")
+                .await
+                .unwrap()
+                .map(|f| f.id),
+            Some(a.id)
+        );
+        let plain = store.upsert_feed("https://a.example/feed").await.unwrap();
+        assert!(store.feed_scrape(plain.id).await.unwrap().is_none());
+        // Deleting the feed deletes its configuration.
+        assert_eq!(store.delete_orphan_feeds().await.unwrap(), 2);
+        assert!(store.feed_scrape(a.id).await.unwrap().is_none());
     }
 
     #[sqlx::test(migrator = "crate::MIGRATOR")]

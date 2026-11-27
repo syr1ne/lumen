@@ -15,6 +15,7 @@ import "./styles/library.css";
 import "./styles/timeline.css";
 import "./styles/accounts.css";
 import "./styles/media.css";
+import "./styles/discover.css";
 import "./styles/reader.css";
 import "./styles/rules.css";
 

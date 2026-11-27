@@ -1,0 +1,325 @@
+/* ── Discovery: add-feed preview, Discover (RSSHub routes, lists, page to
+   feed) and the OPML import preview. Logical properties only: the layout
+   mirrors with the sidebar. ───────────────────────────────────────────── */
+
+/* Add a feed */
+.dialog.add-feed-dialog {
+  width: min(600px, calc(100vw - 24px));
+}
+.candidates .choice.cell {
+  justify-content: flex-start;
+  width: 100%;
+  min-height: var(--cell);
+  padding: 10px 14px;
+  border: 1px solid var(--line);
+  text-align: start;
+}
+.candidates .choice.cell + .choice.cell {
+  margin-top: -1px;
+}
+.feed-preview {
+  display: grid;
+  gap: 14px;
+  animation: fade var(--fast) var(--ease);
+}
+.feed-preview-head {
+  display: flex;
+  gap: 14px;
+  align-items: center;
+  min-width: 0;
+}
+.feed-preview-head img {
+  flex: none;
+  width: var(--cell);
+  height: var(--cell);
+  object-fit: cover;
+  border: 1px solid var(--line);
+}
+.feed-preview-head > div {
+  min-width: 0;
+}
+.feed-preview-head h3 {
+  margin: 0 0 2px;
+  font-size: 17px;
+  overflow-wrap: anywhere;
+}
+.feed-preview-head p {
+  margin: 0;
+}
+.feed-preview-desc {
+  margin: 0;
+  color: var(--muted);
+  font-family: var(--reading);
+  overflow-wrap: anywhere;
+}
+.feed-preview-recent {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  border-top: 1px solid var(--line);
+}
+.feed-preview-recent li {
+  display: flex;
+  gap: 12px;
+  align-items: baseline;
+  justify-content: space-between;
+  min-width: 0;
+  padding: 9px 0;
+  border-bottom: 1px solid var(--line);
+}
+.feed-preview-recent li > span {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.feed-preview-recent time {
+  flex: none;
+  white-space: nowrap;
+}
+
+/* Discover */
+.dialog.discover-dialog {
+  width: min(1000px, calc(100vw - 24px));
+  height: min(88vh, 860px);
+  max-height: none;
+}
+.discover-dialog[open] {
+  display: flex;
+  flex-direction: column;
+}
+.discover-dialog .dialog-body {
+  flex: 1;
+  min-height: 0;
+  padding: 0;
+  gap: 0;
+  grid-template-rows: auto minmax(0, 1fr);
+}
+.discover-tabs {
+  border-bottom: 1px solid var(--line);
+  overflow-x: auto;
+}
+.discover-tabs .cell {
+  flex: 1;
+  font: 500 11px / 1.2 var(--mono);
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+.discover-tabs .cell[aria-selected="true"] {
+  background: var(--inverse);
+  color: var(--inverse-fg);
+}
+.discover-pane {
+  display: grid;
+  align-content: start;
+  gap: 14px;
+  min-height: 0;
+  padding: 20px;
+  overflow-y: auto;
+}
+.discover-tools {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(120px, 200px);
+  gap: 8px;
+}
+.discover-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.discover-chips legend {
+  width: 100%;
+}
+.discover-chips .toggle {
+  gap: 8px;
+}
+.discover-chips .toggle[aria-pressed="true"] .count {
+  color: inherit;
+}
+.route-browser {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 16px;
+  align-items: start;
+}
+.route-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  border-top: 1px solid var(--line);
+}
+.route-item {
+  display: grid;
+  gap: 4px;
+  width: 100%;
+  min-height: var(--cell);
+  padding: 8px 12px;
+  border: 0;
+  border-bottom: 1px solid var(--line);
+  background: transparent;
+  color: var(--fg);
+  font: inherit;
+  text-align: start;
+  cursor: pointer;
+  transition: background var(--fast) var(--ease);
+}
+.route-item code {
+  color: var(--muted);
+  font: 500 11px / 1.3 var(--mono);
+  overflow-wrap: anywhere;
+}
+.route-item[aria-pressed="true"] {
+  background: var(--selected);
+}
+@media (hover: hover) {
+  .route-item:hover:not([aria-pressed="true"]) {
+    background: var(--hover);
+  }
+}
+.route-form {
+  position: sticky;
+  top: 0;
+  padding: 16px;
+  border: 1px solid var(--line-strong);
+  background: var(--surface);
+  animation: rise var(--fast) var(--ease);
+}
+.route-form h3 {
+  margin: 0;
+  font-size: 16px;
+}
+.route-form p {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.route-preview code {
+  display: block;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  background: var(--bg);
+  font: 500 12px / 1.4 var(--mono);
+  overflow-wrap: anywhere;
+  user-select: all;
+}
+.scrape-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(220px, 100%), 1fr));
+  gap: 10px 12px;
+}
+.scrape-items {
+  max-height: 320px;
+  overflow-y: auto;
+}
+
+/* OPML import preview */
+.opml-url {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 8px;
+  align-items: end;
+}
+.opml-url .button {
+  min-height: 44px;
+}
+.opml-head {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  align-items: baseline;
+}
+.opml-tools {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 8px;
+  align-items: stretch;
+}
+.opml-tools .cells {
+  border: 1px solid var(--line-strong);
+}
+.opml-tools .cell {
+  min-height: 42px;
+  font: 500 11px / 1.2 var(--mono);
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+}
+.opml-tree,
+.opml-tree ul {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.opml-tree {
+  max-height: min(56vh, 520px);
+  overflow-y: auto;
+  border-top: 1px solid var(--line);
+}
+.opml-tree ul {
+  padding-inline-start: 22px;
+}
+.opml-tree label.check {
+  align-items: center;
+  min-height: 40px;
+  padding: 6px 0;
+  border-bottom: 1px solid var(--line);
+}
+.opml-tree label.check > span:not(.label, .count) {
+  display: grid;
+  flex: 1;
+  min-width: 0;
+}
+.opml-tree small {
+  overflow-wrap: anywhere;
+}
+.opml-feed .label {
+  flex: none;
+  color: var(--faint);
+}
+.opml-feed[data-status="invalid"] .label {
+  color: var(--danger);
+}
+.opml-feed:not([data-status="new"]) label.check > span:not(.label, .count) {
+  color: var(--muted);
+}
+.opml-folder > label.check strong {
+  flex: 1;
+}
+.opml-guides summary {
+  cursor: pointer;
+}
+.opml-guides dl {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: 6px 16px;
+  margin: 10px 0 0;
+}
+.opml-guides dt {
+  font-weight: 600;
+}
+.opml-guides dd {
+  margin: 0;
+  color: var(--muted);
+}
+
+@media (max-width: 700px) {
+  .route-browser {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .route-form {
+    position: static;
+  }
+  .discover-pane {
+    padding: 16px;
+  }
+  .discover-tools,
+  .opml-tools,
+  .opml-url {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .opml-guides dl {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .dialog.discover-dialog {
+    width: 100vw;
+    height: 100dvh;
+    max-width: none;
+  }
+}

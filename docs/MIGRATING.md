@@ -3,7 +3,12 @@
 Every reader below can export your subscriptions as **OPML**. In Lumen:
 
 1. Open **Settings › Library**.
-2. Press **Import OPML…** and choose the file.
+2. Press **Import OPML…** and choose the file (or paste its address and
+   press **Load**).
+3. Lumen lists its folders and feeds. Feeds you already follow, and feeds
+   listed twice, are marked and left out; every other feed starts chosen.
+   Untick what you don't want (a folder's box chooses everything in it),
+   then press **Import**.
 
 Folders keep their nesting at any depth, and importing the same file again
 adds nothing twice. Feeds you already follow are counted, not duplicated.
@@ -45,6 +50,9 @@ become folders.
 
 ## Moving out again
 
-**Settings › Library › Export OPML** writes your whole tree with its folders.
-`rsshub://` feeds are written as addresses on your RSSHub instance (without
-its access key), so other readers can fetch them.
+**Settings › Library › Export OPML** writes your whole tree with its folders,
+or one folder, one folder per view, or no folders at all. `rsshub://` feeds
+are written as addresses on your RSSHub instance (without its access key), so
+other readers can fetch them; untick **Write RSSHub routes as full
+addresses** to keep `rsshub://`. Page-to-feed feeds only work in Lumen and
+are left out. A folder's menu in the sidebar exports just that folder.

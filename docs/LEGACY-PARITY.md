@@ -22,22 +22,22 @@ Every user-facing feature of the legacy frontend (`main`, tag `legacy-v0`) and i
 
 | Status | Rows |
 |---|---|
-| present | 488 |
-| partial | 66 |
-| missing | 75 |
+| present | 514 |
+| partial | 57 |
+| missing | 58 |
 | excluded | 28 |
 | later (Phase 5) | 94 |
 | later (Phase 6) | 22 |
 | later (unscheduled: drag-and-drop) | 4 |
 | **total** | **777** |
 
-Leaving out excluded and later rows, the Phase 2-4 surface (plus the Phase 6 admin rows B8 ported) is 629 rows: 488 present (78%), 66 partial (10%) and 75 missing (12%).
+Leaving out excluded and later rows, the Phase 2-4 surface (plus the Phase 6 admin rows B8 ported) is 629 rows: 514 present (82%), 57 partial (9%) and 58 missing (9%).
 
 | Area | present | partial | missing | excluded | later |
 |---|---|---|---|---|---|
 | accounts/auth | 14 | – | – | – | – |
 | sidebar/library (incl. feed manager, menus, edit dialogs) | 77 | 9 | 4 | 1 | 7 (5: 2, 6: 1, unsched: 4) |
-| subscribing & discovery | 10 | 8 | 17 | 1 | – |
+| subscribing & discovery | 35 | – | – | 1 | – |
 | timeline/views | 50 | 9 | 4 | – | – |
 | reader | 38 | 4 | – | – | – |
 | media/player | 38 | 5 | – | – | – |
@@ -47,7 +47,7 @@ Leaving out excluded and later rows, the Phase 2-4 surface (plus the Phase 6 adm
 | AI | – | – | 1 | 1 | 80 (5) |
 | notifications/push/offline (incl. live updates) | 7 | 4 | 6 | 2 | 19 (5: 2, 6: 17) |
 | settings/appearance | 30 | 2 | – | – | – |
-| keyboard/commands/palette | 93 | 10 | 3 | 4 | 6 (5) |
+| keyboard/commands/palette | 94 | 9 | 3 | 4 | 6 (5) |
 | desktop shell | 19 | 2 | 10 | 2 | 2 (5: 1, 6: 1) |
 | integrations | – | – | – | 6 | – |
 | admin | 17 | 3 | 2 | 1 | 2 (6) |
@@ -134,13 +134,7 @@ Grouped from the "Server on rebuild" column; none of these exist in `apps/server
 - **Subscription fields:** refresh interval, paused, fetch full text on arrival, hide from All. Mute notifications is Phase 6, and per-feed AI is Phase 5.
 - **Folder fields:** icon, colour, default view, sort, interval, full text, hide from All, pictures layout. Also a delete-folder-and-feeds mode, and (optionally) a server-side collapsed state.
 - **Library:** feed stats (posts per week, latest entry) and bulk subscription operations.
-- **Discovery:**
-  - a feed preview, or preview data on `POST /discover`;
-  - an RSSHub route catalogue;
-  - OPML import from a URL;
-  - an OPML import preview with an include list;
-  - OPML export parameters: one folder, structure, RSSHub-as-URL;
-  - page-to-feed scrape configs.
+- **Discovery (done in batch B6):** `POST /discover/preview`, `GET /rsshub/routes`, `POST /opml/preview` (file or URL) and `POST /opml/import` (include list), `GET /opml` options (folder, layout, rsshub), `POST /scrape/preview` and `/scrape/subscribe`.
 - **Account:** ~~change email, delete own account, create an API token~~ (done, B8); account language is the synced UI language (B7). (The UI-settings resource exists now: `GET/PUT /api/v1/account/preferences`.)
 - **Admin:** ~~fetch, RSSHub and retention settings in the API; RSSHub fallbacks; a retention job; an image disk cache.~~ **Done (B8):** `GET/PUT /api/v1/admin/settings/fetch`, `POST /api/v1/admin/image-cache/clear`.
 - **Content:**
@@ -186,7 +180,7 @@ Places where the legacy feature was weak and the port can do better. Most items 
     The rebuild's data-driven `ShortcutMatcher` (`shortcuts.ts`) is the right base. Add rebinding there, with swap/replace, and test that every registered key dispatches. **Done (B1):** one registry (`features/commands/registry.ts`), rebinding that never saves a clash, and a test that every binding dispatches.
 14. **Custom CSS was synced to every device** (`appearance.rs:147-167`), so broken CSS broke all of them and "Reset this device" couldn't fix it. If custom CSS is ported, keep it per device or add a safe mode.
 15. **A full-database backup downloaded over HTTP** (`settings.rs:1007-1011`) exported every account's data from the browser. Split it into `pg_dump` for whole-server backups and the per-user export planned for Phase 6. **Done (B8):** `GET /api/v1/account/export`; `pg_dump` in `apps/server/README.md`.
-16. **The add-feed and OPML previews were better UX than the rebuild's blind subscribe or import.** Legacy showed entry count, posting rate and recent titles before following, and let you pick a subset of a 500-feed OPML file. A `preview` option on `POST /discover` and `POST /opml` would bring this back cheaply.
+16. **The add-feed and OPML previews were better UX than the rebuild's blind subscribe or import.** Legacy showed entry count, posting rate and recent titles before following, and let you pick a subset of a 500-feed OPML file. A `preview` option on `POST /discover` and `POST /opml` would bring this back cheaply. **Done (B6):** `POST /discover/preview` and `POST /opml/preview` + `POST /opml/import` with an include list.
 17. **Rebuild regressions found while comparing:**
     - **Mark all as read:** `Shift+A` uses `until = now` and does nothing in lists and smart folders, while the header button uses load time and handles both (`commands.ts:61-69` vs `Timeline.tsx:142-165`). **Fixed (B1):** both run one function.
     - **Browser history:** opening an entry pushes a history step (`state.ts:168`), so 20 presses of `j` need 20 presses of Back. Legacy replaced the step (`router.rs:182-190`). **Fixed (B1).**
@@ -356,48 +350,48 @@ Rows: excluded 1, later-5 2, later-6 1, later-unscheduled 4, missing 4, partial 
 
 ### subscribing & discovery
 
-Rows: excluded 1, missing 17, partial 8, present 10
+Rows: excluded 1, present 35
 
 #### Add feed, discover, OPML
 
 | Feature | Legacy ref | Status | Rebuild ref / what is missing | Server on rebuild |
 |---|---|---|---|---|
-| Add feed: paste a site or feed URL, find its feeds | add_feed.rs:63-95 | **present** | `LibraryDialogs.tsx:49-76` (`POST /api/v1/discover`) |  |
-| Several feeds found: choose one | add_feed.rs:84-88, 151-164 | **present** | `LibraryDialogs.tsx:126-141` (radio list) |  |
+| Add feed: paste a site or feed URL, find its feeds | add_feed.rs:63-95 | **present** | `features/discover/AddFeed.tsx` `find` (`POST /api/v1/discover`; one feed goes straight to its preview) |  |
+| Several feeds found: choose one | add_feed.rs:84-88, 151-164 | **present** | `features/discover/AddFeed.tsx` (a button per feed found, each opens its preview) |  |
 | `rsshub://route` as the address | add_feed.rs:137, 148 | **present** | Server accepts it (`NewSubscriptionBody.url`); a clear error when RSSHub is off (`lib/errors.ts:15`) |  |
 | Popular-site profiles map to feeds | (server side; not in these files) | **present** | Hint `locales/en.json:102`; server mapping (FEATURES.md:26) |  |
-| A plain word searches RSSHub routes (opens Discover) | add_feed.rs:68-73 | **partial** | The server's discover accepts a "site name" (`DiscoverRequest`), but there is no RSSHub route search | no route-catalogue endpoint |
-| Feed preview before following: image, title, site, entry count, about N a week, description, recent entries | add_feed.rs:47-61, 165-185 | **missing** | You subscribe straight from the candidate list | no endpoint (`FeedCandidate` is title + url only) |
-| "You already follow this feed" + Open it | add_feed.rs:186-192 | **missing** | none | no endpoint field |
-| Custom name when subscribing | add_feed.rs:195-196 | **partial** | Not in the add dialog; the feed can be renamed afterwards (`LibraryDialogs.tsx:254-257`) | `POST /api/v1/subscriptions` already accepts `title` |
-| Folder choice, preselecting the folder open in the sidebar | add_feed.rs:37-42, 197-206 | **partial** | `FolderSelect` (`LibraryDialogs.tsx:142-145`) without preselection |  |
-| View choice, defaulting to the view the feed suggests | add_feed.rs:53, 207-213 | **partial** | View select defaults to Articles (`LibraryDialogs.tsx:146-151`) | no suggested-view field |
-| Hide from the All timeline (still shown in the feed) | add_feed.rs:215-218 | **missing** | none | no endpoint (not in `NewSubscriptionBody` or `SubscriptionPatchBody`) |
-| After following: open the feed + "Following X" toast | add_feed.rs:116-123 | **present** | Navigates to `/feed/{id}` (`LibraryDialogs.tsx:92-94`); no toast |  |
-| Prefilled add-feed (from Discover / links) | add_feed.rs:97-102 | **present** | `features/layout/ui.ts:11-12`; desktop `feed:` / `lumen://` links (`App.tsx:66-83`) |  |
-| Discover dialog (RSSHub routes, follow a list, page to feed, inboxes tabs) | discover.rs:66-98 | **missing** | none |  |
-| RSSHub route browser: search sites and routes (debounced) | discover.rs:101-134 | **missing** | none | no endpoint (no RSSHub routes catalogue) |
-| RSSHub route language filter (remembered) | discover.rs:26-33, 135-142 | **missing** | none | no endpoint |
-| RSSHub category chips with counts, route count | discover.rs:148-161 | **missing** | none | no endpoint |
-| Route parameter form: required / optional fields, option lists, defaults, descriptions, example, live `rsshub://` preview | discover.rs:35-64, 180-223 | **missing** | none | no endpoint (the subscribe side works with `rsshub://`) |
-| Route docs link + maintainers, "Preview and follow" | discover.rs:224-235 | **missing** | none | no endpoint |
-| "Browse RSSHub routes…" button in Settings > Feeds | settings.rs:794 | **missing** | none | no endpoint |
-| Follow a list by pasting its address: import all its feeds | discover.rs:240-276, 290-301 | **partial** | The public list page has a Follow button (`features/public/PublicList.tsx:37`). No paste-an-address entry | `POST /api/v1/public/lists/{slug}/subscribe` (same server only) |
-| Follow a list as one feed (its RSS) | discover.rs:277-287, 298-299 | **partial** | Public page links `feed.xml` (`PublicList.tsx:84`); the user must paste it into Add feed | `GET /api/v1/public/lists/{slug}/feed.xml` |
-| Import an OPML file from a URL | discover.rs:252 (`api::fetch_opml`) | **missing** | none | no endpoint (`POST /api/v1/opml` takes the file body) |
-| Page to feed: CSS selectors (item, title, title attr, link, link attr, description, date, date attr, body HTML, encoding) | scrape.rs:15-35, 80-91 | **missing** | none | no endpoint (`NewSubscriptionBody` has no scrape config) |
-| Page to feed: live preview of the items found | scrape.rs:36-45, 92-108 | **missing** | none | no endpoint |
-| Page to feed: follow the page | scrape.rs:46-72, 109-112 | **missing** | none | no endpoint |
+| A plain word searches RSSHub routes (opens Discover) | add_feed.rs:68-73 | **present** | `features/discover/AddFeed.tsx` `find` (`isSearchWord`, `features/discover/logic.ts`) opens Discover on the RSSHub tab with the word, when the server has an instance | `GET /api/v1/rsshub/routes` |
+| Feed preview before following: image, title, site, entry count, about N a week, description, recent entries | add_feed.rs:47-61, 165-185 | **present** | `features/discover/AddFeed.tsx` (preview step: image, title, site, entry count, posts a week, description, 8 latest entries) | `POST /api/v1/discover/preview` (`lumen-api::discovery`; nothing stored) |
+| "You already follow this feed" + Open it | add_feed.rs:186-192 | **present** | `AddFeed.tsx` (`subscribed_feed_id` → Open it) | `FeedPreview.subscribed_feed_id` |
+| Custom name when subscribing | add_feed.rs:195-196 | **present** | Title field in the preview (`AddFeed.tsx`) | `POST /api/v1/subscriptions` `title` |
+| Folder choice, preselecting the folder open in the sidebar | add_feed.rs:37-42, 197-206 | **present** | `AddFeed.tsx` `openFolder` (the open folder, or the open feed's folder) |  |
+| View choice, defaulting to the view the feed suggests | add_feed.rs:53, 207-213 | **present** | `AddFeed.tsx` `viewFor`: the folder's default view when it has one, else the suggested view (marked "suggested") | `FeedPreview.suggested_view` (`lumen_core::suggest_view`) |
+| Hide from the All timeline (still shown in the feed) | add_feed.rs:215-218 | **present** | Checkbox in `AddFeed.tsx`; also in the page-to-feed follow | `POST /api/v1/subscriptions` `hide_from_all` |
+| After following: open the feed + "Following X" toast | add_feed.rs:116-123 | **present** | Navigates to `/feed/{id}` and toasts "Following {name}" (`AddFeed.tsx` `follow`) |  |
+| Prefilled add-feed (from Discover / links) | add_feed.rs:97-102 | **present** | `features/layout/ui.ts` `addFeedInput`; desktop `feed:` / `lumen://` links (`App.tsx:66-83`); a prefilled address is looked up and previewed at once (`AddFeed.tsx`) |  |
+| Discover dialog (RSSHub routes, follow a list, page to feed, inboxes tabs) | discover.rs:66-98 | **present** | `features/discover/Discover.tsx` (lazy): RSSHub routes, Follow a list, Page to feed; inboxes stay excluded; palette command `app.discover` |  |
+| RSSHub route browser: search sites and routes (debounced) | discover.rs:101-134 | **present** | `Discover.tsx` `RsshubBrowser` (250 ms debounce) | `GET /api/v1/rsshub/routes` (catalogue cached 6 h per instance) |
+| RSSHub route language filter (remembered) | discover.rs:26-33, 135-142 | **present** | `Discover.tsx`; remembered in the synced pref `discoverLang` (`lib/prefs.ts`) | `lang` query parameter |
+| RSSHub category chips with counts, route count | discover.rs:148-161 | **present** | `Discover.tsx` (24 most common categories, "Routes: N, showing M") | `RouteSearch.categories`, `total` |
+| Route parameter form: required / optional fields, option lists, defaults, descriptions, example, live `rsshub://` preview | discover.rs:35-64, 180-223 | **present** | `Discover.tsx` `RouteForm` + `fillRoute` (`features/discover/logic.ts`) | `RsshubRoute.params` |
+| Route docs link + maintainers, "Preview and follow" | discover.rs:224-235 | **present** | `RouteForm` (docs link per category, maintainers; Preview and follow opens the add-feed preview) |  |
+| "Browse RSSHub routes…" button in Settings > Feeds | settings.rs:794 | **present** | Settings › Library › Discover (`features/settings/LibrarySettings.tsx`), with "Page to feed…" |  |
+| Follow a list by pasting its address: import all its feeds | discover.rs:240-276, 290-301 | **present** | Discover › Follow a list → the OPML import preview of the list (`features/discover/OpmlImport.tsx`); works for any server's list or OPML address | `POST /api/v1/opml/preview` `url` (a list page `/l/{slug}` maps to its OPML) |
+| Follow a list as one feed (its RSS) | discover.rs:277-287, 298-299 | **present** | Discover › Follow a list › Follow as one feed (`listFeedAddress` → the add-feed preview) | `GET /api/v1/public/lists/{slug}/feed.xml` |
+| Import an OPML file from a URL | discover.rs:252 (`api::fetch_opml`) | **present** | `OpmlImport.tsx` (address field in Settings › Library; Discover › Follow a list) | `POST /api/v1/opml/preview` `url` (5 MB cap, SSRF guard, rate limited) |
+| Page to feed: CSS selectors (item, title, title attr, link, link attr, description, date, date attr, body HTML, encoding) | scrape.rs:15-35, 80-91 | **present** | Discover › Page to feed (`Discover.tsx` `PageToFeed`) | `lumen_core::scrape` (validated selectors, sanitised bodies, http(s) links, 100 items, 5 MB) |
+| Page to feed: live preview of the items found | scrape.rs:36-45, 92-108 | **present** | `PageToFeed` Preview (first 30 items, count, page title) | `POST /api/v1/scrape/preview` (nothing stored) |
+| Page to feed: follow the page | scrape.rs:46-72, 109-112 | **present** | `PageToFeed` follow form (name, folder, view); busy until the server answers (improvement §5 item 4) | `POST /api/v1/scrape/subscribe`: shared `scrape://` feed keyed by page and selectors, refreshed like any feed (ADR 0016, migration 0011) |
 | Inboxes tab (webhook inboxes: list, manage, new) | discover.rs:82-93 | **excluded** | Blueprint §4 Drop "inbox webhooks" (REBUILD-BLUEPRINT.md:108); ADR 0015:39-40 "inboxes" |  |
 | OPML import from a file | overlays.rs:383-413 (DataPanel in settings.rs:988) | **present** | `features/settings/LibrarySettings.tsx:18-41` (`POST /api/v1/opml`) |  |
-| OPML import preview: tree, choose feeds (All / None / Matching filter), already-followed skipped, "N feeds, M new" | overlays.rs:415-499, 518-560 | **missing** | The rebuild imports everything at once and skips feeds you already follow | no endpoint (no preview, no include list) |
+| OPML import preview: tree, choose feeds (All / None / Matching filter), already-followed skipped, "N feeds, M new" | overlays.rs:415-499, 518-560 | **present** | `OpmlImport.tsx` (tree with per-folder checkboxes, All / None / Matching, filter; followed, repeated and unusable feeds marked and not choosable) | `POST /api/v1/opml/preview`, `POST /api/v1/opml/import` `include` |
 | Import report | overlays.rs:430-434 | **present** | `LibrarySettings.tsx:42-59` (added / existing / failed list, more detail than legacy) |  |
-| "How to export from another reader" guides | overlays.rs:463-466 | **partial** | `docs/MIGRATING.md` only; not in the UI |  |
+| "How to export from another reader" guides | overlays.rs:463-466 | **present** | Settings › Library "How to export from another reader" (Feedly, Inoreader, NetNewsWire, Miniflux, FreshRSS); also `docs/MIGRATING.md` |  |
 | Fetch the imported feeds in the background | overlays.rs:437 | **present** | Done by the server (MIGRATING.md:10-11) |  |
 | OPML export (download) | overlays.rs:445-452, 512 | **present** | `LibrarySettings.tsx:60-82` (download link; the desktop app saves to Downloads) |  |
-| Export structure: nested folders / one folder per view / no folders | overlays.rs:503-507 | **missing** | Nested folders only | no endpoint parameter (`GET /api/v1/opml` takes none) |
-| Write RSSHub routes as full URLs (toggle) | overlays.rs:508-511 | **partial** | Always written as full URLs, without the key (MIGRATING.md:48-50); no toggle | no parameter |
-| Export one folder (right-click a folder) | overlays.rs:513 | **missing** | none | no endpoint parameter |
+| Export structure: nested folders / one folder per view / no folders | overlays.rs:503-507 | **present** | Settings › Library export options (`LibrarySettings.tsx`, `features/discover/exportLink.ts`) | `GET /api/v1/opml?layout=folders|views|flat` |
+| Write RSSHub routes as full URLs (toggle) | overlays.rs:508-511 | **present** | Settings › Library export options (on by default) | `GET /api/v1/opml?rsshub=url|route` |
+| Export one folder (right-click a folder) | overlays.rs:513 | **present** | Folder menu › Export OPML (`features/library/menus.ts`); also the export options' folder choice; the desktop app saves to Downloads | `GET /api/v1/opml?folder={id}` |
 
 ### timeline/views
 
@@ -937,7 +931,7 @@ Rows: partial 2, present 30
 
 ### keyboard/commands/palette
 
-Rows: excluded 4, later-5 6, missing 3, partial 10, present 93
+Rows: excluded 4, later-5 6, missing 3, partial 9, present 94
 
 #### Command registry (one row per legacy command, with its default keys)
 
@@ -1026,7 +1020,7 @@ Rows: excluded 4, later-5 6, missing 3, partial 10, present 93
 | New inbox… (palette) | commands.rs:794-796 | **excluded** | Inboxes dropped: ADR 0015:39-40; blueprint §4 |  |
 | New smart folder… (palette) | commands.rs:797-799 | **present** | `app.new_smart`. |  |
 | Feed manager… (palette) | commands.rs:800-802 | **missing** | No palette entry. The feed manager itself is covered by the settings slice. |  |
-| Discover feeds (RSSHub, lists, page to feed)… (palette) | commands.rs:803-810 | **partial** | The Add feed dialog discovers from a URL (LibraryDialogs.tsx:61-76). No separate Discover dialog or command. | `POST /api/v1/discover` |
+| Discover feeds (RSSHub, lists, page to feed)… (palette) | commands.rs:803-810 | **present** | `app.discover` (no default key, as in legacy) opens the Discover dialog (`features/discover/Discover.tsx`). | `GET /api/v1/rsshub/routes`, `POST /api/v1/scrape/*` |
 | Rules… (palette) | commands.rs:811-813 | **present** | `app.rules` opens Settings › Rules. |  |
 | Import or export OPML… (palette) | commands.rs:814-816 | **present** | `app.data` opens Settings › Library. |  |
 | Refresh all feeds (palette) | commands.rs:817-818 | **missing** |  | no endpoint (only per subscription) |

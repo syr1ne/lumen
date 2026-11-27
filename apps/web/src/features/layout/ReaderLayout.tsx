@@ -5,12 +5,7 @@ import { installShortcuts, type Shortcut } from "../../lib/shortcuts";
 import { shortcutsFor } from "../commands/bindings";
 import { type TimelineHandle, useCommands } from "../commands/commands";
 import { HelpSheet, Palette } from "../commands/Palette";
-import {
-  AddFeedDialog,
-  EditFolderDialog,
-  EditSubscriptionDialog,
-  NewFolderDialog,
-} from "../library/LibraryDialogs";
+import { EditFolderDialog, EditSubscriptionDialog, NewFolderDialog } from "../library/LibraryDialogs";
 import { MoveDialog } from "../library/MoveDialog";
 import { Sidebar } from "../library/Sidebar";
 import { LightboxHost, setLightboxList } from "../media/gallery";
@@ -20,13 +15,25 @@ import { Reader } from "../reader/Reader";
 import { Timeline } from "../timeline/Timeline";
 import { BottomBar, BrandCell, ViewStrip } from "./Chrome";
 import { useReaderState } from "./state";
-import { drawerOpen, feedManagerOpen, listDialog, pane, setDrawerOpen, setPane, smartDialog } from "./ui";
+import {
+  addFeedOpen,
+  discover,
+  drawerOpen,
+  feedManagerOpen,
+  listDialog,
+  pane,
+  setDrawerOpen,
+  setPane,
+  smartDialog,
+} from "./ui";
 import { VersionBanner } from "./VersionBanner";
 
 // Rarely open: loaded on first use.
 const FeedManager = lazy(() => import("../library/FeedManager"));
 const ListDialog = lazy(() => import("../library/ListDialog"));
 const SmartFolderDialog = lazy(() => import("../rules/SmartFolderDialog"));
+const AddFeed = lazy(() => import("../discover/AddFeed"));
+const Discover = lazy(() => import("../discover/Discover"));
 
 /**
  * Sidebar, timeline and reader. CSS picks the arrangement: three panes on
@@ -106,7 +113,12 @@ export function ReaderLayout() {
       <Show when={listDialog() !== undefined}>
         <ListDialog />
       </Show>
-      <AddFeedDialog />
+      <Show when={addFeedOpen()}>
+        <AddFeed />
+      </Show>
+      <Show when={discover()}>
+        <Discover />
+      </Show>
       <NewFolderDialog />
       <EditSubscriptionDialog />
       <EditFolderDialog />

@@ -140,6 +140,25 @@ const PAGE = `<!doctype html><html><head><title>E2E Gazette</title>
 <link rel="alternate" type="application/rss+xml" title="E2E Gazette" href="/feed.xml"></head>
 <body>The gazette.</body></html>`;
 
+// Discovery (7-discover.spec.ts): a feed to preview, a page without a feed
+// to scrape, and an OPML file to import from.
+const WEEKLY = `<?xml version="1.0"?>
+<rss version="2.0"><channel>
+  <title>E2E Weekly</title><link>${BASE}/</link><description>One post a week.</description>
+${[1, 2, 3]
+  .map(
+    (n) => `  <item><guid>w${n}</guid><title>Week ${n}</title><link>${BASE}/w${n}</link>
+    <pubDate>${new Date(Date.UTC(2026, 10, 1 + 7 * n, 12)).toUTCString()}</pubDate></item>`,
+  )
+  .join("\n")}
+</channel></rss>`;
+
+const NOTICES = `<!doctype html><html><head><title>E2E Notices</title></head><body>
+<div class="notice"><h2><a href="/n/1">Road works</a></h2><time datetime="2026-11-20T09:00:00Z">20 Nov</time>
+  <div class="text"><p>Main street is closed.</p></div></div>
+<div class="notice"><h2><a href="/n/2">Market day</a></h2><time datetime="2026-11-21T09:00:00Z">21 Nov</time></div>
+</body></html>`;
+
 export default async function globalSetup() {
   const server = createServer((req, res) => {
     const routes: Record<string, [string, string | Buffer]> = {
@@ -152,6 +171,8 @@ export default async function globalSetup() {
       "/many.xml": ["application/rss+xml", MANY],
       "/docs.xml": ["application/rss+xml", DOCS],
       "/long": ["text/html", LONG],
+      "/weekly.xml": ["application/rss+xml", WEEKLY],
+      "/notices.html": ["text/html; charset=utf-8", NOTICES],
       "/ep1.vtt": ["text/vtt", TRANSCRIPT],
       "/p1.png": ["image/png", PNG],
       "/p2.png": ["image/png", PNG],
