@@ -3,20 +3,27 @@
 //! the device token lives in the OS keychain and never reaches JavaScript;
 //! the page calls `api_request` for every API call; Rust holds the live
 //! event stream so the tray tooltip and unread badge stay right while the
-//! window is closed. Also: tray, deep links (`lumen://`, `feed:`) with a
-//! single instance, start at login (off by default), window state and
-//! signed auto-update.
+//! window is closed, and shows rules' "notify me" as system notifications.
+//! Also: the native menu (its items run the page's commands), tray, deep
+//! links (`lumen://`, `feed:`) with a single instance, start at login (off
+//! by default; starts hidden in the tray), window state, saving exports to
+//! Downloads and signed auto-update (checked daily, installed on request).
 
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod config;
 mod connection;
 mod events;
+mod files;
 mod keychain;
 mod links;
+mod menu;
+mod notify;
+mod updates;
 
 use std::{
-    path::{Path, PathBuf},
+    collections::HashMap,
+    path::PathBuf,
     sync::{
         Arc, Mutex,
         atomic::{AtomicBool, AtomicU32, Ordering},
@@ -32,6 +39,7 @@ use tauri::{
 };
 use tauri_plugin_autostart::ManagerExt as _;
 use tauri_plugin_deep_link::DeepLinkExt as _;
+use tauri_plugin_notification::NotificationExt as _;
 use tauri_plugin_opener::OpenerExt as _;
 use tokio::sync::{Notify, RwLock};
 
@@ -40,10 +48,19 @@ use crate::{
     connection::{AuthChange, Connection, ShellRequest, ShellResponse},
     keychain::{OsKeychain, TokenStore},
     links::DeepLink,
+    updates::UpdateNotice,
 };
 
 const MAIN: &str = "main";
 const TRAY: &str = "main";
+
+/// Start at login launches the app with this, and it stays in the tray.
+const HIDDEN_ARG: &str = "--hidden";
+
+/// Was the app started by "start at login" (so it stays in the tray)?
+fn starts_hidden<S: AsRef<str>>(args: impl IntoIterator<Item = S>) -> bool {
+    args.into_iter().skip(1).any(|a| a.as_ref() == HIDDEN_ARG)
+}
 
 /// The updater's public key, compiled in by release builds. Without it the
 /// app has no updater (it can't verify updates).
@@ -55,11 +72,13 @@ fn updater_pubkey() -> Option<&'static str> {
 
 /// Tray texts, sent by the page in its language.
 #[derive(Debug, Clone, serde::Deserialize)]
+#[serde(default)]
 struct TrayLabels {
     open: String,
     quit: String,
     /// With `{count}`, e.g. "{count} unread".
     unread: String,
+    refresh: String,
 }
 
 impl Default for TrayLabels {
@@ -68,6 +87,7 @@ impl Default for TrayLabels {
             open: "Open Lumen".into(),
             quit: "Quit Lumen".into(),
             unread: "{count} unread".into(),
+            refresh: "Refresh all feeds".into(),
         }
     }
 }
@@ -81,10 +101,16 @@ struct Shell {
     events_stop: Mutex<Option<Arc<Notify>>>,
     unread: AtomicU32,
     labels: Mutex<TrayLabels>,
+    menu_labels: Mutex<menu::Labels>,
+    /// The tray menu's unread line (its text changes with the count).
+    tray_unread: Mutex<Option<MenuItem<tauri::Wry>>>,
+    always_on_top: AtomicBool,
     /// Deep links that arrived before the page could take them.
     pending_links: Mutex<Vec<DeepLink>>,
     page_ready: AtomicBool,
     update: Mutex<Option<tauri_plugin_updater::Update>>,
+    announced: Mutex<updates::Announced>,
+    notify_throttle: Mutex<notify::Throttle>,
 }
 
 fn shell(app: &AppHandle) -> &Shell {
@@ -113,39 +139,82 @@ fn save_config(app: &AppHandle) {
 
 // ── Unread badge and tray ────────────────────────────────────────────────────
 
+/// The Dock or taskbar badge: the count, unless it's zero or turned off.
+fn badge_count(count: u32, enabled: bool) -> Option<i64> {
+    (enabled && count > 0).then_some(i64::from(count))
+}
+
+fn unread_text(labels: &TrayLabels, count: u32) -> String {
+    labels.unread.replace("{count}", &count.to_string())
+}
+
 fn set_unread(app: &AppHandle, count: u32) {
     tracing::debug!(count, "unread");
-    shell(app).unread.store(count, Ordering::Relaxed);
-    let labels = shell(app).labels.lock().unwrap().clone();
+    let s = shell(app);
+    s.unread.store(count, Ordering::Relaxed);
+    let labels = s.labels.lock().unwrap().clone();
     if let Some(tray) = app.tray_by_id(TRAY) {
         let tip = if count == 0 {
             "Lumen".to_owned()
         } else {
-            format!(
-                "Lumen · {}",
-                labels.unread.replace("{count}", &count.to_string())
-            )
+            format!("Lumen · {}", unread_text(&labels, count))
         };
         let _ = tray.set_tooltip(Some(tip));
         // Text next to the menu-bar icon (macOS only; ignored elsewhere).
         #[cfg(target_os = "macos")]
         let _ = tray.set_title((count > 0).then(|| count.to_string()));
     }
+    if let Some(item) = s.tray_unread.lock().unwrap().as_ref() {
+        let _ = item.set_text(unread_text(&labels, count));
+    }
+    let badge = s.config.lock().unwrap().dock_badge;
     if let Some(w) = main_window(app) {
-        let _ = w.set_badge_count((count > 0).then_some(i64::from(count)));
+        let _ = w.set_badge_count(badge_count(count, badge));
     }
 }
 
 fn tray_menu(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
-    let labels = shell(app).labels.lock().unwrap().clone();
+    let s = shell(app);
+    let labels = s.labels.lock().unwrap().clone();
+    let count = s.unread.load(Ordering::Relaxed);
+    let unread = MenuItem::with_id(
+        app,
+        "tray:unread",
+        unread_text(&labels, count),
+        false,
+        None::<&str>,
+    )?;
+    *s.tray_unread.lock().unwrap() = Some(unread.clone());
     Menu::with_items(
         app,
         &[
-            &MenuItem::with_id(app, "open", &labels.open, true, None::<&str>)?,
+            &unread,
             &PredefinedMenuItem::separator(app)?,
-            &MenuItem::with_id(app, "quit", &labels.quit, true, None::<&str>)?,
+            &MenuItem::with_id(app, "tray:open", &labels.open, true, None::<&str>)?,
+            &MenuItem::with_id(app, "tray:refresh", &labels.refresh, true, None::<&str>)?,
+            &PredefinedMenuItem::separator(app)?,
+            &MenuItem::with_id(app, "tray:quit", &labels.quit, true, None::<&str>)?,
         ],
     )
+}
+
+/// Fetches every feed now, through the shell's own connection (the window
+/// may be closed). New entries arrive as live events.
+fn refresh_all(app: &AppHandle) {
+    let app = app.clone();
+    tauri::async_runtime::spawn(async move {
+        let Some(conn) = shell(&app).conn.read().await.clone() else {
+            return;
+        };
+        match conn.refresh_all().await {
+            Ok(queued) => tracing::info!(queued, "refreshing all feeds"),
+            Err(e) => tracing::warn!(error = %e, "couldn't refresh the feeds"),
+        }
+        if !conn.signed_in().await {
+            stop_events(&app);
+            signed_out(&app);
+        }
+    });
 }
 
 fn build_tray(app: &AppHandle) -> tauri::Result<()> {
@@ -154,8 +223,9 @@ fn build_tray(app: &AppHandle) -> tauri::Result<()> {
         .menu(&tray_menu(app)?)
         .show_menu_on_left_click(false)
         .on_menu_event(|app, event| match event.id().as_ref() {
-            "open" => show_main(app),
-            "quit" => app.exit(0),
+            "tray:open" => show_main(app),
+            "tray:refresh" => refresh_all(app),
+            "tray:quit" => app.exit(0),
             _ => {}
         })
         .on_tray_icon_event(|tray, event| {
@@ -175,13 +245,96 @@ fn build_tray(app: &AppHandle) -> tauri::Result<()> {
     Ok(())
 }
 
-// ── Live events ──────────────────────────────────────────────────────────────
+// ── App menu ─────────────────────────────────────────────────────────────────
+
+fn menu_state(app: &AppHandle) -> menu::MenuState {
+    menu::MenuState {
+        mac: cfg!(target_os = "macos"),
+        updater: updater_pubkey().is_some(),
+        always_on_top: shell(app).always_on_top.load(Ordering::Relaxed),
+    }
+}
+
+fn install_menu(app: &AppHandle) -> tauri::Result<()> {
+    let labels = shell(app).menu_labels.lock().unwrap().clone();
+    let menu = menu::build(app, &menu::spec(menu_state(app)), &labels)?;
+    app.set_menu(menu)?;
+    Ok(())
+}
+
+fn on_menu(app: &AppHandle, id: &str) {
+    use menu::{Action, ShellAction};
+    let Some(action) = menu::action_for(id) else {
+        return;
+    };
+    match action {
+        Action::Page(cmd) => {
+            show_main(app);
+            let _ = app.emit_to(MAIN, "lumen://command", menu::CommandPayload { id: cmd });
+        }
+        Action::Shell(ShellAction::Reload) => {
+            if let Some(w) = main_window(app) {
+                let _ = w.reload();
+            }
+        }
+        Action::Shell(ShellAction::AlwaysOnTop) => {
+            let s = shell(app);
+            let on = !s.always_on_top.load(Ordering::Relaxed);
+            s.always_on_top.store(on, Ordering::Relaxed);
+            if let Some(w) = main_window(app) {
+                let _ = w.set_always_on_top(on);
+            }
+            // Keep the check mark right whatever the platform did on click.
+            if let Some(item) = app
+                .menu()
+                .and_then(|m| find_check(&m, menu::always_on_top_id()))
+            {
+                let _ = item.set_checked(on);
+            }
+        }
+        Action::Shell(ShellAction::CheckUpdates) => {
+            show_main(app);
+            let app = app.clone();
+            tauri::async_runtime::spawn(async move {
+                let notice = match find_update(&app).await {
+                    Ok(Some(info)) => UpdateNotice::Available {
+                        version: info.version,
+                        notes: info.notes,
+                    },
+                    Ok(None) => UpdateNotice::None,
+                    Err(message) => UpdateNotice::Error { message },
+                };
+                let _ = app.emit_to(MAIN, "lumen://update", notice);
+            });
+        }
+        Action::Shell(ShellAction::Website) => {
+            if let Ok(u) = url::Url::parse(menu::WEBSITE) {
+                open_external(app, &u);
+            }
+        }
+        Action::Shell(ShellAction::Quit) => app.exit(0),
+    }
+}
+
+/// A check item anywhere in the menu (it sits in a submenu).
+fn find_check(menu: &Menu<tauri::Wry>, id: &str) -> Option<tauri::menu::CheckMenuItem<tauri::Wry>> {
+    menu.items().ok()?.into_iter().find_map(|item| {
+        item.as_submenu()
+            .and_then(|sub| sub.get(id))
+            .and_then(|i| i.as_check_menuitem().cloned())
+    })
+}
+
+// ── Live events and notifications ────────────────────────────────────────────
 
 struct TauriSink(AppHandle);
 
 impl events::Sink for TauriSink {
     fn event(&self, json: &str) {
         if let Ok(value) = serde_json::from_str::<serde_json::Value>(json) {
+            if let Some(n) = notify::parse(&value) {
+                show_notification(&self.0, &n);
+            }
             let _ = self.0.emit_to(MAIN, "lumen://event", value);
         }
     }
@@ -193,6 +346,59 @@ impl events::Sink for TauriSink {
     fn signed_out(&self) {
         signed_out(&self.0);
     }
+}
+
+/// A rule's "notify me", as a system notification when the person isn't
+/// looking at the app.
+fn show_notification(app: &AppHandle, event: &notify::NotifyEvent) {
+    let s = shell(app);
+    let enabled = s.config.lock().unwrap().notifications;
+    let (visible, focused) = main_window(app).map_or((false, false), |w| {
+        (
+            w.is_visible().unwrap_or(false),
+            w.is_focused().unwrap_or(false),
+        )
+    });
+    if !notify::wanted(enabled, visible, focused)
+        || !s
+            .notify_throttle
+            .lock()
+            .unwrap()
+            .allow(std::time::Instant::now())
+    {
+        return;
+    }
+    let untitled = s.menu_labels.lock().unwrap().get("untitled").to_owned();
+    let n = notify::notice(event, &untitled);
+    if let Err(e) = app
+        .notification()
+        .builder()
+        .title(n.title)
+        .body(n.body)
+        .extra(notify::ENTRY_KEY, n.entry_id)
+        .show()
+    {
+        tracing::warn!(error = %e, "couldn't show a notification");
+    }
+}
+
+/// Clicking a notification opens its entry.
+fn install_notification_clicks(app: &AppHandle) {
+    let handle = app.clone();
+    let _ = app.notification().on_action(move |action| {
+        if action.action_id() != "tap" {
+            return;
+        }
+        let id = action
+            .notification()
+            .and_then(|n| n.extra().get(notify::ENTRY_KEY))
+            .and_then(serde_json::Value::as_i64)
+            .filter(|id| *id > 0);
+        match id {
+            Some(id) => deliver_link(&handle, DeepLink::Entry { id }),
+            None => show_main(&handle),
+        }
+    });
 }
 
 /// The token stopped working or the person signed out: clear the badge and
@@ -263,6 +469,8 @@ struct DesktopState {
     signed_in: bool,
     close_to_tray: bool,
     start_at_login: bool,
+    dock_badge: bool,
+    notifications: bool,
     can_update: bool,
 }
 
@@ -283,6 +491,8 @@ async fn desktop_state(app: AppHandle) -> DesktopState {
         signed_in,
         close_to_tray: config.close_to_tray,
         start_at_login: app.autolaunch().is_enabled().unwrap_or(false),
+        dock_badge: config.dock_badge,
+        notifications: config.notifications,
         can_update: updater_pubkey().is_some(),
     }
 }
@@ -362,6 +572,22 @@ fn set_close_to_tray(app: AppHandle, value: bool) {
     save_config(&app);
 }
 
+/// The unread count on the Dock or taskbar icon, on or off.
+#[tauri::command]
+fn set_dock_badge(app: AppHandle, value: bool) {
+    shell(&app).config.lock().unwrap().dock_badge = value;
+    save_config(&app);
+    let count = shell(&app).unread.load(Ordering::Relaxed);
+    set_unread(&app, count);
+}
+
+/// System notifications for rules' "notify me", on or off.
+#[tauri::command]
+fn set_notifications(app: AppHandle, value: bool) {
+    shell(&app).config.lock().unwrap().notifications = value;
+    save_config(&app);
+}
+
 #[tauri::command]
 fn set_start_at_login(app: AppHandle, value: bool) -> Result<(), String> {
     let launcher = app.autolaunch();
@@ -381,6 +607,16 @@ fn set_tray_labels(app: AppHandle, labels: TrayLabels) {
     }
     let count = shell(&app).unread.load(Ordering::Relaxed);
     set_unread(&app, count);
+}
+
+/// The app menu's texts (and the notifications' "untitled"), in the page's
+/// language: `menu.rs` keys to texts.
+#[tauri::command]
+fn set_menu_labels(app: AppHandle, labels: HashMap<String, String>) {
+    *shell(&app).menu_labels.lock().unwrap() = menu::Labels::from_page(labels);
+    if let Err(e) = install_menu(&app) {
+        tracing::warn!(error = %e, "couldn't update the menu");
+    }
 }
 
 /// The page is listening: hand over deep links that arrived before it was.
@@ -427,6 +663,12 @@ impl OpmlQuery {
     }
 }
 
+fn downloads(app: &AppHandle) -> Result<PathBuf, String> {
+    app.path()
+        .download_dir()
+        .map_err(|_| "no Downloads folder".to_string())
+}
+
 /// Saves the OPML export to the Downloads folder and returns its path.
 #[tauri::command]
 async fn export_opml(app: AppHandle, query: Option<OpmlQuery>) -> Result<String, String> {
@@ -442,41 +684,29 @@ async fn export_opml(app: AppHandle, query: Option<OpmlQuery>) -> Result<String,
         return Err(format!("the server answered {}", resp.status()));
     }
     let body = resp.bytes().await.map_err(|e| e.to_string())?;
-    let dir = app
-        .path()
-        .download_dir()
-        .map_err(|_| "no Downloads folder".to_string())?;
-    let path = write_new_file(&dir, "lumen", "opml", &body).map_err(|e| e.to_string())?;
+    let path = files::write_new_file(&downloads(&app)?, "lumen", "opml", &body)
+        .map_err(|e| e.to_string())?;
     Ok(path.display().to_string())
 }
 
-/// Writes `stem.ext`, or `stem-1.ext`, `stem-2.ext`… if taken. Never opens an
-/// existing file, so a planted symlink can't redirect the write.
-fn write_new_file(dir: &Path, stem: &str, ext: &str, body: &[u8]) -> std::io::Result<PathBuf> {
-    use std::io::Write as _;
-    for n in 0..1000 {
-        let path = if n == 0 {
-            dir.join(format!("{stem}.{ext}"))
-        } else {
-            dir.join(format!("{stem}-{n}.{ext}"))
-        };
-        match std::fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(&path)
-        {
-            Ok(mut f) => {
-                f.write_all(body)?;
-                return Ok(path);
-            }
-            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
-            Err(e) => return Err(e),
-        }
-    }
-    Err(std::io::Error::new(
-        std::io::ErrorKind::AlreadyExists,
-        format!("too many {stem}.{ext} files already"),
-    ))
+/// The header that carries an export's suggested file name.
+const FILE_NAME_HEADER: &str = "x-lumen-file-name";
+
+/// Saves a file the page made (the account's data, rules, a quote card) to
+/// the Downloads folder and returns its path. The body is the file's raw
+/// bytes; the name (cleaned up, allowed types only) is a header.
+#[tauri::command]
+fn save_export(app: AppHandle, request: tauri::ipc::Request<'_>) -> Result<String, String> {
+    let tauri::ipc::InvokeBody::Raw(body) = request.body() else {
+        return Err("send the file's bytes".into());
+    };
+    let name = request
+        .headers()
+        .get(FILE_NAME_HEADER)
+        .and_then(|v| v.to_str().ok())
+        .ok_or("the file needs a name")?;
+    let path = files::save_export(&downloads(&app)?, name, body)?;
+    Ok(path.display().to_string())
 }
 
 #[derive(Serialize)]
@@ -485,8 +715,8 @@ struct UpdateInfo {
     notes: Option<String>,
 }
 
-#[tauri::command]
-async fn check_update(app: AppHandle) -> Result<Option<UpdateInfo>, String> {
+/// Looks for an update; keeps it for `install_update`.
+async fn find_update(app: &AppHandle) -> Result<Option<UpdateInfo>, String> {
     use tauri_plugin_updater::UpdaterExt as _;
     if updater_pubkey().is_none() {
         return Err("this build can't update itself".into());
@@ -501,8 +731,13 @@ async fn check_update(app: AppHandle) -> Result<Option<UpdateInfo>, String> {
         version: u.version.clone(),
         notes: u.body.clone(),
     });
-    *shell(&app).update.lock().unwrap() = update;
+    *shell(app).update.lock().unwrap() = update;
     Ok(info)
+}
+
+#[tauri::command]
+async fn check_update(app: AppHandle) -> Result<Option<UpdateInfo>, String> {
+    find_update(&app).await
 }
 
 #[tauri::command]
@@ -518,6 +753,42 @@ async fn install_update(app: AppHandle) -> Result<(), String> {
         .await
         .map_err(|e| format!("the update failed: {e}"))?;
     app.restart();
+}
+
+/// Checks for updates in the background (see `updates.rs`). A new version
+/// is only announced to the page, which offers to install it.
+async fn background_updates(app: AppHandle) {
+    let last = shell(&app).config.lock().unwrap().last_update_check;
+    let mut delay = updates::first_delay(last, updates::now_secs());
+    loop {
+        tokio::time::sleep(delay).await;
+        let result = find_update(&app).await;
+        match &result {
+            Ok(found) => {
+                shell(&app).config.lock().unwrap().last_update_check = Some(updates::now_secs());
+                save_config(&app);
+                if let Some(info) = found
+                    && shell(&app)
+                        .announced
+                        .lock()
+                        .unwrap()
+                        .first_time(&info.version)
+                {
+                    tracing::info!(version = %info.version, "an update is available");
+                    let _ = app.emit_to(
+                        MAIN,
+                        "lumen://update",
+                        UpdateNotice::Available {
+                            version: info.version.clone(),
+                            notes: info.notes.clone(),
+                        },
+                    );
+                }
+            }
+            Err(e) => tracing::info!(error = %e, "background update check failed"),
+        }
+        delay = updates::next_delay(result.is_ok());
+    }
 }
 
 // ── Window ───────────────────────────────────────────────────────────────────
@@ -571,13 +842,14 @@ fn open_external(app: &AppHandle, u: &url::Url) {
     }
 }
 
-fn build_window(app: &AppHandle) -> tauri::Result<WebviewWindow> {
+fn build_window(app: &AppHandle, visible: bool) -> tauri::Result<WebviewWindow> {
     let nav = app.clone();
     let popup = app.clone();
     WebviewWindowBuilder::new(app, MAIN, WebviewUrl::App("index.html".into()))
         .title("Lumen")
         .inner_size(1280.0, 820.0)
         .min_inner_size(720.0, 480.0)
+        .visible(visible)
         .on_navigation(move |u| {
             if is_app_url(u) || is_embed_url(u) {
                 return true;
@@ -598,27 +870,41 @@ fn main() {
             tracing_subscriber::EnvFilter::try_from_default_env().unwrap_or_else(|_| "info".into()),
         )
         .init();
+    let hidden = starts_hidden(std::env::args());
 
     let mut builder = tauri::Builder::default()
         // First, so a second launch hands over to this one before anything
         // else starts (its deep links arrive through the deep-link plugin).
-        .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
-            show_main(app);
+        .plugin(tauri_plugin_single_instance::init(|app, args, _cwd| {
+            if !starts_hidden(&args) {
+                show_main(app);
+            }
         }))
         .plugin(tauri_plugin_deep_link::init())
         .plugin(tauri_plugin_opener::init())
-        .plugin(tauri_plugin_window_state::Builder::default().build())
-        // Off until the person turns it on in Settings.
+        .plugin(tauri_plugin_notification::init())
+        // Size, position and the like; whether the window shows is the
+        // app's call (start at login keeps it in the tray).
+        .plugin(
+            tauri_plugin_window_state::Builder::default()
+                .with_state_flags(
+                    tauri_plugin_window_state::StateFlags::all()
+                        - tauri_plugin_window_state::StateFlags::VISIBLE,
+                )
+                .build(),
+        )
+        // Off until the person turns it on in Settings; a login launch
+        // stays in the tray.
         .plugin(tauri_plugin_autostart::init(
             tauri_plugin_autostart::MacosLauncher::LaunchAgent,
-            None,
+            Some(vec![HIDDEN_ARG]),
         ));
     if let Some(key) = updater_pubkey() {
         builder = builder.plugin(tauri_plugin_updater::Builder::new().pubkey(key).build());
     }
 
     let app = builder
-        .setup(|app| {
+        .setup(move |app| {
             let handle = app.handle().clone();
             let config_dir = app.path().app_config_dir()?;
             let config = Config::load(&config_dir);
@@ -638,12 +924,19 @@ fn main() {
                 events_stop: Mutex::new(None),
                 unread: AtomicU32::new(0),
                 labels: Mutex::new(TrayLabels::default()),
+                menu_labels: Mutex::new(menu::Labels::default()),
+                tray_unread: Mutex::new(None),
+                always_on_top: AtomicBool::new(false),
                 pending_links: Mutex::new(Vec::new()),
                 page_ready: AtomicBool::new(false),
                 update: Mutex::new(None),
+                announced: Mutex::new(updates::Announced::default()),
+                notify_throttle: Mutex::new(notify::Throttle::default()),
             });
-            build_window(&handle)?;
+            build_window(&handle, !hidden)?;
+            install_menu(&handle)?;
             build_tray(&handle)?;
+            install_notification_clicks(&handle);
             install_deep_links(&handle);
             if let Some(conn) = conn {
                 let h = handle.clone();
@@ -653,8 +946,12 @@ fn main() {
                     }
                 });
             }
+            if updater_pubkey().is_some() {
+                tauri::async_runtime::spawn(background_updates(handle.clone()));
+            }
             Ok(())
         })
+        .on_menu_event(|app, event| on_menu(app, event.id().as_ref()))
         .on_window_event(|window, event| {
             if let WindowEvent::CloseRequested { api, .. } = event
                 && window.label() == MAIN
@@ -680,6 +977,10 @@ fn main() {
             export_opml,
             check_update,
             install_update,
+            set_dock_badge,
+            set_notifications,
+            set_menu_labels,
+            save_export,
         ])
         .build(tauri::generate_context!())
         .expect("the Lumen desktop app starts");
@@ -797,33 +1098,6 @@ mod tests {
     }
 
     #[test]
-    fn exports_never_follow_existing_files() {
-        let dir = tempfile::tempdir().unwrap();
-        let first = write_new_file(dir.path(), "lumen", "opml", b"a").unwrap();
-        assert_eq!(first, dir.path().join("lumen.opml"));
-        let second = write_new_file(dir.path(), "lumen", "opml", b"b").unwrap();
-        assert_eq!(second, dir.path().join("lumen-1.opml"));
-        assert_eq!(std::fs::read(&first).unwrap(), b"a");
-        assert_eq!(std::fs::read(&second).unwrap(), b"b");
-    }
-
-    #[cfg(unix)]
-    #[test]
-    fn exports_skip_planted_symlinks() {
-        let dir = tempfile::tempdir().unwrap();
-        let target = dir.path().join("victim");
-        std::fs::write(&target, b"keep").unwrap();
-        std::os::unix::fs::symlink(&target, dir.path().join("lumen.opml")).unwrap();
-        // A dangling link counts as taken too.
-        std::os::unix::fs::symlink(dir.path().join("nowhere"), dir.path().join("lumen-1.opml"))
-            .unwrap();
-        let path = write_new_file(dir.path(), "lumen", "opml", b"new").unwrap();
-        assert_eq!(path, dir.path().join("lumen-2.opml"));
-        assert_eq!(std::fs::read(&target).unwrap(), b"keep");
-        assert!(!dir.path().join("nowhere").exists());
-    }
-
-    #[test]
     fn capabilities_are_minimal() {
         let cap: Value =
             serde_json::from_str(include_str!("../capabilities/default.json")).unwrap();
@@ -851,7 +1125,62 @@ mod tests {
                 "allow-export-opml",
                 "allow-check-update",
                 "allow-install-update",
+                "allow-set-dock-badge",
+                "allow-set-notifications",
+                "allow-set-menu-labels",
+                "allow-save-export",
             ]
         );
+    }
+
+    /// Start at login passes `--hidden`; the app then stays in the tray.
+    #[test]
+    fn login_launches_start_hidden() {
+        assert!(starts_hidden(["/Applications/Lumen.app/x", "--hidden"]));
+        assert!(!starts_hidden(["/Applications/Lumen.app/x"]));
+        // The program's own path doesn't count, nor look-alikes.
+        assert!(!starts_hidden(["--hidden"]));
+        assert!(!starts_hidden(["lumen", "--hidden=no", "-hidden"]));
+        assert!(starts_hidden(["lumen", "lumen://entry/1", "--hidden"]));
+    }
+
+    #[test]
+    fn the_badge_can_be_turned_off() {
+        assert_eq!(badge_count(7, true), Some(7));
+        assert_eq!(badge_count(0, true), None);
+        assert_eq!(badge_count(7, false), None);
+    }
+
+    #[test]
+    fn tray_labels_fill_in_the_count() {
+        let l = TrayLabels::default();
+        assert_eq!(unread_text(&l, 3), "3 unread");
+        // An older page that doesn't send the refresh label still works.
+        let l: TrayLabels =
+            serde_json::from_str(r#"{"open":"打开","quit":"退出","unread":"{count} 未读"}"#)
+                .unwrap();
+        assert_eq!(unread_text(&l, 2), "2 未读");
+        assert_eq!(l.refresh, "Refresh all feeds");
+    }
+
+    /// Podcasts and videos over plain `http:` play, as on the web (the
+    /// server's CSP allows `media-src http:` too). Pictures stay `https:`
+    /// (lu-463).
+    #[test]
+    fn csp_media_matches_the_web() {
+        let c = config();
+        let csp = c["app"]["security"]["csp"].as_str().unwrap();
+        let directive = |name: &str| -> Vec<&str> {
+            csp.split(';')
+                .find(|d| d.trim().starts_with(name))
+                .unwrap()
+                .split_whitespace()
+                .skip(1)
+                .collect()
+        };
+        assert!(directive("media-src").contains(&"http:"));
+        assert!(directive("media-src").contains(&"https:"));
+        assert!(!directive("img-src").contains(&"http:"));
+        assert!(!directive("frame-src").contains(&"http:"));
     }
 }

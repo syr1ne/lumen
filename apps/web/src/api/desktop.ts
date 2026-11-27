@@ -3,6 +3,7 @@
 // browsers never load it.
 
 import { createQuery } from "@tanstack/solid-query";
+import { t } from "../i18n";
 import { keys } from "./queries";
 import { isDesktop, shellInvoke } from "./transport";
 
@@ -13,15 +14,83 @@ export interface DesktopState {
   signed_in: boolean;
   close_to_tray: boolean;
   start_at_login: boolean;
+  /** The unread count on the Dock or taskbar icon. */
+  dock_badge: boolean;
+  /** System notifications for rules' "notify me" while in the background. */
+  notifications: boolean;
   can_update: boolean;
 }
 
 export type DeepLink = { kind: "subscribe"; url: string } | { kind: "entry"; id: number };
 
-function invoke<T>(command: string, args: Record<string, unknown> = {}): Promise<T> {
+/** `lumen://update`: what an update check found. */
+export type UpdateNotice =
+  | { status: "available"; version: string; notes: string | null }
+  | { status: "none" }
+  | { status: "error"; message: string };
+
+/**
+ * The app menu's texts (apps/desktop/src/menu.rs `DEFAULT_LABELS`; the
+ * locales' `shell.*` keys, which a test holds to this list).
+ */
+export const SHELL_LABELS = [
+  "about",
+  "account",
+  "add_feed",
+  "always_on_top",
+  "bring_all_to_front",
+  "check_updates",
+  "close_window",
+  "copy",
+  "cut",
+  "discover",
+  "edit",
+  "file",
+  "fullscreen",
+  "help",
+  "hide",
+  "hide_others",
+  "import_export",
+  "maximize",
+  "minimize",
+  "palette",
+  "paste",
+  "quit",
+  "redo",
+  "refresh_all",
+  "reload",
+  "select_all",
+  "services",
+  "settings",
+  "show_all",
+  "shortcuts",
+  "switch_server",
+  "undo",
+  "untitled",
+  "view",
+  "website",
+  "window",
+  "zoom",
+] as const;
+
+/** The menu's texts in the app's language. */
+export function shellLabels(): Record<string, string> {
+  return Object.fromEntries(SHELL_LABELS.map((k) => [k, t(`shell.${k}`)]));
+}
+
+/** A file name the shell accepts: ASCII letters, digits, `-`, `_`, `.`. */
+export function exportName(name: string): string {
+  return name.replace(/[^A-Za-z0-9._-]/g, "-");
+}
+
+function invoke<T>(
+  command: string,
+  args: Record<string, unknown> | Uint8Array = {},
+  options?: { headers: Record<string, string> },
+): Promise<T> {
   const call = shellInvoke();
   if (!call) return Promise.reject(new Error("not in the desktop app"));
-  return call(command, args) as Promise<T>;
+  return (options ? call(command, args, options) : call(command, args)) as Promise<T>;
 }
 
 export const desktop = {
@@ -31,14 +100,25 @@ export const desktop = {
   disconnect: () => invoke<void>("disconnect_server"),
   setCloseToTray: (value: boolean) => invoke<void>("set_close_to_tray", { value }),
   setStartAtLogin: (value: boolean) => invoke<void>("set_start_at_login", { value }),
-  setTrayLabels: (labels: { open: string; quit: string; unread: string }) =>
+  setDockBadge: (value: boolean) => invoke<void>("set_dock_badge", { value }),
+  setNotifications: (value: boolean) => invoke<void>("set_notifications", { value }),
+  setTrayLabels: (labels: { open: string; quit: string; unread: string; refresh: string }) =>
     invoke<void>("set_tray_labels", { labels }),
+  setMenuLabels: (labels: Record<string, string>) => invoke<void>("set_menu_labels", { labels }),
   takeDeepLinks: () => invoke<DeepLink[]>("take_deep_links"),
   /**
    * Saves the OPML export to Downloads; returns the file's path. `query`
    * takes `GET /api/v1/opml`'s options (folder, layout, rsshub).
    */
   exportOpml: (query: Record<string, string> = {}) => invoke<string>("export_opml", { query }),
+  /**
+   * Saves a file the page made to Downloads (allowed types only: json, opml,
+   * xml, png, txt, csv, md); returns its path.
+   */
+  saveExport: async (blob: Blob, name: string) =>
+    invoke<string>("save_export", new Uint8Array(await blob.arrayBuffer()), {
+      headers: { "x-lumen-file-name": exportName(name) },
+    }),
   checkUpdate: () => invoke<{ version: string; notes: string | null } | null>("check_update"),
   installUpdate: () => invoke<void>("install_update"),
 };

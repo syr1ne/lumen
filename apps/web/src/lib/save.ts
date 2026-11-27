@@ -1,0 +1,30 @@
+// Saving a file the page made (an export, a quote card). Browsers download
+// it through a temporary link; the desktop app can't, so the shell writes it
+// to Downloads (never over an existing file) and we say where.
+
+import { desktop, shellMessage } from "../api/desktop";
+import { isDesktop } from "../api/transport";
+import { toast } from "../components/Toasts";
+import { t } from "../i18n";
+
+/** Saves `blob` as `name`. Rejects if the desktop app couldn't save it. */
+export async function saveBlob(blob: Blob, name: string): Promise<void> {
+  if (isDesktop()) {
+    let path: string;
+    try {
+      path = await desktop.saveExport(blob, name);
+    } catch (e) {
+      throw new Error(t("error.invalid", { detail: shellMessage(e) }));
+    }
+    toast({ title: t("desktop.saved_to", { path }) });
+    return;
+  }
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = name;
+  document.body.append(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 10_000);
+}

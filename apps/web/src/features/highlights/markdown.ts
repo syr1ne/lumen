@@ -4,8 +4,8 @@
 
 import { toast } from "../../components/Toasts";
 import { t } from "../../i18n";
+import { saveBlob } from "../../lib/save";
 import { markdownLink } from "../reader/extras";
-import { saveBlob } from "../settings/forms";
 import { fetchHighlightPage, type HighlightFilter, type ListedHighlight } from "./data";
 
 export interface EntryInfo {
@@ -86,6 +86,6 @@ export async function exportAll(filter: HighlightFilter): Promise<void> {
     return;
   }
   const text = allMarkdown(t("highlights.title"), all, t("entry.untitled"));
-  saveBlob(new Blob([text], { type: "text/markdown" }), "lumen-highlights.md");
+  await saveBlob(new Blob([text], { type: "text/markdown" }), "lumen-highlights.md");
   toast({ title: t("highlights.exported", { n: all.length }) });
 }

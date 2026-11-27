@@ -21,7 +21,11 @@ export interface ShellResponse {
   body: string;
 }
 
-type Invoke = (command: string, args: Record<string, unknown>) => Promise<unknown>;
+type Invoke = (
+  command: string,
+  args: Record<string, unknown> | Uint8Array,
+  options?: { headers: Record<string, string> },
+) => Promise<unknown>;
 
 interface TauriWindow {
   __TAURI_INTERNALS__?: { invoke: Invoke };

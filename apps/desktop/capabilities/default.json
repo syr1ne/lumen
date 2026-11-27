@@ -1,7 +1,7 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
-  "description": "The bundled web client in the main window: listening to events (live updates, deep links, sign-out) and the shell's own commands. No filesystem, shell or HTTP plugins: the page reaches the server only through api_request.",
+  "description": "The bundled web client in the main window: listening to events (live updates, deep links, sign-out) and the shell's own commands. No filesystem, shell, notification or HTTP plugins: the page reaches the server only through api_request, and files only through the shell's save-to-Downloads commands.",
   "windows": ["main"],
   "local": true,
   "permissions": [
@@ -17,6 +17,10 @@
     "allow-take-deep-links",
     "allow-export-opml",
     "allow-check-update",
-    "allow-install-update"
+    "allow-install-update",
+    "allow-set-dock-badge",
+    "allow-set-notifications",
+    "allow-set-menu-labels",
+    "allow-save-export"
   ]
 }

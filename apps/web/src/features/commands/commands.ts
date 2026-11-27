@@ -57,7 +57,7 @@ import {
   setSmartDialog,
 } from "../layout/ui";
 import { visibleViews } from "../layout/views";
-import { refreshScope } from "../library/actions";
+import { refreshFeeds, refreshScope } from "../library/actions";
 import { collapseAll, collapsed, expandAll, toggleFolder } from "../library/sidebarState";
 import { buildTree } from "../library/tree";
 import { rateLabel } from "../media/PlayerBar";
@@ -413,6 +413,7 @@ export function useCommands(state: ReaderState, timeline: () => TimelineHandle |
     "sub.collapse_all": () => collapseAll(library()?.folders.map((f) => f.id) ?? []),
     "sub.expand_all": () => expandAll(),
     "sub.manager": () => setFeedManagerOpen(true),
+    "app.refresh_all": () => void refreshFeeds(),
     "app.new_folder": () => setNewFolderOpen(true),
     "focus.sidebar": () => focusPane("sidebar"),
     "focus.timeline": () => focusPane("list"),
