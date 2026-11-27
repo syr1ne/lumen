@@ -34,6 +34,9 @@ pub enum Event {
     LibraryChanged,
     /// A feed's fetch status (title, error) changed.
     FeedUpdated { feed_id: i64 },
+    /// The account's UI preferences were saved (possibly on another device);
+    /// clients holding an older `version` load them again.
+    PreferencesChanged { version: i64 },
     /// A rule with a "notify" action matched a new entry. There is no push
     /// channel yet; clients show it while they are open.
     Notify {
@@ -55,6 +58,7 @@ impl Event {
             Event::EntriesBulkChanged => "entries_bulk_changed",
             Event::LibraryChanged => "library_changed",
             Event::FeedUpdated { .. } => "feed_updated",
+            Event::PreferencesChanged { .. } => "preferences_changed",
             Event::Notify { .. } => "notify",
             Event::Resync => "resync",
         }
@@ -167,6 +171,7 @@ mod tests {
             Event::EntriesBulkChanged,
             Event::LibraryChanged,
             Event::FeedUpdated { feed_id: 1 },
+            Event::PreferencesChanged { version: 3 },
             Event::Notify {
                 entry_id: 1,
                 feed_id: 2,

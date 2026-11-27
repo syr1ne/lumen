@@ -37,6 +37,33 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/account/preferences": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get the account's UI preferences.
+         * @description An account that never saved any gets an empty document at version 0.
+         */
+        get: operations["get_preferences"];
+        /**
+         * Replace the account's UI preferences.
+         * @description Send the whole document with the `version` it was based on. If another
+         *     device saved in between, the answer is 409 (`stale`) and nothing is
+         *     saved: load them again, merge, and retry. The other devices hear about a
+         *     save through the `preferences_changed` event.
+         */
+        put: operations["put_preferences"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/account/sessions": {
         parameters: {
             query?: never;
@@ -1061,6 +1088,11 @@ export interface components {
             /** @enum {string} */
             type: "feed_updated";
         } | {
+            /** @enum {string} */
+            type: "preferences_changed";
+            /** Format: int64 */
+            version: number;
+        } | {
             /** Format: int64 */
             entry_id: number;
             /** Format: int64 */
@@ -1301,6 +1333,36 @@ export interface components {
              *     sessions and devices were signed out.
              */
             password: string;
+        };
+        /** @description The account's preferences. */
+        Preferences: {
+            /** @description Preference name → value. Names and values are the clients' own. */
+            prefs: {
+                [key: string]: unknown;
+            };
+            /**
+             * Format: date-time
+             * @description When they were last saved; `null` until the first save.
+             */
+            updated_at?: string | null;
+            /**
+             * Format: int64
+             * @description 0 until the first save; each save that changes something adds one.
+             */
+            version: number;
+        };
+        PreferencesPut: {
+            /** @description The whole document (it replaces the stored one). */
+            prefs: {
+                [key: string]: unknown;
+            };
+            /**
+             * Format: int64
+             * @description The version this document was based on (0 if there was none). When
+             *     the stored version differs, nothing is saved and the answer is 409.
+             *     Leave it out to overwrite whatever is stored.
+             */
+            version?: number | null;
         };
         ProfilePatch: {
             name: string;
@@ -1737,6 +1799,74 @@ export interface operations {
                 content?: never;
             };
             401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    get_preferences: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Preferences"];
+                };
+            };
+        };
+    };
+    put_preferences: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PreferencesPut"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Preferences"];
+                };
+            };
+            /** @description Changed on another device since `version` */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Larger than 64 KB */
+            413: {
                 headers: {
                     [name: string]: unknown;
                 };
