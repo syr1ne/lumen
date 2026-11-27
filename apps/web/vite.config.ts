@@ -15,6 +15,9 @@ export default defineConfig({
     target: "es2022",
     // The desktop shell bundles this folder (apps/desktop/tauri.conf.json).
     outDir: "dist",
+    // Fonts stay files: the CSP allows fonts only from this origin
+    // (`font-src 'self'`), so small subsets inlined as data: URLs were blocked.
+    assetsInlineLimit: (file) => (/\.(woff2?|ttf|otf)$/.test(file) ? false : undefined),
   },
   server: {
     // `pnpm dev`: the API on a local lumen-server (LUMEN_API, default
