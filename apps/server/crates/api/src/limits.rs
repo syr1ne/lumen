@@ -45,6 +45,10 @@ const EXPORT_WINDOW: Duration = Duration::from_secs(60 * 60);
 /// window: each scans up to 1,000 entries; the editor asks as you type.
 const RULE_PREVIEWS: u32 = 60;
 const RULE_PREVIEW_WINDOW: Duration = Duration::from_secs(60);
+/// Test notifications allowed per account in the window (each waits for
+/// every push service the account's browsers use).
+const PUSH_TESTS: u32 = 5;
+const PUSH_TEST_WINDOW: Duration = Duration::from_secs(60);
 /// Most keys remembered; past this the oldest are dropped.
 const MAX_TRACKED: usize = 50_000;
 
@@ -129,6 +133,7 @@ pub struct RateLimits {
     export: Counter,
     rule_preview: Counter,
     fetch: Counter,
+    push_test: Counter,
 }
 
 impl Default for RateLimits {
@@ -140,6 +145,7 @@ impl Default for RateLimits {
             export: Counter::new(EXPORT_WINDOW),
             rule_preview: Counter::new(RULE_PREVIEW_WINDOW),
             fetch: Counter::new(FETCH_WINDOW),
+            push_test: Counter::new(PUSH_TEST_WINDOW),
         }
     }
 }
@@ -260,6 +266,22 @@ impl RateLimits {
     }
 }
 
+impl RateLimits {
+    /// Counts a test notification by `user_id`.
+    pub fn take_push_test(&self, user_id: i64) -> Result<(), ApiError> {
+        if self
+            .push_test
+            .try_take(&[(key("push_test", &user_id.to_string()), PUSH_TESTS)])
+        {
+            Ok(())
+        } else {
+            Err(ApiError::too_many(
+                "too many test notifications; wait a minute and try again",
+            ))
+        }
+    }
+}
+
 /// The client's address (see [`client_addr`]).
 pub struct ClientAddr(pub String);
 
@@ -330,6 +352,16 @@ mod tests {
         }
         assert!(limits.take_rule_preview(7).is_err());
         assert!(limits.take_rule_preview(8).is_ok());
+    }
+
+    #[test]
+    fn push_test_limit_per_account() {
+        let limits = RateLimits::default();
+        for _ in 0..PUSH_TESTS {
+            limits.take_push_test(3).unwrap();
+        }
+        assert!(limits.take_push_test(3).is_err());
+        assert!(limits.take_push_test(4).is_ok());
     }
 
     #[test]

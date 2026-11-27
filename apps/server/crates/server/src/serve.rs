@@ -145,6 +145,10 @@ pub async fn serve(
         .load_settings()
         .await
         .map_err(|e| format!("applying the saved server settings: {e:?}"))?;
+    state
+        .start_push(&config.push())
+        .await
+        .map_err(|e| format!("setting up Web Push: {e}"))?;
 
     let worker = Arc::new(Worker {
         store: store.clone(),
@@ -155,6 +159,7 @@ pub async fn serve(
             events,
             hosts: HostLimits::new(config.fetch_per_host),
             rules: state.rules.clone(),
+            push: state.push.clone(),
         }),
         wakeup,
         concurrency: config.fetch_workers,

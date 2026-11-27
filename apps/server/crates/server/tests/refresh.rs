@@ -6,6 +6,7 @@ use futures::StreamExt;
 use lumen_api::{
     events::{Event, Events},
     fetch_settings::{Effective, LiveSettings, RefreshIntervals},
+    push::PushSlot,
     rules::RuleCache,
 };
 use lumen_core::{FetchSettings, Fetcher, Guard, PrivateNetworks, RsshubInstance, RsshubSettings};
@@ -71,6 +72,7 @@ async fn setup(pool: sqlx::PgPool) -> Setup {
         events: events.clone(),
         hosts: HostLimits::new(2),
         rules: RuleCache::default(),
+        push: PushSlot::default(),
     });
     Setup {
         store,
@@ -234,6 +236,7 @@ async fn rsshub_routes_fall_back_and_send_keys(pool: sqlx::PgPool) {
         events: s.events.clone(),
         hosts: HostLimits::new(2),
         rules: RuleCache::default(),
+        push: PushSlot::default(),
     };
     let feed = s.store.upsert_feed("rsshub://github/x").await.unwrap();
     assert!(matches!(
@@ -726,4 +729,162 @@ async fn page_to_feed_feeds_are_scraped(pool: sqlx::PgPool) {
     let orphan = s.store.upsert_feed("scrape://missing").await.unwrap();
     let outcome = s.refresher.refresh(orphan.id).await.unwrap();
     assert_eq!(outcome, Outcome::Failed { error_count: 1 });
+}
+
+#[sqlx::test(migrator = "lumen_store::MIGRATOR")]
+async fn notify_rules_push_except_for_muted_feeds(pool: sqlx::PgPool) {
+    use lumen_api::push::{Push, PushConfig};
+    use lumen_core::webpush::EndpointPolicy;
+    use lumen_store::{NewPushSubscription, SessionKind, SubscriptionPatch};
+
+    let mut s = setup(pool).await;
+    let server = MockServer::start().await;
+    for p in ["/a.xml", "/b.xml"] {
+        Mock::given(method("GET"))
+            .and(path(p))
+            .respond_with(
+                ResponseTemplate::new(200)
+                    .insert_header("content-type", "application/rss+xml")
+                    .set_body_string(RSS),
+            )
+            .mount(&server)
+            .await;
+    }
+    Mock::given(method("POST"))
+        .and(path("/push/1"))
+        .and(header("content-encoding", "aes128gcm"))
+        .respond_with(ResponseTemplate::new(201))
+        .mount(&server)
+        .await;
+
+    let push = PushSlot::default();
+    push.set(
+        Push::start(
+            s.store.clone(),
+            &PushConfig {
+                private_key: None,
+                subject: "mailto:test@example.com".into(),
+                policy: EndpointPolicy::AllowLocal,
+            },
+        )
+        .await
+        .unwrap(),
+    );
+    let refresher = Refresher {
+        store: s.store.clone(),
+        fetcher: s.refresher.fetcher.clone(),
+        settings: settings(None),
+        events: s.events.clone(),
+        hosts: HostLimits::new(2),
+        rules: RuleCache::default(),
+        push,
+    };
+    s.refresher = Arc::new(refresher);
+
+    let a = s
+        .store
+        .upsert_feed(&format!("{}/a.xml", server.uri()))
+        .await
+        .unwrap();
+    let b = s
+        .store
+        .upsert_feed(&format!("{}/b.xml", server.uri()))
+        .await
+        .unwrap();
+    s.store
+        .subscribe(s.user, a.id, &NewSubscription::default())
+        .await
+        .unwrap();
+    let sub_b = s
+        .store
+        .subscribe(s.user, b.id, &NewSubscription::default())
+        .await
+        .unwrap();
+    s.store
+        .update_subscription(
+            s.user,
+            sub_b.id,
+            &SubscriptionPatch {
+                mute_notifications: Some(true),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+    // One rule for every feed: notify about "Second".
+    s.store
+        .create_rule(
+            s.user,
+            &RuleInput {
+                name: "ping".into(),
+                enabled: true,
+                sort_order: None,
+                trigger: "new_entry".into(),
+                scope_folder_id: None,
+                scope_feed_id: None,
+                conditions: json!({"any": [[{"field": "entry_title", "op": "eq", "value": "second"}]]}),
+                actions: json!([{"type": "notify"}]),
+                version: None,
+            },
+        )
+        .await
+        .unwrap();
+    let session = s
+        .store
+        .create_session(s.user, b"push", SessionKind::Browser, "", None, None)
+        .await
+        .unwrap();
+    s.store
+        .upsert_push_subscription(
+            s.user,
+            session.id,
+            &NewPushSubscription {
+                endpoint: format!("{}/push/1", server.uri()),
+                // RFC 8291's example browser key.
+                p256dh: "BCVxsr7N_eNgVRqvHtD0zTZsEc6-VV-JvLexhqUzORcxaOzi6-AYWXvTBHm4bjyPjs7Vd8pZGH6SRpkNtoIAiw4".into(),
+                auth: "BTBZMqHH6r4Tts7J_aSIgg".into(),
+                name: "Test".into(),
+            },
+        )
+        .await
+        .unwrap();
+
+    let pushes = || async {
+        server
+            .received_requests()
+            .await
+            .unwrap()
+            .iter()
+            .filter(|r| r.url.path() == "/push/1")
+            .count()
+    };
+    let mut events = Box::pin(s.events.stream(s.user));
+    s.refresher.refresh(a.id).await.unwrap();
+    assert!(matches!(
+        events.next().await,
+        Some(Event::EntriesAdded { .. })
+    ));
+    assert!(matches!(events.next().await, Some(Event::Notify { .. })));
+    // Pushes are sent in the background.
+    for _ in 0..100 {
+        if pushes().await > 0 {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    }
+    assert_eq!(pushes().await, 1);
+
+    // The muted feed: entries arrive, no notification, no push.
+    s.refresher.refresh(b.id).await.unwrap();
+    // Feed A's title update, then feed B's entries and title.
+    assert!(matches!(events.next().await, Some(Event::FeedUpdated { feed_id }) if feed_id == a.id));
+    assert!(
+        matches!(events.next().await, Some(Event::EntriesAdded { feed_id, .. }) if feed_id == b.id)
+    );
+    assert!(matches!(events.next().await, Some(Event::FeedUpdated { feed_id }) if feed_id == b.id));
+    tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+    assert_eq!(pushes().await, 1);
+    let devices = s.store.push_devices(s.user, session.id).await.unwrap();
+    assert!(devices[0].last_sent_at.is_some());
+    assert!(devices[0].last_error.is_none());
 }

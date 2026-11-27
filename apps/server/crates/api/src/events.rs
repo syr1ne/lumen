@@ -42,8 +42,9 @@ pub enum Event {
     PlaybackChanged { entry_id: i64 },
     /// Many entries' playback changed at once: load recent playback again.
     PlaybackBulkChanged,
-    /// A rule with a "notify" action matched a new entry. There is no push
-    /// channel yet; clients show it while they are open.
+    /// A rule with a "notify" action matched a new entry. Open clients show
+    /// it; browsers that turned push on also get it as a Web Push (see
+    /// `push`).
     Notify {
         entry_id: i64,
         feed_id: i64,

@@ -2910,6 +2910,180 @@
         }
       }
     },
+    "/api/v1/push": {
+      "get": {
+        "tags": [
+          "push"
+        ],
+        "summary": "Push key and devices.",
+        "description": "The public key is what browsers subscribe with; the devices are your\nbrowsers that receive notifications.",
+        "operationId": "push_info",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PushInfo"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/push/subscriptions": {
+      "post": {
+        "tags": [
+          "push"
+        ],
+        "summary": "Turn push on for this browser.",
+        "description": "Stores the browser's subscription for this session (signing out removes\nit). Subscribing an endpoint again updates it; an endpoint another\naccount used on this browser moves to you. Answers the device.",
+        "operationId": "push_subscribe",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PushSubscribe"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PushDevice"
+                }
+              }
+            }
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/push/subscriptions/{id}": {
+      "delete": {
+        "tags": [
+          "push"
+        ],
+        "summary": "Turn push off for one of your browsers.",
+        "operationId": "delete_push_subscription",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "204": {},
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/push/test": {
+      "post": {
+        "tags": [
+          "push"
+        ],
+        "summary": "Send a test notification.",
+        "description": "To one of your browsers (`id`) or all of them. Waits for the push\nservices' answers and reports them; expired subscriptions are removed.",
+        "operationId": "push_test",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PushTest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PushReport"
+                }
+              }
+            }
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/push/unsubscribe": {
+      "post": {
+        "tags": [
+          "push"
+        ],
+        "summary": "Turn push off for a browser by its endpoint.",
+        "description": "Used by the browser itself, which knows its endpoint. Answers 204 even\nwhen the endpoint wasn't yours or is already gone.",
+        "operationId": "push_unsubscribe",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PushUnsubscribe"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {}
+        }
+      }
+    },
     "/api/v1/refresh": {
       "post": {
         "tags": [
@@ -5100,7 +5274,7 @@
           },
           {
             "type": "object",
-            "description": "A rule with a \"notify\" action matched a new entry. There is no push\nchannel yet; clients show it while they are open.",
+            "description": "A rule with a \"notify\" action matched a new entry. Open clients show\nit; browsers that turned push on also get it as a Web Push (see\n`push`).",
             "required": [
               "entry_id",
               "feed_id",
@@ -6898,6 +7072,165 @@
           }
         }
       },
+      "PushDevice": {
+        "type": "object",
+        "description": "A browser that receives pushes, as its owner sees it (no keys).",
+        "required": [
+          "id",
+          "name",
+          "endpoint",
+          "created_at",
+          "current"
+        ],
+        "properties": {
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "current": {
+            "type": "boolean",
+            "description": "Whether this row belongs to the session asking."
+          },
+          "endpoint": {
+            "type": "string",
+            "description": "The browser's address at its push service (the client compares it\nwith its own subscription to find \"this browser\")."
+          },
+          "id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "last_error": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Why the last delivery failed; cleared by the next success."
+          },
+          "last_sent_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "When a notification last reached the push service."
+          },
+          "name": {
+            "type": "string",
+            "description": "\"Chrome on macOS\"."
+          }
+        }
+      },
+      "PushInfo": {
+        "type": "object",
+        "description": "The server's push key and your browsers that receive pushes.",
+        "required": [
+          "devices"
+        ],
+        "properties": {
+          "devices": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PushDevice"
+            },
+            "description": "Newest first; `current` marks the ones this session made."
+          },
+          "public_key": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The VAPID public key (base64url) for `PushManager.subscribe`;\n`null` when push isn't set up on this server."
+          }
+        }
+      },
+      "PushKeys": {
+        "type": "object",
+        "required": [
+          "p256dh",
+          "auth"
+        ],
+        "properties": {
+          "auth": {
+            "type": "string"
+          },
+          "p256dh": {
+            "type": "string"
+          }
+        }
+      },
+      "PushReport": {
+        "type": "object",
+        "description": "The outcome of sending to a user's browsers.",
+        "required": [
+          "sent",
+          "failed",
+          "removed"
+        ],
+        "properties": {
+          "failed": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Refused or unreachable (the device list shows why).",
+            "minimum": 0
+          },
+          "removed": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Subscriptions the push service no longer knew; removed.",
+            "minimum": 0
+          },
+          "sent": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Accepted by the push service.",
+            "minimum": 0
+          }
+        }
+      },
+      "PushSubscribe": {
+        "type": "object",
+        "description": "`PushSubscription.toJSON()`, plus a name for the device list.",
+        "required": [
+          "endpoint",
+          "keys"
+        ],
+        "properties": {
+          "endpoint": {
+            "type": "string"
+          },
+          "keys": {
+            "$ref": "#/components/schemas/PushKeys"
+          },
+          "name": {
+            "type": "string",
+            "description": "\"Chrome on macOS\" (at most 100 characters)."
+          }
+        }
+      },
+      "PushTest": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "One browser; absent: all of yours."
+          }
+        }
+      },
+      "PushUnsubscribe": {
+        "type": "object",
+        "required": [
+          "endpoint"
+        ],
+        "properties": {
+          "endpoint": {
+            "type": "string"
+          }
+        }
+      },
       "RefreshIntervals": {
         "type": "object",
         "description": "How often feeds are checked: the automatic schedule stays within these,\nand new feeds start at the default.",
@@ -8270,7 +8603,8 @@
           "created_at",
           "unread_count",
           "error_count",
-          "paused"
+          "paused",
+          "mute_notifications"
         ],
         "properties": {
           "created_at": {
@@ -8351,6 +8685,10 @@
             ],
             "format": "date-time"
           },
+          "mute_notifications": {
+            "type": "boolean",
+            "description": "Rules' \"notify me\" stays silent for this feed."
+          },
           "paused": {
             "type": "boolean",
             "description": "Not fetched while paused (unless another subscriber still follows\nthe feed)."
@@ -8415,6 +8753,13 @@
               "null"
             ],
             "description": "Leave the feed out of the All timelines; `null` follows the folder."
+          },
+          "mute_notifications": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "Keep rules' \"notify me\" silent for this feed (no live notification,\nno push)."
           },
           "paused": {
             "type": [
@@ -8499,6 +8844,9 @@
               "boolean",
               "null"
             ]
+          },
+          "mute_notifications": {
+            "type": "boolean"
           },
           "paused": {
             "type": "boolean"
@@ -8765,6 +9113,10 @@
     {
       "name": "smart_folders",
       "description": "Saved queries with their own timeline"
+    },
+    {
+      "name": "push",
+      "description": "Web Push: your browsers that receive notifications"
     },
     {
       "name": "events",

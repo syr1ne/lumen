@@ -27,6 +27,7 @@ pub mod meta;
 pub mod playback;
 pub mod preferences;
 pub mod public;
+pub mod push;
 pub mod rules;
 pub mod settings;
 pub mod smart_folders;
@@ -96,6 +97,9 @@ pub struct Inner {
     pub image_cache: Arc<image_cache::ImageCache>,
     /// The RSSHub route catalogue, downloaded on first use.
     pub rsshub_catalogue: discovery::RouteCatalogue,
+    /// Web Push, once [`AppState::start_push`] ran; the refresh worker
+    /// shares it (`AppState::push.clone()`).
+    pub push: push::PushSlot,
 }
 
 impl Deref for AppState {
@@ -136,6 +140,7 @@ impl AppState {
             live,
             image_cache,
             rsshub_catalogue: discovery::RouteCatalogue::default(),
+            push: push::PushSlot::default(),
         }))
     }
 
@@ -313,6 +318,14 @@ pub fn router(state: AppState) -> Router {
                 .put(smart_folders::update_smart_folder)
                 .delete(smart_folders::delete_smart_folder),
         )
+        .route("/push", get(push::push_info))
+        .route("/push/subscriptions", post(push::push_subscribe))
+        .route(
+            "/push/subscriptions/{id}",
+            delete(push::delete_push_subscription),
+        )
+        .route("/push/unsubscribe", post(push::push_unsubscribe))
+        .route("/push/test", post(push::push_test))
         .route("/events", get(events::events))
         .fallback(|| async { error::ApiError::not_found() });
     Router::new()
@@ -375,6 +388,8 @@ pub fn router(state: AppState) -> Router {
         smart_folders::list_smart_folders, smart_folders::get_smart_folder,
         smart_folders::create_smart_folder, smart_folders::update_smart_folder,
         smart_folders::delete_smart_folder, smart_folders::smart_folder_counts,
+        push::push_info, push::push_subscribe, push::push_unsubscribe,
+        push::delete_push_subscription, push::push_test,
         events::events,
     ),
     tags(
@@ -388,6 +403,7 @@ pub fn router(state: AppState) -> Router {
         (name = "entries", description = "Timeline, reader and entry state"),
         (name = "rules", description = "Automatic actions on new entries, and rewrites"),
         (name = "smart_folders", description = "Saved queries with their own timeline"),
+        (name = "push", description = "Web Push: your browsers that receive notifications"),
         (name = "events", description = "Live updates (Server-Sent Events)"),
     )
 )]
@@ -461,6 +477,11 @@ mod tests {
             "/api/v1/scrape/subscribe",
             "/api/v1/opml/preview",
             "/api/v1/opml/import",
+            "/api/v1/push",
+            "/api/v1/push/subscriptions",
+            "/api/v1/push/subscriptions/{id}",
+            "/api/v1/push/unsubscribe",
+            "/api/v1/push/test",
         ] {
             assert!(paths.iter().any(|p| *p == expected), "{expected} missing");
         }

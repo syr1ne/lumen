@@ -70,6 +70,14 @@ pub struct Config {
     /// Where the image cache lives (`IMAGE_CACHE_DIR`; default: a
     /// `lumen-image-cache` folder in the system's temporary directory).
     pub image_cache_dir: Option<PathBuf>,
+    /// The Web Push (VAPID) private key, base64url (`VAPID_PRIVATE_KEY`).
+    /// Unset: the server makes a key pair on first start and keeps it in
+    /// the database. Set: this key is used and never stored.
+    pub vapid_private_key: Option<String>,
+    /// How push services can reach the operator: `mailto:` or `https:`
+    /// (`VAPID_SUBJECT`; default: the public URL when it is https, else
+    /// `mailto:lumen@localhost`).
+    pub vapid_subject: Option<String>,
 }
 
 impl Default for Config {
@@ -97,6 +105,8 @@ impl Default for Config {
             retention_days: 0,
             image_cache_mb: 0,
             image_cache_dir: None,
+            vapid_private_key: None,
+            vapid_subject: None,
         }
     }
 }
@@ -253,6 +263,12 @@ impl Config {
         if let Some(v) = get("IMAGE_CACHE_DIR") {
             self.image_cache_dir = Some(PathBuf::from(v));
         }
+        if let Some(v) = get("VAPID_PRIVATE_KEY") {
+            self.vapid_private_key = Some(v);
+        }
+        if let Some(v) = get("VAPID_SUBJECT") {
+            self.vapid_subject = Some(v);
+        }
         Ok(())
     }
 
@@ -290,7 +306,37 @@ impl Config {
                 .map_err(|e| ConfigError::Invalid(format!("RSSHUB_FALLBACKS: {e}")))?;
         }
 
+        if let Some(k) = &self.vapid_private_key
+            && lumen_core::webpush::Vapid::from_private(k).is_none()
+        {
+            return Err(ConfigError::Invalid(
+                "VAPID_PRIVATE_KEY must be a base64url P-256 private key (32 bytes)".into(),
+            ));
+        }
+        if let Some(sub) = &self.vapid_subject
+            && !(sub.starts_with("mailto:") || sub.starts_with("https://"))
+        {
+            return Err(ConfigError::Invalid(
+                "VAPID_SUBJECT must start with mailto: or https://".into(),
+            ));
+        }
         Ok(())
+    }
+
+    /// How Web Push is set up.
+    pub fn push(&self) -> lumen_api::push::PushConfig {
+        let subject = self
+            .vapid_subject
+            .clone()
+            .unwrap_or_else(|| match &self.public_url {
+                Some(u) if u.scheme() == "https" => u.origin().ascii_serialization(),
+                _ => "mailto:lumen@localhost".into(),
+            });
+        lumen_api::push::PushConfig {
+            private_key: self.vapid_private_key.clone(),
+            subject,
+            policy: lumen_core::webpush::EndpointPolicy::Public,
+        }
     }
 
     pub fn fetch_settings(&self) -> FetchSettings {
@@ -457,11 +503,41 @@ mod tests {
         for bad in [
             ("RSSHUB_FALLBACKS", "https://x.test"),
             ("RETENTION_DAYS", "-1"),
+            ("VAPID_PRIVATE_KEY", "not-a-key"),
+            ("VAPID_SUBJECT", "admin@example.com"),
         ] {
             assert!(
                 Config::from_sources(None, env(&[("DATABASE_URL", "postgres://x"), bad])).is_err(),
                 "{bad:?}"
             );
         }
+    }
+
+    #[test]
+    fn web_push_settings() {
+        let c = Config::from_sources(None, env(&[("DATABASE_URL", "postgres://x")])).unwrap();
+        assert_eq!(c.push().subject, "mailto:lumen@localhost");
+        assert!(c.push().private_key.is_none());
+        let key = lumen_core::webpush::Vapid::generate().private_b64();
+        let c = Config::from_sources(
+            None,
+            env(&[
+                ("DATABASE_URL", "postgres://x"),
+                ("LUMEN_PUBLIC_URL", "https://reader.example.com/app"),
+                ("VAPID_PRIVATE_KEY", &key),
+            ]),
+        )
+        .unwrap();
+        assert_eq!(c.push().subject, "https://reader.example.com");
+        assert_eq!(c.push().private_key.as_deref(), Some(key.as_str()));
+        let c = Config::from_sources(
+            None,
+            env(&[
+                ("DATABASE_URL", "postgres://x"),
+                ("VAPID_SUBJECT", "mailto:ops@example.com"),
+            ]),
+        )
+        .unwrap();
+        assert_eq!(c.push().subject, "mailto:ops@example.com");
     }
 }

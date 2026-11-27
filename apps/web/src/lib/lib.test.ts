@@ -66,6 +66,7 @@ describe("buildTree", () => {
     unread_count: unread,
     error_count: 0,
     paused: false,
+    mute_notifications: false,
   });
   const folder = (id: number, parent: number | null) => ({
     id,

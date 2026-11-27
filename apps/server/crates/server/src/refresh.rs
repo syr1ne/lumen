@@ -14,6 +14,7 @@ use lumen_api::jobs::enqueue_full_text_job;
 use lumen_api::{
     events::{Event, Events},
     fetch_settings::LiveSettings,
+    push::{PushSlot, push_notice},
     rules::{RuleCache, UserRules, evaluate_new, new_entry_ctx, rewritten_title, source_ctx},
 };
 use lumen_core::{
@@ -89,6 +90,8 @@ pub struct Refresher {
     pub hosts: HostLimits,
     /// Compiled rules per user, shared with the API (which invalidates it).
     pub rules: RuleCache,
+    /// Web Push for rules' "notify me" (empty: push off).
+    pub push: PushSlot,
 }
 
 /// Most notify events one refresh sends one user (a feed's first fetch can
@@ -296,6 +299,9 @@ impl Refresher {
                         }
                     }
                     for (user, event) in applied.notify {
+                        if let Some(notice) = push_notice(&event) {
+                            self.push.notify(user, notice);
+                        }
                         self.events.send(user, event);
                     }
                     if feed.error_count > 0 || feed.title != parsed.title {
@@ -368,6 +374,13 @@ impl Refresher {
             return Ok(applied);
         }
         let users: Vec<i64> = sets.iter().map(|(u, _)| *u).collect();
+        // Subscribers who muted this feed get no notifications from it.
+        let muted: std::collections::HashSet<i64> = self
+            .store
+            .muted_subscribers(feed_id, &users)
+            .await?
+            .into_iter()
+            .collect();
         let sources: HashMap<i64, _> = self
             .store
             .rule_sources_for_feed(feed_id, &users)
@@ -396,6 +409,11 @@ impl Refresher {
             if hidden > 0 {
                 applied.hidden.insert(user, hidden);
             }
+            let notify = if muted.contains(&user) {
+                Vec::new()
+            } else {
+                notify
+            };
             for n in notify.into_iter().take(MAX_NOTIFY_PER_REFRESH) {
                 let e = &entries[n];
                 applied.notify.push((
