@@ -17,6 +17,7 @@ pub mod jobs;
 pub mod library;
 pub mod limits;
 pub mod lists;
+pub mod manage;
 pub mod media;
 pub mod meta;
 pub mod preferences;
@@ -170,11 +171,19 @@ pub fn router(state: AppState) -> Router {
                 .layer(DefaultBodyLimit::max(feeds::OPML_LIMIT)),
         )
         .route("/folders", post(library::create_folder))
+        .route("/folders/restore", post(manage::restore_folders))
         .route(
             "/folders/{id}",
             patch(library::update_folder).delete(library::delete_folder),
         )
         .route("/subscriptions", post(library::subscribe))
+        .route("/subscriptions/bulk", post(manage::bulk))
+        .route(
+            "/subscriptions/restore",
+            post(manage::restore_subscriptions),
+        )
+        .route("/subscriptions/stats", get(manage::stats))
+        .route("/refresh", post(manage::refresh))
         .route(
             "/subscriptions/{id}",
             patch(library::update_subscription).delete(library::unsubscribe),
@@ -271,6 +280,8 @@ pub fn router(state: AppState) -> Router {
         library::create_folder, library::update_folder,
         library::delete_folder, library::subscribe, library::update_subscription,
         library::unsubscribe, library::refresh_subscription,
+        manage::bulk, manage::stats, manage::refresh, manage::restore_subscriptions,
+        manage::restore_folders,
         lists::list_lists, lists::create_list, lists::get_list, lists::update_list,
         lists::delete_list, lists::regenerate_slug, lists::add_feeds, lists::remove_feed,
         lists::reorder_feeds,
@@ -351,6 +362,9 @@ mod tests {
             "/api/v1/rules/{id}/run",
             "/api/v1/smart-folders/counts",
             "/api/v1/account/preferences",
+            "/api/v1/subscriptions/bulk",
+            "/api/v1/folders/restore",
+            "/api/v1/refresh",
         ] {
             assert!(paths.iter().any(|p| *p == expected), "{expected} missing");
         }

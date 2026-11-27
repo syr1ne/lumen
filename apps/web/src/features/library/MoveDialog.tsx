@@ -1,0 +1,141 @@
+// "Move to…": pick a folder (or the top level) for one or more feeds and
+// folders. A folder can't go into itself or anything inside it, so those are
+// left out. Typing filters the folders; "Create and move" makes a new one.
+
+import { useQueryClient } from "@tanstack/solid-query";
+import { createMemo, createSignal, For, Show } from "solid-js";
+import { api, unwrap } from "../../api/client";
+import { keys, useLibrary } from "../../api/queries";
+import { Dialog } from "../../components/Dialog";
+import { FormStatus } from "../../components/FormStatus";
+import { Icon } from "../../components/Icon";
+import { toast } from "../../components/Toasts";
+import { t } from "../../i18n";
+import { errorText } from "../../lib/errors";
+import { moveTarget, setMoveTarget } from "../layout/ui";
+import { bulk } from "./actions";
+import { clearSelection, expandFolder } from "./sidebarState";
+import { folderChoices, folderSubtree } from "./tree";
+
+export function MoveDialog() {
+  const qc = useQueryClient();
+  const library = useLibrary();
+  const [filter, setFilter] = createSignal("");
+  const [error, setError] = createSignal<string>();
+  const [busy, setBusy] = createSignal(false);
+  const close = () => {
+    setMoveTarget(undefined);
+    setFilter("");
+    setError(undefined);
+  };
+  const choices = createMemo(() => {
+    const target = moveTarget();
+    const data = library.data;
+    if (!target || !data) return [];
+    const skip = new Set<number>();
+    for (const f of target.folders) for (const id of folderSubtree(data, f)) skip.add(id);
+    const q = filter().trim().toLocaleLowerCase();
+    return folderChoices(data).filter(
+      (o) => !skip.has(o.id) && (!q || o.name.toLocaleLowerCase().includes(q)),
+    );
+  });
+  const count = () => (moveTarget()?.subscriptions.length ?? 0) + (moveTarget()?.folders.length ?? 0);
+  const moveTo = async (folderId: number | null) => {
+    const target = moveTarget();
+    if (!target || busy()) return;
+    const n = target.subscriptions.length + target.folders.length;
+    setBusy(true);
+    setError(undefined);
+    try {
+      if (target.subscriptions.length > 0) {
+        await bulk(qc, target.subscriptions, { op: "move", folder_id: folderId });
+      }
+      for (const id of target.folders) {
+        await unwrap(
+          api.PATCH("/api/v1/folders/{id}", { params: { path: { id } }, body: { parent_id: folderId } }),
+        );
+      }
+      await qc.invalidateQueries({ queryKey: keys.library });
+      if (folderId != null) expandFolder(folderId);
+      clearSelection();
+      close();
+      toast({ title: t("library.moved", { n }) });
+    } catch (err) {
+      setError(errorText(err));
+    } finally {
+      setBusy(false);
+    }
+  };
+  const createAndMove = async () => {
+    const name = filter().trim();
+    if (!name || busy()) return;
+    try {
+      const folder = await unwrap(api.POST("/api/v1/folders", { body: { name, parent_id: null } }));
+      await moveTo(folder.id);
+    } catch (err) {
+      setError(errorText(err));
+    }
+  };
+  return (
+    <Dialog open={moveTarget() !== undefined} onClose={close} title={t("library.move_title", { n: count() })}>
+      <div class="stack move-dialog">
+        <input
+          type="search"
+          value={filter()}
+          placeholder={t("library.move_filter")}
+          aria-label={t("library.move_filter")}
+          onInput={(e) => setFilter(e.currentTarget.value)}
+          onKeyDown={(e) => {
+            if (e.key === "Enter") {
+              e.preventDefault();
+              const first = choices()[0];
+              if (first) void moveTo(first.id);
+              else void createAndMove();
+            }
+          }}
+          autofocus
+        />
+        <ul class="move-list" aria-label={t("library.move_choices")}>
+          <Show when={!filter().trim()}>
+            <li>
+              <button type="button" class="move-choice" disabled={busy()} onClick={() => void moveTo(null)}>
+                <Icon name="all" size={16} />
+                <span>{t("folder.none")}</span>
+              </button>
+            </li>
+          </Show>
+          <For each={choices()}>
+            {(o) => (
+              <li>
+                <button
+                  type="button"
+                  class="move-choice"
+                  style={{ "padding-inline-start": `${16 + o.depth * 18}px` }}
+                  disabled={busy()}
+                  onClick={() => void moveTo(o.id)}
+                >
+                  <Icon name="folder" size={16} />
+                  <span>{o.name}</span>
+                </button>
+              </li>
+            )}
+          </For>
+          <Show when={filter().trim()}>
+            <li>
+              <button
+                type="button"
+                class="move-choice create"
+                disabled={busy()}
+                onClick={() => void createAndMove()}
+              >
+                <Icon name="plus" size={16} />
+                <span>{t("library.create_and_move", { name: filter().trim() })}</span>
+              </button>
+            </li>
+          </Show>
+        </ul>
+        <FormStatus error={error()} />
+      </div>
+    </Dialog>
+  );
+}

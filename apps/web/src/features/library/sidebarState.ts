@@ -1,0 +1,125 @@
+// The sidebar's own state: which folders are open, how subscriptions are
+// sorted and grouped (per device, in localStorage), and the multi-selection
+// (in memory).
+
+import { createSignal } from "solid-js";
+import { readPref, writePref } from "../../lib/storage";
+import { SUBSCRIPTION_SORTS, type SubscriptionSort } from "./tree";
+
+function numberSet(name: string): Set<number> {
+  const saved = readPref(name);
+  return new Set(Array.isArray(saved) ? saved.filter((n): n is number => typeof n === "number") : []);
+}
+
+function stringSet(name: string): Set<string> {
+  const saved = readPref(name);
+  return new Set(Array.isArray(saved) ? saved.filter((n): n is string => typeof n === "string") : []);
+}
+
+const [collapsed, setCollapsed] = createSignal(numberSet("collapsedFolders"));
+
+export { collapsed };
+
+function saveCollapsed(next: Set<number>) {
+  setCollapsed(next);
+  writePref("collapsedFolders", [...next]);
+}
+
+export function toggleFolder(id: number) {
+  const next = new Set(collapsed());
+  if (next.has(id)) next.delete(id);
+  else next.add(id);
+  saveCollapsed(next);
+}
+
+/** Opens one folder (to show something just put inside it). */
+export function expandFolder(id: number) {
+  if (!collapsed().has(id)) return;
+  const next = new Set(collapsed());
+  next.delete(id);
+  saveCollapsed(next);
+}
+
+/** Opens every folder. */
+export function expandAll() {
+  saveCollapsed(new Set());
+}
+
+/** Closes every folder in `ids`. */
+export function collapseAll(ids: number[]) {
+  saveCollapsed(new Set(ids));
+}
+
+/** Site groups ("3 feeds from example.com") start closed; these are open. */
+const [openGroups, setOpenGroups] = createSignal(stringSet("openSiteGroups"));
+
+export { openGroups };
+
+export function toggleGroup(key: string) {
+  const next = new Set(openGroups());
+  if (next.has(key)) next.delete(key);
+  else next.add(key);
+  setOpenGroups(next);
+  writePref("openSiteGroups", [...next]);
+}
+
+function pref<T>(name: string, fallback: T, valid: (v: unknown) => v is T) {
+  const saved = readPref(name);
+  const [get, set] = createSignal<T>(valid(saved) ? saved : fallback);
+  return [
+    get,
+    (v: T) => {
+      set(() => v);
+      writePref(name, v);
+    },
+  ] as const;
+}
+
+const isBool = (v: unknown): v is boolean => typeof v === "boolean";
+const isSort = (v: unknown): v is SubscriptionSort =>
+  typeof v === "string" && (SUBSCRIPTION_SORTS as readonly string[]).includes(v);
+
+export const [subscriptionSort, setSubscriptionSort] = pref<SubscriptionSort>(
+  "subscriptionSort",
+  "manual",
+  isSort,
+);
+export const [groupSites, setGroupSites] = pref("groupSites", false, isBool);
+export const [hideReadFeeds, setHideReadFeeds] = pref("hideReadFeeds", false, isBool);
+
+/** A selected row: `s<subscription id>` or `f<folder id>`. */
+export type RowKey = `s${number}` | `f${number}`;
+
+const [selection, setSelection] = createSignal<ReadonlySet<RowKey>>(new Set());
+let anchor: RowKey | undefined;
+
+export { selection };
+
+export function clearSelection() {
+  anchor = undefined;
+  if (selection().size > 0) setSelection(new Set<RowKey>());
+}
+
+/** ⌘/Ctrl-click: adds or removes one row. */
+export function toggleSelected(key: RowKey) {
+  const next = new Set(selection());
+  if (next.has(key)) next.delete(key);
+  else next.add(key);
+  anchor = key;
+  setSelection(next);
+}
+
+/** Shift-click: selects from the last clicked row to this one, in `order`. */
+export function selectRange(key: RowKey, order: readonly RowKey[]) {
+  const from = anchor === undefined ? -1 : order.indexOf(anchor);
+  const to = order.indexOf(key);
+  if (from < 0 || to < 0) {
+    toggleSelected(key);
+    return;
+  }
+  const [a, b] = from < to ? [from, to] : [to, from];
+  setSelection(new Set([...selection(), ...order.slice(a, b + 1)]));
+}
+
+export const selectedIds = (kind: "s" | "f"): number[] =>
+  [...selection()].filter((k) => k.startsWith(kind)).map((k) => Number(k.slice(1)));

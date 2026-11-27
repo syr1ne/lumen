@@ -102,6 +102,9 @@ pub struct EntryQuery {
     /// timeline order (that is, older).
     pub before: Option<(DateTime<Utc>, i64)>,
     pub limit: i64,
+    /// Leave out subscriptions hidden from the All timelines (set for the
+    /// All and per-view timelines, not for a feed, folder or list).
+    pub skip_hidden_from_all: bool,
 }
 
 /// Which state flags to change; `None` leaves a flag as it is.
@@ -350,6 +353,13 @@ fn push_folder_filter(qb: &mut QueryBuilder<Postgres>, user_id: i64, folder_id: 
     .push(" UNION SELECT c.id FROM folders c JOIN sub ON c.parent_id = sub.id) SELECT id FROM sub)");
 }
 
+/// `AND s` isn't a subscription hidden from the All timelines.
+fn push_not_hidden_from_all(qb: &mut QueryBuilder<Postgres>, user_id: i64) {
+    qb.push(" AND s.id NOT IN (SELECT hs.id FROM subscriptions hs LEFT JOIN LATERAL folder_inherited(hs.folder_id) hfi ON true WHERE hs.user_id = ")
+        .push_bind(user_id)
+        .push(" AND COALESCE(hs.hide_from_all, hfi.hide_from_all, false))");
+}
+
 /// `AND e.feed_id IN (the feeds of one of the user's lists)`.
 fn push_list_filter(qb: &mut QueryBuilder<Postgres>, user_id: i64, list_id: i64) {
     qb.push(
@@ -436,6 +446,17 @@ impl Store {
         )
     }
 
+    /// An entry's link and whether its full text is already stored (for
+    /// fetching it in the background); `None` when the entry is gone.
+    pub async fn entry_link(&self, entry_id: i64) -> StoreResult<Option<(Option<String>, bool)>> {
+        Ok(
+            sqlx::query_as("SELECT url, content_full IS NOT NULL FROM entries WHERE id = $1")
+                .bind(entry_id)
+                .fetch_optional(&self.pool)
+                .await?,
+        )
+    }
+
     /// The user's timeline, newest first.
     pub async fn entries(&self, user_id: i64, q: &EntryQuery) -> StoreResult<Vec<EntrySummary>> {
         let saved = q.starred_only || q.read_later_only;
@@ -454,6 +475,9 @@ impl Store {
         }
         if let Some(view) = q.view_type {
             qb.push(" AND s.view_type = ").push_bind(view);
+        }
+        if q.skip_hidden_from_all && !saved {
+            push_not_hidden_from_all(&mut qb, user_id);
         }
         if q.unread_only {
             qb.push(" AND st.read_at IS NULL");
@@ -558,13 +582,15 @@ impl Store {
             .push_bind(user_id)
             .push(" AND (x.read_at IS NOT NULL OR x.hidden_at IS NOT NULL))");
         match scope {
-            MarkReadScope::All => {}
+            // What the All timelines show: not the feeds hidden from them.
+            MarkReadScope::All => push_not_hidden_from_all(&mut qb, user_id),
             MarkReadScope::Feed(feed_id) => {
                 qb.push(" AND e.feed_id = ").push_bind(feed_id);
             }
             MarkReadScope::Folder(folder_id) => push_folder_filter(&mut qb, user_id, folder_id),
             MarkReadScope::View(view) => {
                 qb.push(" AND s.view_type = ").push_bind(view);
+                push_not_hidden_from_all(&mut qb, user_id);
             }
         }
         qb.push(
@@ -943,6 +969,86 @@ mod tests {
         assert_eq!(starred.len(), 1);
         // The feed has a starred entry, so the orphan sweep keeps it.
         assert_eq!(store.delete_orphan_feeds().await.unwrap(), 0);
+    }
+
+    #[sqlx::test(migrator = "crate::MIGRATOR")]
+    async fn hidden_from_all_stays_in_its_own_timelines(pool: sqlx::PgPool) {
+        let store = Store::from_pool(pool);
+        let (a, feed, sub) = setup(&store).await;
+        let folder = store.create_folder(a, None, "Quiet").await.unwrap();
+        let other = store
+            .upsert_feed("https://other.example/feed")
+            .await
+            .unwrap();
+        let in_folder = store
+            .subscribe(
+                a,
+                other.id,
+                &NewSubscription {
+                    folder_id: Some(folder.id),
+                    ..Default::default()
+                },
+            )
+            .await
+            .unwrap();
+        let now = Utc::now();
+        store.insert_entries(feed, &[item(1, now)]).await.unwrap();
+        store
+            .insert_entries(other.id, &[item(2, now)])
+            .await
+            .unwrap();
+        // The folder hides its feeds from All.
+        store
+            .update_folder_settings(
+                a,
+                folder.id,
+                &crate::FolderSettingsPatch {
+                    hide_from_all: Some(Some(true)),
+                    ..Default::default()
+                },
+            )
+            .await
+            .unwrap();
+        let all = EntryQuery {
+            skip_hidden_from_all: true,
+            limit: 10,
+            ..Default::default()
+        };
+        let feeds = |list: Vec<EntrySummary>| list.iter().map(|e| e.feed_id).collect::<Vec<_>>();
+        assert_eq!(feeds(store.entries(a, &all).await.unwrap()), vec![feed]);
+        let folder_view = EntryQuery {
+            folder_id: Some(folder.id),
+            limit: 10,
+            ..Default::default()
+        };
+        assert_eq!(
+            feeds(store.entries(a, &folder_view).await.unwrap()),
+            vec![other.id]
+        );
+        // "Mark all read" in All leaves the hidden feed alone.
+        assert_eq!(
+            store.mark_read(a, MarkReadScope::All, None).await.unwrap(),
+            1
+        );
+        // The feed's own "off" beats the folder's "on".
+        let show = crate::SubscriptionPatch {
+            hide_from_all: Some(Some(false)),
+            ..Default::default()
+        };
+        store
+            .update_subscription(a, in_folder.id, &show)
+            .await
+            .unwrap();
+        let mut both = feeds(store.entries(a, &all).await.unwrap());
+        both.sort_unstable();
+        assert_eq!(both, vec![feed.min(other.id), feed.max(other.id)]);
+        // And hiding the first feed itself works too.
+        let hide = crate::SubscriptionPatch {
+            hide_from_all: Some(Some(true)),
+            ..Default::default()
+        };
+        store.update_subscription(a, sub, &hide).await.unwrap();
+        assert_eq!(feeds(store.entries(a, &all).await.unwrap()), vec![other.id]);
     }
 
     #[sqlx::test(migrator = "crate::MIGRATOR")]

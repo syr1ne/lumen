@@ -1,0 +1,219 @@
+// Library actions shared by the sidebar menus, the edit dialogs and the feed
+// manager: bulk changes, refresh, and unsubscribe / delete with undo. Every
+// change is committed at once; undo puts it back (it doesn't wait on a timer
+// that closing the tab would lose).
+
+import type { QueryClient } from "@tanstack/solid-query";
+import { api, type Folder, type Library, type Schemas, type Subscription, unwrap } from "../../api/client";
+import { keys, refreshReading } from "../../api/queries";
+import { toast, toastError } from "../../components/Toasts";
+import { t } from "../../i18n";
+import { folderSubtree } from "./tree";
+
+export type BulkAction = Schemas["BulkAction"];
+
+/** Feed-manager stats; a key of its own so bulk changes can refresh it. */
+export const statsKey = ["subscription-stats"] as const;
+
+/** Refresh intervals offered in menus and dialogs (seconds). */
+export const INTERVALS = [900, 1800, 3600, 10_800, 21_600, 43_200, 86_400] as const;
+
+/** "15 min", "3 h", "1 day" in the current locale. */
+export function intervalLabel(secs: number): string {
+  if (secs % 86_400 === 0) return t("interval.days", { n: secs / 86_400 });
+  if (secs % 3600 === 0) return t("interval.hours", { n: secs / 3600 });
+  return t("interval.minutes", { n: Math.round(secs / 60) });
+}
+
+const libraryChanged = (qc: QueryClient) =>
+  Promise.all([
+    qc.invalidateQueries({ queryKey: keys.library }),
+    qc.invalidateQueries({ queryKey: statsKey }),
+  ]);
+
+/** One action on many subscriptions; returns the server's count. */
+export async function bulk(qc: QueryClient, ids: readonly number[], action: BulkAction): Promise<number> {
+  const { count } = await unwrap(api.POST("/api/v1/subscriptions/bulk", { body: { ids: [...ids], action } }));
+  if (action.op === "mark_read" || action.op === "unsubscribe") await refreshReading(qc);
+  await libraryChanged(qc);
+  return count;
+}
+
+/** What `POST /subscriptions/restore` needs to bring a subscription back. */
+export function subscriptionSnapshot(s: Subscription): Schemas["SubscriptionSnapshot"] {
+  return {
+    url: s.url,
+    folder_id: s.folder_id ?? null,
+    title: s.custom_title ?? null,
+    view_type: s.view_type,
+    sort_order: s.sort_order,
+    refresh_interval_secs: s.refresh_interval_secs ?? null,
+    paused: s.paused,
+    full_text: s.full_text ?? null,
+    hide_from_all: s.hide_from_all ?? null,
+  };
+}
+
+async function restoreSubscriptions(qc: QueryClient, subs: Schemas["SubscriptionSnapshot"][]) {
+  if (subs.length === 0) return;
+  await unwrap(api.POST("/api/v1/subscriptions/restore", { body: { subscriptions: subs } }));
+  await refreshReading(qc);
+  await libraryChanged(qc);
+}
+
+/**
+ * Unsubscribes now and offers Undo, which subscribes again with every
+ * setting (read state was never removed).
+ */
+export async function unsubscribeWithUndo(qc: QueryClient, subs: Subscription[]): Promise<boolean> {
+  if (subs.length === 0) return false;
+  const snapshots = subs.map(subscriptionSnapshot);
+  try {
+    if (subs.length === 1 && subs[0]) {
+      await unwrap(api.DELETE("/api/v1/subscriptions/{id}", { params: { path: { id: subs[0].id } } }));
+      await refreshReading(qc);
+      await libraryChanged(qc);
+    } else {
+      for (let i = 0; i < subs.length; i += 1000) {
+        await bulk(
+          qc,
+          subs.slice(i, i + 1000).map((s) => s.id),
+          { op: "unsubscribe" },
+        );
+      }
+    }
+  } catch (err) {
+    toastError(err);
+    return false;
+  }
+  toast({
+    title:
+      subs.length === 1
+        ? t("feed.unsubscribed", { name: subs[0]?.title ?? "" })
+        : t("feed.unsubscribed_many", { n: subs.length }),
+    body: t("toast.undo"),
+    action: () => {
+      void (async () => {
+        try {
+          for (let i = 0; i < snapshots.length; i += 1000) {
+            await restoreSubscriptions(qc, snapshots.slice(i, i + 1000));
+          }
+          toast({ title: t("toast.restored") });
+        } catch (err) {
+          toastError(err);
+        }
+      })();
+    },
+  });
+  return true;
+}
+
+/** A folder subtree as `POST /folders/restore` wants it, parents first. */
+export function folderSnapshots(library: Library, id: number): Schemas["FolderSnapshot"][] {
+  const ids = folderSubtree(library, id);
+  return library.folders
+    .filter((f) => ids.has(f.id))
+    .map((f: Folder) => ({
+      id: f.id,
+      parent_id: f.parent_id ?? null,
+      name: f.name,
+      sort_order: f.sort_order,
+      icon: f.icon ?? null,
+      color: f.color ?? null,
+      default_view: f.default_view ?? null,
+      refresh_interval_secs: f.refresh_interval_secs ?? null,
+      full_text: f.full_text ?? null,
+      hide_from_all: f.hide_from_all ?? null,
+    }));
+}
+
+/**
+ * Deletes a folder (and its subfolders) now and offers Undo. The feeds
+ * inside move to the top level, or are unsubscribed with `withFeeds`; Undo
+ * rebuilds the folders with their settings and puts the feeds back.
+ */
+export async function deleteFolderWithUndo(
+  qc: QueryClient,
+  library: Library,
+  folder: Folder,
+  withFeeds: boolean,
+): Promise<boolean> {
+  const folders = folderSnapshots(library, folder.id);
+  const inside = folderSubtree(library, folder.id);
+  const subs = library.subscriptions.filter((s) => s.folder_id != null && inside.has(s.folder_id));
+  try {
+    await unwrap(
+      api.DELETE("/api/v1/folders/{id}", {
+        params: { path: { id: folder.id }, query: { unsubscribe: withFeeds } },
+      }),
+    );
+    if (withFeeds) await refreshReading(qc);
+    await libraryChanged(qc);
+  } catch (err) {
+    toastError(err);
+    return false;
+  }
+  toast({
+    title: t("folder.deleted", { name: folder.name }),
+    body: t("toast.undo"),
+    action: () => {
+      void (async () => {
+        try {
+          const placements = withFeeds
+            ? []
+            : subs.map((s) => ({ subscription_id: s.id, folder_id: s.folder_id ?? folder.id }));
+          const restored = await unwrap(
+            api.POST("/api/v1/folders/restore", { body: { folders, subscriptions: placements } }),
+          );
+          if (withFeeds) {
+            const newId = new Map(restored.folders.map((c) => [c.old_id, c.new_id]));
+            await restoreSubscriptions(
+              qc,
+              subs.map((s) => ({
+                ...subscriptionSnapshot(s),
+                folder_id: s.folder_id == null ? null : (newId.get(s.folder_id) ?? null),
+              })),
+            );
+          }
+          await libraryChanged(qc);
+          toast({ title: t("toast.restored") });
+        } catch (err) {
+          toastError(err);
+        }
+      })();
+    },
+  });
+  return true;
+}
+
+/** Fetches a folder's feeds (or every feed) now; toasts how many were queued. */
+export async function refreshFeeds(folderId?: number): Promise<void> {
+  try {
+    const { queued } = await unwrap(
+      api.POST("/api/v1/refresh", { body: folderId === undefined ? {} : { folder_id: folderId } }),
+    );
+    toast({ title: queued > 0 ? t("refresh.queued", { n: queued }) : t("refresh.up_to_date") });
+  } catch (err) {
+    toastError(err);
+  }
+}
+
+/** Fetches one subscription's feed now. */
+export async function refreshSubscription(id: number): Promise<void> {
+  try {
+    await unwrap(api.POST("/api/v1/subscriptions/{id}/refresh", { params: { path: { id } } }));
+    toast({ title: t("refresh.queued", { n: 1 }) });
+  } catch (err) {
+    toastError(err);
+  }
+}
+
+/** Copies text and says so (only once the clipboard took it). */
+export async function copyText(text: string, done: string): Promise<void> {
+  try {
+    await navigator.clipboard.writeText(text);
+    toast({ title: done });
+  } catch (err) {
+    toastError(err);
+  }
+}

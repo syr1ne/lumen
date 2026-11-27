@@ -40,14 +40,17 @@ pub use entries::{
     RuleEffect, RuleEntry, ScanQuery, search_text,
 };
 pub use feeds::{Feed, FetchError, FetchSuccess};
-pub use folders::Folder;
+pub use folders::{FOLDER_COLORS, Folder, FolderSettingsPatch};
 pub use invites::Invite;
 pub use jobs::Job;
 pub use lists::{List, ListPatch, NewList, PublicList, PublicListEntry, PublicListFeed};
 pub use preferences::Preferences;
 pub use rules::{Rule, RuleInput, RuleSource, SmartFolder, SmartFolderInput};
 pub use sessions::{Session, SessionAuth, SessionKind};
-pub use subscriptions::{NewSubscription, Subscription, SubscriptionPatch};
+pub use subscriptions::{
+    MAX_BULK, NewSubscription, REFRESH_INTERVAL_SECS, RefreshOverride, Subscription,
+    SubscriptionPatch, SubscriptionStats,
+};
 pub use users::{NewUser, User};
 
 /// The embedded migrations (`crates/store/migrations`).

@@ -318,7 +318,11 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Mark everything in a scope as read. */
+        /**
+         * Mark everything in a scope as read.
+         * @description `all` and `view` leave out feeds hidden from the All timelines, as those
+         *     timelines do.
+         */
         post: operations["mark_read"];
         delete?: never;
         options?: never;
@@ -436,6 +440,28 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/folders/restore": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Recreate folders you just deleted (undo), with their settings.
+         * @description Parents are recreated before their children; subscriptions listed in
+         *     `subscriptions` move back into the new folders. Answers with each
+         *     folder's new id.
+         */
+        post: operations["restore_folders"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/folders/{id}": {
         parameters: {
             query?: never;
@@ -447,8 +473,10 @@ export interface paths {
         put?: never;
         post?: never;
         /**
-         * Delete a folder and its subfolders. Subscriptions inside move to the top
-         *     level.
+         * Delete a folder and its subfolders.
+         * @description Subscriptions inside move to the top level, or are unsubscribed with
+         *     `?unsubscribe=true`. Undo with `POST /api/v1/folders/restore` (and
+         *     `POST /api/v1/subscriptions/restore` for unsubscribed feeds).
          */
         delete: operations["delete_folder"];
         options?: never;
@@ -732,6 +760,27 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/refresh": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Fetch the feeds of a folder, or all of your feeds, now.
+         * @description Paused feeds, feeds checked in the last minute and failing feeds that
+         *     are backing off are skipped. Entries arrive as live events.
+         */
+        post: operations["refresh"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/rules": {
         parameters: {
             query?: never;
@@ -891,6 +940,72 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/subscriptions/bulk": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Change many subscriptions at once.
+         * @description One action for every id, all or nothing. Moving, changing the view,
+         *     interval, pause, full text and "hide from All" answer with how many
+         *     subscriptions changed; `refresh` with how many feeds were queued;
+         *     `mark_read` with how many entries were marked.
+         */
+        post: operations["bulk"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/subscriptions/restore": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Subscribe again to feeds you just unsubscribed from (undo).
+         * @description Each comes back with its title, folder, view, position and settings.
+         *     Ones you already follow are skipped. Read and starred state was never
+         *     removed, so it comes back too.
+         */
+        post: operations["restore_subscriptions"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/subscriptions/stats": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * How active each of your feeds is (for the feed manager).
+         * @description Entries in the last 30 days and the newest entry's time, per
+         *     subscription.
+         */
+        get: operations["stats"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/subscriptions/{id}": {
         parameters: {
             query?: never;
@@ -919,7 +1034,8 @@ export interface paths {
         /**
          * Fetch a subscription's feed now instead of waiting for its schedule.
          * @description At most once a minute, and not while a failing feed is backing off; the
-         *     request is accepted either way.
+         *     request is accepted either way. A paused subscription can still be
+         *     refreshed this way.
          */
         post: operations["refresh_subscription"];
         delete?: never;
@@ -962,6 +1078,62 @@ export interface components {
             to?: string;
             /** @enum {string} */
             type: "rewrite";
+        };
+        /** @description What to do to every subscription named. */
+        BulkAction: {
+            /** Format: int64 */
+            folder_id?: number | null;
+            /** @enum {string} */
+            op: "move";
+        } | {
+            /** @enum {string} */
+            op: "set_view";
+            /** Format: int32 */
+            view_type: number;
+        } | {
+            /** @enum {string} */
+            op: "set_interval";
+            /** Format: int32 */
+            refresh_interval_secs?: number | null;
+        } | {
+            /** @enum {string} */
+            op: "set_paused";
+            paused: boolean;
+        } | {
+            full_text?: boolean | null;
+            /** @enum {string} */
+            op: "set_full_text";
+        } | {
+            hide_from_all?: boolean | null;
+            /** @enum {string} */
+            op: "set_hide_from_all";
+        } | {
+            /** @enum {string} */
+            op: "mark_read";
+            /** Format: date-time */
+            until?: string | null;
+        } | {
+            /** @enum {string} */
+            op: "refresh";
+        } | {
+            /** @enum {string} */
+            op: "unsubscribe";
+        };
+        BulkChange: {
+            action: components["schemas"]["BulkAction"];
+            /**
+             * @description Your subscription ids, at most 1000. One that isn't yours fails the
+             *     whole request (404) and nothing changes.
+             */
+            ids: number[];
+        };
+        BulkResult: {
+            /**
+             * Format: int64
+             * @description Subscriptions changed; for `refresh`, feeds queued; for `mark_read`,
+             *     entries marked.
+             */
+            count: number;
         };
         /** @description One test on one field. */
         Condition: {
@@ -1117,29 +1289,102 @@ export interface components {
          */
         Field: "entry_title" | "entry_content" | "entry_url" | "entry_author" | "entry_category" | "feed_title" | "feed_url" | "site_url" | "folder" | "view" | "status" | "media_count" | "attachment_duration";
         Folder: {
+            /** @description One of [`FOLDER_COLORS`]. */
+            color?: string | null;
             /** Format: date-time */
             created_at: string;
+            /**
+             * Format: int32
+             * @description The view new subscriptions here get; `None` follows the parent.
+             */
+            default_view?: number | null;
+            /**
+             * @description Fetch full text for new entries of the feeds inside; `None` follows
+             *     the parent.
+             */
+            full_text?: boolean | null;
+            /**
+             * @description Leave the feeds inside out of the All timelines; `None` follows the
+             *     parent.
+             */
+            hide_from_all?: boolean | null;
+            /** @description A short emoji or symbol shown instead of the folder icon. */
+            icon?: string | null;
             /** Format: int64 */
             id: number;
             name: string;
             /** Format: int64 */
             parent_id?: number | null;
+            /**
+             * Format: int32
+             * @description Seconds between checks for the feeds inside; `None` follows the parent.
+             */
+            refresh_interval_secs?: number | null;
             /** Format: double */
             sort_order: number;
         };
         /**
          * @description A partial update. Send `"parent_id": null` to move a folder to the top
-         *     level; leave the field out to keep it where it is.
+         *     level; leave the field out to keep it where it is. The same goes for the
+         *     other nullable fields: `null` clears a setting (the folder then follows
+         *     its parent), a missing field keeps it.
          */
         FolderPatch: {
+            /** @description red, orange, yellow, green, teal, blue, purple or grey. */
+            color?: string | null;
+            /**
+             * Format: int32
+             * @description The view new subscriptions in this folder get (0 to 5).
+             */
+            default_view?: number | null;
+            /** @description Fetch the full article for new entries of the feeds inside. */
+            full_text?: boolean | null;
+            /** @description Leave the feeds inside out of the All timelines. */
+            hide_from_all?: boolean | null;
+            /** @description A short emoji shown instead of the folder icon (1 to 16 characters). */
+            icon?: string | null;
             name?: string | null;
             /** Format: int64 */
             parent_id?: number | null;
+            /**
+             * Format: int32
+             * @description Seconds between checks for the feeds inside (60 to 604800).
+             */
+            refresh_interval_secs?: number | null;
+            /** Format: double */
+            sort_order?: number | null;
+        };
+        /**
+         * @description A deleted folder as it was. `id` and `parent_id` are the old ids: a
+         *     `parent_id` that names another folder in the same request is mapped to
+         *     its new id; otherwise it must be one of your folders (or it goes to the
+         *     top level).
+         */
+        FolderSnapshot: {
+            color?: string | null;
+            /** Format: int32 */
+            default_view?: number | null;
+            full_text?: boolean | null;
+            hide_from_all?: boolean | null;
+            icon?: string | null;
+            /** Format: int64 */
+            id: number;
+            name: string;
+            /** Format: int64 */
+            parent_id?: number | null;
+            /** Format: int32 */
+            refresh_interval_secs?: number | null;
             /** Format: double */
             sort_order?: number | null;
         };
         Health: {
             status: string;
+        };
+        IdChange: {
+            /** Format: int64 */
+            new_id: number;
+            /** Format: int64 */
+            old_id: number;
         };
         ImportFailure: {
             reason: string;
@@ -1314,8 +1559,9 @@ export interface components {
             /**
              * Format: int32
              * @description 0 articles, 1 social, 2 pictures, 3 videos, 4 audio, 5 notifications.
+             *     Absent: the folder's default view, else articles.
              */
-            view_type?: number;
+            view_type?: number | null;
         };
         /**
          * @description How a condition compares. Text comparisons ignore case (except `regex`,
@@ -1400,12 +1646,37 @@ export interface components {
              */
             view_type: number;
         };
+        RefreshQueued: {
+            /** @description Feeds queued for a fetch. */
+            queued: number;
+        };
+        RefreshRequest: {
+            /**
+             * Format: int64
+             * @description Only the feeds in this folder and its subfolders; absent: all.
+             */
+            folder_id?: number | null;
+        };
         /**
          * @description Who may create an account. The very first account can always be created
          *     (it becomes the admin).
          * @enum {string}
          */
         Registration: "open" | "invite_only" | "closed";
+        RestoreFolders: {
+            /** @description At most 2000. */
+            folders: components["schemas"]["FolderSnapshot"][];
+            /** @description Subscriptions to move back in (ones that are gone are skipped). */
+            subscriptions?: components["schemas"]["SubscriptionPlacement"][];
+        };
+        RestoreSubscriptions: {
+            /** @description At most 1000. */
+            subscriptions: components["schemas"]["SubscriptionSnapshot"][];
+        };
+        RestoredFolders: {
+            /** @description The new id of every folder restored. */
+            folders: components["schemas"]["IdChange"][];
+        };
         /** @description The entry's text after the rule's rewrites. */
         RewritePreview: {
             content_html?: string | null;
@@ -1675,16 +1946,43 @@ export interface components {
             custom_title?: string | null;
             /** Format: int32 */
             error_count: number;
+            /**
+             * Format: date-time
+             * @description When the current run of failures started.
+             */
+            error_since?: string | null;
             /** Format: int64 */
             feed_id: number;
             /** Format: int64 */
             folder_id?: number | null;
+            /**
+             * @description Fetch the article from the website for new entries; `None` follows
+             *     the folder.
+             */
+            full_text?: boolean | null;
+            /** @description Leave the feed out of the All timelines; `None` follows the folder. */
+            hide_from_all?: boolean | null;
             /** Format: int64 */
             id: number;
             image?: string | null;
+            /**
+             * Format: date-time
+             * @description When the server last tried to fetch the feed.
+             */
+            last_checked_at?: string | null;
             last_error?: string | null;
             /** Format: date-time */
             last_success_at?: string | null;
+            /**
+             * @description Not fetched while paused (unless another subscriber still follows
+             *     the feed).
+             */
+            paused: boolean;
+            /**
+             * Format: int32
+             * @description Seconds between checks; `None` follows the folder, else automatic.
+             */
+            refresh_interval_secs?: number | null;
             site_url?: string | null;
             /** Format: double */
             sort_order: number;
@@ -1706,11 +2004,71 @@ export interface components {
         SubscriptionPatchBody: {
             /** Format: int64 */
             folder_id?: number | null;
+            /** @description Fetch the full article for new entries; `null` follows the folder. */
+            full_text?: boolean | null;
+            /** @description Leave the feed out of the All timelines; `null` follows the folder. */
+            hide_from_all?: boolean | null;
+            /** @description Stop fetching the feed (while nobody else who follows it is active). */
+            paused?: boolean | null;
+            /**
+             * Format: int32
+             * @description Seconds between checks (60 to 604800); `null`: the folder's, else
+             *     automatic.
+             */
+            refresh_interval_secs?: number | null;
             /** Format: double */
             sort_order?: number | null;
             title?: string | null;
             /** Format: int32 */
             view_type?: number | null;
+        };
+        /** @description Puts a subscription back into a restored folder. */
+        SubscriptionPlacement: {
+            /**
+             * Format: int64
+             * @description The folder's old id (from the snapshot).
+             */
+            folder_id: number;
+            /** Format: int64 */
+            subscription_id: number;
+        };
+        /** @description A subscription as it was, to subscribe again with all its settings. */
+        SubscriptionSnapshot: {
+            /**
+             * Format: int64
+             * @description The folder; an unknown one puts it at the top level.
+             */
+            folder_id?: number | null;
+            full_text?: boolean | null;
+            hide_from_all?: boolean | null;
+            paused?: boolean;
+            /** Format: int32 */
+            refresh_interval_secs?: number | null;
+            /** Format: double */
+            sort_order?: number | null;
+            /** @description The custom title (`custom_title`), if any. */
+            title?: string | null;
+            /** @description The feed address (`url` of the subscription). */
+            url: string;
+            /** Format: int32 */
+            view_type: number;
+        };
+        /** @description A feed's activity, for the feed manager. */
+        SubscriptionStats: {
+            /**
+             * Format: int64
+             * @description Entries in the last 30 days.
+             */
+            entries_30d: number;
+            /** Format: int64 */
+            feed_id: number;
+            /**
+             * Format: date-time
+             * @description When the newest entry was published (timeline time).
+             */
+            latest_at?: string | null;
+            /** Format: int64 */
+            subscription_id: number;
         };
         /** @description An episode's transcript: timed cues, or untimed paragraphs. */
         Transcript: {
@@ -2637,9 +2995,46 @@ export interface operations {
             };
         };
     };
-    delete_folder: {
+    restore_folders: {
         parameters: {
             query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RestoreFolders"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RestoredFolders"];
+                };
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    delete_folder: {
+        parameters: {
+            query?: {
+                /**
+                 * @description Also unsubscribe from the feeds inside (otherwise they move to the
+                 *     top level).
+                 */
+                unsubscribe?: boolean;
+            };
             header?: never;
             path: {
                 id: number;
@@ -3306,6 +3701,37 @@ export interface operations {
             };
         };
     };
+    refresh: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RefreshRequest"];
+            };
+        };
+        responses: {
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RefreshQueued"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
     list_rules: {
         parameters: {
             query?: never;
@@ -3756,6 +4182,105 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    bulk: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["BulkChange"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BulkResult"];
+                };
+            };
+            /** @description An id isn't one of your subscriptions */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    restore_subscriptions: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RestoreSubscriptions"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Subscription"][];
+                };
+            };
+            /** @description The account reached the server's feed limit */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    stats: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SubscriptionStats"][];
                 };
             };
         };

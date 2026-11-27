@@ -60,6 +60,24 @@ pub fn next_interval(b: Bounds, i: &Inputs<'_>, now: DateTime<Utc>) -> Duration 
     Duration::from_secs(secs.clamp(min, max).unsigned_abs())
 }
 
+/// Applies what subscribers asked for (`lumen_store::RefreshOverride`):
+/// when every active subscription names an interval, the shortest one
+/// replaces the automatic schedule; when only some do, the feed is checked
+/// at the sooner of the two. Never more often than the configured minimum.
+pub fn with_override(
+    b: Bounds,
+    automatic: Duration,
+    shortest_secs: Option<i64>,
+    all_set: bool,
+) -> Duration {
+    let Some(asked) = shortest_secs else {
+        return automatic;
+    };
+    let min = b.min.as_secs().max(60);
+    let asked = Duration::from_secs(asked.unsigned_abs().max(min));
+    if all_set { asked } else { automatic.min(asked) }
+}
+
 /// Spreads checks by ±10%, stable per feed, so feeds added together don't
 /// stay in lockstep.
 pub fn jitter(d: Duration, feed_id: i64) -> Duration {
@@ -139,6 +157,19 @@ mod tests {
         assert_eq!(secs(&i), 2400);
         i.error_count = 40;
         assert_eq!(secs(&i), 86_400);
+    }
+
+    #[test]
+    fn subscriber_intervals() {
+        let auto = Duration::from_secs(1800);
+        assert_eq!(with_override(B, auto, None, false), auto);
+        // Everyone asked for a day: a day, even though automatic is sooner.
+        assert_eq!(with_override(B, auto, Some(86_400), true).as_secs(), 86_400);
+        // Some are automatic: the sooner wins.
+        assert_eq!(with_override(B, auto, Some(86_400), false), auto);
+        assert_eq!(with_override(B, auto, Some(900), false).as_secs(), 900);
+        // Never below the server's minimum (600 s here).
+        assert_eq!(with_override(B, auto, Some(60), true).as_secs(), 600);
     }
 
     #[test]

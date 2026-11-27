@@ -32,6 +32,7 @@ function library(unread: number): Library {
         created_at: "2026-11-27T00:00:00Z",
         unread_count: unread,
         error_count: 0,
+        paused: false,
       },
     ],
   };

@@ -9,12 +9,14 @@ use std::{
 };
 
 use chrono::{DateTime, Utc};
+use lumen_api::jobs::enqueue_full_text_job;
 use lumen_api::{
     events::{Event, Events},
     rules::{RuleCache, UserRules, evaluate_new, new_entry_ctx, rewritten_title, source_ctx},
 };
 use lumen_core::{
-    FetchError, FetchOutcome, Fetcher, ParsedEntry, RsshubSettings, Validators, parse_feed, rsshub,
+    FetchError, FetchOutcome, Fetcher, ParsedEntry, RsshubSettings, Validators, fulltext,
+    parse_feed, rsshub,
 };
 use lumen_store::{FetchSuccess, NewEntry, Store, StoreError};
 use sha2::{Digest, Sha256};
@@ -89,6 +91,12 @@ pub struct Refresher {
 /// Most notify events one refresh sends one user (a feed's first fetch can
 /// bring dozens of entries).
 pub const MAX_NOTIFY_PER_REFRESH: usize = 10;
+/// Most new entries per refresh whose full text is fetched on arrival (the
+/// newest ones; a feed's first fetch can bring dozens).
+pub const MAX_FULL_TEXT_PER_REFRESH: usize = 20;
+/// Pages larger than this aren't read for full text.
+const MAX_PAGE_BYTES: usize = 5 * 1024 * 1024;
+const PAGE_TIMEOUT: Duration = Duration::from_secs(20);
 
 /// What subscribers' rules did to a batch of new entries.
 #[derive(Debug, Default)]
@@ -228,6 +236,7 @@ impl Refresher {
                         )
                         .await?;
                     let applied = self.apply_rules(feed_id, &inserted).await;
+                    self.queue_full_text(feed_id, &inserted).await;
                     let subscribers = self.store.feed_subscribers(feed_id).await?;
                     if !inserted.is_empty() {
                         // Entries a user's rule hid aren't new to them.
@@ -333,6 +342,46 @@ impl Refresher {
         Ok(applied)
     }
 
+    /// Queues fetching the full text of new entries when a subscriber asked
+    /// for it. Failures are logged: the entries are stored either way.
+    async fn queue_full_text(&self, feed_id: i64, ids: &[i64]) {
+        if ids.is_empty() {
+            return;
+        }
+        let wanted = match self.store.feed_wants_full_text(feed_id).await {
+            Ok(wanted) => wanted,
+            Err(e) => {
+                tracing::warn!(feed_id, error = %e, "checking full-text settings failed");
+                return;
+            }
+        };
+        if !wanted {
+            return;
+        }
+        // Inserted in feed order, newest first for most feeds.
+        for &id in ids.iter().take(MAX_FULL_TEXT_PER_REFRESH) {
+            if let Err(e) = enqueue_full_text_job(&self.store, id).await {
+                tracing::warn!(feed_id, entry_id = id, error = %e, "queueing full text failed");
+            }
+        }
+    }
+
+    /// Fetches an entry's article from its website (through the SSRF guard
+    /// and the per-host limit) and stores it. A page that can't be fetched
+    /// or has no article is logged and left: the reader can still try.
+    pub async fn full_text(&self, entry_id: i64) -> Result<(), StoreError> {
+        let Some((Some(url), false)) = self.store.entry_link(entry_id).await? else {
+            return Ok(());
+        };
+        let _permit = self.hosts.acquire(&url).await;
+        match fulltext::fetch_article(&self.fetcher, &url, MAX_PAGE_BYTES, PAGE_TIMEOUT).await {
+            Ok(Some(article)) => self.store.set_full_content(entry_id, &article).await?,
+            Ok(None) => tracing::debug!(entry_id, "no article found for full text"),
+            Err(e) => tracing::debug!(entry_id, error = %e, "fetching full text failed"),
+        }
+        Ok(())
+    }
+
     async fn fail(
         &self,
         feed_id: i64,
@@ -375,7 +424,7 @@ impl Refresher {
         max_age_secs: Option<i64>,
     ) -> Result<DateTime<Utc>, StoreError> {
         let recent = self.store.recent_entry_times(feed_id, 10).await?;
-        let interval = schedule::next_interval(
+        let automatic = schedule::next_interval(
             self.bounds,
             &Inputs {
                 ttl_minutes,
@@ -385,6 +434,9 @@ impl Refresher {
             },
             Utc::now(),
         );
+        let asked = self.store.feed_refresh_override(feed_id).await?;
+        let interval =
+            schedule::with_override(self.bounds, automatic, asked.shortest_secs, asked.all_set);
         Ok(Utc::now() + schedule::jitter(interval, feed_id))
     }
 

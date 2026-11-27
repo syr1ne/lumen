@@ -183,6 +183,7 @@ export const COMMANDS = [
   { id: "sub.toggle_folder", label: "command.toggle_folder", category: "subscriptions", keys: ["z"] },
   { id: "sub.collapse_all", label: "command.collapse_all", category: "subscriptions", keys: ["shift+c"] },
   { id: "sub.expand_all", label: "command.expand_all", category: "subscriptions", keys: ["shift+e"] },
+  { id: "sub.manager", label: "command.feed_manager", category: "subscriptions", keys: [] },
   { id: "app.new_folder", label: "command.new_folder", category: "subscriptions", keys: [] },
   // Layout
   { id: "focus.sidebar", label: "command.focus_sidebar", category: "layout", keys: ["g f"] },

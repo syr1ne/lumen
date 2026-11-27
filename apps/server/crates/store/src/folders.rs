@@ -14,6 +14,49 @@ pub struct Folder {
     pub name: String,
     pub sort_order: f64,
     pub created_at: DateTime<Utc>,
+    /// A short emoji or symbol shown instead of the folder icon.
+    pub icon: Option<String>,
+    /// One of [`FOLDER_COLORS`].
+    pub color: Option<String>,
+    /// The view new subscriptions here get; `None` follows the parent.
+    pub default_view: Option<i16>,
+    /// Seconds between checks for the feeds inside; `None` follows the parent.
+    pub refresh_interval_secs: Option<i32>,
+    /// Fetch full text for new entries of the feeds inside; `None` follows
+    /// the parent.
+    pub full_text: Option<bool>,
+    /// Leave the feeds inside out of the All timelines; `None` follows the
+    /// parent.
+    pub hide_from_all: Option<bool>,
+}
+
+/// The colours a folder can be marked with (the client maps them to its
+/// theme).
+pub const FOLDER_COLORS: [&str; 8] = [
+    "red", "orange", "yellow", "green", "teal", "blue", "purple", "grey",
+];
+
+/// A change to a folder's look and the settings it hands down. `None`
+/// leaves a field as it is; `Some(None)` clears it.
+#[derive(Debug, Clone, Default)]
+pub struct FolderSettingsPatch {
+    pub icon: Option<Option<String>>,
+    pub color: Option<Option<String>>,
+    pub default_view: Option<Option<i16>>,
+    pub refresh_interval_secs: Option<Option<i32>>,
+    pub full_text: Option<Option<bool>>,
+    pub hide_from_all: Option<Option<bool>>,
+}
+
+impl FolderSettingsPatch {
+    pub fn is_empty(&self) -> bool {
+        self.icon.is_none()
+            && self.color.is_none()
+            && self.default_view.is_none()
+            && self.refresh_interval_secs.is_none()
+            && self.full_text.is_none()
+            && self.hide_from_all.is_none()
+    }
 }
 
 /// Deepest nesting allowed (OPML import refuses deeper trees too); keeps
@@ -22,7 +65,8 @@ pub const MAX_FOLDER_DEPTH: i64 = 64;
 /// Most folders one account may have.
 pub const MAX_FOLDERS: i64 = 2000;
 
-const FOLDER_COLUMNS: &str = "id, parent_id, name, sort_order, created_at";
+const FOLDER_COLUMNS: &str = "id, parent_id, name, sort_order, created_at, icon, color, \
+     default_view, refresh_interval_secs, full_text, hide_from_all";
 
 impl Store {
     pub async fn create_folder(
@@ -163,6 +207,117 @@ impl Store {
                 .await?,
         )
     }
+
+    /// Deletes a folder, its subfolders and the subscriptions inside them,
+    /// in one transaction. Returns the feed ids unsubscribed from.
+    pub async fn delete_folder_and_feeds(&self, user_id: i64, id: i64) -> StoreResult<Vec<i64>> {
+        let mut tx = self.pool.begin().await?;
+        let feeds: Vec<i64> = sqlx::query_scalar(
+            "DELETE FROM subscriptions WHERE user_id = $1 AND folder_id IN (
+                 WITH RECURSIVE sub(id) AS (
+                     SELECT id FROM folders WHERE id = $2 AND user_id = $1
+                     UNION SELECT c.id FROM folders c JOIN sub ON c.parent_id = sub.id)
+                 SELECT id FROM sub)
+             RETURNING feed_id",
+        )
+        .bind(user_id)
+        .bind(id)
+        .fetch_all(&mut *tx)
+        .await?;
+        expect_one(
+            sqlx::query("DELETE FROM folders WHERE user_id = $1 AND id = $2")
+                .bind(user_id)
+                .bind(id)
+                .execute(&mut *tx)
+                .await?,
+        )?;
+        tx.commit().await?;
+        Ok(feeds)
+    }
+
+    /// Changes a folder's icon, colour and the settings it hands down.
+    pub async fn update_folder_settings(
+        &self,
+        user_id: i64,
+        id: i64,
+        patch: &FolderSettingsPatch,
+    ) -> StoreResult<Folder> {
+        let icon = match &patch.icon {
+            Some(Some(icon)) => Some(Some(folder_icon(icon)?)),
+            other => other.clone(),
+        };
+        if let Some(Some(color)) = &patch.color
+            && !FOLDER_COLORS.contains(&color.as_str())
+        {
+            return Err(StoreError::Invalid(format!(
+                "the colour must be one of {}",
+                FOLDER_COLORS.join(", ")
+            )));
+        }
+        if patch
+            .default_view
+            .flatten()
+            .is_some_and(|v| !(0..=5).contains(&v))
+        {
+            return Err(StoreError::Invalid("default_view must be 0 to 5".into()));
+        }
+        if let Some(Some(secs)) = patch.refresh_interval_secs
+            && !crate::subscriptions::REFRESH_INTERVAL_SECS.contains(&secs)
+        {
+            return Err(StoreError::Invalid(
+                "the refresh interval must be 1 minute to 7 days".into(),
+            ));
+        }
+        let folder: Folder = sqlx::query_as(sql!(
+            "UPDATE folders SET
+                icon = CASE WHEN $3 THEN $4 ELSE icon END,
+                color = CASE WHEN $5 THEN $6 ELSE color END,
+                default_view = CASE WHEN $7 THEN $8 ELSE default_view END,
+                refresh_interval_secs = CASE WHEN $9 THEN $10 ELSE refresh_interval_secs END,
+                full_text = CASE WHEN $11 THEN $12 ELSE full_text END,
+                hide_from_all = CASE WHEN $13 THEN $14 ELSE hide_from_all END
+             WHERE user_id = $1 AND id = $2
+             RETURNING {FOLDER_COLUMNS}"
+        ))
+        .bind(user_id)
+        .bind(id)
+        .bind(icon.is_some())
+        .bind(icon.flatten())
+        .bind(patch.color.is_some())
+        .bind(patch.color.clone().flatten())
+        .bind(patch.default_view.is_some())
+        .bind(patch.default_view.flatten())
+        .bind(patch.refresh_interval_secs.is_some())
+        .bind(patch.refresh_interval_secs.flatten())
+        .bind(patch.full_text.is_some())
+        .bind(patch.full_text.flatten())
+        .bind(patch.hide_from_all.is_some())
+        .bind(patch.hide_from_all.flatten())
+        .fetch_one(&self.pool)
+        .await?;
+        if patch.refresh_interval_secs.is_some() {
+            self.pull_in_checks(user_id).await?;
+        }
+        Ok(folder)
+    }
+
+    /// The view a new subscription in `folder_id` gets: the nearest folder's
+    /// default view, else articles.
+    pub async fn default_view_in(&self, user_id: i64, folder_id: Option<i64>) -> StoreResult<i16> {
+        let Some(folder_id) = folder_id else {
+            return Ok(0);
+        };
+        let view: Option<i16> = sqlx::query_scalar(
+            "SELECT fi.default_view FROM folders f, LATERAL folder_inherited(f.id) fi
+             WHERE f.id = $1 AND f.user_id = $2",
+        )
+        .bind(folder_id)
+        .bind(user_id)
+        .fetch_optional(&self.pool)
+        .await?
+        .flatten();
+        Ok(view.unwrap_or(0))
+    }
 }
 
 impl Store {
@@ -198,6 +353,17 @@ impl Store {
         .fetch_one(&self.pool)
         .await?)
     }
+}
+
+/// A folder icon: trimmed, 1 to 16 characters, no control characters.
+fn folder_icon(icon: &str) -> StoreResult<String> {
+    let icon = icon.trim();
+    if icon.is_empty() || icon.chars().count() > 16 || icon.chars().any(char::is_control) {
+        return Err(StoreError::Invalid(
+            "the icon must be 1 to 16 characters (an emoji)".into(),
+        ));
+    }
+    Ok(icon.to_owned())
 }
 
 fn folder_name(name: &str) -> StoreResult<&str> {
@@ -315,5 +481,122 @@ mod tests {
             store.subscription(u.id, sub.id).await.unwrap().folder_id,
             None
         );
+    }
+
+    #[sqlx::test(migrator = "crate::MIGRATOR")]
+    async fn settings_are_checked_and_inherited(pool: sqlx::PgPool) {
+        let store = Store::from_pool(pool);
+        let u = user(&store, "a@example.com").await;
+        let other = user(&store, "b@example.com").await;
+        let top = store.create_folder(u.id, None, "Top").await.unwrap();
+        let child = store
+            .create_folder(u.id, Some(top.id), "Child")
+            .await
+            .unwrap();
+        let set = FolderSettingsPatch {
+            icon: Some(Some(" 🦀 ".into())),
+            color: Some(Some("teal".into())),
+            default_view: Some(Some(2)),
+            ..Default::default()
+        };
+        let f = store
+            .update_folder_settings(u.id, top.id, &set)
+            .await
+            .unwrap();
+        assert_eq!(f.icon.as_deref(), Some("🦀"));
+        assert_eq!(f.color.as_deref(), Some("teal"));
+        assert_eq!(
+            store.default_view_in(u.id, Some(child.id)).await.unwrap(),
+            2
+        );
+        assert_eq!(store.default_view_in(u.id, None).await.unwrap(), 0);
+        // Someone else's folder: their default doesn't leak, and they can't
+        // change it.
+        assert_eq!(
+            store
+                .default_view_in(other.id, Some(child.id))
+                .await
+                .unwrap(),
+            0
+        );
+        assert!(matches!(
+            store.update_folder_settings(other.id, top.id, &set).await,
+            Err(StoreError::NotFound)
+        ));
+        for bad in [
+            FolderSettingsPatch {
+                color: Some(Some("#ff0000".into())),
+                ..Default::default()
+            },
+            FolderSettingsPatch {
+                icon: Some(Some("x".repeat(17))),
+                ..Default::default()
+            },
+            FolderSettingsPatch {
+                default_view: Some(Some(9)),
+                ..Default::default()
+            },
+            FolderSettingsPatch {
+                refresh_interval_secs: Some(Some(5)),
+                ..Default::default()
+            },
+        ] {
+            assert!(matches!(
+                store.update_folder_settings(u.id, top.id, &bad).await,
+                Err(StoreError::Invalid(_))
+            ));
+        }
+        // Clearing.
+        let clear = FolderSettingsPatch {
+            icon: Some(None),
+            color: Some(None),
+            ..Default::default()
+        };
+        let f = store
+            .update_folder_settings(u.id, top.id, &clear)
+            .await
+            .unwrap();
+        assert!(f.icon.is_none() && f.color.is_none());
+        assert_eq!(f.default_view, Some(2));
+    }
+
+    #[sqlx::test(migrator = "crate::MIGRATOR")]
+    async fn delete_with_feeds_unsubscribes_the_subtree(pool: sqlx::PgPool) {
+        let store = Store::from_pool(pool);
+        let u = user(&store, "a@example.com").await;
+        let other = user(&store, "b@example.com").await;
+        let top = store.create_folder(u.id, None, "Top").await.unwrap();
+        let child = store
+            .create_folder(u.id, Some(top.id), "Child")
+            .await
+            .unwrap();
+        let inside = store.upsert_feed("https://in.example/feed").await.unwrap();
+        let outside = store.upsert_feed("https://out.example/feed").await.unwrap();
+        store
+            .subscribe(
+                u.id,
+                inside.id,
+                &NewSubscription {
+                    folder_id: Some(child.id),
+                    ..Default::default()
+                },
+            )
+            .await
+            .unwrap();
+        store
+            .subscribe(u.id, outside.id, &NewSubscription::default())
+            .await
+            .unwrap();
+        assert!(matches!(
+            store.delete_folder_and_feeds(other.id, top.id).await,
+            Err(StoreError::NotFound)
+        ));
+        assert_eq!(store.subscription_count(u.id).await.unwrap(), 2);
+        assert_eq!(
+            store.delete_folder_and_feeds(u.id, top.id).await.unwrap(),
+            vec![inside.id]
+        );
+        assert_eq!(store.subscription_count(u.id).await.unwrap(), 1);
+        assert!(store.folders(u.id).await.unwrap().is_empty());
     }
 }

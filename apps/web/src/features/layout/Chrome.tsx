@@ -9,21 +9,17 @@ import { Icon, type IconName } from "../../components/Icon";
 import { toast } from "../../components/Toasts";
 import { t } from "../../i18n";
 import type { Command } from "../commands/commands";
+import { allUnread } from "../library/tree";
 import { type ReaderState, VIEW_KEYS } from "./state";
 import { setDrawerOpen } from "./ui";
 import { visibleViews } from "./views";
 
 export const VIEW_ICONS: IconName[] = ["article", "social", "image", "video", "audio", "bell"];
 
-/** Unread entries per view, from the library's counts. */
+/** Unread entries per view, from the library's counts (feeds hidden from All left out). */
 function useViewUnread() {
   const library = useLibrary();
-  return createMemo(() => {
-    const counts = [0, 0, 0, 0, 0, 0];
-    for (const s of library.data?.subscriptions ?? [])
-      counts[s.view_type] = (counts[s.view_type] ?? 0) + s.unread_count;
-    return counts;
-  });
+  return createMemo(() => (library.data ? allUnread(library.data).byView : [0, 0, 0, 0, 0, 0]));
 }
 
 export function BrandCell() {

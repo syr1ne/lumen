@@ -39,6 +39,7 @@ import {
   setAddFeedOpen,
   setDrawerOpen,
   setEditing,
+  setFeedManagerOpen,
   setHelpOpen,
   setListDialog,
   setNewFolderOpen,
@@ -48,7 +49,7 @@ import {
   setSmartDialog,
 } from "../layout/ui";
 import { visibleViews } from "../layout/views";
-import { collapsed, setAllCollapsed, toggleFolder } from "../library/Sidebar";
+import { collapseAll, collapsed, expandAll, toggleFolder } from "../library/sidebarState";
 import { buildTree } from "../library/tree";
 import { runProvided } from "./handlers";
 import { folderAndBelow, scopeRow, stepRow, stepView, type TreeKey, visibleRows } from "./nav";
@@ -334,8 +335,9 @@ export function useCommands(state: ReaderState, timeline: () => TimelineHandle |
       const row = needRow();
       if (row?.kind === "folder") toggleFolder(row.id);
     },
-    "sub.collapse_all": () => setAllCollapsed(library()?.folders.map((f) => f.id) ?? [], true),
-    "sub.expand_all": () => setAllCollapsed([], false),
+    "sub.collapse_all": () => collapseAll(library()?.folders.map((f) => f.id) ?? []),
+    "sub.expand_all": () => expandAll(),
+    "sub.manager": () => setFeedManagerOpen(true),
     "app.new_folder": () => setNewFolderOpen(true),
     "focus.sidebar": () => focusPane("sidebar"),
     "focus.timeline": () => focusPane("list"),

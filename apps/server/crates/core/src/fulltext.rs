@@ -2,7 +2,9 @@
 //! page. Ported from legacy `crates/core/src/fulltext.rs`. The caller fetches
 //! the page through the [`Fetcher`](crate::Fetcher) and sanitises the result.
 
-use crate::sanitize::sanitize_html;
+use std::time::Duration;
+
+use crate::{FetchError, Fetcher, sanitize::sanitize_html};
 
 /// Shorter results usually mean extraction failed (a paywall, an app shell).
 const MIN_ARTICLE_CHARS: usize = 140;
@@ -18,6 +20,24 @@ pub fn extract(html: &str, url: &str) -> Option<String> {
     }
     let base = url::Url::parse(url).ok();
     Some(sanitize_html(&article.content, base.as_ref()))
+}
+
+/// Fetches `url` through the SSRF-guarded fetcher (at most `max_bytes`,
+/// within `timeout`) and extracts its article. `Ok(None)` when the page has
+/// no article.
+pub async fn fetch_article(
+    fetcher: &Fetcher,
+    url: &str,
+    max_bytes: usize,
+    timeout: Duration,
+) -> Result<Option<String>, FetchError> {
+    let page = fetcher.get(url, max_bytes, Some(timeout)).await?;
+    let html = String::from_utf8_lossy(&page.body).into_owned();
+    let base = page.final_url.clone();
+    Ok(tokio::task::spawn_blocking(move || extract(&html, &base))
+        .await
+        .ok()
+        .flatten())
 }
 
 #[cfg(test)]

@@ -168,6 +168,9 @@ pub async fn list_entries(
         before: q.cursor.as_deref().map(decode_cursor).transpose()?,
         // One extra row tells whether another page exists.
         limit: limit + 1,
+        // The All timelines (everything, or one view) leave out feeds hidden
+        // from them; a feed, folder or list shows all of its own.
+        skip_hidden_from_all: q.feed_id.is_none() && q.folder_id.is_none() && q.list_id.is_none(),
     };
     let mut entries = s.store.entries(me.id, &query).await?;
     let more = entries.len() as i64 > limit;
@@ -227,6 +230,9 @@ pub async fn set_state(
 }
 
 /// Mark everything in a scope as read.
+///
+/// `all` and `view` leave out feeds hidden from the All timelines, as those
+/// timelines do.
 #[utoipa::path(post, path = "/api/v1/entries/mark-read", tag = "entries", request_body = MarkRead,
     responses((status = 200, body = MarkedRead), (status = 422, body = ErrorBody)))]
 pub async fn mark_read(
