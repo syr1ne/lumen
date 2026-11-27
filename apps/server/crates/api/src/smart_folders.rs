@@ -148,6 +148,7 @@ pub async fn page(
     user_id: i64,
     id: i64,
     unread: bool,
+    oldest_first: bool,
     before: Option<(DateTime<Utc>, i64)>,
     limit: usize,
 ) -> ApiResult<EntryPage> {
@@ -161,6 +162,7 @@ pub async fn page(
     };
     let mut orphans = HashMap::new();
     scan.before = before;
+    scan.oldest_first = oldest_first;
     // Without conditions every row matches: one query, one extra row to know
     // whether there is more.
     scan.limit = if filtered {
