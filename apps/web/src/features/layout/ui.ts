@@ -18,3 +18,6 @@ export const [drawerOpen, setDrawerOpen] = createSignal(false);
 export const [newEntries, setNewEntries] = createSignal(false);
 /** The timeline's search box is open. */
 export const [searchOpen, setSearchOpen] = createSignal(false);
+/** The smart folder or list being created ("new") or edited (its id). */
+export const [smartDialog, setSmartDialog] = createSignal<number | "new">();
+export const [listDialog, setListDialog] = createSignal<number | "new">();

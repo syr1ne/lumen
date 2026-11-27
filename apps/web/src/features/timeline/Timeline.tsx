@@ -14,13 +14,21 @@ import {
   Switch,
 } from "solid-js";
 import type { EntrySummary } from "../../api/client";
-import { fetchEntries, keys, markRead } from "../../api/queries";
+import { fetchEntries, keys, markRead, setEntryState } from "../../api/queries";
 import { Icon } from "../../components/Icon";
 import { Spinner } from "../../components/Spinner";
 import { t } from "../../i18n";
 import { errorText } from "../../lib/errors";
 import { setShowShorts, setUnreadOnly, showShorts, unreadOnly } from "../../lib/prefs";
-import { type ReaderState, scopeMarkRead, scopeTitle, scopeView, useLibrary, VIEW } from "../layout/state";
+import {
+  type ReaderState,
+  scopeMarkRead,
+  scopeTitle,
+  scopeView,
+  useLibrary,
+  useSmartFolders,
+  VIEW,
+} from "../layout/state";
 import { newEntries, searchOpen, setDrawerOpen, setNewEntries, setSearchOpen } from "../layout/ui";
 import { isShort } from "../media/media";
 import { PictureTile, Row, SocialCard, VideoTile } from "./Cards";
@@ -55,6 +63,7 @@ function columnsFor(layout: Layout, width: number): number {
 export function Timeline(props: { state: ReaderState; onLoaded: (get: LoadedEntries) => void }) {
   const qc = useQueryClient();
   const library = useLibrary();
+  const smartFolders = useSmartFolders();
   const query = createInfiniteQuery(() => ({
     queryKey: keys.entries(props.state.filter()),
     queryFn: ({ pageParam }) => fetchEntries(props.state.filter(), pageParam),
@@ -130,7 +139,20 @@ export function Timeline(props: { state: ReaderState; onLoaded: (get: LoadedEntr
 
   const markAllRead = async () => {
     const target = scopeMarkRead(props.state.scope());
-    if (!target) return;
+    if (!target) {
+      // Smart folders and lists: mark what this list has loaded (1000 at a time).
+      const ids = entries()
+        .filter((e) => !e.read_at)
+        .map((e) => e.id);
+      try {
+        for (let i = 0; i < ids.length; i += 1000) {
+          await setEntryState(qc, ids.slice(i, i + 1000), { read: true });
+        }
+      } catch (err) {
+        alert(errorText(err));
+      }
+      return;
+    }
     // Only what was loaded: entries that arrived since stay unread.
     const until = new Date(query.dataUpdatedAt || Date.now()).toISOString();
     try {
@@ -159,7 +181,7 @@ export function Timeline(props: { state: ReaderState; onLoaded: (get: LoadedEntr
         <h1 class="pane-title">
           {props.state.query()
             ? t("timeline.search_results", { q: props.state.query() })
-            : scopeTitle(props.state.scope(), library.data)}
+            : scopeTitle(props.state.scope(), library.data, smartFolders.data)}
         </h1>
         <button
           type="button"

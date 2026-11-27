@@ -14,6 +14,8 @@ export interface TimelineFilter {
   readLater?: boolean;
   /** Search words: narrows the list (the list's unread toggle doesn't apply). */
   q?: string;
+  smartFolderId?: number;
+  listId?: number;
 }
 
 export const keys = {
@@ -26,12 +28,19 @@ export const keys = {
   allEntryDetails: ["entry"] as const,
   sessions: ["sessions"] as const,
   serverSettings: ["admin", "settings"] as const,
+  rules: ["rules"] as const,
+  smartFolders: ["smart-folders"] as const,
+  smartCounts: ["smart-folders", "counts"] as const,
   invites: ["admin", "invites"] as const,
 };
 
 export const PAGE_SIZE = 50;
 
 export const fetchMeta = () => unwrap(api.GET("/api/v1/meta"));
+
+export const fetchSmartFolders = () => unwrap(api.GET("/api/v1/smart-folders"));
+export const fetchSmartCounts = () => unwrap(api.GET("/api/v1/smart-folders/counts"));
+export const fetchRules = () => unwrap(api.GET("/api/v1/rules"));
 
 export const fetchSession = () => unwrap(api.GET("/api/v1/auth/session"));
 
@@ -49,6 +58,8 @@ export function fetchEntries(f: TimelineFilter, cursor: string | undefined): Pro
           starred: f.starred ?? false,
           read_later: f.readLater ?? false,
           ...(f.q && { q: f.q }),
+          ...(f.smartFolderId !== undefined && { smart_folder_id: f.smartFolderId }),
+          ...(f.listId !== undefined && { list_id: f.listId }),
           ...(cursor !== undefined && { cursor }),
           limit: PAGE_SIZE,
         },
@@ -65,6 +76,7 @@ export interface StatePatch {
   read?: boolean;
   starred?: boolean;
   read_later?: boolean;
+  hidden?: boolean;
 }
 
 function applyPatch<T extends EntrySummary>(e: T, patch: StatePatch, now: string): T {

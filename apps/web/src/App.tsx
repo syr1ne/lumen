@@ -8,6 +8,7 @@ import { AuthGate } from "./features/auth/AuthGate";
 import { SignIn, SignUp } from "./features/auth/AuthPages";
 import { ConnectPage, NeedsServer } from "./features/auth/ConnectPage";
 import { ReaderLayout } from "./features/layout/ReaderLayout";
+import { PublicList } from "./features/public/PublicList";
 import { SettingsPage } from "./features/settings/SettingsPage";
 import { locale, t } from "./i18n";
 
@@ -62,6 +63,7 @@ export function App(props: { client?: QueryClient }) {
       {isDesktop() && <TrayLabels />}
       <Router>
         <Route path="/connect" component={ConnectPage} />
+        <Route path="/l/:slug" component={PublicList} />
         <Route path="/login" component={GuardedSignIn} />
         <Route path="/signup" component={GuardedSignUp} />
         <Route path="/" component={Signed}>
@@ -69,6 +71,8 @@ export function App(props: { client?: QueryClient }) {
           <Route path="/feed/:feedId" component={ReaderLayout} />
           <Route path="/folder/:folderId" component={ReaderLayout} />
           <Route path="/view/:view" component={ReaderLayout} />
+          <Route path="/smart/:smartId" component={ReaderLayout} />
+          <Route path="/list/:listId" component={ReaderLayout} />
           <Route path="/starred" component={ReaderLayout} />
           <Route path="/later" component={ReaderLayout} />
           <Route path="/settings/:tab?" component={SettingsPage} />

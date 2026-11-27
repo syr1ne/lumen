@@ -214,6 +214,22 @@ export function Reader(props: { state: ReaderState }) {
                     </a>
                   </Show>
                 </h1>
+                <Show when={e().hidden_at}>
+                  <p class="hidden-note">
+                    {t("reader.hidden")}{" "}
+                    <button
+                      type="button"
+                      class="button small"
+                      onClick={() =>
+                        void setEntryState(qc, [e().id], { hidden: false })
+                          .then(() => qc.invalidateQueries({ queryKey: keys.entry(e().id) }))
+                          .catch((err) => alert(errorText(err)))
+                      }
+                    >
+                      {t("reader.unhide")}
+                    </button>
+                  </p>
+                </Show>
                 <EntryMedia entry={e()} />
                 <p class="article-byline muted">
                   <Show when={e().author}>

@@ -48,7 +48,11 @@ const EVENT_NAMES = [
 /** Connects to the event stream; returns a function that disconnects. */
 export function connectLiveEvents(
   qc: QueryClient,
-  hooks: { onStatus?: (connected: boolean) => void; onNewEntries?: () => void } = {},
+  hooks: {
+    onStatus?: (connected: boolean) => void;
+    onNewEntries?: () => void;
+    onNotify?: (event: Extract<LiveEvent, { type: "notify" }>) => void;
+  } = {},
 ): () => void {
   const pending = new Set<Target>();
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -56,12 +60,16 @@ export function connectLiveEvents(
     timer = undefined;
     if (pending.has("lists")) void qc.invalidateQueries({ queryKey: keys.allEntries, refetchType: "none" });
     if (pending.has("details")) void qc.invalidateQueries({ queryKey: keys.allEntryDetails });
-    if (pending.has("library")) void qc.invalidateQueries({ queryKey: keys.library });
+    if (pending.has("library")) {
+      void qc.invalidateQueries({ queryKey: keys.library });
+      void qc.invalidateQueries({ queryKey: keys.smartCounts });
+    }
     pending.clear();
   };
   const dispatch = (event: LiveEvent) => {
     for (const t of targetsFor(event)) pending.add(t);
     if (event.type === "entries_added") hooks.onNewEntries?.();
+    if (event.type === "notify") hooks.onNotify?.(event);
     timer ??= setTimeout(flush, 300);
   };
   const stopTimer = () => {

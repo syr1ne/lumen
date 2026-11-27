@@ -2,6 +2,7 @@ import { createSignal, onCleanup, onMount } from "solid-js";
 import type { EntrySummary } from "../../api/client";
 import { type DeepLink, desktop, onShellEvent } from "../../api/desktop";
 import { isDesktop } from "../../api/transport";
+import { Toasts } from "../../components/Toasts";
 import { layout, sidebarSide } from "../../lib/prefs";
 import { installShortcuts } from "../../lib/shortcuts";
 import { useCommands } from "../commands/commands";
@@ -16,6 +17,7 @@ import { Sidebar } from "../library/Sidebar";
 import { Lightbox } from "../media/Lightbox";
 import { PlayerBar } from "../media/PlayerBar";
 import { Reader } from "../reader/Reader";
+import { ListDialog, SmartFolderDialog } from "../rules/CollectionDialogs";
 import { Timeline } from "../timeline/Timeline";
 import { useReaderState } from "./state";
 import { drawerOpen, setAddFeedInput, setAddFeedOpen, setDrawerOpen } from "./ui";
@@ -76,6 +78,9 @@ export function ReaderLayout() {
       <Reader state={state} />
       <PlayerBar />
       <Lightbox />
+      <SmartFolderDialog />
+      <ListDialog />
+      <Toasts />
       <AddFeedDialog />
       <NewFolderDialog />
       <EditSubscriptionDialog />

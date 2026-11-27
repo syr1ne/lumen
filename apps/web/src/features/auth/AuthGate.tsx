@@ -1,10 +1,11 @@
-import { Navigate } from "@solidjs/router";
+import { Navigate, useNavigate } from "@solidjs/router";
 import { createQuery, useQueryClient } from "@tanstack/solid-query";
 import { createContext, type JSX, Match, onCleanup, onMount, Switch, useContext } from "solid-js";
 import { ApiError, type User } from "../../api/client";
 import { connectLiveEvents } from "../../api/events";
 import { fetchMeta, fetchSession, keys } from "../../api/queries";
 import { Spinner } from "../../components/Spinner";
+import { toast } from "../../components/Toasts";
 import { t } from "../../i18n";
 import { setNewEntries } from "../layout/ui";
 
@@ -55,6 +56,19 @@ export function AuthGate(props: { children: JSX.Element }) {
 /** Keeps the live event stream open while signed in. */
 function Live() {
   const qc = useQueryClient();
-  onMount(() => onCleanup(connectLiveEvents(qc, { onNewEntries: () => setNewEntries(true) })));
+  const navigate = useNavigate();
+  onMount(() =>
+    onCleanup(
+      connectLiveEvents(qc, {
+        onNewEntries: () => setNewEntries(true),
+        onNotify: (e) =>
+          toast({
+            title: e.title || t("entry.untitled"),
+            body: e.feed_title,
+            action: () => navigate(`/feed/${e.feed_id}?entry=${e.entry_id}`),
+          }),
+      }),
+    ),
+  );
   return null;
 }

@@ -25,12 +25,14 @@ import {
 } from "../../lib/prefs";
 import { useUser } from "../auth/AuthGate";
 import { desktopKey, useDesktopState } from "../auth/ConnectPage";
+import { RulesSettings } from "../rules/RulesSettings";
 
 const TABS: { id: string; label: Key; admin?: boolean; desktop?: boolean }[] = [
   { id: "account", label: "settings.account" },
   { id: "devices", label: "settings.devices" },
   { id: "appearance", label: "settings.appearance" },
   { id: "library", label: "settings.library" },
+  { id: "rules", label: "rules.title" },
   { id: "desktop", label: "desktop.tab", desktop: true },
   { id: "server", label: "settings.server", admin: true },
 ];
@@ -694,6 +696,9 @@ export function SettingsPage() {
           </Match>
           <Match when={tab() === "library"}>
             <LibrarySettings />
+          </Match>
+          <Match when={tab() === "rules"}>
+            <RulesSettings />
           </Match>
           <Match when={tab() === "desktop" && isDesktop()}>
             <DesktopSettings />

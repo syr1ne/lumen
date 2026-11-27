@@ -5,8 +5,15 @@
 import { useLocation, useNavigate, useParams, useSearchParams } from "@solidjs/router";
 import { createQuery } from "@tanstack/solid-query";
 import { createMemo } from "solid-js";
-import type { Library } from "../../api/client";
-import { fetchLibrary, keys, type MarkReadScope, type TimelineFilter } from "../../api/queries";
+import type { Library, SmartFolder } from "../../api/client";
+import {
+  fetchLibrary,
+  fetchSmartCounts,
+  fetchSmartFolders,
+  keys,
+  type MarkReadScope,
+  type TimelineFilter,
+} from "../../api/queries";
 import { t } from "../../i18n";
 import { unreadOnly } from "../../lib/prefs";
 
@@ -16,7 +23,9 @@ export type Scope =
   | { kind: "later" }
   | { kind: "feed"; feedId: number }
   | { kind: "folder"; folderId: number }
-  | { kind: "view"; view: number };
+  | { kind: "view"; view: number }
+  | { kind: "smart"; id: number }
+  | { kind: "list"; id: number };
 
 /** View numbers (the server's `view_type`). */
 export const VIEW = { articles: 0, social: 1, pictures: 2, videos: 3, audio: 4, notifications: 5 } as const;
@@ -44,6 +53,10 @@ export function scopePath(s: Scope): string {
       return `/folder/${s.folderId}`;
     case "view":
       return `/view/${s.view}`;
+    case "smart":
+      return `/smart/${s.id}`;
+    case "list":
+      return `/list/${s.id}`;
   }
 }
 
@@ -61,6 +74,10 @@ export function scopeFilter(s: Scope, unread: boolean): TimelineFilter {
       return { folderId: s.folderId, unread };
     case "view":
       return { view: s.view, unread };
+    case "smart":
+      return { smartFolderId: s.id, unread };
+    case "list":
+      return { listId: s.id, unread };
   }
 }
 
@@ -79,7 +96,7 @@ export function scopeMarkRead(s: Scope): MarkReadScope | undefined {
   }
 }
 
-export function scopeTitle(s: Scope, library: Library | undefined): string {
+export function scopeTitle(s: Scope, library: Library | undefined, smart?: SmartFolder[]): string {
   switch (s.kind) {
     case "all":
       return t("nav.all");
@@ -93,6 +110,10 @@ export function scopeTitle(s: Scope, library: Library | undefined): string {
       return library?.folders.find((x) => x.id === s.folderId)?.name ?? t("nav.folder");
     case "view":
       return t(VIEW_KEYS[s.view] ?? "view.articles");
+    case "smart":
+      return smart?.find((x) => x.id === s.id)?.name ?? t("nav.smart_folder");
+    case "list":
+      return library?.lists.find((x) => x.id === s.id)?.title ?? t("nav.list");
   }
 }
 
@@ -100,7 +121,16 @@ export function scopeTitle(s: Scope, library: Library | undefined): string {
 export function scopeView(s: Scope, library: Library | undefined): number {
   if (s.kind === "view") return s.view;
   if (s.kind === "feed") return library?.subscriptions.find((x) => x.feed_id === s.feedId)?.view_type ?? 0;
+  if (s.kind === "list") return library?.lists.find((x) => x.id === s.id)?.view_type ?? 0;
   return VIEW.articles;
+}
+
+export function useSmartFolders() {
+  return createQuery(() => ({ queryKey: keys.smartFolders, queryFn: fetchSmartFolders }));
+}
+
+export function useSmartCounts() {
+  return createQuery(() => ({ queryKey: keys.smartCounts, queryFn: fetchSmartCounts }));
 }
 
 export function useLibrary() {
@@ -108,7 +138,13 @@ export function useLibrary() {
 }
 
 export function useReaderState() {
-  const params = useParams<{ feedId?: string; folderId?: string; view?: string }>();
+  const params = useParams<{
+    feedId?: string;
+    folderId?: string;
+    view?: string;
+    smartId?: string;
+    listId?: string;
+  }>();
   const location = useLocation();
   const navigate = useNavigate();
   const [search, setSearch] = useSearchParams<{ entry?: string; q?: string }>();
@@ -116,6 +152,8 @@ export function useReaderState() {
   const scope = createMemo<Scope>(() => {
     if (params.feedId) return { kind: "feed", feedId: Number(params.feedId) };
     if (params.folderId) return { kind: "folder", folderId: Number(params.folderId) };
+    if (params.smartId) return { kind: "smart", id: Number(params.smartId) };
+    if (params.listId) return { kind: "list", id: Number(params.listId) };
     if (params.view !== undefined) {
       const view = Number(params.view);
       if (Number.isInteger(view) && view >= 0 && view <= 5) return { kind: "view", view };
@@ -129,7 +167,9 @@ export function useReaderState() {
   const filter = createMemo(
     () => {
       const q = query();
-      return q ? { ...scopeFilter(scope(), false), q } : scopeFilter(scope(), unreadOnly());
+      const s = scope();
+      // A smart folder is a saved search of its own: words don't combine with it.
+      return q && s.kind !== "smart" ? { ...scopeFilter(s, false), q } : scopeFilter(s, unreadOnly());
     },
     undefined,
     { equals: (a, b) => JSON.stringify(a) === JSON.stringify(b) },

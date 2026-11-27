@@ -4,8 +4,15 @@ import type { Subscription } from "../../api/client";
 import { Icon, type IconName } from "../../components/Icon";
 import { t } from "../../i18n";
 import { readPref, writePref } from "../../lib/storage";
-import { useLibrary, VIEW_KEYS } from "../layout/state";
-import { setAddFeedOpen, setDrawerOpen, setEditing, setNewFolderOpen } from "../layout/ui";
+import { useLibrary, useSmartCounts, useSmartFolders, VIEW_KEYS } from "../layout/state";
+import {
+  setAddFeedOpen,
+  setDrawerOpen,
+  setEditing,
+  setListDialog,
+  setNewFolderOpen,
+  setSmartDialog,
+} from "../layout/ui";
 import { buildTree, type FolderNode } from "./tree";
 
 const saved = readPref("collapsedFolders");
@@ -20,11 +27,38 @@ function toggleFolder(id: number) {
   writePref("collapsedFolders", [...next]);
 }
 
-function Count(props: { n: number }) {
+function Count(props: { n: number; atLeast?: boolean }) {
   return (
     <Show when={props.n > 0}>
-      <span class="count">{props.n > 999 ? "999+" : props.n}</span>
+      <span class="count">
+        {props.n > 999 ? "999+" : props.n}
+        {props.atLeast ? "+" : ""}
+      </span>
     </Show>
+  );
+}
+
+/** A sidebar row with an edit button (smart folders, lists). */
+function EditableLink(props: {
+  href: string;
+  icon: IconName;
+  label: string;
+  count: number;
+  atLeast?: boolean;
+  editLabel: string;
+  onEdit: () => void;
+}) {
+  return (
+    <div class="tree-row">
+      <A href={props.href} class="nav-item" activeClass="active" onClick={() => setDrawerOpen(false)}>
+        <Icon name={props.icon} size={16} />
+        <span class="nav-label">{props.label}</span>
+        <Count n={props.count} atLeast={props.atLeast ?? false} />
+      </A>
+      <button type="button" class="row-action" aria-label={props.editLabel} onClick={() => props.onEdit()}>
+        <Icon name="edit" size={14} />
+      </button>
+    </div>
   );
 }
 
@@ -136,6 +170,8 @@ const VIEW_ICONS: IconName[] = ["article", "social", "image", "video", "audio", 
 
 export function Sidebar() {
   const library = useLibrary();
+  const smartFolders = useSmartFolders();
+  const smartCounts = useSmartCounts();
   const viewUnread = createMemo(() => {
     const counts = [0, 0, 0, 0, 0, 0];
     for (const s of library.data?.subscriptions ?? [])
@@ -171,6 +207,56 @@ export function Sidebar() {
               icon={icon}
               label={t(VIEW_KEYS[view()] ?? "view.articles")}
               count={viewUnread()[view()] ?? 0}
+            />
+          )}
+        </For>
+        <div class="sidebar-section">
+          <span>{t("nav.smart_folders")}</span>
+          <button
+            type="button"
+            class="icon-button small"
+            aria-label={t("smart.new")}
+            onClick={() => setSmartDialog("new")}
+          >
+            <Icon name="plus" size={14} />
+          </button>
+        </div>
+        <For each={smartFolders.data ?? []}>
+          {(f) => {
+            const count = () => smartCounts.data?.find((c) => c.id === f.id);
+            return (
+              <EditableLink
+                href={`/smart/${f.id}`}
+                icon="search"
+                label={f.name}
+                count={count()?.unread_count ?? 0}
+                atLeast={count()?.exact === false}
+                editLabel={t("smart.edit_named", { name: f.name })}
+                onEdit={() => setSmartDialog(f.id)}
+              />
+            );
+          }}
+        </For>
+        <div class="sidebar-section">
+          <span>{t("nav.lists")}</span>
+          <button
+            type="button"
+            class="icon-button small"
+            aria-label={t("list.new")}
+            onClick={() => setListDialog("new")}
+          >
+            <Icon name="plus" size={14} />
+          </button>
+        </div>
+        <For each={library.data?.lists ?? []}>
+          {(l) => (
+            <EditableLink
+              href={`/list/${l.id}`}
+              icon={l.is_public ? "share" : "all"}
+              label={l.title}
+              count={l.unread_count}
+              editLabel={t("list.edit_named", { name: l.title })}
+              onEdit={() => setListDialog(l.id)}
             />
           )}
         </For>

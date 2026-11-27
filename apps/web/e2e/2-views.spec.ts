@@ -2,7 +2,7 @@ import { expect, type Page, test } from "@playwright/test";
 import { FEED_PORT } from "./global-setup";
 
 // Media views, full text and search, as a signed-in admin. Runs after
-// reader.spec.ts (which creates the account); works on its own too.
+// 1-reader.spec.ts (which creates the account); works on its own too.
 test.describe.configure({ mode: "serial" });
 
 const EMAIL = "admin@example.com";
