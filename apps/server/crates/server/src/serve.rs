@@ -67,9 +67,9 @@ pub fn guard(config: &Config) -> Guard {
     guard
 }
 
-/// API responses are `no-store`, whatever the handler set, except those a
-/// handler marked [`Cacheable`] (the public list pages), which keep their own
-/// `Cache-Control`.
+/// The `Cache-Control` for an API response that didn't set one: `no-store`,
+/// except responses marked [`Cacheable`] (the public list pages). Handlers
+/// that set their own (the image proxy, public pages) keep it.
 fn api_cache_control(resp: &Response) -> Option<HeaderValue> {
     if resp.extensions().get::<Cacheable>().is_some() {
         None
@@ -80,8 +80,6 @@ fn api_cache_control(resp: &Response) -> Option<HeaderValue> {
 
 /// The whole HTTP app: `/api/v1` and, when configured, the web client.
 pub fn app(state: AppState, web_dir: Option<&std::path::Path>) -> Router {
-    // API answers aren't cached unless a route says otherwise (the image
-    // proxy, public pages).
     let api = lumen_api::router(state).layer(SetResponseHeaderLayer::if_not_present(
         header::CACHE_CONTROL,
         api_cache_control,
