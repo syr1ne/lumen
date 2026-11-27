@@ -172,12 +172,32 @@ export function Timeline(props: {
     getItemKey: (i) => items()[i]?.key ?? i,
     overscan: 10,
   });
-  // Grid tiles are sized from the pane: re-measure when it changes (the
-  // virtualizer caches sizes per count and lanes, not per estimate).
+  // Rows are measured as they render. Measured sizes are lost whenever the
+  // cache is reset (`measure()`), and rows on screen get reused for other
+  // entries when the list changes (a refetch after marking read, new entries
+  // arriving): measure the rendered rows again in both cases, or rows keep
+  // their estimated height and overlap.
+  const remeasureRows = () =>
+    requestAnimationFrame(() => {
+      if (fixedGrid() || !scroller) return;
+      for (const el of scroller.querySelectorAll<HTMLElement>(".virtual-row[data-index]"))
+        virtual.measureElement(el);
+    });
+  createEffect(on(items, remeasureRows, { defer: true }));
+  // Grid tiles are sized from the pane: start over when a size input really
+  // changes (memos, so a library refetch with the same values does nothing).
+  const sizeInputs = createMemo(() =>
+    [lanes(), layout(), width(), masonryNow(), picturesImageOnly(), grouped()].join("|"),
+  );
   createEffect(
-    on([lanes, layout, width, masonryNow, picturesImageOnly, grouped], () => virtual.measure(), {
-      defer: true,
-    }),
+    on(
+      sizeInputs,
+      () => {
+        virtual.measure();
+        remeasureRows();
+      },
+      { defer: true },
+    ),
   );
 
   // Load the next page when the last rows come into view, or when filtering

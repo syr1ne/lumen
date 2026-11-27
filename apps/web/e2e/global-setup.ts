@@ -96,6 +96,22 @@ const BLOG = `<?xml version="1.0"?>
 
 // Five stories a day apart (Many 1 is the newest), for sorting, marking
 // above / below and history.
+// Entries of very different heights (one-line to long titles and summaries),
+// for the timeline's row measuring.
+const ARRIVALS = `<?xml version="1.0"?>
+<rss version="2.0"><channel>
+  <title>E2E Arrivals</title><link>${BASE}/</link>
+${[1, 2, 3, 4, 5, 6, 7, 8]
+  .map(
+    (
+      n,
+    ) => `  <item><guid>arr${n}</guid><title>${"Arrival ".repeat(n * 2)}${n}</title><link>${BASE}/arr${n}</link>
+    <description>${"Some words to wrap. ".repeat(n * 6)}</description>
+    <pubDate>${new Date(Date.now() - n * 60_000).toUTCString()}</pubDate></item>`,
+  )
+  .join("\n")}
+</channel></rss>`;
+
 const MANY = `<?xml version="1.0"?>
 <rss version="2.0"><channel>
   <title>E2E Many</title><link>${BASE}/</link>
@@ -169,6 +185,7 @@ export default async function globalSetup() {
       "/blog.xml": ["application/rss+xml", BLOG],
       "/sounds.xml": ["application/rss+xml", SOUNDS],
       "/many.xml": ["application/rss+xml", MANY],
+      "/arrivals.xml": ["application/rss+xml", ARRIVALS],
       "/docs.xml": ["application/rss+xml", DOCS],
       "/long": ["text/html", LONG],
       "/weekly.xml": ["application/rss+xml", WEEKLY],

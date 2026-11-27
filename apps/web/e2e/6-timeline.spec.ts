@@ -112,3 +112,42 @@ test("history lists what was read, most recent first", async ({ page }) => {
   expect(read).toContain("Many 3");
   expect(read).not.toContain("Many 4");
 });
+
+/** Rows of the timeline that overlap the next one (single-column lists). */
+async function overlappingRows(page: Page): Promise<string[]> {
+  return page.evaluate(() => {
+    const rows = [...document.querySelectorAll<HTMLElement>(".timeline .virtual-row")]
+      .map((el) => ({ i: Number(el.dataset.index), r: el.getBoundingClientRect() }))
+      .sort((a, b) => a.i - b.i);
+    const bad: string[] = [];
+    for (let k = 0; k + 1 < rows.length; k++) {
+      const a = rows[k];
+      const n = rows[k + 1];
+      if (a && n && Math.abs(a.r.left - n.r.left) < 2 && a.r.bottom > n.r.top + 1)
+        bad.push(`${a.i}->${n.i} by ${Math.round(a.r.bottom - n.r.top)}px`);
+    }
+    return bad;
+  });
+}
+
+test("rows never overlap when new entries arrive and entries are opened", async ({ page }) => {
+  await follow(page);
+  await page.goto("/");
+  const list = page.getByRole("region", { name: "Entries" });
+  await expect(list.locator(".entry-row").first()).toBeVisible();
+  // New entries of very different heights arrive while reading; the library
+  // reloads, and opening entries refetches the list.
+  const arrivals = `http://127.0.0.1:${FEED_PORT}/arrivals.xml`;
+  const res = await page.request.post("/api/v1/subscriptions", { data: { url: arrivals } });
+  expect([201, 409]).toContain(res.status());
+  await expect(async () => {
+    const lib = await (await page.request.get("/api/v1/library")).json();
+    expect(lib.subscriptions.find((s: { url: string }) => s.url === arrivals)?.last_success_at).toBeTruthy();
+  }).toPass({ timeout: 20_000 });
+  await page.waitForTimeout(1000);
+  for (let k = 0; k < 4; k++) {
+    await list.locator(".entry-row").nth(k).click();
+    await page.waitForTimeout(400);
+    expect(await overlappingRows(page)).toEqual([]);
+  }
+});
