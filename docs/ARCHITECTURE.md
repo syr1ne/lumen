@@ -124,7 +124,18 @@ doesn't hang.
     similar, including IPv4 embedded in IPv6.
   - **Refused once the server has two accounts:** loopback and private ranges,
     unless the operator chooses otherwise.
-- **Feed HTML** is sanitised with ammonia before storage.
+- **Feed HTML** is sanitised with ammonia before storage. Links resolve to
+  `http(s)` only; iframes are kept only from `EMBED_HOSTS` and get a fixed
+  `sandbox` (no top-level navigation). The web and desktop CSPs allow exactly
+  those hosts in `frame-src`, and tests keep them in step.
+- **Rules** can't grow content without bound: rewrites are capped relative to
+  the original field, and rewritten HTML is sanitised again.
+- **Sessions and accounts:** sessions resolve in one query and renew in place;
+  rate limits key on hashed values and IPv6 /64 prefixes; the first account
+  (the admin) is created atomically. Postgres runs with a statement timeout.
+- **The web client** never puts a feed's link in `href` or `window.open`
+  unless it is http(s) or mailto (`safeUrl`), and routes images through the
+  server, when asked, before the browser sees the HTML.
 - **Response headers:** API responses are `no-store`. All responses carry
   `nosniff`, `no-referrer` and `X-Frame-Options: DENY`. The web client is
   served with a strict CSP (`serve.rs`, `WEB_CSP`).
@@ -140,10 +151,10 @@ gzip. It is the only UI: browsers load it from the server
 
 | Folder | Holds |
 |---|---|
-| `src/api` | `schema.d.ts` (generated from `openapi.json`: `pnpm gen:api`; CI checks it), the openapi-fetch client, the transport, query keys and mutations, live events |
-| `src/features` | `auth`, `layout` (the three panes and URL state), `library` (sidebar, feed and folder dialogs), `timeline`, `reader`, `settings`, `commands` (shortcuts, palette, help) |
-| `src/components` | Shared UI: dialog, icons, spinner |
-| `src/lib` | Preferences, storage, shortcut matching, error text |
+| `src/api` | `schema.d.ts` (generated from `openapi.json`: `pnpm gen:api`; CI checks it), the openapi-fetch client, the transport, query keys, shared queries and mutations (`queries.ts`), live events, the desktop shell's commands and state (`desktop.ts`) |
+| `src/features` | `auth` (sign-in, setup, the desktop connect page), `layout` (the three panes and URL state), `library` (sidebar, feed, folder and list dialogs), `timeline`, `reader`, `media` (players, lightbox, transcripts, feed HTML preparation), `rules` (rules, conditions, smart folders), `public` (a shared list's page), `settings` (one file per tab), `commands` (shortcuts, palette, help) |
+| `src/components` | Shared UI: dialog, confirmation, form status, toasts, icons, spinner |
+| `src/lib` | Preferences, storage, shortcut matching, error text, HTML escaping and safe links |
 | `src/i18n`, `locales/` | `t()` and the English, Simplified Chinese and Japanese strings (CI checks the keys match) |
 
 - **Transport.** Every request goes through one function. In browsers it is
