@@ -33,19 +33,30 @@ One Cargo workspace, five crates, layered so each knows only the ones below:
 
 - **Feeds are shared.** A feed URL is one row in `feeds`, fetched once however
   many people follow it. Its entries (`entries`) are shared too.
-- **What a person sees is theirs.** `subscriptions` (title, folder, view,
-  order), `folders` (a tree per user) and `entry_states` (read, starred, read
-  later) all carry a `user_id`. No `entry_states` row means unread.
+- **What a person sees is theirs.** `subscriptions` (title, folder,
+  category, order), `folders` (a tree per user) and `entry_states` (read,
+  starred, read later) all carry a `user_id`. No `entry_states` row means
+  unread.
+- **Categories** (migration 0017, [ADR 0018](ADR/0018-categories-and-hidden-feeds.md)).
+  A subscription's `view_type` (0 articles to 5 notifications) is its
+  category; every folder has a `category` and holds only that category's
+  feeds, and subfolders have their parent's. Deferred constraint triggers
+  check this when a transaction commits (SQLSTATE `LU001`, a 422); the
+  store refuses such changes first, moves a feed whose category changes out
+  of a folder of another category, and changes a top folder's subtree and
+  feeds together.
 - **Library settings** (migration 0006). A subscription has a refresh
-  interval, a pause flag, "fetch full text on arrival" and "hide from All";
-  a folder has an icon, a colour, a default view for new feeds and the same
-  three settings. NULL means "as the folder says": the SQL function
-  `folder_inherited(folder_id)` walks up the tree to the nearest folder that
-  sets each one. Because feeds are shared, the scheduler combines every
-  subscriber's wishes (below). Migration 0015 adds how a folder's timeline
-  looks: `entry_order` (newest / oldest) and `pictures_layout` (masonry /
-  grid); the client takes the nearest folder's value, else the account's
-  preference.
+  interval, a pause flag and "fetch full text on arrival"; a folder has an
+  icon, a colour and the same two settings. NULL means "as the folder
+  says": the SQL function `folder_inherited(folder_id)` walks up the tree
+  to the nearest folder that sets each one. Because feeds are shared, the
+  scheduler combines every subscriber's wishes (below). Migration 0015 adds
+  how a folder's timeline looks: `entry_order` (newest / oldest) and
+  `pictures_layout` (masonry / grid); the client takes the nearest
+  folder's value, else the account's preference.
+- **Hidden feeds** (migration 0017, ADR 0018). `subscriptions.hidden` and
+  `folders.hidden`; a hidden folder hides everything inside it
+  (`hidden_folders(uid)`, `hidden_feeds(uid)`). See "Hidden feeds" below.
 - A starred, saved or highlighted entry stays visible after unsubscribing,
   and its feed survives the hourly sweep of feeds nobody follows.
 - Every store method that acts for a user takes the user id and filters by it
@@ -134,9 +145,10 @@ reclaimed after ten minutes.
 
 `lumen-api::manage` serves the feed manager and the sidebar's multi-select:
 
-- `POST /subscriptions/bulk`: one action (move, view, interval, pause, full
-  text, hide from All, mark read, refresh, unsubscribe) on up to 1000 of the
-  user's subscriptions, all or nothing (one foreign id is a 404).
+- `POST /subscriptions/bulk`: one action (move, category, interval, pause,
+  full text, hide, mark read, refresh, unsubscribe) on up to 1000 of the
+  user's subscriptions, all or nothing (one foreign id, or a hidden one
+  while locked, is a 404).
 - `GET /subscriptions/stats`: entries in the last 30 days and the newest
   entry's time, per subscription.
 - `POST /refresh`: queue a folder's feeds or all of them, skipping paused
@@ -151,8 +163,8 @@ reclaimed after ten minutes.
   (read state was never removed), and `POST /folders/restore` rebuilds a
   deleted folder tree, parents first, and moves its subscriptions back.
   `DELETE /folders/{id}?unsubscribe=true` also unsubscribes the feeds inside.
-- "Hide from All": the All and per-view timelines (and their "mark all
-  read") leave those subscriptions out; a feed or folder shows them.
+- OPML import makes the file's folders per category, as the feeds inside
+  need them (a folder of articles and videos becomes two folders).
 
 ### Discovery
 
@@ -177,6 +189,37 @@ a per-account limit of 30 lookups, previews and downloads a minute.
   feed is shared and keyed by page and selectors (`scrape://<hash>`, table
   `feed_scrapes`, migration 0011); see
   [ADR 0016](ADR/0016-page-to-feed-on-shared-feeds.md).
+
+### Hidden feeds
+
+[ADR 0018](ADR/0018-categories-and-hidden-feeds.md). The server keeps hidden
+feeds out of every answer unless the session unlocked them; the client
+never decides.
+
+- **Unlocking** is per session: `POST /account/hidden/unlock` with the
+  account password, or the separate one (`users.hidden_password_hash`,
+  Argon2id; set, changed or removed with `PUT /account/hidden/password`,
+  which needs the current one and locks every other session). Wrong
+  passwords count against the sign-in limits. `sessions.hidden_until` is
+  the end of a sliding ten-minute window: the session lookup moves it on
+  each request while unlocked (at most every 30 s), and an expired one is
+  locked. `POST /account/hidden/lock`, signing out or revoking the session
+  end it. Each change sends `hidden_changed`.
+- **Locked:** the library, entries (search, starred, read later, history),
+  single entries and their highlights, playback, full text and transcript
+  (404), mark-read, stats, refresh, playback and highlight listings, the
+  OPML and data exports, the OPML and feed previews, and changes to hidden
+  feeds or folders (404) all leave them out. `CurrentUser::hidden_unlocked`
+  carries the state; `lumen-api::hidden` has the checks and
+  `lumen_store::HiddenFeeds` (`Exclude`, `Only`, `Include`) the SQL.
+- **Unlocked:** `GET /library?include_hidden=true` adds them (with
+  `hidden` flags); `GET /entries?hidden_feeds=true` lists only hidden
+  feeds' entries (the Hidden tab). Without it they never appear in other
+  lists, unlocked or not. `include_hidden` on `/opml` and
+  `/account/export` adds them; these three need an unlocked session (403
+  `hidden_locked`). Unlocked answers carry `x-lumen-hidden: unlocked`.
+- Rules' "notify me" (live and push) skips hidden feeds; the desktop
+  badge counts `GET /library`, which leaves them out.
 
 ### Search and rules (Phase 4)
 
@@ -262,6 +305,8 @@ changed, carry no data, and clients refetch:
   preferences were saved, possibly on another device
 - `playback_changed` (with the `entry_id`), `playback_bulk_changed`: where
   the user is in an episode changed, possibly on another device
+- `hidden_changed`: hidden feeds were unlocked or locked, or their
+  password changed (check `GET /account/hidden`)
 - `highlights_changed` (with the `entry_id`): a highlight in that entry was
   added, changed or deleted
 - `resync`, sent when a client fell behind
@@ -291,8 +336,8 @@ turned push on, a Web Push (`lumen-api::push`, `lumen-core::webpush`):
   410 from the push service removes one; other failures are shown in
   Settings › Notifications. Each user gets at most 30 automatic pushes per
   10 minutes, tests 5 a minute.
-- **Muted feeds** (`subscriptions.mute_notifications`) get neither the live
-  notification nor the push.
+- **Muted and hidden feeds** (`subscriptions.mute_notifications`, ADR 0018)
+  get neither the live notification nor the push.
 
 ### Security baseline
 
@@ -385,14 +430,32 @@ gzip. It is the only UI: browsers load it from the server
     `<html>` (`lib/appearance.ts`, `styles/appearance.css`). Custom CSS goes
     in its own `<style>`; opening the app with `?safe` keeps it off for the
     session.
-- **URL.** The scope is in the path (`/`, `/feed/:id`, `/folder/:id`,
-  `/starred`, `/later`, `/history`) and the open entry in `?entry=`. Back, forward and
-  links all work.
-- **Layouts.** CSS picks the arrangement from `data-layout`, `data-side`
-  and `data-reading`:
+- **URL.** The scope is in the path (`/`, `/view/:n`, `/feed/:id`,
+  `/folder/:id`, `/starred`, `/later`, `/history`; `/hidden`,
+  `/hidden/view/:n`, `/hidden/feed/:id`, `/hidden/folder/:id` in the
+  Hidden tab) and the open entry in `?entry=`. Back, forward and links all
+  work. The tab strip's active tab follows the scope (a feed or folder
+  shows its category's tab) and decides what the sidebar lists: every
+  category group on All, one on a category tab, the hidden feeds by
+  category in the Hidden tab (`features/layout/categories.ts`,
+  `features/library/tree.ts`).
+- **Hidden feeds** (`features/hidden/`): `useLibrary()` leaves them out
+  (only the Hidden tab uses `useFullLibrary()`), the page locks after ten
+  minutes without input and pings the server while someone is active, a
+  new tab or a restarted app locks them unless the tab that unlocked them
+  is still open (sessionStorage, BroadcastChannel), and locking resets
+  every query that could hold hidden data and leaves the Hidden tab. The
+  service worker never keeps an answer marked `x-lumen-hidden` or asked
+  with `hidden_feeds` / `include_hidden`.
+- **Layouts.** CSS picks the arrangement from `data-layout`, `data-side`,
+  `data-reading` and `data-media`:
   - three panes on wide screens
   - sidebar plus one pane below 1100 px (or the "wide" layout)
   - one pane on phones, with the sidebar as a drawer
+  - Pictures and Videos (a category, or a feed or folder of one) have no
+    reader column: the grid fills the area, pictures open the lightbox,
+    videos play in it, and the full entry opens in quick look over the
+    grid (`styles/categories.css`)
 
   Panes scroll inside a `minmax(0, 1fr)` grid row (legacy ADR 0012).
 - **Keyboard.** One registry (`features/commands/registry.ts`) lists every

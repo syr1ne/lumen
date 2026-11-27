@@ -29,7 +29,7 @@ phase).
 | Subscribe by URL, discovery from web pages | ✅ | ✅ |
 | Popular-site mapping (profiles → feed or RSSHub route) | ✅ | ✅ |
 | `rsshub://` routes on the server's RSSHub instance | ✅ | ✅ |
-| Feed preview before following: title, site, entry count, posts a week, latest entries, suggested view; name, folder, view, hide from All | ✅ | ✅ |
+| Feed preview before following: title, site, entry count, posts a week, latest entries, suggested category; name, category (above the folder; "All categories" lists every folder and the folder decides), folder, Hide | ✅ | ✅ |
 | RSSHub route browser: search, language, categories, parameter form → preview → follow | ✅ | ✅ |
 | Page to feed: CSS selectors turn a page without a feed into one (preview, then follow; shared feed per page + selectors, ADR 0016) | ✅ | ✅ |
 | OPML import / export with nested folders | ✅ | ✅ |
@@ -39,8 +39,12 @@ phase).
 | Shared feeds (fetched once for all followers) | ✅ | |
 | Adaptive refresh, ETag / Last-Modified, backoff, per-host limits | ✅ | |
 | Manual refresh: a feed, a folder, everything (list button and `r`); re-fetch ignoring caches with the result ("3 new entries", "up to date" or the error) | ✅ | ✅ |
-| Feed settings: refresh interval, pause, full text on arrival, hide from All (folders hand them down) | ✅ | ✅ |
-| Folder icon, colour and default view for new feeds; the folder's own entry order and Pictures layout (for its subfolders and feeds too) | ✅ | ✅ |
+| Feed settings: refresh interval, pause, full text on arrival (folders hand them down) | ✅ | ✅ |
+| Categories (ADR 0018): the six views are categories; the tab strip is All, the categories (order and visibility in Settings › Appearance; a hidden category is hidden everywhere), then Hidden while unlocked; choosing a feed or folder shows its category's tab | ✅ | ✅ |
+| Sidebar category groups: collapsible, with unread counts, holding the category's folders and feeds; All lists every group, a category tab only its own; expand / collapse all and New folder on every tab | | ✅ |
+| Folders belong to one category and hold only its feeds (subfolders inherit; enforced by the database, 422 otherwise); changing a feed's category moves it out of a folder of another; a top folder's category change takes its feeds along | ✅ | ✅ |
+| Hidden feeds and folders (ADR 0018): Hide / Unhide from the menu or the add-feed window; left out of every answer (lists, counts, search, notifications and push, export, offline cache) until the session unlocks them with the account password or a separate one; the Hidden tab lists them by category, in each category's layout; locks after 10 minutes idle, on Lock, sign-out or a restart | ✅ | ✅ |
+| Folder icon and colour; the folder's own entry order and Pictures layout (for its subfolders and feeds too) | ✅ | ✅ |
 | Feed manager: stats, filters, sorting, bulk move / view / interval / refresh / pause / unsubscribe | ✅ | ✅ |
 | Context menus (right-click, long-press, menu key) for feeds, folders and entries (open, quick look, play, flags, mark above / below, copy, go to the feed); multi-select, "Move to…"; rename in place (double-click) | | ✅ |
 | Sidebar: expand / collapse all, sort, group feeds by site, hide read feeds, hide unread counts, a foot with rules, OPML, shortcuts and the theme; feed health (failing feeds) in Settings › Library | | ✅ |
@@ -65,11 +69,12 @@ phase).
 | UI preferences synced to the account (live; theme, phone sidebar side, pane layout and custom CSS stay per device) | ✅ | ✅ |
 | Appearance: accent colour, interface size and font, date format, reduce motion, cursor, dialog dimming, read-entry dimming, thumbnails | | ✅ |
 | Reading typography: article font, size, line height, width, text colour; reset | | ✅ |
-| Reader toolbar and view tab editors (show, hide, reorder); Spotlight keyword and regex highlighting; custom CSS with safe mode (`?safe`); reset this device | | ✅ |
+| Reader toolbar and category tab editors (show, hide, reorder); Spotlight keyword and regex highlighting; custom CSS with safe mode (`?safe`); reset this device | | ✅ |
 | Reader extras: copy link / title / Markdown, share (Web Share, else copy), print or save as PDF, find in the article (`⌘F`), table of contents, code colouring, image gallery (`i`), quick look (`p`), previous / next and "Next entry", breadcrumb (folder › feed, host, via RSSHub), author link, categories, attachments, "Full text" badge, podcast show notes / transcript tabs, auto-hiding toolbar, the feed's own styles on or off, external-link question with trusted sites | | ✅ |
 | Selection toolbar (mouse, keyboard or touch): highlight, note, copy, link to the passage (`#:~:text=`), Markdown quote, quote card (PNG) | | ✅ |
 | Highlights and notes: five colours, a note on each, found again after the text changes or full text is toggled; edit or delete (with undo) from the mark; notes panel under the article; the Highlights view (`/highlights`, `g n`) with search, a feed filter and jump to the passage; Markdown export per entry and for all; `Shift+H` / `Shift+N`; synced live; kept by retention and in the data export | ✅ | ✅ |
-| Views: Articles, Social, Pictures, Videos (Shorts filter), Audio, Notifications | ✅ | ✅ (grids, social cards with "+N" and video posters, video tiles with length, star and hover preview, play covers, compact notifications, the reader's picture grid, lightbox, video players, podcast player, transcripts) |
+| Categories: Articles, Social, Pictures, Videos (Shorts filter), Audio, Notifications | ✅ | ✅ (grids, social cards with "+N" and video posters, video tiles with length, star and hover preview, play covers, compact notifications, the reader's picture grid, lightbox, video players, podcast player, transcripts) |
+| Pictures and Videos fill the area beside the sidebar (no reader column): a picture opens the lightbox (title, feed, star, read later, original page, full entry), a video plays in the overlay player, and the full entry opens over the grid, which keeps its place | | ✅ |
 | Podcast player: resume on any device (synced position, "Played"), OS media keys and lock screen (Media Session), speed, volume and mute, skip amounts, download, buffering and error feedback, full-screen player, player commands and keys (`Space`, `Shift+←/→`) | ✅ | ✅ |
 | Transcripts: current line or full text, follow along, search within, copy | ✅ | ✅ |
 | Video: YouTube, Vimeo and Bilibili privacy embeds, video files and attachments, autoplay setting, no second player when the article embeds the video; the Videos view plays in the lightbox | | ✅ |

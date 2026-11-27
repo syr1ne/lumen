@@ -9,6 +9,7 @@ Every user-facing feature of the legacy frontend (`main`, tag `legacy-v0`) and i
 - **Since this inventory:** the grid redesign (`f22183e`) added the view strip with per-view counts, the live/offline mark and the sidebar side toggle, so those three rows are now present. Batch B1 (keyboard and commands) moved 56 rows to present and updated the counts below. Batch B2 (timeline and views) moved 32 more to present (timeline, the commands that waited for its features, History, undo). Batch B4 (media) moved 44 rows to present (the player, transcripts, video, the lightbox, and their keys). Batch B3 (reader) moved 35 more (the reader's extras, quick look, the selection toolbar, the link warning, and their keys); the website view (`w`) is partial: it opens the browser, because both CSPs frame only video players.
 - **Batch B13 (misc and the sweep)** moved 68 rows to present: legacy URL redirects, the crash screen, first-run hints, Settings › About, resizable panes, the reconnecting banner, error toasts, the entry right-click menu, lists in the feed menu, inline rename, re-fetch with a result, per-folder order and Pictures layout (migration 0015), compact notifications, card details, the reader's picture grid and the feed health list. Rows left are listed with their reasons in the rows themselves.
 - **Owner decision 2026-11-27: lists and smart folders removed** ([ADR 0017](ADR/0017-remove-lists-and-smart-folders.md)). Their 42 rows (lists and public lists, smart folders, the sidebar sections, menus and palette items, following a shared list, the `/list/` and `/smart/` routes, `collections_changed`) moved to **excluded**, and the counts below were recounted. Rows that only mention lists or smart folders next to a feature that stays keep their status.
+- **Owner decision 2026-11-27: categories and hidden feeds** ([ADR 0018](ADR/0018-categories-and-hidden-feeds.md)). The views are called categories; the strip is All, the categories, then Hidden while unlocked; every folder holds one category. "Hide from All" (feeds and folders, the add-feed checkbox) and a folder's "default view" are replaced by hidden feeds and the folder's category: those three rows moved to **excluded**, and the counts below were recounted. The view-filtered tree row moved from missing to present.
 - **Statuses:**
   - **present**: the rebuild does it.
   - **partial**: the rebuild does part of it (the row says what's missing).
@@ -25,22 +26,22 @@ Every user-facing feature of the legacy frontend (`main`, tag `legacy-v0`) and i
 
 | Status | Rows |
 |---|---|
-| present | 580 |
+| present | 578 |
 | partial | 16 |
-| missing | 6 |
-| excluded | 75 |
+| missing | 5 |
+| excluded | 78 |
 | later (Phase 5) | 94 |
 | later (Phase 6) | 2 |
 | later (unscheduled: drag-and-drop) | 4 |
 | **total** | **777** |
 
-Leaving out excluded and later rows, the Phase 2-4 surface (plus the Phase 6 rows B8 and B11 ported) is 602 rows: 580 present (96%), 16 partial (3%) and 6 missing (1%).
+Leaving out excluded and later rows, the Phase 2-4 surface (plus the Phase 6 rows B8 and B11 ported) is 599 rows: 578 present (96%), 16 partial (3%) and 5 missing (1%).
 
 | Area | present | partial | missing | excluded | later |
 |---|---|---|---|---|---|
 | accounts/auth | 14 | – | – | – | – |
-| sidebar/library (incl. feed manager, menus, edit dialogs) | 86 | 1 | 1 | 4 | 6 (5: 2, unsched: 4) |
-| subscribing & discovery | 33 | – | – | 3 | – |
+| sidebar/library (incl. feed manager, menus, edit dialogs) | 85 | 1 | – | 6 | 6 (5: 2, unsched: 4) |
+| subscribing & discovery | 32 | – | – | 4 | – |
 | timeline/views | 62 | – | 1 | – | – |
 | reader | 40 | 2 | – | – | – |
 | media/player | 41 | 2 | – | – | – |
@@ -243,12 +244,12 @@ Rows: excluded 4, later-5 2, later-unscheduled 4, missing 1, partial 1, present 
 |---|---|---|---|---|
 | Add-feed button in sidebar header (⌘N) | sidebar.rs:62-65 | **present** | features/library/Sidebar.tsx (button); keys `⌘N` and `n` (registry `app.add`) |  |
 | Search/commands button in sidebar header (opens palette, ⌘K) | sidebar.rs:58-61 | **present** | Sidebar.tsx tool row: palette cell (grid redesign) | n/a (client) |
-| View switcher (6 view tabs, icon, active state, view name label, number key in tooltip) | sidebar.rs:69-87; state.rs:1100-1121 `set_view` | **present** | The view strip (`features/layout/Chrome.tsx` ViewStrip: icon, label, active state, count, the number key in the tooltip); `1`-`6` follow the strip's order (registry `view.tab1`…`view.tab6`, B13). Filtering the tree by view is its own row (below) | n/a |
+| View switcher (6 view tabs, icon, active state, view name label, number key in tooltip) | sidebar.rs:69-87; state.rs:1100-1121 `set_view` | **present** | The tab strip (`features/layout/Chrome.tsx` TabStrip: icon, label, active state, count, the number key in the tooltip): All, then the categories (the views, renamed by ADR 0018) in the chosen order, then Hidden while unlocked; `1`-`8` follow the strip's order (registry `view.tab1`…`view.tab8`). A feed or folder chosen in the sidebar shows its category's tab. Filtering the tree by view is its own row (below) | n/a |
 | Per-view unread indicator on view tabs | sidebar.rs:72-81; state.rs:1974-1990 `unread_by_view` | **present** | Sidebar.tsx:176-181, 210 (shown as counts) |  |
 | "All" = all entries of the current view, with view unread count | sidebar.rs:90-91; state.rs:934 | **present** | `/view/N` links with counts (Sidebar.tsx:204-213) |  |
 | Starred / Read later collections | sidebar.rs:92-93; state.rs:940-941 | **present** | Sidebar.tsx:199-200; state.ts:59-62 |  |
 | History collection (entries you read) | sidebar.rs:94; state.rs:942; timeline.rs:913 | **present** | `/history` (Sidebar.tsx nav row; layout/state.ts `history` scope), read entries most recently read first | `GET /api/v1/entries?history=true` |
-| Everything (all views) with total unread count | sidebar.rs:95-96; state.rs:943 | **present** | "All" `/` with tree total (Sidebar.tsx:198; tree.ts:50) |  |
+| Everything (all views) with total unread count | sidebar.rs:95-96; state.rs:943 | **present** | The All tab `/` with its total (ADR 0018 moved it from the sidebar to the tab strip; the sidebar lists every category group there) |  |
 | Lists in sidebar with unread counts; list timeline uses the list's view | state.rs:650-681, 825-828 | **excluded** | owner decision 2026-11-27: lists and smart folders removed (ADR 0017) | — |
 | Smart folders in sidebar with unread counts | state.rs:650-681 | **excluded** | owner decision 2026-11-27: lists and smart folders removed (ADR 0017) | — |
 | Inboxes (email) in sidebar / as a source | state.rs:32, 41, 674-677, 1130 | **excluded** | Blueprint §4 "Drop: email newsletters (IMAP, inbox webhooks)"; ADR 0015:39-40 "inboxes" |  |
@@ -257,7 +258,7 @@ Rows: excluded 4, later-5 2, later-unscheduled 4, missing 1, partial 1, present 
 | Nested tree: folders, subfolders, feeds, indentation, ARIA tree roles/levels | sidebar.rs:126-135, 313-371 | **present** | Nested `<ul class="tree">` (Sidebar.tsx:121-168, 275-287); no `role=tree`/`treeitem`/`aria-level` semantics |  |
 | Folder expand/collapse, saved on the server (follows you across devices) | state.rs:764-786 | **present** | `collapsedFolders` is a synced preference (lib/storage.ts `writePref`; B7 sync), so it follows you to other devices | `/api/v1/account/preferences` |
 | Folder unread roll-up | state.rs:734-762, 1777-1784 | **present** | tree.ts:44-45 |  |
-| View-filtered tree: only feeds of the current view, folders without such feeds hidden (empty folders shown), per-view folder counts | state.rs:1760-1784, 1876-1882, 1943-1955 | **missing** | Tree always shows every subscription regardless of view (tree.ts:24-52) | n/a (client-side; `view_type` is on Subscription) |
+| View-filtered tree: only feeds of the current view, folders without such feeds hidden (empty folders shown), per-view folder counts | state.rs:1760-1784, 1876-1882, 1943-1955 | **present** | A category tab lists only its category's group (its folders, empty ones too, and feeds, with counts); every folder holds one category (ADR 0018; `features/library/Sidebar.tsx` `CategoryGroup`, `tree.ts` `categoryLibrary`) | `folders.category`, `view_type` |
 | Feed favicon, proxied, with RSS-glyph fallback when it fails to load | sidebar.rs:227-229, 413-428 | **present** | features/library/Sidebar.tsx `Favicon`: `imageSrc()` (proxy preference) with an `onError` fallback to the RSS glyph | `GET /api/v1/proxy/image` exists |
 | Failing-feed marker and tooltip ("Failing since {time} ago: {error}" / "Last refresh failed") | sidebar.rs:216-226, 326, 361 | **present** | Sidebar.tsx:89, 102-106 ("Last update failed: {error}"; no "since") |  |
 | Unread count badges; setting to hide them (`show_unread_counts`) | sidebar.rs:194, 362, 402 | **present** | Sidebar options menu › Show unread counts (`showUnreadCounts`, synced; Sidebar.tsx `Count`, Chrome.tsx ViewStrip) (B13) | n/a |
@@ -335,17 +336,17 @@ Rows: excluded 4, later-5 2, later-unscheduled 4, missing 1, partial 1, present 
 | Edit feed: refresh interval override (minutes; empty means automatic) | dialogs.rs:140-143 | **present** | features/library/LibraryDialogs.tsx `IntervalSelect` (presets; the inherit choice names the folder's value) | `refresh_interval_secs` on `PATCH /api/v1/subscriptions/{id}` |
 | Edit feed: fetch full text for new entries (inherit / on / off) | dialogs.rs:144 | **present** | features/library/LibraryDialogs.tsx `TriState`; the refresh worker fetches it in the background (server/src/refresh.rs) | `full_text` |
 | Edit feed: AI summary and AI translation (inherit / on / off) | dialogs.rs:145-146 | **later (5)** | Phase 5 | no endpoint |
-| Edit feed: hide from the All timeline | dialogs.rs:147-148 | **present** | features/library/LibraryDialogs.tsx `TriState` (inherit / on / off) | `hide_from_all`; `GET /api/v1/entries` leaves them out of All and per-view timelines |
+| Edit feed: hide from the All timeline | dialogs.rs:147-148 | **excluded** | owner decision 2026-11-27: replaced by hidden feeds (ADR 0018: Hide / Unhide in the feed and folder menus, the Hidden tab, a server-enforced unlock) | `hidden` |
 | Edit feed: mute notifications | dialogs.rs:149-150 | **present** | features/library/LibraryDialogs.tsx "Mute notifications from this feed"; the refresh skips notify (and push) for muted subscribers (server/src/refresh.rs); legacy stored the flag but never used it (B11) | `PATCH /api/v1/subscriptions/{id}` (`mute_notifications`) |
 | Edit feed: pause refreshing | dialogs.rs:151-152 | **present** | features/library/LibraryDialogs.tsx; a pause mark in the sidebar | `paused`; the scheduler skips feeds every subscriber paused |
 | Edit feed: Re-fetch and Unsubscribe buttons | dialogs.rs:153-157 | **present** | Refresh and Unsubscribe (with confirmation) (LibraryDialogs.tsx:291-337) |  |
 | Edit folder: name and parent ("Inside", excluding its own sub-folders) | dialogs.rs:242-244, 31-49 | **present** | LibraryDialogs.tsx:383-390 (FolderSelect `exclude`) |  |
 | Edit folder: emoji icon | dialogs.rs:243 | **present** | features/library/LibraryDialogs.tsx; shown in the sidebar | `icon` on `PATCH /api/v1/folders/{id}` |
 | Edit folder: colour swatches (8 plus none) | dialogs.rs:165-167, 246-262 | **present** | features/library/LibraryDialogs.tsx `ColorSwatches` (radio inputs; colours are theme tokens in styles/library.css) | `color` |
-| Edit folder: default view for new feeds (sub-folders inherit) | dialogs.rs:265-270 | **present** | features/library/LibraryDialogs.tsx; the add-feed dialog follows it, and the server uses it when `view_type` is left out | `default_view` (inherited) |
+| Edit folder: default view for new feeds (sub-folders inherit) | dialogs.rs:265-270 | **excluded** | owner decision 2026-11-27: replaced by the folder's category (ADR 0018): a folder holds only its category's feeds, subfolders have their parent's, and the add-feed window and the server take it from the folder | `category` |
 | Edit folder: sort order (inherit / newest / oldest) | dialogs.rs:271-278 | **present** | LibraryDialogs.tsx `DisplaySelect` "Order of entries" (B13) | `entry_order` on folders (migration 0015) |
 | Edit folder: refresh interval (inherits) | dialogs.rs:279-282 | **present** | features/library/LibraryDialogs.tsx | `refresh_interval_secs` (inherited) |
-| Edit folder: fetch full text, hide from All (tri-state, inherited) | dialogs.rs:283, 286 | **present** | features/library/LibraryDialogs.tsx `TriState` | `full_text`, `hide_from_all` (inherited) |
+| Edit folder: fetch full text, hide from All (tri-state, inherited) | dialogs.rs:283, 286 | **present** | features/library/LibraryDialogs.tsx `TriState` (full text; hide from All became hiding the folder, ADR 0018) | `full_text` (inherited), `hidden` |
 | Edit folder: AI summary / translation (tri-state) | dialogs.rs:284-285 | **later (5)** | Phase 5 | no endpoint |
 | Edit folder: Pictures layout (inherit / masonry / square grid) | dialogs.rs:287-294 | **present** | LibraryDialogs.tsx `DisplaySelect` "Pictures layout" (B13) | `pictures_layout` on folders (migration 0015) |
 | "Move to…" picker: filter folders, Top level, hides the moved folder's own sub-folders, moves several items, "Create and move" into a new folder, toast "Moved" | dialogs.rs:303-387 | **present** | features/library/MoveDialog.tsx: filter, top level, hides moved folders' subtrees, several items, "Create and move", "Moved {n}" toast | PATCH subscriptions/folders; `POST /api/v1/folders` |
@@ -367,8 +368,8 @@ Rows: excluded 3, present 33
 | "You already follow this feed" + Open it | add_feed.rs:186-192 | **present** | `AddFeed.tsx` (`subscribed_feed_id` → Open it) | `FeedPreview.subscribed_feed_id` |
 | Custom name when subscribing | add_feed.rs:195-196 | **present** | Title field in the preview (`AddFeed.tsx`) | `POST /api/v1/subscriptions` `title` |
 | Folder choice, preselecting the folder open in the sidebar | add_feed.rs:37-42, 197-206 | **present** | `AddFeed.tsx` `openFolder` (the open folder, or the open feed's folder) |  |
-| View choice, defaulting to the view the feed suggests | add_feed.rs:53, 207-213 | **present** | `AddFeed.tsx` `viewFor`: the folder's default view when it has one, else the suggested view (marked "suggested") | `FeedPreview.suggested_view` (`lumen_core::suggest_view`) |
-| Hide from the All timeline (still shown in the feed) | add_feed.rs:215-218 | **present** | Checkbox in `AddFeed.tsx`; also in the page-to-feed follow | `POST /api/v1/subscriptions` `hide_from_all` |
+| View choice, defaulting to the view the feed suggests | add_feed.rs:53, 207-213 | **present** | The Category select above the folder (`features/discover/FollowFields.tsx`, ADR 0018): the tab's category, on All the suggested one (marked "suggested"); "All categories" lists every folder, and a folder then decides | `FeedPreview.suggested_view` (`lumen_core::suggest_view`) |
+| Hide from the All timeline (still shown in the feed) | add_feed.rs:215-218 | **excluded** | owner decision 2026-11-27: replaced by the Hide toggle (hidden feeds, ADR 0018) in `AddFeed.tsx` and the page-to-feed follow | `POST /api/v1/subscriptions` `hidden` |
 | After following: open the feed + "Following X" toast | add_feed.rs:116-123 | **present** | Navigates to `/feed/{id}` and toasts "Following {name}" (`AddFeed.tsx` `follow`) |  |
 | Prefilled add-feed (from Discover / links) | add_feed.rs:97-102 | **present** | `features/layout/ui.ts` `addFeedInput`; desktop `feed:` / `lumen://` links (`App.tsx:66-83`); a prefilled address is looked up and previewed at once (`AddFeed.tsx`) |  |
 | Discover dialog (RSSHub routes, follow a list, page to feed, inboxes tabs) | discover.rs:66-98 | **present** | `features/discover/Discover.tsx` (lazy): RSSHub routes, Follow a list, Page to feed; inboxes stay excluded; palette command `app.discover` |  |
