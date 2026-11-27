@@ -77,17 +77,17 @@ pub(crate) fn source_error(e: SourceError) -> ApiError {
     }
 }
 
-/// The server's RSSHub settings, or `rsshub_disabled` when it has no
-/// instance.
+/// The RSSHub settings in effect now (Settings › Server, else the
+/// environment), fallbacks included; `rsshub_disabled` when the server has
+/// no instance.
 pub(crate) fn rsshub_settings(s: &AppState) -> ApiResult<RsshubSettings> {
-    if s.config.rsshub.is_none() {
-        return Err(ApiError::new(
+    s.live.get().rsshub.clone().ok_or_else(|| {
+        ApiError::new(
             StatusCode::UNPROCESSABLE_ENTITY,
             "rsshub_disabled",
             "this server has no RSSHub instance, so rsshub:// feeds can't be followed",
-        ));
-    }
-    Ok(s.rsshub())
+        )
+    })
 }
 
 /// The address to store for what the user typed: popular-site profiles map
@@ -526,13 +526,14 @@ pub async fn export_opml(
     Ok(resp)
 }
 
-#[derive(Debug, Clone, Copy)]
-struct ExportOptions {
-    rsshub: ExportRsshub,
+/// How feeds are written into OPML.
+#[derive(Debug, Clone, Copy, Default)]
+pub(crate) struct ExportOptions {
+    pub(crate) rsshub: ExportRsshub,
 }
 
 /// The outlines inside `parent` (folders first, then feeds).
-fn opml_level(
+pub(crate) fn opml_level(
     s: &AppState,
     opts: ExportOptions,
     parent: Option<i64>,
@@ -559,7 +560,7 @@ fn opml_level(
 /// A feed address as other readers can use it: an `rsshub://` route becomes
 /// the configured instance's URL, never with the access key.
 pub(crate) fn export_url(s: &AppState, url: &str) -> String {
-    match (rsshub::parse_shorthand(url), &s.config.rsshub) {
+    match (rsshub::parse_shorthand(url), &s.live.get().rsshub) {
         (Some(route), Some(settings)) => rsshub::route_url(&settings.url, &route),
         _ => url.to_owned(),
     }

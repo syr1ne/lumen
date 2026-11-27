@@ -13,7 +13,10 @@ pub mod discovery;
 pub mod entries;
 pub mod error;
 pub mod events;
+pub mod export;
 pub mod feeds;
+pub mod fetch_settings;
+pub mod image_cache;
 pub mod jobs;
 pub mod library;
 pub mod limits;
@@ -21,6 +24,7 @@ pub mod lists;
 pub mod manage;
 pub mod media;
 pub mod meta;
+pub mod playback;
 pub mod preferences;
 pub mod public;
 pub mod rules;
@@ -59,8 +63,13 @@ pub struct ApiConfig {
     /// Trust `X-Forwarded-For` / `X-Forwarded-Proto` from a reverse proxy.
     pub trust_proxy: bool,
     /// The RSSHub instance `rsshub://` feeds are fetched from; `None`
-    /// disables them.
+    /// disables them. The environment's value: an admin's saved setting
+    /// wins (see [`fetch_settings`]).
     pub rsshub: Option<RsshubSettings>,
+    /// The environment's fetch, retention and image-cache settings.
+    pub defaults: fetch_settings::ServerDefaults,
+    /// Where the image proxy's disk cache lives; `None` never caches.
+    pub image_cache_dir: Option<std::path::PathBuf>,
 }
 
 /// Shared state for every handler. Cheap to clone.
@@ -81,6 +90,10 @@ pub struct Inner {
     /// Compiled rules per user; the refresh worker shares it
     /// (`AppState::rules.clone()`).
     pub rules: rules::RuleCache,
+    /// The fetch settings in effect; the refresher and background jobs
+    /// share it (`AppState::live.clone()`).
+    pub live: fetch_settings::LiveSettings,
+    pub image_cache: Arc<image_cache::ImageCache>,
     /// The RSSHub route catalogue, downloaded on first use.
     pub rsshub_catalogue: discovery::RouteCatalogue,
 }
@@ -102,6 +115,15 @@ impl AppState {
         events: events::Events,
         job_wakeup: Arc<Notify>,
     ) -> Self {
+        let live = fetch_settings::LiveSettings::new(fetch_settings::Effective {
+            refresh: config.defaults.refresh,
+            outbound: config.defaults.outbound.clone(),
+            rsshub: config.rsshub.clone(),
+            retention: config.defaults.retention,
+            image_cache: config.defaults.image_cache,
+        });
+        let image_cache = image_cache::ImageCache::new(config.image_cache_dir.clone());
+        image_cache.set_max_bytes(u64::from(config.defaults.image_cache.max_mb) * 1024 * 1024);
         Self(Arc::new(Inner {
             store,
             config,
@@ -111,6 +133,8 @@ impl AppState {
             limits: limits::RateLimits::default(),
             job_wakeup,
             rules: rules::RuleCache::default(),
+            live,
+            image_cache,
             rsshub_catalogue: discovery::RouteCatalogue::default(),
         }))
     }
@@ -127,7 +151,12 @@ impl AppState {
     /// RSSHub settings for resolving input; an unusable placeholder when no
     /// instance is configured (`rsshub://` input is refused before use).
     pub fn rsshub(&self) -> RsshubSettings {
-        self.config.rsshub.clone().unwrap_or_default()
+        self.live.get().rsshub.clone().unwrap_or_default()
+    }
+
+    /// Whether `rsshub://` feeds work now (an instance is configured).
+    pub fn rsshub_enabled(&self) -> bool {
+        self.live.get().rsshub.is_some()
     }
 }
 
@@ -144,11 +173,20 @@ pub fn router(state: AppState) -> Router {
         .route("/account/password", post(account::change_password))
         .route("/account/sessions", get(account::sessions))
         .route("/account/sessions/{id}", delete(account::revoke_session))
+        .route("/account/email", post(account::change_email))
+        .route("/account/delete", post(account::delete_account))
+        .route("/account/tokens", post(account::create_token))
+        .route("/account/export", get(export::export))
         .route(
             "/account/preferences",
             get(preferences::get_preferences).put(preferences::put_preferences),
         )
         .route("/admin/users", get(admin::list_users))
+        .route(
+            "/admin/settings/fetch",
+            get(fetch_settings::get_fetch_settings).put(fetch_settings::put_fetch_settings),
+        )
+        .route("/admin/image-cache/clear", post(admin::clear_image_cache))
         .route(
             "/admin/users/{id}",
             patch(admin::update_user).delete(admin::delete_user),
@@ -237,6 +275,12 @@ pub fn router(state: AppState) -> Router {
         .route("/entries/{id}", get(entries::get_entry))
         .route("/entries/{id}/fulltext", post(media::full_text))
         .route("/entries/{id}/transcript", get(media::transcript))
+        .route(
+            "/entries/{id}/playback",
+            get(playback::get_playback).put(playback::put_playback),
+        )
+        .route("/playback", get(playback::recent_playback))
+        .route("/playback/import", post(playback::import_playback))
         .route("/proxy/image", get(media::image))
         .route("/rules", get(rules::list_rules).post(rules::create_rule))
         .route("/rules/test", post(rules::test_rule))
@@ -288,11 +332,14 @@ pub fn router(state: AppState) -> Router {
         meta::meta, meta::health,
         account::signup, account::login, account::logout, account::session,
         account::update_profile, account::change_password, account::sessions,
-        account::revoke_session,
+        account::revoke_session, account::change_email, account::delete_account,
+        account::create_token, export::export,
         preferences::get_preferences, preferences::put_preferences,
         admin::list_users, admin::update_user, admin::delete_user, admin::reset_password,
         admin::list_invites, admin::create_invite, admin::delete_invite,
+        admin::clear_image_cache,
         settings::get_settings, settings::put_settings,
+        fetch_settings::get_fetch_settings, fetch_settings::put_fetch_settings,
         library::library, feeds::discover, feeds::export_opml, feeds::import_opml,
         feeds::preview_opml, feeds::import_opml_selected,
         discovery::preview, discovery::rsshub_routes, discovery::scrape_preview,
@@ -309,6 +356,8 @@ pub fn router(state: AppState) -> Router {
         public::subscribe_all,
         entries::list_entries, entries::get_entry, entries::set_state, entries::mark_read,
         media::full_text, media::transcript, media::image,
+        playback::get_playback, playback::put_playback, playback::recent_playback,
+        playback::import_playback,
         rules::list_rules, rules::get_rule, rules::create_rule, rules::update_rule,
         rules::delete_rule, rules::test_rule, rules::run_rule,
         smart_folders::list_smart_folders, smart_folders::get_smart_folder,
@@ -382,9 +431,14 @@ mod tests {
             "/api/v1/rules/{id}/run",
             "/api/v1/smart-folders/counts",
             "/api/v1/account/preferences",
+            "/api/v1/account/export",
+            "/api/v1/admin/settings/fetch",
             "/api/v1/subscriptions/bulk",
             "/api/v1/folders/restore",
             "/api/v1/refresh",
+            "/api/v1/entries/{id}/playback",
+            "/api/v1/playback",
+            "/api/v1/playback/import",
             "/api/v1/discover/preview",
             "/api/v1/rsshub/routes",
             "/api/v1/scrape/subscribe",

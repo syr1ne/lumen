@@ -61,8 +61,28 @@ One Cargo workspace, five crates, layered so each knows only the ones below:
   sign-ups per address.
 - Accounts: the first one is the admin. After that, registration is open,
   invite-only (the default) or closed, as the admin sets. The last enabled
-  admin can't be removed. Each account has a subscription cap (2000 by
-  default; admin setting).
+  admin can't be removed, demoted, disabled or delete their own account.
+  Each account has a subscription cap (2000 by default; admin setting).
+- **Account changes** (`/api/v1/account/…`): changing the email, deleting
+  the account and creating an API token ask for the password again (counted
+  against the sign-in limits). API tokens are a third session kind
+  (`token`, migration 0009): named bearer tokens with full access, shown
+  once, revoked in the device list. `GET /account/export` returns one JSON
+  file with everything the account holds (OPML inside), 5 per hour.
+- **Admin** (`/api/v1/admin/…`, `Admin` extractor): the user list (search,
+  counts), make/remove admin, disable (ends the sessions), reset password
+  (server-made, shown once), delete. Admin actions are logged with ids
+  only, never an email, a name or a password.
+- **Fetch settings** (`lumen-api::fetch_settings`, `GET/PUT
+  /admin/settings/fetch`): refresh bounds, user agent and timeout, RSSHub
+  and its fallbacks, retention and the image cache. The environment gives
+  the defaults; a section the admin saves (`server_settings`, key `fetch`)
+  wins until reset. Saving applies at once: `LiveSettings` is shared with
+  the refresher and the background jobs, the `Fetcher` rebuilds its client
+  (clones share it), and the SSRF guard's RSSHub hosts are replaced. Other
+  processes reload the row every minute. RSSHub keys are never sent back;
+  an empty key keeps the saved one only for the same address. The proxy,
+  `FETCH_WORKERS` and `FETCH_PER_HOST` stay environment-only.
 
 ### Background work
 
@@ -95,6 +115,17 @@ reclaimed after ten minutes.
     most 5 MB) and run their CSS selectors on a blocking thread instead of
     the feed parser; everything after that is the same.
 - **Housekeeping** (hourly): removes expired sessions and feeds nobody follows.
+- **Upkeep** (`lumen-server::upkeep`): reloads the admin's fetch settings
+  every minute and, when retention is on, runs it hourly
+  (`lumen-store::retention`): an entry goes only when it is older than the
+  cutoff, every subscriber read it (or a rule hid it), nobody starred it or
+  saved it for later, it isn't among its feed's newest 200 (so it can't come
+  back as new) and no other table has a foreign key pointing at it. It walks
+  one feed at a time in batches of 500, at most 50,000 per run.
+- **Image cache** (`lumen-api::image_cache`): off until the admin sizes it.
+  Proxied images are kept on disk (`IMAGE_CACHE_DIR`) for a week, one file
+  per SHA-256 of the address, written atomically; past its size the oldest
+  go until it is at 80%.
 
 ### Managing the library
 
@@ -175,6 +206,21 @@ that names an older version is refused with 409 `stale`, so two devices
 never overwrite each other silently. The web client syncs it from
 `lib/prefsync.ts` (see the client section).
 
+### Playback
+
+`GET/PUT /api/v1/entries/{id}/playback` holds where each user stopped an
+entry's audio or video (`entry_playback`, migration 0010): position,
+length, and when it was first played to the end ("Played"; a save without
+`completed` clears it, position 0 forgets the entry). Saves are scoped to
+entries the user can see and checked (finite, 0 to a week).
+`GET /api/v1/playback` lists the most recently played (lists use it for
+their marks), and `POST /api/v1/playback/import` adds positions a device
+kept before sync without overwriting the account's. Each save sends
+`playback_changed` to the user's other clients. The web player saves on
+pause, seek, every 10 s while playing and on page hide (`fetch` keepalive),
+and keeps a device copy (`device.playback`) whose unsent saves go out when
+the network is back (`features/media/playback.ts`).
+
 ### Live updates
 
 `GET /api/v1/events` is a per-user Server-Sent Events stream. Events name what
@@ -184,6 +230,8 @@ changed, carry no data, and clients refetch:
 - `library_changed`, `feed_updated`
 - `preferences_changed` (with the new `version`): the account's UI
   preferences were saved, possibly on another device
+- `playback_changed` (with the `entry_id`), `playback_bulk_changed`: where
+  the user is in an episode changed, possibly on another device
 - `resync`, sent when a client fell behind
 
 The hub is an in-process broadcast channel. Multiple replicas would need
@@ -217,7 +265,9 @@ doesn't hang.
   served with a strict CSP (`serve.rs`, `WEB_CSP`).
 - **`scripts/check.sh`** runs `cargo deny` (advisories, licenses, sources) when it is installed.
 - **Still to come:** encrypting secrets at rest arrives with the first secrets
-  (AI keys, Phase 5; VAPID, Phase 6).
+  (AI keys, Phase 5; VAPID, Phase 6). RSSHub access keys saved in the admin
+  page are the first stored secret: plain JSON in `server_settings` until
+  then, never returned by the API.
 
 ## Web client (`apps/web`)
 
@@ -228,7 +278,7 @@ gzip. It is the only UI: browsers load it from the server
 | Folder | Holds |
 |---|---|
 | `src/api` | `schema.d.ts` (generated from `openapi.json`: `pnpm gen:api`; `scripts/check.sh` checks it), the openapi-fetch client, the transport, query keys, shared queries and mutations (`queries.ts`), live events, the desktop shell's commands and state (`desktop.ts`) |
-| `src/features` | `auth` (sign-in, setup, the desktop connect page), `layout` (the three panes and URL state), `library` (sidebar with context menus and multi-select, feed, folder, list and move dialogs, the lazy-loaded feed manager, undo actions), `timeline`, `reader`, `media` (players, lightbox, transcripts, feed HTML preparation), `rules` (rules, conditions, smart folders), `public` (a shared list's page), `settings` (one file per tab), `commands` (shortcuts, palette, help) |
+| `src/features` | `auth` (sign-in, setup, the desktop connect page), `layout` (the three panes and URL state), `library` (sidebar with context menus and multi-select, feed, folder, list and move dialogs, the lazy-loaded feed manager, undo actions), `timeline`, `reader`, `media` (the podcast player with Media Session and synced playback, the lazy full-screen player, lightbox and transcript, video embeds, feed HTML preparation), `rules` (rules, conditions, smart folders), `public` (a shared list's page), `settings` (one file per tab), `commands` (shortcuts, palette, help) |
 | `src/components` | Shared UI: dialog, confirmation, context menu (`Menu.tsx`: right-click, long-press, menu key; roving focus; mirror-safe placement), form status, toasts, icons, spinner |
 | `src/lib` | Preferences (`prefs.ts`) and their storage and account sync (`storage.ts`, `prefsync.ts`), appearance (`appearance.ts`), Spotlight, reorderable cell rows (`cells.ts`), shortcut matching and rebinding rules (conflicts, swap, replace), error text, HTML escaping and safe links |
 | `src/i18n`, `locales/` | `t()` and the English, Simplified Chinese and Japanese strings (`pnpm check:locales` checks the keys match) |
@@ -252,7 +302,8 @@ gzip. It is the only UI: browsers load it from the server
     offline) and synced to the account: everything written through
     `writePref` syncs except the per-device list in `storage.ts` (theme
     override, pane layout, the sidebar side chosen on a phone, custom CSS,
-    playback positions, `device.*`). On sign-in, on `preferences_changed` /
+    `device.*`, which holds the device copy of playback positions; those
+    sync through their own endpoint). On sign-in, on `preferences_changed` /
     `resync` and when back online the client loads the account document and
     merges it per key against the last document it saw: the account wins,
     except for keys only this device changed, which it then saves with the

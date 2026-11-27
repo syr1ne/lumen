@@ -774,3 +774,73 @@ async fn page_to_feed_preview_and_follow(pool: sqlx::PgPool) {
         .await;
     assert_eq!(r.status, StatusCode::UNPROCESSABLE_ENTITY);
 }
+
+#[sqlx::test(migrator = "lumen_store::MIGRATOR")]
+async fn rsshub_settings_saved_by_an_admin_apply_to_discovery(pool: sqlx::PgPool) {
+    let catalogue = |name: &'static str| {
+        ResponseTemplate::new(200).set_body_string(format!(
+            r#"{{"{name}": {{"name": "{name}", "routes": {{"/a": {{"path": "/a", "name": "A"}}}}}}}}"#
+        ))
+    };
+    let first = MockServer::start().await;
+    Mock::given(path("/api/namespace"))
+        .respond_with(catalogue("first"))
+        .mount(&first)
+        .await;
+    let second = MockServer::start().await;
+    Mock::given(path("/api/namespace"))
+        .respond_with(catalogue("second"))
+        .mount(&second)
+        .await;
+    // The new primary fails; its fallback serves the route.
+    Mock::given(path("/x/feed"))
+        .respond_with(ResponseTemplate::new(503))
+        .mount(&second)
+        .await;
+    let fallback = feed_server().await;
+    Mock::given(path("/x/feed"))
+        .respond_with(ResponseTemplate::new(200).set_body_string(RSS))
+        .mount(&fallback)
+        .await;
+
+    // No instance in the environment: discovery says so.
+    let c = Client::new(pool, None);
+    let admin = c.signup("owner@example.com").await;
+    let r = c.send("GET", "/api/v1/rsshub/routes", &admin, None).await;
+    assert_eq!(r.body["error"], "rsshub_disabled");
+
+    let save = |url: String, fallbacks: Value| {
+        let c = &c;
+        let admin = admin.clone();
+        async move {
+            let r = c
+                .send(
+                    "PUT",
+                    "/api/v1/admin/settings/fetch",
+                    &admin,
+                    Some(json!({"rsshub": {"url": url, "fallbacks": fallbacks}})),
+                )
+                .await;
+            assert_eq!(r.status, StatusCode::OK, "{:?}", r.body);
+        }
+    };
+    save(first.uri(), json!([])).await;
+    let r = c.send("GET", "/api/v1/rsshub/routes", &admin, None).await;
+    assert_eq!(r.body["routes"][0]["namespace"], "first", "{:?}", r.body);
+
+    // Another instance: the cache follows it.
+    save(second.uri(), json!([{"url": fallback.uri()}])).await;
+    let r = c.send("GET", "/api/v1/rsshub/routes", &admin, None).await;
+    assert_eq!(r.body["routes"][0]["namespace"], "second", "{:?}", r.body);
+    let r = c
+        .send(
+            "POST",
+            "/api/v1/discover/preview",
+            &admin,
+            Some(json!({"url": "rsshub://x/feed"})),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::OK, "{:?}", r.body);
+    assert_eq!(r.body["url"], "rsshub://x/feed");
+    assert_eq!(r.body["title"], "Mock News");
+}

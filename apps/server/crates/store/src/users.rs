@@ -35,6 +35,30 @@ pub struct NewUser {
     pub first_only: bool,
 }
 
+/// An account as the admin's user list shows it.
+#[derive(Debug, Clone, Serialize, sqlx::FromRow)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct AdminUser {
+    #[sqlx(flatten)]
+    #[serde(flatten)]
+    pub user: User,
+    /// Feeds the account follows.
+    pub subscriptions: i64,
+    /// Signed-in browsers, apps and API tokens.
+    pub sessions: i64,
+    /// When any of its sessions or tokens was last used.
+    pub last_active_at: Option<DateTime<Utc>>,
+}
+
+/// Every account, counted (the user list's header).
+#[derive(Debug, Clone, Copy, Default, Serialize, sqlx::FromRow)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct UserCounts {
+    pub total: i64,
+    pub admins: i64,
+    pub disabled: i64,
+}
+
 const USER_COLUMNS: &str = "id, email, name, is_admin, disabled, created_at, last_login_at";
 
 impl Store {
@@ -128,6 +152,56 @@ impl Store {
                 .fetch_all(&self.pool)
                 .await?,
         )
+    }
+
+    /// Accounts for the admin's list, oldest first, with what they hold.
+    /// `search` matches the email or name, case-insensitively.
+    pub async fn admin_users(&self, search: Option<&str>) -> StoreResult<Vec<AdminUser>> {
+        let search = search.map(str::trim).filter(|q| !q.is_empty());
+        Ok(sqlx::query_as(
+            "SELECT u.id, u.email, u.name, u.is_admin, u.disabled, u.created_at, u.last_login_at,
+                    (SELECT count(*) FROM subscriptions s WHERE s.user_id = u.id) AS subscriptions,
+                    (SELECT count(*) FROM sessions s WHERE s.user_id = u.id
+                       AND (s.expires_at IS NULL OR s.expires_at > now())) AS sessions,
+                    (SELECT max(s.last_used_at) FROM sessions s WHERE s.user_id = u.id)
+                        AS last_active_at
+             FROM users u
+             WHERE $1::TEXT IS NULL
+                OR strpos(lower(u.email), lower($1)) > 0
+                OR strpos(lower(u.name), lower($1)) > 0
+             ORDER BY u.id
+             LIMIT 1000",
+        )
+        .bind(search)
+        .fetch_all(&self.pool)
+        .await?)
+    }
+
+    pub async fn user_counts(&self) -> StoreResult<UserCounts> {
+        Ok(sqlx::query_as(
+            "SELECT count(*) AS total,
+                    count(*) FILTER (WHERE is_admin AND NOT disabled) AS admins,
+                    count(*) FILTER (WHERE disabled) AS disabled
+             FROM users",
+        )
+        .fetch_one(&self.pool)
+        .await?)
+    }
+
+    /// Changes the sign-in email. Fails with `Conflict("email")` when another
+    /// account has it (compared case-insensitively).
+    pub async fn set_user_email(&self, id: i64, email: &str) -> StoreResult<User> {
+        sqlx::query_as(sql!(
+            "UPDATE users SET email = $2 WHERE id = $1 RETURNING {USER_COLUMNS}"
+        ))
+        .bind(id)
+        .bind(email.trim())
+        .fetch_one(&self.pool)
+        .await
+        .map_err(|e| match StoreError::from(e) {
+            StoreError::Conflict(_) => StoreError::Conflict("email".to_owned()),
+            other => other,
+        })
     }
 
     pub async fn set_password_hash(&self, id: i64, hash: &str) -> StoreResult<()> {
@@ -283,6 +357,50 @@ mod tests {
         store.set_user_admin(admin.id, false).await.unwrap();
         store.delete_user(other.id).await.unwrap_err();
         store.delete_user(admin.id).await.unwrap();
+    }
+
+    #[sqlx::test(migrator = "crate::MIGRATOR")]
+    async fn email_change_and_admin_list(pool: sqlx::PgPool) {
+        let store = Store::from_pool(pool);
+        let a = user(&store, "a@example.com").await;
+        let b = user(&store, "b@example.com").await;
+        let err = store
+            .set_user_email(b.id, "A@Example.com")
+            .await
+            .unwrap_err();
+        assert!(matches!(err, StoreError::Conflict(ref c) if c == "email"));
+        let b = store
+            .set_user_email(b.id, " bee@example.com ")
+            .await
+            .unwrap();
+        assert_eq!(b.email, "bee@example.com");
+        assert!(
+            store
+                .user_by_email("b@example.com")
+                .await
+                .unwrap()
+                .is_none()
+        );
+
+        store
+            .create_session(b.id, b"t", crate::SessionKind::Token, "cli", None, None)
+            .await
+            .unwrap();
+        let all = store.admin_users(None).await.unwrap();
+        assert_eq!(all.len(), 2);
+        assert_eq!(all[1].sessions, 1);
+        assert!(all[1].last_active_at.is_some());
+        assert!(all[0].last_active_at.is_none());
+        let found = store.admin_users(Some(" BEE ")).await.unwrap();
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0].user.id, b.id);
+        // LIKE wildcards are plain text.
+        assert!(store.admin_users(Some("%")).await.unwrap().is_empty());
+        let counts = store.user_counts().await.unwrap();
+        assert_eq!((counts.total, counts.admins, counts.disabled), (2, 1, 0));
+        store.set_user_disabled(b.id, true).await.unwrap();
+        assert_eq!(store.user_counts().await.unwrap().disabled, 1);
+        let _ = a;
     }
 
     #[sqlx::test(migrator = "crate::MIGRATOR")]

@@ -1,0 +1,308 @@
+/* ── Settings → Account, Devices, Users, Server (batch B8) ──────────────────
+   Sections are hairline boxes; inside, every field, row and action is a
+   cell sharing the section's rules. Logical properties only: the layout
+   mirrors with the sidebar side. */
+
+.settings-grid {
+  max-width: 720px;
+  margin: 0 auto;
+  display: grid;
+  gap: 28px;
+}
+.settings-grid .settings-section {
+  max-width: none;
+  margin: 0;
+  padding: 0;
+  animation: rise var(--slow) var(--ease);
+}
+.settings-grid .settings-section h2 {
+  margin: 0;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+.settings-grid .section-value {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--faint);
+  letter-spacing: 0.08em;
+  text-overflow: ellipsis;
+  text-transform: none;
+  white-space: nowrap;
+}
+.settings-grid .section-hint {
+  margin: 0;
+  padding: 14px 20px;
+  border-bottom: 1px solid var(--line);
+  color: var(--muted);
+  font-size: 13px;
+}
+.settings-grid .section-hint:last-child {
+  border-bottom: 0;
+}
+
+/* A form: one full-width row per field, then the actions. */
+.form-cells {
+  display: grid;
+}
+.field-cell {
+  display: grid;
+  gap: 8px;
+  padding: 14px 20px;
+  border-bottom: 1px solid var(--line);
+}
+.field-cell .label {
+  color: var(--muted);
+}
+.field-hint {
+  color: var(--faint);
+  font-size: 12px;
+}
+.field-row {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(160px, 100%), 1fr));
+  margin-inline-end: -1px;
+}
+.field-row > .field-cell {
+  border-inline-end: 1px solid var(--line);
+}
+.form-cells .form-ok,
+.form-cells .form-error,
+.settings-grid .settings-section > .form-ok,
+.settings-grid .settings-section > .form-error {
+  padding: 12px 20px;
+  border-bottom: 1px solid var(--line);
+}
+.form-actions {
+  display: flex;
+  flex-wrap: wrap;
+}
+.form-actions > .cell {
+  border-inline-end: 1px solid var(--line);
+}
+.form-actions > .cell.danger,
+.device-row > .cell.danger {
+  color: var(--danger);
+}
+.danger-zone {
+  border-color: color-mix(in srgb, var(--danger) 45%, var(--line));
+}
+
+/* Read-only facts set by the operator. */
+.field-cell.readonly {
+  background: var(--bg);
+}
+.env-facts {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: 6px 16px;
+  margin: 0;
+  font-size: 13px;
+}
+.env-facts dt {
+  color: var(--muted);
+}
+.env-facts dd {
+  margin: 0;
+  font-family: var(--mono);
+  overflow-wrap: anywhere;
+}
+
+/* A secret shown once: a token, a code, a new password. */
+.once-secret {
+  display: grid;
+  gap: 10px;
+  padding: 14px 20px;
+  border-bottom: 1px solid var(--line);
+  background: var(--accent-soft);
+  animation: fade var(--slow) var(--ease);
+}
+.once-secret .label {
+  margin: 0;
+  color: var(--fg);
+}
+.once-secret-row {
+  display: flex;
+  flex-wrap: wrap;
+  border: 1px solid var(--line-strong);
+  background: var(--surface);
+}
+.once-secret-row code {
+  flex: 1 1 240px;
+  min-width: 0;
+  padding: 14px 16px;
+  font: 500 13px / 1.4 var(--mono);
+  overflow-wrap: anywhere;
+  user-select: all;
+}
+.once-secret-row > .cell {
+  border-inline-start: 1px solid var(--line);
+}
+
+/* Devices, tokens and invites: an icon cell, the text, an action cell. */
+.device-list,
+.user-list,
+.fallback-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.device-row,
+.user-row {
+  display: flex;
+  align-items: stretch;
+  min-height: var(--cell-tall);
+  border-bottom: 1px solid var(--line);
+}
+.device-icon {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: var(--cell);
+  border-inline-end: 1px solid var(--line);
+  color: var(--muted);
+}
+.device-text,
+.user-text {
+  display: grid;
+  flex: 1;
+  align-content: center;
+  gap: 4px;
+  min-width: 0;
+  padding: 10px 16px;
+}
+.device-text strong,
+.user-text strong {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+.device-text small,
+.user-text small {
+  color: var(--faint);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+.device-row > .cell,
+.user-row > .cell {
+  flex: none;
+  border-inline-start: 1px solid var(--line);
+}
+.badge-danger {
+  background: color-mix(in srgb, var(--danger) 18%, transparent);
+  color: var(--danger);
+}
+
+/* Users: counts, search, rows. */
+.stat-cells {
+  margin: 0;
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  border-bottom: 1px solid var(--line);
+}
+.stat-cell {
+  display: grid;
+  gap: 6px;
+  padding: 14px 20px;
+}
+.stat-cell + .stat-cell {
+  border-inline-start: 1px solid var(--line);
+}
+.stat-cell .label {
+  color: var(--muted);
+}
+.stat-cell dd {
+  margin: 0;
+  font: 600 22px / 1 var(--mono);
+  font-variant-numeric: tabular-nums;
+}
+.search-cell {
+  display: flex;
+  align-items: center;
+  gap: 0;
+  border-bottom: 1px solid var(--line);
+  color: var(--muted);
+}
+.search-cell > .icon {
+  flex: none;
+  margin-inline: 16px 0;
+}
+.search-cell input {
+  min-height: var(--cell);
+  border: 0;
+  background: transparent;
+}
+.user-email {
+  font-family: var(--mono);
+}
+.user-empty {
+  padding: 16px 20px;
+  color: var(--muted);
+}
+
+/* RSSHub fallbacks: number, address, key, remove. */
+.key-field {
+  display: flex;
+  min-width: 0;
+}
+.key-field input {
+  flex: 1;
+  min-width: 0;
+}
+.key-field > .cell {
+  flex: none;
+  min-height: 44px;
+  border: 1px solid var(--line-strong);
+  border-inline-start: 0;
+}
+.fallback-list {
+  display: grid;
+  gap: 8px;
+}
+.fallback-row {
+  display: grid;
+  grid-template-columns: 24px minmax(0, 3fr) minmax(0, 2fr) 36px;
+  align-items: center;
+  gap: 8px;
+}
+.add-fallback {
+  justify-self: start;
+  border: 1px solid var(--line-strong);
+}
+
+@media (max-width: 700px) {
+  .settings-grid .section-hint,
+  .field-cell,
+  .once-secret,
+  .stat-cell,
+  .form-cells .form-ok,
+  .form-cells .form-error {
+    padding-inline: 14px;
+  }
+  .fallback-row {
+    grid-template-columns: 24px minmax(0, 1fr) 36px;
+  }
+  .fallback-row .key-field {
+    grid-column: 2;
+  }
+  .device-row,
+  .user-row {
+    flex-wrap: wrap;
+  }
+  .device-text,
+  .user-text {
+    flex-basis: calc(100% - var(--cell) - 1px);
+  }
+  .device-row > .cell.danger {
+    flex: 1 1 100%;
+    border-inline-start: 0;
+    border-top: 1px solid var(--line);
+  }
+  .stat-cell dd {
+    font-size: 18px;
+  }
+}

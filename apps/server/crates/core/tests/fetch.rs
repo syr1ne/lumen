@@ -253,3 +253,40 @@ async fn redirects_to_refused_addresses_or_schemes_fail() {
         .unwrap_err();
     assert!(err.to_string().contains("unsupported URL scheme"), "{err}");
 }
+
+#[tokio::test]
+async fn reconfigure_reaches_every_clone() {
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/ua"))
+        .and(header("user-agent", "Custom Reader/2"))
+        .respond_with(ResponseTemplate::new(200).set_body_string("custom"))
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/ua"))
+        .respond_with(ResponseTemplate::new(200).set_body_string("default"))
+        .mount(&server)
+        .await;
+    let f = fetcher();
+    let clone = f.clone();
+    let url = format!("{}/ua", server.uri());
+    assert_eq!(f.get(&url, 1024, None).await.unwrap().body, "default");
+    f.reconfigure(&FetchSettings {
+        user_agent: Some("Custom Reader/2".into()),
+        ..FetchSettings::default()
+    })
+    .unwrap();
+    assert_eq!(clone.get(&url, 1024, None).await.unwrap().body, "custom");
+    // The guard still applies after a rebuild.
+    assert!(clone.get("http://10.0.0.1/x", 1024, None).await.is_err());
+    // A bad setting is refused and the working client stays.
+    assert!(
+        f.reconfigure(&FetchSettings {
+            proxy: Some("not a proxy url".into()),
+            ..FetchSettings::default()
+        })
+        .is_err()
+    );
+    assert_eq!(f.get(&url, 1024, None).await.unwrap().body, "custom");
+}

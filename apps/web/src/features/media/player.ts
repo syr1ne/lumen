@@ -1,107 +1,398 @@
 // The podcast player: one <audio> element for the whole app, so playback
-// continues while people browse. Positions are remembered per episode on
-// this device.
+// continues while people browse. Where each episode stopped is saved to the
+// account (playback.ts) on pause, on seek, every few seconds while playing
+// and when the page is hidden, so it resumes on any device. The OS media
+// controls (Media Session: media keys, lock screen, headphones) drive it
+// too.
 
+import type { QueryClient } from "@tanstack/solid-query";
 import { createSignal } from "solid-js";
-import { readPref, writePref } from "../../lib/storage";
+import type { EntrySummary, Library } from "../../api/client";
+import { fetchEntry, keys, setEntryState } from "../../api/queries";
+import { isDesktop } from "../../api/transport";
+import { toast } from "../../components/Toasts";
+import { t } from "../../i18n";
+import { safeUrl } from "../../lib/html";
+import {
+  markReadOnOpen,
+  playerRate,
+  playerVolume,
+  setPlayerRate,
+  setPlayerVolume,
+  skipBack,
+  skipForward,
+} from "../../lib/prefs";
+import { audioOf, imageSrc, thumbnailOf } from "./media";
+import { fetchPlayback, isNearEnd, playbackOf, resumeAt, SaveThrottle, savePlayback } from "./playback";
 
 export interface Episode {
   entryId: number;
   title: string;
   feedTitle: string;
   src: string;
+  /** Artwork: the episode's picture or the feed's logo. */
+  image?: string | undefined;
+  /** The length the feed gives, until the file says. */
+  duration?: number | undefined;
 }
+
+/** The speed button's cycle (as legacy). */
+export const RATES = [1, 1.25, 1.5, 1.75, 2, 0.75] as const;
 
 const [episode, setEpisode] = createSignal<Episode>();
 const [playing, setPlaying] = createSignal(false);
 const [time, setTime] = createSignal(0);
 const [duration, setDuration] = createSignal(0);
-const [rate, setRateSignal] = createSignal(1);
+/** Waiting for data (the play button shows it). */
+const [buffering, setBuffering] = createSignal(false);
+const [muted, setMuted] = createSignal(false);
+/** The file couldn't be played. */
+const [failed, setFailed] = createSignal(false);
+/** The full-screen player is open. */
+const [expanded, setExpanded] = createSignal(false);
 
-export { duration, episode, playing, rate, time };
+export { buffering, duration, episode, expanded, failed, muted, playing, setExpanded, time };
+export const rate = playerRate;
+export const volume = playerVolume;
 
 let audio: HTMLAudioElement | undefined;
+const throttle = new SaveThrottle();
+/** Where to start once the file's metadata has loaded. */
+let pendingSeek: number | undefined;
+let metadataLoaded = false;
+/** The person moved the position since this episode started (a late server answer mustn't). */
+let userSeeked = false;
+/** The next `seeked` is our own resume, not worth a save. */
+let resuming = false;
 
-/** Remembered positions, newest last, kept to 200 episodes. */
-function positions(): Record<string, number> {
-  const saved = readPref("positions");
-  return saved && typeof saved === "object" ? (saved as Record<string, number>) : {};
-}
+const finite = (n: number) => (Number.isFinite(n) && n > 0 ? n : undefined);
 
-function savePosition(entryId: number, seconds: number) {
-  const all = positions();
-  delete all[entryId];
-  all[entryId] = Math.floor(seconds);
-  const keys = Object.keys(all);
-  for (const k of keys.slice(0, Math.max(0, keys.length - 200))) delete all[k];
-  writePref("positions", all);
+/** Saves where the current episode is (here and to the account). */
+function save(options: { completed?: boolean; keepalive?: boolean } = {}): void {
+  const ep = episode();
+  const a = audio;
+  if (!ep || !a) return;
+  // Until the file's metadata loads (and the resume point applies), the
+  // position means nothing.
+  if (!metadataLoaded) return;
+  const length = finite(a.duration) ?? ep.duration;
+  const position = a.currentTime;
+  const completed = options.completed === true || isNearEnd(position, length);
+  throttle.mark(position);
+  void savePlayback(
+    ep.entryId,
+    { position: completed ? (length ?? position) : position, duration: length, completed },
+    { keepalive: options.keepalive === true && !isDesktop() },
+  );
 }
 
 function element(): HTMLAudioElement {
   if (audio) return audio;
-  audio = new Audio();
-  audio.preload = "metadata";
-  audio.addEventListener("timeupdate", () => {
-    setTime(audio?.currentTime ?? 0);
-    const ep = episode();
-    // Every ~5 s is enough to resume close to where you stopped.
-    if (ep && Math.floor(audio?.currentTime ?? 0) % 5 === 0)
-      savePosition(ep.entryId, audio?.currentTime ?? 0);
+  const a = new Audio();
+  audio = a;
+  a.preload = "metadata";
+  a.volume = playerVolume();
+  a.addEventListener("loadedmetadata", () => {
+    metadataLoaded = true;
+    const d = finite(a.duration);
+    if (d) setDuration(d);
+    if (pendingSeek !== undefined && (!d || pendingSeek < d)) {
+      resuming = true;
+      a.currentTime = pendingSeek;
+      setTime(pendingSeek);
+    }
+    pendingSeek = undefined;
+    updatePositionState();
   });
-  audio.addEventListener("durationchange", () => setDuration(audio?.duration || 0));
-  audio.addEventListener("play", () => setPlaying(true));
-  audio.addEventListener("pause", () => setPlaying(false));
-  audio.addEventListener("ended", () => {
+  a.addEventListener("durationchange", () => {
+    const d = finite(a.duration);
+    if (d) setDuration(d);
+    updatePositionState();
+  });
+  a.addEventListener("timeupdate", () => {
+    setTime(a.currentTime);
+    if (!a.paused && throttle.due(a.currentTime)) save();
+  });
+  a.addEventListener("play", () => {
+    setPlaying(true);
+    setFailed(false);
+    sessionState("playing");
+  });
+  a.addEventListener("pause", () => {
     setPlaying(false);
-    const ep = episode();
-    if (ep) savePosition(ep.entryId, 0);
+    setBuffering(false);
+    sessionState("paused");
+    if (!a.ended) save();
   });
-  return audio;
+  a.addEventListener("seeked", () => {
+    updatePositionState();
+    if (resuming) resuming = false;
+    else save();
+  });
+  a.addEventListener("ratechange", updatePositionState);
+  a.addEventListener("waiting", () => setBuffering(true));
+  a.addEventListener("playing", () => setBuffering(false));
+  a.addEventListener("canplay", () => setBuffering(false));
+  a.addEventListener("ended", () => {
+    setPlaying(false);
+    save({ completed: true });
+  });
+  a.addEventListener("error", () => {
+    if (!episode()) return;
+    setBuffering(false);
+    setPlaying(false);
+    setFailed(true);
+    const src = safeUrl(episode()?.src);
+    toast({
+      title: t("player.error"),
+      body: t("player.error_hint"),
+      action: src ? () => window.open(src, "_blank", "noopener,noreferrer") : undefined,
+    });
+  });
+  a.addEventListener("volumechange", () => setMuted(a.muted));
+  installSession(a);
+  // Leaving the page: save now, in a request that outlives it.
+  if (typeof window !== "undefined") {
+    window.addEventListener("pagehide", () => save({ keepalive: true }));
+    document.addEventListener("visibilitychange", () => {
+      if (document.visibilityState === "hidden") save({ keepalive: true });
+    });
+  }
+  return a;
 }
 
-/** Plays an episode (resuming where it was left) or toggles the current one. */
-export function play(ep: Episode): void {
+/**
+ * Plays an episode, resuming where it stopped (on any device), or toggles
+ * the current one. `startAt` plays from a time instead (a transcript line).
+ */
+export function play(ep: Episode, startAt?: number): void {
   const a = element();
   if (episode()?.entryId === ep.entryId) {
-    if (a.paused) void a.play();
-    else a.pause();
+    if (startAt !== undefined) {
+      seek(startAt);
+      void a.play().catch(() => {});
+    } else toggle();
     return;
   }
-  const current = episode();
-  if (current) savePosition(current.entryId, a.currentTime);
+  if (episode()) save();
   setEpisode(ep);
+  setFailed(false);
+  setTime(0);
+  setDuration(ep.duration ?? 0);
+  setBuffering(true);
+  metadataLoaded = false;
+  userSeeked = false;
+  resuming = false;
+  pendingSeek = startAt ?? (resumeAt(playbackOf(ep.entryId), ep.duration) || undefined);
+  throttle.reset();
   a.src = ep.src;
-  a.playbackRate = rate();
-  const resume = positions()[ep.entryId];
-  if (resume) a.currentTime = resume;
-  void a.play();
+  a.defaultPlaybackRate = playerRate();
+  a.playbackRate = playerRate();
+  a.volume = playerVolume();
+  sessionMetadata(ep);
+  void a.play().catch(() => {
+    // Refused (autoplay rules) or replaced by another episode; errors show
+    // through the `error` event.
+    setBuffering(false);
+  });
+  if (startAt !== undefined) return;
+  // Another device may have played further: its position wins while this
+  // one hasn't really started.
+  void fetchPlayback(ep.entryId).then((server) => {
+    if (episode()?.entryId !== ep.entryId || userSeeked) return;
+    const at = resumeAt(server, finite(a.duration) ?? ep.duration);
+    if (!metadataLoaded) pendingSeek = at || undefined;
+    else if (at > 0 && Math.abs(a.currentTime - at) > 3 && a.currentTime < 15) {
+      resuming = true;
+      a.currentTime = at;
+      setTime(at);
+    }
+  });
+}
+
+/** Plays (or pauses) an entry's audio, marking it read when that setting is on. */
+export function playEntry(
+  qc: QueryClient,
+  entry: Pick<EntrySummary, "id" | "title" | "feed_title" | "feed_id" | "media" | "read_at"> & {
+    attachments?: unknown;
+  },
+  startAt?: number,
+): boolean {
+  const audioFile = audioOf(entry);
+  if (!audioFile) return false;
+  const logo = qc
+    .getQueryData<Library>(keys.library)
+    ?.subscriptions.find((s) => s.feed_id === entry.feed_id)?.image;
+  const starting = episode()?.entryId !== entry.id;
+  play(
+    {
+      entryId: entry.id,
+      title: entry.title || t("entry.untitled"),
+      feedTitle: entry.feed_title,
+      src: audioFile.url,
+      image: thumbnailOf(entry) ?? logo ?? undefined,
+      duration: audioFile.duration,
+    },
+    startAt,
+  );
+  if (starting && !entry.read_at && markReadOnOpen())
+    void setEntryState(qc, [entry.id], { read: true }).catch(() => {});
+  return true;
+}
+
+/**
+ * Plays an entry from a list: list rows don't carry attachments (where
+ * podcast enclosures are), so the entry is loaded when needed.
+ */
+export async function playFromList(
+  qc: QueryClient,
+  entry: Pick<EntrySummary, "id" | "title" | "feed_title" | "feed_id" | "media" | "read_at"> & {
+    attachments?: unknown;
+  },
+): Promise<boolean> {
+  if (episode()?.entryId === entry.id) {
+    toggle();
+    return true;
+  }
+  if (playEntry(qc, entry)) return true;
+  try {
+    const full = await qc.fetchQuery({ queryKey: keys.entry(entry.id), queryFn: () => fetchEntry(entry.id) });
+    if (playEntry(qc, full)) return true;
+  } catch {
+    // Not reachable: say there's nothing to play.
+  }
+  toast({ title: t("player.no_audio") });
+  return false;
 }
 
 export function toggle(): void {
   const a = element();
   if (!episode()) return;
-  if (a.paused) void a.play();
+  if (a.paused) void a.play().catch(() => {});
   else a.pause();
 }
 
 export function seek(seconds: number): void {
   const a = element();
-  a.currentTime = Math.max(0, Math.min(seconds, a.duration || seconds));
-  setTime(a.currentTime);
+  const length = finite(a.duration) ?? duration();
+  const to = Math.max(0, length ? Math.min(seconds, length) : seconds);
+  userSeeked = true;
+  pendingSeek = undefined;
+  a.currentTime = to;
+  setTime(to);
 }
 
-export const skip = (delta: number) => seek(element().currentTime + delta);
+/** Jumps by `delta` seconds (the skip buttons use the saved amounts). */
+export const skip = (delta: number) => {
+  if (episode()) seek(element().currentTime + delta);
+};
+export const skipBackward = () => skip(-skipBack());
+export const skipAhead = () => skip(skipForward());
 
 export function setRate(next: number): void {
-  setRateSignal(next);
-  element().playbackRate = next;
+  setPlayerRate(next);
+  const a = element();
+  a.defaultPlaybackRate = next;
+  a.playbackRate = next;
 }
 
-export function stop(): void {
+/** The next speed in the cycle. */
+export function nextRate(current: number): number {
+  const i = RATES.findIndex((r) => Math.abs(r - current) < 0.01);
+  return RATES[(i + 1) % RATES.length] ?? 1;
+}
+
+export function setVolume(next: number): void {
+  const v = Math.max(0, Math.min(1, next));
+  setPlayerVolume(v);
   const a = element();
-  const ep = episode();
-  if (ep) savePosition(ep.entryId, a.currentTime);
+  a.volume = v;
+  if (v > 0 && a.muted) a.muted = false;
+}
+
+export function toggleMute(): void {
+  const a = element();
+  a.muted = !a.muted;
+}
+
+/** Closes the player (the position is saved). */
+export function stop(): void {
+  if (!episode()) return;
+  const a = element();
+  save();
+  setEpisode(undefined);
+  setExpanded(false);
+  setPlaying(false);
+  setBuffering(false);
+  setFailed(false);
+  pendingSeek = undefined;
   a.pause();
   a.removeAttribute("src");
-  setEpisode(undefined);
+  a.load();
+  clearSession();
+}
+
+// ── Media Session (OS media keys, lock screen, headphones) ────────────────
+
+function session(): MediaSession | undefined {
+  return typeof navigator !== "undefined" && "mediaSession" in navigator ? navigator.mediaSession : undefined;
+}
+
+function installSession(a: HTMLAudioElement): void {
+  const s = session();
+  if (!s) return;
+  const handlers: [MediaSessionAction, MediaSessionActionHandler][] = [
+    ["play", () => void a.play().catch(() => {})],
+    ["pause", () => a.pause()],
+    ["seekbackward", (d) => skip(-(d.seekOffset ?? skipBack()))],
+    ["seekforward", (d) => skip(d.seekOffset ?? skipForward())],
+    ["seekto", (d) => d.seekTime !== undefined && seek(d.seekTime)],
+    ["stop", () => stop()],
+  ];
+  for (const [action, handler] of handlers) {
+    try {
+      s.setActionHandler(action, handler);
+    } catch {
+      // Browsers throw for actions they don't support.
+    }
+  }
+}
+
+function sessionMetadata(ep: Episode): void {
+  const s = session();
+  if (!s || typeof MediaMetadata === "undefined") return;
+  const art = ep.image ? new URL(imageSrc(ep.image), location.href).href : undefined;
+  s.metadata = new MediaMetadata({
+    title: ep.title,
+    artist: ep.feedTitle,
+    ...(art ? { artwork: [{ src: art }] } : {}),
+  });
+}
+
+function sessionState(state: MediaSessionPlaybackState): void {
+  const s = session();
+  if (s) s.playbackState = state;
+}
+
+function updatePositionState(): void {
+  const s = session();
+  const a = audio;
+  const d = a ? finite(a.duration) : undefined;
+  if (!s?.setPositionState || !a || !d) return;
+  try {
+    s.setPositionState({
+      duration: d,
+      position: Math.min(a.currentTime, d),
+      playbackRate: a.playbackRate || 1,
+    });
+  } catch {
+    // An out-of-range position while seeking: the next update fixes it.
+  }
+}
+
+function clearSession(): void {
+  const s = session();
+  if (!s) return;
+  s.metadata = null;
+  s.playbackState = "none";
 }

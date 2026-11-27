@@ -14,6 +14,9 @@ pub enum SessionKind {
     Browser,
     /// A desktop or mobile app, authenticated by a bearer token.
     Device,
+    /// An API token made in Settings for scripts or another reader: a
+    /// named bearer token with full access, until revoked.
+    Token,
 }
 
 impl SessionKind {
@@ -21,14 +24,15 @@ impl SessionKind {
         match self {
             SessionKind::Browser => "browser",
             SessionKind::Device => "device",
+            SessionKind::Token => "token",
         }
     }
 
     fn parse(s: &str) -> Self {
-        if s == "device" {
-            SessionKind::Device
-        } else {
-            SessionKind::Browser
+        match s {
+            "device" => SessionKind::Device,
+            "token" => SessionKind::Token,
+            _ => SessionKind::Browser,
         }
     }
 }

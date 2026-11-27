@@ -38,6 +38,158 @@
         }
       }
     },
+    "/api/v1/account/delete": {
+      "post": {
+        "tags": [
+          "account"
+        ],
+        "summary": "Delete your account and everything in it.",
+        "description": "Needs the current password. Your subscriptions, folders, saved entries,\nrules, lists and settings go; the last admin can't leave until another\naccount is made admin. Signs out everywhere.",
+        "operationId": "delete_account",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AccountDeletion"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "Deleted; the session cookie is cleared"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "The last admin can't delete their account",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/account/email": {
+      "post": {
+        "tags": [
+          "account"
+        ],
+        "summary": "Change your sign-in email.",
+        "description": "Needs the current password. Other sessions stay signed in.",
+        "operationId": "change_email",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EmailChange"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/User"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Another account has this email",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/account/export": {
+      "get": {
+        "tags": [
+          "account"
+        ],
+        "summary": "Download everything in your account as one JSON file.",
+        "description": "Subscriptions (also as OPML), folders, starred and read-later entries,\nrules, smart folders, lists and preferences. Limited to a few exports an\nhour.",
+        "operationId": "export",
+        "responses": {
+          "200": {
+            "description": "A JSON attachment",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DataExport"
+                }
+              }
+            }
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/account/password": {
       "post": {
         "tags": [
@@ -212,6 +364,93 @@
         }
       }
     },
+    "/api/v1/account/tokens": {
+      "post": {
+        "tags": [
+          "account"
+        ],
+        "summary": "Create an API token for a script or another app.",
+        "description": "Needs the current password. The token has full access to your account\n(there are no scopes) and lasts until revoked in the device list; it is\nshown once.",
+        "operationId": "create_token",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NewToken"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CreatedToken"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/admin/image-cache/clear": {
+      "post": {
+        "tags": [
+          "admin"
+        ],
+        "summary": "Empty the image proxy's disk cache.",
+        "operationId": "clear_image_cache",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CacheCleared"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/admin/invites": {
       "get": {
         "tags": [
@@ -348,21 +587,116 @@
         }
       }
     },
-    "/api/v1/admin/users": {
+    "/api/v1/admin/settings/fetch": {
       "get": {
         "tags": [
           "admin"
         ],
-        "operationId": "list_users",
+        "summary": "The server's fetch settings: refresh, outbound requests, RSSHub,\nretention and the image cache.",
+        "description": "Values in effect, the environment's defaults, and which sections were\nchanged here. RSSHub access keys are never returned.",
+        "operationId": "get_fetch_settings",
         "responses": {
           "200": {
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "array",
-                  "items": {
-                    "$ref": "#/components/schemas/User"
-                  }
+                  "$ref": "#/components/schemas/FetchSettingsView"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "tags": [
+          "admin"
+        ],
+        "summary": "Change the fetch settings; they apply at once.",
+        "description": "Present sections are saved; sections in `reset` go back to the\nenvironment's values. RSSHub addresses must be plain http(s) base URLs;\na missing access key keeps the stored one for the same address.",
+        "operationId": "put_fetch_settings",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/FetchSettingsUpdate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FetchSettingsView"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/admin/users": {
+      "get": {
+        "tags": [
+          "admin"
+        ],
+        "summary": "Accounts with what they hold, and counts over every account.",
+        "operationId": "list_users",
+        "parameters": [
+          {
+            "name": "q",
+            "in": "query",
+            "description": "Part of an email or name (case-insensitive).",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminUsers"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
                 }
               }
             }
@@ -1103,6 +1437,105 @@
           },
           "422": {
             "description": "No link, the page couldn't be fetched, or no article was found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/entries/{id}/playback": {
+      "get": {
+        "tags": [
+          "entries"
+        ],
+        "summary": "Where you stopped an entry's audio or video.",
+        "description": "An entry never played answers position 0 with `updated_at` null.",
+        "operationId": "get_playback",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Playback"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "tags": [
+          "entries"
+        ],
+        "summary": "Save where you are in an entry's audio or video.",
+        "description": "`completed` marks it played (the first completion time is kept); a save\nwithout it clears an earlier completion. Position 0 without `completed`\nforgets the entry. Your other open clients get a `playback_changed` event.",
+        "operationId": "put_playback",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PlaybackPut"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Playback"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "422": {
             "content": {
               "application/json": {
                 "schema": {
@@ -2000,12 +2433,85 @@
         }
       }
     },
+    "/api/v1/playback": {
+      "get": {
+        "tags": [
+          "entries"
+        ],
+        "summary": "Your most recently played entries, with where you stopped.",
+        "description": "Lists use it to mark episodes played or started.",
+        "operationId": "recent_playback",
+        "parameters": [
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "How many, 1 to 1000 (default 500).",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PlaybackList"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/playback/import": {
+      "post": {
+        "tags": [
+          "entries"
+        ],
+        "summary": "Add positions a device saved before playback synced to the account.",
+        "description": "Entries that already have playback on the account keep it; unknown\nentries and positions of 0 are skipped.",
+        "operationId": "import_playback",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PlaybackImport"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PlaybackImported"
+                }
+              }
+            }
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/proxy/image": {
       "get": {
         "tags": [
           "entries"
         ],
-        "summary": "Load an image through the server: for `http:` images on an `https:`\npage, and for people who don't want image hosts to see their address.\nSigned-in only; raster images only; at most 12 MB.",
+        "summary": "Load an image through the server: for `http:` images on an `https:`\npage, and for people who don't want image hosts to see their address.\nSigned-in only; raster images only; at most 12 MB. With `download`, the\nimage comes as a file to save (the lightbox's download button).",
         "operationId": "image",
         "parameters": [
           {
@@ -2015,6 +2521,15 @@
             "required": true,
             "schema": {
               "type": "string"
+            }
+          },
+          {
+            "name": "download",
+            "in": "query",
+            "description": "Answer as a file to save (`Content-Disposition: attachment`), named\nafter the address.",
+            "required": false,
+            "schema": {
+              "type": "boolean"
             }
           }
         ],
@@ -3320,6 +3835,18 @@
   },
   "components": {
     "schemas": {
+      "AccountDeletion": {
+        "type": "object",
+        "required": [
+          "password"
+        ],
+        "properties": {
+          "password": {
+            "type": "string",
+            "description": "The current password, to confirm it's you."
+          }
+        }
+      },
       "Action": {
         "oneOf": [
           {
@@ -3431,6 +3958,60 @@
           }
         ],
         "description": "What a matching rule does."
+      },
+      "AdminUser": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/User"
+          },
+          {
+            "type": "object",
+            "required": [
+              "subscriptions",
+              "sessions"
+            ],
+            "properties": {
+              "last_active_at": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "format": "date-time",
+                "description": "When any of its sessions or tokens was last used."
+              },
+              "sessions": {
+                "type": "integer",
+                "format": "int64",
+                "description": "Signed-in browsers, apps and API tokens."
+              },
+              "subscriptions": {
+                "type": "integer",
+                "format": "int64",
+                "description": "Feeds the account follows."
+              }
+            }
+          }
+        ],
+        "description": "An account as the admin's user list shows it."
+      },
+      "AdminUsers": {
+        "type": "object",
+        "description": "The user list: the matching accounts (at most 1000) and counts over all\nof them.",
+        "required": [
+          "users",
+          "counts"
+        ],
+        "properties": {
+          "counts": {
+            "$ref": "#/components/schemas/UserCounts"
+          },
+          "users": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AdminUser"
+            }
+          }
+        }
       },
       "BulkAction": {
         "oneOf": [
@@ -3648,6 +4229,19 @@
           }
         }
       },
+      "CacheCleared": {
+        "type": "object",
+        "required": [
+          "freed_bytes"
+        ],
+        "properties": {
+          "freed_bytes": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          }
+        }
+      },
       "CategoryCount": {
         "type": "object",
         "description": "A category and how many matching routes it has.",
@@ -3721,6 +4315,22 @@
           }
         }
       },
+      "CreatedToken": {
+        "type": "object",
+        "required": [
+          "session",
+          "token"
+        ],
+        "properties": {
+          "session": {
+            "$ref": "#/components/schemas/Session"
+          },
+          "token": {
+            "type": "string",
+            "description": "The bearer token (`Authorization: Bearer …`), shown once; the server\nkeeps only its hash."
+          }
+        }
+      },
       "CurrentSession": {
         "type": "object",
         "required": [
@@ -3737,6 +4347,87 @@
           }
         }
       },
+      "DataExport": {
+        "type": "object",
+        "description": "Everything an account holds.",
+        "required": [
+          "format",
+          "version",
+          "exported_at",
+          "account",
+          "subscriptions_opml",
+          "folders",
+          "subscriptions",
+          "saved_entries",
+          "rules",
+          "smart_folders",
+          "lists",
+          "preferences"
+        ],
+        "properties": {
+          "account": {
+            "$ref": "#/components/schemas/ExportAccount"
+          },
+          "exported_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "folders": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Folder"
+            }
+          },
+          "format": {
+            "type": "string",
+            "description": "Always `lumen-export`."
+          },
+          "lists": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ExportList"
+            }
+          },
+          "preferences": {
+            "$ref": "#/components/schemas/Preferences"
+          },
+          "rules": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Rule"
+            }
+          },
+          "saved_entries": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SavedEntry"
+            },
+            "description": "Starred and read-later entries, most recently saved first."
+          },
+          "smart_folders": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SmartFolder"
+            }
+          },
+          "subscriptions": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Subscription"
+            }
+          },
+          "subscriptions_opml": {
+            "type": "string",
+            "description": "The subscriptions as an OPML document (as `GET /api/v1/opml`)."
+          },
+          "version": {
+            "type": "integer",
+            "format": "int32",
+            "description": "The layout's version; it changes only when fields are removed or\nchange meaning.",
+            "minimum": 0
+          }
+        }
+      },
       "DiscoverRequest": {
         "type": "object",
         "required": [
@@ -3746,6 +4437,22 @@
           "input": {
             "type": "string",
             "description": "A web page, feed URL, site name or `rsshub://` route."
+          }
+        }
+      },
+      "EmailChange": {
+        "type": "object",
+        "required": [
+          "email",
+          "password"
+        ],
+        "properties": {
+          "email": {
+            "type": "string"
+          },
+          "password": {
+            "type": "string",
+            "description": "The current password, to confirm it's you."
           }
         }
       },
@@ -4085,6 +4792,41 @@
           },
           {
             "type": "object",
+            "description": "Where the user is in an entry's audio or video changed (possibly on\nanother device): load that entry's playback again.",
+            "required": [
+              "entry_id",
+              "type"
+            ],
+            "properties": {
+              "entry_id": {
+                "type": "integer",
+                "format": "int64"
+              },
+              "type": {
+                "type": "string",
+                "enum": [
+                  "playback_changed"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "Many entries' playback changed at once: load recent playback again.",
+            "required": [
+              "type"
+            ],
+            "properties": {
+              "type": {
+                "type": "string",
+                "enum": [
+                  "playback_bulk_changed"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
             "description": "A rule with a \"notify\" action matched a new entry. There is no push\nchannel yet; clients show it while they are open.",
             "required": [
               "entry_id",
@@ -4136,6 +4878,48 @@
           }
         ],
         "description": "Something changed for a user. Clients refetch what the event names;\nevents carry ids, not data."
+      },
+      "ExportAccount": {
+        "type": "object",
+        "required": [
+          "email",
+          "name",
+          "created_at"
+        ],
+        "properties": {
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "email": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          }
+        }
+      },
+      "ExportList": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/List"
+          },
+          {
+            "type": "object",
+            "required": [
+              "feed_urls"
+            ],
+            "properties": {
+              "feed_urls": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        ],
+        "description": "A list with its feeds' addresses (feed ids mean nothing elsewhere)."
       },
       "FeedCandidate": {
         "type": "object",
@@ -4225,6 +5009,162 @@
           "url": {
             "type": "string",
             "description": "The address to follow: pass it as `url` to `POST /api/v1/subscriptions`."
+          }
+        }
+      },
+      "FetchSection": {
+        "type": "string",
+        "description": "A part of the settings that can be reset to the environment's values.",
+        "enum": [
+          "refresh",
+          "outbound",
+          "rsshub",
+          "retention",
+          "image_cache"
+        ]
+      },
+      "FetchSettingsUpdate": {
+        "type": "object",
+        "description": "Changes to the fetch settings. A section that is present is saved (and\nno longer follows the environment); sections named in `reset` go back to\nthe environment's values.",
+        "properties": {
+          "image_cache": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ImageCacheSize"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "outbound": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Outbound"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "refresh": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/RefreshIntervals"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "reset": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/FetchSection"
+            }
+          },
+          "retention": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Retention"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "rsshub": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/RsshubInput"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        }
+      },
+      "FetchSettingsView": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/FetchValues",
+            "description": "In effect now."
+          },
+          {
+            "type": "object",
+            "required": [
+              "customized",
+              "defaults",
+              "fetch_workers",
+              "fetch_per_host",
+              "image_cache_used_bytes"
+            ],
+            "properties": {
+              "customized": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/FetchSection"
+                },
+                "description": "Sections saved here; the others follow the environment."
+              },
+              "defaults": {
+                "$ref": "#/components/schemas/FetchValues",
+                "description": "The environment's values, which a reset goes back to."
+              },
+              "fetch_per_host": {
+                "type": "integer",
+                "description": "Feeds fetched at once from one website (`FETCH_PER_HOST`; an\noperator setting).",
+                "minimum": 0
+              },
+              "fetch_workers": {
+                "type": "integer",
+                "description": "Feeds fetched at once (`FETCH_WORKERS`; an operator setting).",
+                "minimum": 0
+              },
+              "image_cache_used_bytes": {
+                "type": "integer",
+                "format": "int64",
+                "description": "Space the image cache uses now, in bytes.",
+                "minimum": 0
+              },
+              "proxy": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "The outbound proxy from `FETCH_PROXY`, as `scheme://host:port`\n(credentials left out); only the operator can change it."
+              }
+            }
+          }
+        ],
+        "description": "The fetch settings for Settings → Server."
+      },
+      "FetchValues": {
+        "type": "object",
+        "description": "The settings of one source (in effect, or the environment's).",
+        "required": [
+          "refresh",
+          "outbound",
+          "rsshub",
+          "retention",
+          "image_cache"
+        ],
+        "properties": {
+          "image_cache": {
+            "$ref": "#/components/schemas/ImageCacheSize"
+          },
+          "outbound": {
+            "$ref": "#/components/schemas/Outbound"
+          },
+          "refresh": {
+            "$ref": "#/components/schemas/RefreshIntervals"
+          },
+          "retention": {
+            "$ref": "#/components/schemas/Retention"
+          },
+          "rsshub": {
+            "$ref": "#/components/schemas/RsshubView"
           }
         }
       },
@@ -4491,6 +5431,21 @@
           }
         }
       },
+      "ImageCacheSize": {
+        "type": "object",
+        "description": "The image proxy's disk cache.",
+        "required": [
+          "max_mb"
+        ],
+        "properties": {
+          "max_mb": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Most space it may use, in MB; 0 turns it off.",
+            "minimum": 0
+          }
+        }
+      },
       "ImportFailure": {
         "type": "object",
         "required": [
@@ -4503,6 +5458,23 @@
           },
           "url": {
             "type": "string"
+          }
+        }
+      },
+      "ImportItem": {
+        "type": "object",
+        "required": [
+          "entry_id",
+          "position_secs"
+        ],
+        "properties": {
+          "entry_id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "position_secs": {
+            "type": "number",
+            "format": "double"
           }
         }
       },
@@ -4968,6 +5940,23 @@
           }
         }
       },
+      "NewToken": {
+        "type": "object",
+        "required": [
+          "name",
+          "password"
+        ],
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "What the token is for, shown in the device list."
+          },
+          "password": {
+            "type": "string",
+            "description": "The current password, to confirm it's you."
+          }
+        }
+      },
       "Op": {
         "type": "string",
         "description": "How a condition compares. Text comparisons ignore case (except `regex`,\nwhere `(?i)` does that) and `eq` / `not_eq` ignore surrounding spaces.",
@@ -5142,6 +6131,28 @@
           }
         }
       },
+      "Outbound": {
+        "type": "object",
+        "description": "How outbound requests look.",
+        "required": [
+          "timeout_secs"
+        ],
+        "properties": {
+          "timeout_secs": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Whole-request timeout, in seconds (5 to 300).",
+            "minimum": 0
+          },
+          "user_agent": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The `User-Agent` header; none sends Lumen's own."
+          }
+        }
+      },
       "PasswordChange": {
         "type": "object",
         "required": [
@@ -5166,6 +6177,123 @@
           "password": {
             "type": "string",
             "description": "A new random password for the account, shown once. The user's\nsessions and devices were signed out."
+          }
+        }
+      },
+      "Playback": {
+        "type": "object",
+        "description": "Where the user is in an entry's audio or video.",
+        "required": [
+          "entry_id",
+          "position_secs",
+          "completed"
+        ],
+        "properties": {
+          "completed": {
+            "type": "boolean",
+            "description": "Played to the end (or nearly). Lists show it as \"Played\"."
+          },
+          "completed_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "When it was first played to the end."
+          },
+          "duration_secs": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double",
+            "description": "The length the player reported, in seconds, when known."
+          },
+          "entry_id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "position_secs": {
+            "type": "number",
+            "format": "double",
+            "description": "Where playback stopped, in seconds (0 when never played)."
+          },
+          "updated_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "When it was last saved; `null` when never played."
+          }
+        }
+      },
+      "PlaybackImport": {
+        "type": "object",
+        "required": [
+          "items"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ImportItem"
+            },
+            "description": "At most 500 positions."
+          }
+        }
+      },
+      "PlaybackImported": {
+        "type": "object",
+        "required": [
+          "imported"
+        ],
+        "properties": {
+          "imported": {
+            "type": "integer",
+            "format": "int64",
+            "description": "How many positions were added.",
+            "minimum": 0
+          }
+        }
+      },
+      "PlaybackList": {
+        "type": "object",
+        "required": [
+          "items"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Playback"
+            },
+            "description": "Most recently saved first."
+          }
+        }
+      },
+      "PlaybackPut": {
+        "type": "object",
+        "required": [
+          "position_secs"
+        ],
+        "properties": {
+          "completed": {
+            "type": "boolean",
+            "description": "Played to the end. `false` (the default) clears an earlier\ncompletion: the episode is being played again."
+          },
+          "duration_secs": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double",
+            "description": "The length in seconds, when the player knows it."
+          },
+          "position_secs": {
+            "type": "number",
+            "format": "double",
+            "description": "Seconds from the start, 0 to a week."
           }
         }
       },
@@ -5377,6 +6505,29 @@
           }
         }
       },
+      "RefreshIntervals": {
+        "type": "object",
+        "description": "How often feeds are checked: the automatic schedule stays within these,\nand new feeds start at the default.",
+        "required": [
+          "min_secs",
+          "default_secs",
+          "max_secs"
+        ],
+        "properties": {
+          "default_secs": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "max_secs": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "min_secs": {
+            "type": "integer",
+            "format": "int64"
+          }
+        }
+      },
       "RefreshQueued": {
         "type": "object",
         "required": [
@@ -5461,6 +6612,21 @@
               "$ref": "#/components/schemas/IdChange"
             },
             "description": "The new id of every folder restored."
+          }
+        }
+      },
+      "Retention": {
+        "type": "object",
+        "description": "Deleting old entries nobody needs (see `lumen_store::retention`).",
+        "required": [
+          "days"
+        ],
+        "properties": {
+          "days": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Delete read entries older than this many days; 0 keeps everything.\nStarred and read-later entries, and anything else that refers to an\nentry, are always kept.",
+            "minimum": 0
           }
         }
       },
@@ -5581,6 +6747,66 @@
           }
         }
       },
+      "RsshubInput": {
+        "type": "object",
+        "description": "RSSHub to save.",
+        "properties": {
+          "fallbacks": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/RsshubInstanceInput"
+            }
+          },
+          "key": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "As in [`RsshubInstanceInput::key`]."
+          },
+          "url": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The primary instance; empty or none turns `rsshub://` feeds off."
+          }
+        }
+      },
+      "RsshubInstanceInput": {
+        "type": "object",
+        "description": "An RSSHub instance to save. A missing `key` keeps the stored one when\nthe address is unchanged; an empty one removes it.",
+        "required": [
+          "url"
+        ],
+        "properties": {
+          "key": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "url": {
+            "type": "string"
+          }
+        }
+      },
+      "RsshubInstanceView": {
+        "type": "object",
+        "description": "An RSSHub instance as shown: its address and whether it has a key.",
+        "required": [
+          "url",
+          "has_key"
+        ],
+        "properties": {
+          "has_key": {
+            "type": "boolean"
+          },
+          "url": {
+            "type": "string"
+          }
+        }
+      },
       "RsshubRoute": {
         "type": "object",
         "description": "A route from an instance's catalogue.",
@@ -5655,6 +6881,33 @@
               "null"
             ],
             "description": "The source site."
+          }
+        }
+      },
+      "RsshubView": {
+        "type": "object",
+        "description": "RSSHub as shown (keys are never sent back).",
+        "required": [
+          "has_key",
+          "fallbacks"
+        ],
+        "properties": {
+          "fallbacks": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/RsshubInstanceView"
+            },
+            "description": "Tried in order when the primary instance fails."
+          },
+          "has_key": {
+            "type": "boolean"
+          },
+          "url": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The primary instance; none means `rsshub://` feeds are off."
           }
         }
       },
@@ -5909,6 +7162,75 @@
           "new_entry"
         ]
       },
+      "SavedEntry": {
+        "type": "object",
+        "description": "A starred or read-later entry, as exported.",
+        "required": [
+          "feed_url",
+          "feed_title"
+        ],
+        "properties": {
+          "author": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "content_html": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The sanitised content, or the full text when it was fetched."
+          },
+          "feed_title": {
+            "type": "string"
+          },
+          "feed_url": {
+            "type": "string",
+            "description": "The feed's address (`rsshub://` routes as they were followed)."
+          },
+          "published_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "read_later_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "starred_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "summary": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "title": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "url": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      },
       "ScrapeConfig": {
         "type": "object",
         "description": "How to turn a page into entries. Empty fields are unused.",
@@ -6124,7 +7446,8 @@
         "type": "string",
         "enum": [
           "browser",
-          "device"
+          "device",
+          "token"
         ]
       },
       "SessionView": {
@@ -6823,6 +8146,29 @@
           },
           "name": {
             "type": "string"
+          }
+        }
+      },
+      "UserCounts": {
+        "type": "object",
+        "description": "Every account, counted (the user list's header).",
+        "required": [
+          "total",
+          "admins",
+          "disabled"
+        ],
+        "properties": {
+          "admins": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "disabled": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "total": {
+            "type": "integer",
+            "format": "int64"
           }
         }
       },

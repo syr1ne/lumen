@@ -208,6 +208,26 @@ export const [spotRules, setSpotRules] = pref<SpotRule[]>(
   (v): v is SpotRule[] => Array.isArray(v) && v.every(isSpotRule),
 );
 
+// Media (features/media)
+/** Videos start playing by themselves when opened. */
+export const [autoplayVideo, setAutoplayVideo] = pref("autoplayVideo", false, isBool);
+/** The podcast player's speed (1 = normal). */
+export const [playerRate, setPlayerRate] = pref("playerRate", 1, inRange(0.5, 3));
+/** The podcast player's volume, 0 to 1. */
+export const [playerVolume, setPlayerVolume] = pref("playerVolume", 1, inRange(0, 1));
+/** How far the skip buttons jump back and forward, in seconds. */
+export const SKIP_BACK = [5, 10, 15, 30] as const;
+export const SKIP_FORWARD = [10, 15, 30, 45, 60] as const;
+export const [skipBack, setSkipBack] = pref("playerSkipBack", 10, inRange(1, 120));
+export const [skipForward, setSkipForward] = pref("playerSkipForward", 30, inRange(1, 300));
+/** Transcripts show the current line only, or the whole text. */
+export type TranscriptMode = "line" | "full";
+export const [transcriptMode, setTranscriptMode] = pref<TranscriptMode>(
+  "transcriptMode",
+  "full",
+  oneOf("line", "full"),
+);
+
 /** The reading preferences "Reset reading" puts back to their defaults. */
 export const READING_PREFS = ["readerFont", "readerSize", "readerLineHeight", "readerWidth", "readerColor"];
 export function resetPrefs(names: readonly string[]): void {

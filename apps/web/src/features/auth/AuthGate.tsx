@@ -9,6 +9,8 @@ import { toast } from "../../components/Toasts";
 import { t } from "../../i18n";
 import { pullPrefs, startPrefSync } from "../../lib/prefsync";
 import { noteArrival } from "../layout/ui";
+import { onPlaybackChanged } from "../media/playback";
+import { episode } from "../media/player";
 
 const UserContext = createContext<() => User>();
 
@@ -64,6 +66,10 @@ function Live(props: { user: number }) {
     onCleanup(
       connectLiveEvents(qc, {
         onPreferences: pullPrefs,
+        // Not our own saves of the episode playing here.
+        onPlayback: (id) => {
+          if (id === undefined || episode()?.entryId !== id) onPlaybackChanged(id);
+        },
         onNewEntries: noteArrival,
         onNotify: (e) =>
           toast({

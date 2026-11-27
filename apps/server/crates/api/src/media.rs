@@ -178,6 +178,59 @@ pub async fn transcript(
 pub struct ImageQuery {
     /// The image's `http(s)` address.
     pub url: String,
+    /// Answer as a file to save (`Content-Disposition: attachment`), named
+    /// after the address.
+    #[serde(default)]
+    pub download: bool,
+}
+
+/// A safe file name for a downloaded image: the address's last path
+/// segment, ASCII letters, digits, `.`, `-` and `_` only.
+pub fn download_name(url: &url::Url) -> String {
+    let last = url
+        .path_segments()
+        .and_then(|mut s| s.next_back())
+        .unwrap_or_default();
+    let decoded = percent_decode(last);
+    let name: String = decoded
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_') {
+                c
+            } else {
+                '_'
+            }
+        })
+        .take(100)
+        .collect();
+    let name = name.trim_matches(|c| c == '.' || c == '_').to_owned();
+    if name.is_empty() {
+        "image".into()
+    } else {
+        name
+    }
+}
+
+fn percent_decode(s: &str) -> String {
+    let bytes = s.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        let hex = |b: u8| (b as char).to_digit(16);
+        if bytes[i] == b'%'
+            && let (Some(h), Some(l)) = (
+                bytes.get(i + 1).copied().and_then(hex),
+                bytes.get(i + 2).copied().and_then(hex),
+            )
+        {
+            out.push(u8::try_from(h * 16 + l).unwrap_or(b'_'));
+            i += 3;
+            continue;
+        }
+        out.push(bytes[i]);
+        i += 1;
+    }
+    String::from_utf8_lossy(&out).into_owned()
 }
 
 /// Is this a raster image type the proxy may pass on? SVG is refused: it can
@@ -204,7 +257,8 @@ fn allowed_image_type(content_type: &str) -> bool {
 
 /// Load an image through the server: for `http:` images on an `https:`
 /// page, and for people who don't want image hosts to see their address.
-/// Signed-in only; raster images only; at most 12 MB.
+/// Signed-in only; raster images only; at most 12 MB. With `download`, the
+/// image comes as a file to save (the lightbox's download button).
 #[utoipa::path(get, path = "/api/v1/proxy/image", tag = "entries", params(ImageQuery),
     responses(
         (status = 200, description = "The image", content_type = "image/*"),
@@ -222,23 +276,32 @@ pub async fn image(
             "only http and https images can be loaded",
         ));
     }
-    let img = s
-        .fetcher
-        .get(parsed.as_str(), MAX_IMAGE_BYTES, Some(FETCH_TIMEOUT))
-        .await
-        .map_err(|e| fetch_error(&e))?;
-    let content_type = img
-        .content_type
-        .clone()
-        .filter(|t| allowed_image_type(t))
-        .ok_or_else(|| {
-            ApiError::new(
-                StatusCode::UNSUPPORTED_MEDIA_TYPE,
-                "not_an_image",
-                "that address isn't a supported image",
-            )
-        })?;
-    let mut resp = Body::from(img.body).into_response();
+    let (content_type, body) = match s.image_cache.get(parsed.as_str()).await {
+        Some(hit) => hit,
+        None => {
+            let img = s
+                .fetcher
+                .get(parsed.as_str(), MAX_IMAGE_BYTES, Some(FETCH_TIMEOUT))
+                .await
+                .map_err(|e| fetch_error(&e))?;
+            let content_type = img
+                .content_type
+                .clone()
+                .filter(|t| allowed_image_type(t))
+                .ok_or_else(|| {
+                    ApiError::new(
+                        StatusCode::UNSUPPORTED_MEDIA_TYPE,
+                        "not_an_image",
+                        "that address isn't a supported image",
+                    )
+                })?;
+            s.image_cache
+                .put(parsed.as_str(), &content_type, &img.body)
+                .await;
+            (content_type, img.body)
+        }
+    };
+    let mut resp = Body::from(body).into_response();
     let h = resp.headers_mut();
     h.insert(
         header::CONTENT_TYPE,
@@ -254,6 +317,13 @@ pub async fn image(
         header::CONTENT_SECURITY_POLICY,
         HeaderValue::from_static("default-src 'none'; sandbox"),
     );
+    if q.download {
+        let disposition = format!("attachment; filename=\"{}\"", download_name(&parsed));
+        h.insert(
+            header::CONTENT_DISPOSITION,
+            HeaderValue::from_str(&disposition).map_err(ApiError::internal)?,
+        );
+    }
     Ok(resp)
 }
 
@@ -268,5 +338,18 @@ mod tests {
         assert!(!allowed_image_type("image/svg+xml"));
         assert!(!allowed_image_type("text/html"));
         assert!(!allowed_image_type(""));
+    }
+
+    #[test]
+    fn download_names_are_safe() {
+        let name = |u: &str| download_name(&url::Url::parse(u).unwrap());
+        assert_eq!(name("https://x.test/a/photo.jpg?w=2"), "photo.jpg");
+        assert_eq!(
+            name("https://x.test/caf%C3%A9%20%22x%22.png"),
+            "caf___x_.png"
+        );
+        assert_eq!(name("https://x.test/"), "image");
+        assert_eq!(name("https://x.test/..%2F..%2Fetc"), "etc");
+        assert!(name(&format!("https://x.test/{}", "a".repeat(300))).len() <= 100);
     }
 }

@@ -13,11 +13,11 @@ use chrono::{DateTime, Utc};
 use lumen_api::jobs::enqueue_full_text_job;
 use lumen_api::{
     events::{Event, Events},
+    fetch_settings::LiveSettings,
     rules::{RuleCache, UserRules, evaluate_new, new_entry_ctx, rewritten_title, source_ctx},
 };
 use lumen_core::{
-    FetchError, FetchOutcome, Fetcher, ParsedEntry, RsshubSettings, Validators, fulltext,
-    parse_feed, rsshub,
+    FetchError, FetchOutcome, Fetcher, ParsedEntry, Validators, fulltext, parse_feed, rsshub,
     scrape::{self, ScrapeConfig},
 };
 use lumen_store::{FetchSuccess, NewEntry, Store, StoreError};
@@ -82,8 +82,9 @@ impl HostLimits {
 pub struct Refresher {
     pub store: Store,
     pub fetcher: Fetcher,
-    pub rsshub: Option<RsshubSettings>,
-    pub bounds: Bounds,
+    /// RSSHub instances and refresh interval bounds, as an admin last set
+    /// them (shared with the API, read on every refresh).
+    pub settings: LiveSettings,
     pub events: Events,
     pub hosts: HostLimits,
     /// Compiled rules per user, shared with the API (which invalidates it).
@@ -134,6 +135,17 @@ impl Failure {
 }
 
 impl Refresher {
+    /// The refresh interval bounds in effect.
+    pub fn bounds(&self) -> Bounds {
+        let r = self.settings.get().refresh;
+        let secs = |s: i64| Duration::from_secs(s.unsigned_abs());
+        Bounds {
+            min: secs(r.min_secs),
+            default: secs(r.default_secs),
+            max: secs(r.max_secs),
+        }
+    }
+
     pub async fn refresh(&self, feed_id: i64) -> Result<Outcome, StoreError> {
         let feed = match self.store.feed(feed_id).await {
             Ok(feed) => feed,
@@ -156,7 +168,7 @@ impl Refresher {
         };
         let urls = match rsshub::parse_shorthand(&feed.url) {
             _ if let Some((page, _)) = &scrape => vec![page.clone()],
-            Some(route) => match &self.rsshub {
+            Some(route) => match &self.settings.get().rsshub {
                 Some(settings) => rsshub::candidate_urls(settings, &route),
                 None => {
                     return self
@@ -443,7 +455,7 @@ impl Refresher {
     ) -> Result<Outcome, StoreError> {
         let errors = i64::from(previous_errors) + 1;
         let mut wait = schedule::next_interval(
-            self.bounds,
+            self.bounds(),
             &Inputs {
                 error_count: errors,
                 ..Default::default()
@@ -478,7 +490,7 @@ impl Refresher {
     ) -> Result<DateTime<Utc>, StoreError> {
         let recent = self.store.recent_entry_times(feed_id, 10).await?;
         let automatic = schedule::next_interval(
-            self.bounds,
+            self.bounds(),
             &Inputs {
                 ttl_minutes,
                 max_age_secs,
@@ -489,7 +501,7 @@ impl Refresher {
         );
         let asked = self.store.feed_refresh_override(feed_id).await?;
         let interval =
-            schedule::with_override(self.bounds, automatic, asked.shortest_secs, asked.all_set);
+            schedule::with_override(self.bounds(), automatic, asked.shortest_secs, asked.all_set);
         Ok(Utc::now() + schedule::jitter(interval, feed_id))
     }
 

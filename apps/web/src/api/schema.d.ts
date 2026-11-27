@@ -20,6 +20,70 @@ export interface paths {
         patch: operations["update_profile"];
         trace?: never;
     };
+    "/api/v1/account/delete": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Delete your account and everything in it.
+         * @description Needs the current password. Your subscriptions, folders, saved entries,
+         *     rules, lists and settings go; the last admin can't leave until another
+         *     account is made admin. Signs out everywhere.
+         */
+        post: operations["delete_account"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/account/email": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Change your sign-in email.
+         * @description Needs the current password. Other sessions stay signed in.
+         */
+        post: operations["change_email"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/account/export": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Download everything in your account as one JSON file.
+         * @description Subscriptions (also as OPML), folders, starred and read-later entries,
+         *     rules, smart folders, lists and preferences. Limited to a few exports an
+         *     hour.
+         */
+        get: operations["export"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/account/password": {
         parameters: {
             query?: never;
@@ -98,6 +162,45 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/account/tokens": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Create an API token for a script or another app.
+         * @description Needs the current password. The token has full access to your account
+         *     (there are no scopes) and lasts until revoked in the device list; it is
+         *     shown once.
+         */
+        post: operations["create_token"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/image-cache/clear": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Empty the image proxy's disk cache. */
+        post: operations["clear_image_cache"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/admin/invites": {
         parameters: {
             query?: never;
@@ -147,6 +250,34 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/admin/settings/fetch": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The server's fetch settings: refresh, outbound requests, RSSHub,
+         *     retention and the image cache.
+         * @description Values in effect, the environment's defaults, and which sections were
+         *     changed here. RSSHub access keys are never returned.
+         */
+        get: operations["get_fetch_settings"];
+        /**
+         * Change the fetch settings; they apply at once.
+         * @description Present sections are saved; sections in `reset` go back to the
+         *     environment's values. RSSHub addresses must be plain http(s) base URLs;
+         *     a missing access key keeps the stored one for the same address.
+         */
+        put: operations["put_fetch_settings"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/admin/users": {
         parameters: {
             query?: never;
@@ -154,6 +285,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
+        /** Accounts with what they hold, and counts over every account. */
         get: operations["list_users"];
         put?: never;
         post?: never;
@@ -412,6 +544,32 @@ export interface paths {
          *     is stored on the (shared) entry, so it is fetched once for everyone.
          */
         post: operations["full_text"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/entries/{id}/playback": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Where you stopped an entry's audio or video.
+         * @description An entry never played answers position 0 with `updated_at` null.
+         */
+        get: operations["get_playback"];
+        /**
+         * Save where you are in an entry's audio or video.
+         * @description `completed` marks it played (the first completion time is kept); a save
+         *     without it clears an earlier completion. Position 0 without `completed`
+         *     forgets the entry. Your other open clients get a `playback_changed` event.
+         */
+        put: operations["put_playback"];
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -744,6 +902,47 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/playback": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Your most recently played entries, with where you stopped.
+         * @description Lists use it to mark episodes played or started.
+         */
+        get: operations["recent_playback"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/playback/import": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Add positions a device saved before playback synced to the account.
+         * @description Entries that already have playback on the account keep it; unknown
+         *     entries and positions of 0 are skipped.
+         */
+        post: operations["import_playback"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/proxy/image": {
         parameters: {
             query?: never;
@@ -754,7 +953,8 @@ export interface paths {
         /**
          * Load an image through the server: for `http:` images on an `https:`
          *     page, and for people who don't want image hosts to see their address.
-         *     Signed-in only; raster images only; at most 12 MB.
+         *     Signed-in only; raster images only; at most 12 MB. With `download`, the
+         *     image comes as a file to save (the lightbox's download button).
          */
         get: operations["image"];
         put?: never;
@@ -1193,6 +1393,10 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        AccountDeletion: {
+            /** @description The current password, to confirm it's you. */
+            password: string;
+        };
         /** @description What a matching rule does. */
         Action: {
             /** @enum {string} */
@@ -1223,6 +1427,32 @@ export interface components {
             to?: string;
             /** @enum {string} */
             type: "rewrite";
+        };
+        /** @description An account as the admin's user list shows it. */
+        AdminUser: components["schemas"]["User"] & {
+            /**
+             * Format: date-time
+             * @description When any of its sessions or tokens was last used.
+             */
+            last_active_at?: string | null;
+            /**
+             * Format: int64
+             * @description Signed-in browsers, apps and API tokens.
+             */
+            sessions: number;
+            /**
+             * Format: int64
+             * @description Feeds the account follows.
+             */
+            subscriptions: number;
+        };
+        /**
+         * @description The user list: the matching accounts (at most 1000) and counts over all
+         *     of them.
+         */
+        AdminUsers: {
+            counts: components["schemas"]["UserCounts"];
+            users: components["schemas"]["AdminUser"][];
         };
         /** @description What to do to every subscription named. */
         BulkAction: {
@@ -1280,6 +1510,10 @@ export interface components {
              */
             count: number;
         };
+        CacheCleared: {
+            /** Format: int64 */
+            freed_bytes: number;
+        };
         /** @description A category and how many matching routes it has. */
         CategoryCount: {
             /** @description Routes in it that match the search (before the category filter). */
@@ -1312,14 +1546,51 @@ export interface components {
             code: string;
             invite: components["schemas"]["Invite"];
         };
+        CreatedToken: {
+            session: components["schemas"]["Session"];
+            /**
+             * @description The bearer token (`Authorization: Bearer …`), shown once; the server
+             *     keeps only its hash.
+             */
+            token: string;
+        };
         CurrentSession: {
             /** Format: int64 */
             session_id: number;
             user: components["schemas"]["User"];
         };
+        /** @description Everything an account holds. */
+        DataExport: {
+            account: components["schemas"]["ExportAccount"];
+            /** Format: date-time */
+            exported_at: string;
+            folders: components["schemas"]["Folder"][];
+            /** @description Always `lumen-export`. */
+            format: string;
+            lists: components["schemas"]["ExportList"][];
+            preferences: components["schemas"]["Preferences"];
+            rules: components["schemas"]["Rule"][];
+            /** @description Starred and read-later entries, most recently saved first. */
+            saved_entries: components["schemas"]["SavedEntry"][];
+            smart_folders: components["schemas"]["SmartFolder"][];
+            subscriptions: components["schemas"]["Subscription"][];
+            /** @description The subscriptions as an OPML document (as `GET /api/v1/opml`). */
+            subscriptions_opml: string;
+            /**
+             * Format: int32
+             * @description The layout's version; it changes only when fields are removed or
+             *     change meaning.
+             */
+            version: number;
+        };
         DiscoverRequest: {
             /** @description A web page, feed URL, site name or `rsshub://` route. */
             input: string;
+        };
+        EmailChange: {
+            email: string;
+            /** @description The current password, to confirm it's you. */
+            password: string;
         };
         /** @description A full entry for the reader. */
         Entry: components["schemas"]["EntrySummary"] & {
@@ -1422,6 +1693,14 @@ export interface components {
         } | {
             /** Format: int64 */
             entry_id: number;
+            /** @enum {string} */
+            type: "playback_changed";
+        } | {
+            /** @enum {string} */
+            type: "playback_bulk_changed";
+        } | {
+            /** Format: int64 */
+            entry_id: number;
             /** Format: int64 */
             feed_id: number;
             /** @description The user's title for the feed. */
@@ -1432,6 +1711,16 @@ export interface components {
         } | {
             /** @enum {string} */
             type: "resync";
+        };
+        ExportAccount: {
+            /** Format: date-time */
+            created_at: string;
+            email: string;
+            name: string;
+        };
+        /** @description A list with its feeds' addresses (feed ids mean nothing elsewhere). */
+        ExportList: components["schemas"]["List"] & {
+            feed_urls: string[];
         };
         FeedCandidate: {
             title?: string | null;
@@ -1465,6 +1754,56 @@ export interface components {
             updates_per_week?: number | null;
             /** @description The address to follow: pass it as `url` to `POST /api/v1/subscriptions`. */
             url: string;
+        };
+        /**
+         * @description A part of the settings that can be reset to the environment's values.
+         * @enum {string}
+         */
+        FetchSection: "refresh" | "outbound" | "rsshub" | "retention" | "image_cache";
+        /**
+         * @description Changes to the fetch settings. A section that is present is saved (and
+         *     no longer follows the environment); sections named in `reset` go back to
+         *     the environment's values.
+         */
+        FetchSettingsUpdate: {
+            image_cache?: components["schemas"]["ImageCacheSize"] | null;
+            outbound?: components["schemas"]["Outbound"] | null;
+            refresh?: components["schemas"]["RefreshIntervals"] | null;
+            reset?: components["schemas"]["FetchSection"][];
+            retention?: components["schemas"]["Retention"] | null;
+            rsshub?: components["schemas"]["RsshubInput"] | null;
+        };
+        /** @description The fetch settings for Settings → Server. */
+        FetchSettingsView: components["schemas"]["FetchValues"] & {
+            /** @description Sections saved here; the others follow the environment. */
+            customized: components["schemas"]["FetchSection"][];
+            /** @description The environment's values, which a reset goes back to. */
+            defaults: components["schemas"]["FetchValues"];
+            /**
+             * @description Feeds fetched at once from one website (`FETCH_PER_HOST`; an
+             *     operator setting).
+             */
+            fetch_per_host: number;
+            /** @description Feeds fetched at once (`FETCH_WORKERS`; an operator setting). */
+            fetch_workers: number;
+            /**
+             * Format: int64
+             * @description Space the image cache uses now, in bytes.
+             */
+            image_cache_used_bytes: number;
+            /**
+             * @description The outbound proxy from `FETCH_PROXY`, as `scheme://host:port`
+             *     (credentials left out); only the operator can change it.
+             */
+            proxy?: string | null;
+        };
+        /** @description The settings of one source (in effect, or the environment's). */
+        FetchValues: {
+            image_cache: components["schemas"]["ImageCacheSize"];
+            outbound: components["schemas"]["Outbound"];
+            refresh: components["schemas"]["RefreshIntervals"];
+            retention: components["schemas"]["Retention"];
+            rsshub: components["schemas"]["RsshubView"];
         };
         /**
          * @description What a condition looks at.
@@ -1569,9 +1908,23 @@ export interface components {
             /** Format: int64 */
             old_id: number;
         };
+        /** @description The image proxy's disk cache. */
+        ImageCacheSize: {
+            /**
+             * Format: int32
+             * @description Most space it may use, in MB; 0 turns it off.
+             */
+            max_mb: number;
+        };
         ImportFailure: {
             reason: string;
             url: string;
+        };
+        ImportItem: {
+            /** Format: int64 */
+            entry_id: number;
+            /** Format: double */
+            position_secs: number;
         };
         ImportReport: {
             /**
@@ -1769,6 +2122,12 @@ export interface components {
              */
             view_type?: number | null;
         };
+        NewToken: {
+            /** @description What the token is for, shown in the device list. */
+            name: string;
+            /** @description The current password, to confirm it's you. */
+            password: string;
+        };
         /**
          * @description How a condition compares. Text comparisons ignore case (except `regex`,
          *     where `(?i)` does that) and `eq` / `not_eq` ignore surrounding spaces.
@@ -1832,6 +2191,16 @@ export interface components {
              */
             url?: string | null;
         };
+        /** @description How outbound requests look. */
+        Outbound: {
+            /**
+             * Format: int64
+             * @description Whole-request timeout, in seconds (5 to 300).
+             */
+            timeout_secs: number;
+            /** @description The `User-Agent` header; none sends Lumen's own. */
+            user_agent?: string | null;
+        };
         PasswordChange: {
             current: string;
             new: string;
@@ -1842,6 +2211,65 @@ export interface components {
              *     sessions and devices were signed out.
              */
             password: string;
+        };
+        /** @description Where the user is in an entry's audio or video. */
+        Playback: {
+            /** @description Played to the end (or nearly). Lists show it as "Played". */
+            completed: boolean;
+            /**
+             * Format: date-time
+             * @description When it was first played to the end.
+             */
+            completed_at?: string | null;
+            /**
+             * Format: double
+             * @description The length the player reported, in seconds, when known.
+             */
+            duration_secs?: number | null;
+            /** Format: int64 */
+            entry_id: number;
+            /**
+             * Format: double
+             * @description Where playback stopped, in seconds (0 when never played).
+             */
+            position_secs: number;
+            /**
+             * Format: date-time
+             * @description When it was last saved; `null` when never played.
+             */
+            updated_at?: string | null;
+        };
+        PlaybackImport: {
+            /** @description At most 500 positions. */
+            items: components["schemas"]["ImportItem"][];
+        };
+        PlaybackImported: {
+            /**
+             * Format: int64
+             * @description How many positions were added.
+             */
+            imported: number;
+        };
+        PlaybackList: {
+            /** @description Most recently saved first. */
+            items: components["schemas"]["Playback"][];
+        };
+        PlaybackPut: {
+            /**
+             * @description Played to the end. `false` (the default) clears an earlier
+             *     completion: the episode is being played again.
+             */
+            completed?: boolean;
+            /**
+             * Format: double
+             * @description The length in seconds, when the player knows it.
+             */
+            duration_secs?: number | null;
+            /**
+             * Format: double
+             * @description Seconds from the start, 0 to a week.
+             */
+            position_secs: number;
         };
         /** @description The account's preferences. */
         Preferences: {
@@ -1923,6 +2351,18 @@ export interface components {
              */
             view_type: number;
         };
+        /**
+         * @description How often feeds are checked: the automatic schedule stays within these,
+         *     and new feeds start at the default.
+         */
+        RefreshIntervals: {
+            /** Format: int64 */
+            default_secs: number;
+            /** Format: int64 */
+            max_secs: number;
+            /** Format: int64 */
+            min_secs: number;
+        };
         RefreshQueued: {
             /** @description Feeds queued for a fetch. */
             queued: number;
@@ -1953,6 +2393,16 @@ export interface components {
         RestoredFolders: {
             /** @description The new id of every folder restored. */
             folders: components["schemas"]["IdChange"][];
+        };
+        /** @description Deleting old entries nobody needs (see `lumen_store::retention`). */
+        Retention: {
+            /**
+             * Format: int32
+             * @description Delete read entries older than this many days; 0 keeps everything.
+             *     Starred and read-later entries, and anything else that refers to an
+             *     entry, are always kept.
+             */
+            days: number;
         };
         /** @description The entry's text after the rule's rewrites. */
         RewritePreview: {
@@ -1994,6 +2444,27 @@ export interface components {
             /** @description How many routes matched. */
             total: number;
         };
+        /** @description RSSHub to save. */
+        RsshubInput: {
+            fallbacks?: components["schemas"]["RsshubInstanceInput"][];
+            /** @description As in [`RsshubInstanceInput::key`]. */
+            key?: string | null;
+            /** @description The primary instance; empty or none turns `rsshub://` feeds off. */
+            url?: string | null;
+        };
+        /**
+         * @description An RSSHub instance to save. A missing `key` keeps the stored one when
+         *     the address is unchanged; an empty one removes it.
+         */
+        RsshubInstanceInput: {
+            key?: string | null;
+            url: string;
+        };
+        /** @description An RSSHub instance as shown: its address and whether it has a key. */
+        RsshubInstanceView: {
+            has_key: boolean;
+            url: string;
+        };
         /** @description A route from an instance's catalogue. */
         RsshubRoute: {
             /** @description Categories (the namespace's when the route has none). */
@@ -2017,6 +2488,14 @@ export interface components {
             /** @description Route path, e.g. `/github/issue/:user/:repo/:state?`. */
             path: string;
             /** @description The source site. */
+            url?: string | null;
+        };
+        /** @description RSSHub as shown (keys are never sent back). */
+        RsshubView: {
+            /** @description Tried in order when the primary instance fails. */
+            fallbacks: components["schemas"]["RsshubInstanceView"][];
+            has_key: boolean;
+            /** @description The primary instance; none means `rsshub://` feeds are off. */
             url?: string | null;
         };
         /** @description A rule. Conditions, actions and scope use the shapes in `RuleBody`. */
@@ -2121,6 +2600,24 @@ export interface components {
          * @enum {string}
          */
         RuleTrigger: "new_entry";
+        /** @description A starred or read-later entry, as exported. */
+        SavedEntry: {
+            author?: string | null;
+            /** @description The sanitised content, or the full text when it was fetched. */
+            content_html?: string | null;
+            feed_title: string;
+            /** @description The feed's address (`rsshub://` routes as they were followed). */
+            feed_url: string;
+            /** Format: date-time */
+            published_at?: string | null;
+            /** Format: date-time */
+            read_later_at?: string | null;
+            /** Format: date-time */
+            starred_at?: string | null;
+            summary?: string | null;
+            title?: string | null;
+            url?: string | null;
+        };
         /** @description How to turn a page into entries. Empty fields are unused. */
         ScrapeConfig: {
             /**
@@ -2234,7 +2731,7 @@ export interface components {
             user_agent?: string | null;
         };
         /** @enum {string} */
-        SessionKind: "browser" | "device";
+        SessionKind: "browser" | "device" | "token";
         SessionView: components["schemas"]["Session"] & {
             /** @description Whether this is the session making the request. */
             current: boolean;
@@ -2520,6 +3017,15 @@ export interface components {
             last_login_at?: string | null;
             name: string;
         };
+        /** @description Every account, counted (the user list's header). */
+        UserCounts: {
+            /** Format: int64 */
+            admins: number;
+            /** Format: int64 */
+            disabled: number;
+            /** Format: int64 */
+            total: number;
+        };
         UserPatch: {
             disabled?: boolean | null;
             is_admin?: boolean | null;
@@ -2552,6 +3058,137 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["User"];
+                };
+            };
+        };
+    };
+    delete_account: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AccountDeletion"];
+            };
+        };
+        responses: {
+            /** @description Deleted; the session cookie is cleared */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description The last admin can't delete their account */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    change_email: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["EmailChange"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["User"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Another account has this email */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    export: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description A JSON attachment */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DataExport"];
+                };
+            };
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
                 };
             };
         };
@@ -2707,6 +3344,80 @@ export interface operations {
             };
         };
     };
+    create_token: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NewToken"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CreatedToken"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    clear_image_cache: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CacheCleared"];
+                };
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
     list_invites: {
         parameters: {
             query?: never;
@@ -2826,7 +3537,7 @@ export interface operations {
             };
         };
     };
-    list_users: {
+    get_fetch_settings: {
         parameters: {
             query?: never;
             header?: never;
@@ -2840,7 +3551,84 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["User"][];
+                    "application/json": components["schemas"]["FetchSettingsView"];
+                };
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    put_fetch_settings: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["FetchSettingsUpdate"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FetchSettingsView"];
+                };
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    list_users: {
+        parameters: {
+            query?: {
+                /** @description Part of an email or name (case-insensitive). */
+                q?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminUsers"];
+                };
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
                 };
             };
         };
@@ -3382,6 +4170,76 @@ export interface operations {
                 };
             };
             /** @description No link, the page couldn't be fetched, or no article was found */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    get_playback: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Playback"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    put_playback: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PlaybackPut"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Playback"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -4063,11 +4921,69 @@ export interface operations {
             };
         };
     };
+    recent_playback: {
+        parameters: {
+            query?: {
+                /** @description How many, 1 to 1000 (default 500). */
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PlaybackList"];
+                };
+            };
+        };
+    };
+    import_playback: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PlaybackImport"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PlaybackImported"];
+                };
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
     image: {
         parameters: {
             query: {
                 /** @description The image's `http(s)` address. */
                 url: string;
+                /**
+                 * @description Answer as a file to save (`Content-Disposition: attachment`), named
+                 *     after the address.
+                 */
+                download?: boolean;
             };
             header?: never;
             path?: never;

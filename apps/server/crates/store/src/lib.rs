@@ -22,12 +22,15 @@ macro_rules! sql {
 }
 
 pub mod entries;
+pub mod export;
 pub mod feeds;
 pub mod folders;
 pub mod invites;
 pub mod jobs;
 pub mod lists;
+pub mod playback;
 pub mod preferences;
+pub mod retention;
 pub mod rules;
 pub mod sessions;
 pub mod settings;
@@ -39,11 +42,13 @@ pub use entries::{
     Entry, EntryQuery, EntryStatePatch, EntrySummary, MAX_SEARCH_CHARS, MarkReadBounds,
     MarkReadScope, NewEntry, RuleEffect, RuleEntry, ScanQuery, search_text,
 };
+pub use export::SavedEntry;
 pub use feeds::{Feed, FetchError, FetchSuccess};
 pub use folders::{FOLDER_COLORS, Folder, FolderSettingsPatch};
 pub use invites::Invite;
 pub use jobs::Job;
 pub use lists::{List, ListPatch, NewList, PublicList, PublicListEntry, PublicListFeed};
+pub use playback::{Playback, PlaybackSave};
 pub use preferences::Preferences;
 pub use rules::{Rule, RuleInput, RuleSource, SmartFolder, SmartFolderInput};
 pub use sessions::{Session, SessionAuth, SessionKind};
@@ -51,7 +56,7 @@ pub use subscriptions::{
     MAX_BULK, NewSubscription, REFRESH_INTERVAL_SECS, RefreshOverride, Subscription,
     SubscriptionPatch, SubscriptionStats,
 };
-pub use users::{NewUser, User};
+pub use users::{AdminUser, NewUser, User, UserCounts};
 
 /// The embedded migrations (`crates/store/migrations`).
 pub static MIGRATOR: sqlx::migrate::Migrator = sqlx::migrate!("./migrations");

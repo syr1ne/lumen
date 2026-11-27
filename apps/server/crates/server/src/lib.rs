@@ -6,4 +6,5 @@ pub mod config;
 pub mod refresh;
 pub mod schedule;
 pub mod serve;
+pub mod upkeep;
 pub mod worker;

@@ -17,6 +17,7 @@ lumen-store = { workspace = true, features = ["openapi"] }
 argon2.workspace = true
 axum.workspace = true
 base64.workspace = true
+bytes.workspace = true
 chrono.workspace = true
 futures.workspace = true
 getrandom.workspace = true

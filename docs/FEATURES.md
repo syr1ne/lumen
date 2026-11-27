@@ -11,12 +11,16 @@ phase).
 | Sign-up (first account is admin), sign-in, sign-out | ✅ | ✅ | ✅ (device token in the OS keychain) |
 | Registration open / invite-only / closed, invites | ✅ | ✅ | |
 | Per-device tokens, list and revoke sessions | ✅ | ✅ | ✅ |
+| Devices named from the user agent ("Chrome on macOS"), created and last used | ✅ | ✅ | |
+| API tokens for scripts (named, shown once, revocable; password re-auth) | ✅ | ✅ | |
 | Password change (signs out other sessions) | ✅ | ✅ | |
-| Admin: list, disable, promote, delete, reset password | ✅ | ⏳ 6 | |
+| Change sign-in email, delete own account (password re-auth; not the last admin) | ✅ | ✅ | |
+| Admin: list (search, counts), disable, promote, delete, reset password (shown once) | ✅ | ✅ | |
+| Admin: refresh bounds, RSSHub and fallbacks, user agent, timeout, retention, image cache (live; environment gives defaults) | ✅ | ✅ | |
 | Admin: registration mode, feed cap, invites | ✅ | ✅ | |
 | Per-account feed cap, sign-in and sign-up rate limits | ✅ | | |
 | `GET /meta` (versions, registration, features) | ✅ | ✅ | ✅ (checked when connecting) |
-| Export your data | ⏳ 6 | ⏳ 6 | |
+| Export your data (one JSON with OPML inside; whole-server backups: `pg_dump`) | ✅ | ✅ | |
 
 ## Feeds
 
@@ -64,6 +68,10 @@ phase).
 | Reading typography: article font, size, line height, width, text colour; reset | | ✅ |
 | Reader toolbar and view tab editors (show, hide, reorder); Spotlight keyword and regex highlighting; custom CSS with safe mode (`?safe`); reset this device | | ✅ |
 | Views: Articles, Social, Pictures, Videos (Shorts filter), Audio | ✅ | ✅ (grids, social cards, lightbox, video players, podcast player, transcripts) |
+| Podcast player: resume on any device (synced position, "Played"), OS media keys and lock screen (Media Session), speed, volume and mute, skip amounts, download, buffering and error feedback, full-screen player, player commands and keys (`Space`, `Shift+←/→`) | ✅ | ✅ |
+| Transcripts: current line or full text, follow along, search within, copy | ✅ | ✅ |
+| Video: YouTube, Vimeo and Bilibili privacy embeds, video files and attachments, autoplay setting, no second player when the article embeds the video; the Videos view plays in the lightbox | | ✅ |
+| Lightbox: wheel, pinch and double-click zoom, pan, swipe, zoom keys, captions, open the entry or original, download (through the server), copy link, share, retry, video slides; Pictures browse the whole list | ✅ | ✅ |
 | Search (Postgres full text; Chinese and Japanese by substring), following the list on screen | ✅ | ✅ |
 | Rules (mark read, star, later, hide, notify, rewrite), smart folders | ✅ | ✅ |
 | Lists with public share links, RSS and OPML; follow a shared list | ✅ | ✅ |

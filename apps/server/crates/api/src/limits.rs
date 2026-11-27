@@ -1,5 +1,5 @@
-//! In-memory rate limits for sign-in, sign-up, the public list pages and
-//! the fetches people can start (feed and page previews, OPML downloads).
+//! In-memory rate limits for sign-in, sign-up, the public list pages, data
+//! exports and the fetches people can start (previews, OPML downloads).
 //!
 //! Counts live in this process. With several replicas each keeps its own
 //! counts, which loosens the limit by the replica count; that is acceptable
@@ -37,6 +37,10 @@ const PUBLIC_WINDOW: Duration = Duration::from_secs(60);
 /// crawler.
 const FETCHES: u32 = 30;
 const FETCH_WINDOW: Duration = Duration::from_secs(60);
+/// Data exports allowed per account in the window (each reads everything
+/// the account holds).
+const EXPORTS: u32 = 5;
+const EXPORT_WINDOW: Duration = Duration::from_secs(60 * 60);
 /// Most keys remembered; past this the oldest are dropped.
 const MAX_TRACKED: usize = 50_000;
 
@@ -118,6 +122,7 @@ pub struct RateLimits {
     login: Counter,
     signup: Counter,
     public: Counter,
+    export: Counter,
     fetch: Counter,
 }
 
@@ -127,6 +132,7 @@ impl Default for RateLimits {
             login: Counter::new(LOGIN_WINDOW),
             signup: Counter::new(SIGNUP_WINDOW),
             public: Counter::new(PUBLIC_WINDOW),
+            export: Counter::new(EXPORT_WINDOW),
             fetch: Counter::new(FETCH_WINDOW),
         }
     }
@@ -216,6 +222,20 @@ impl RateLimits {
             ))
         }
     }
+
+    /// Counts a data export by `user_id`.
+    pub fn take_export(&self, user_id: i64) -> Result<(), ApiError> {
+        if self
+            .export
+            .try_take(&[(key("export", &user_id.to_string()), EXPORTS)])
+        {
+            Ok(())
+        } else {
+            Err(ApiError::too_many(
+                "you exported your data several times this hour; try again later",
+            ))
+        }
+    }
 }
 
 /// The client's address (see [`client_addr`]).
@@ -268,6 +288,16 @@ mod tests {
         }
         assert!(limits.take_fetch(1).is_err());
         assert!(limits.take_fetch(2).is_ok());
+    }
+
+    #[test]
+    fn export_limit_per_account() {
+        let limits = RateLimits::default();
+        for _ in 0..EXPORTS {
+            limits.take_export(1).unwrap();
+        }
+        assert!(limits.take_export(1).is_err());
+        assert!(limits.take_export(2).is_ok());
     }
 
     #[test]

@@ -6,7 +6,7 @@ Budgets Lumen is held to, how each is checked, and the latest measurement. `scri
 
 | What | Budget | How it's checked | Latest (2026-11-27, pre-merge review) |
 |---|---|---|---|
-| Web client initial JS (scripts `index.html` loads, gzipped) | **≤ 200 KB** | **check.sh** (`pnpm check:size`) | 83.9 KB after the pre-merge review (83.2 KB after Phase 4 ; 63.1 KB at Phase 2); one bundle with Solid, router, TanStack Query and Virtual, openapi-fetch and the three locales; the desktop-only Tauri API is a separate 1 KB chunk |
+| Web client initial JS (scripts `index.html` loads, gzipped) | **≤ 200 KB** | **check.sh** (`pnpm check:size`) | 116.5 KB during the legacy-parity work (was 140.8 KB before Chinese and Japanese strings moved to on-demand chunks of about 13 KB each; 83.9 KB at the pre-merge review). English is bundled as the fallback; dialogs, settings tabs, the feed manager, the full-screen player and other secondary screens are lazy chunks; the desktop-only Tauri API is a separate 1 KB chunk |
 | First paint from cache | ≤ 300 ms | by hand: Playwright, median of 7 reloads, navigation start → first timeline row | 44 ms with a warm HTTP cache and a local server. The persisted data cache (paint before the API answers) arrives with offline reading in Phase 6; until then this depends on the API round trip. |
 | Timeline scrolling at 10,000 entries | 60 fps | by hand: Playwright, all 10,000 entries loaded, scrolled top to bottom over 600 animation frames | median frame 16.7 ms, p95 17.6 ms, worst 20.4 ms; about 30 rows in the DOM at any time (TanStack Virtual). Chromium, Apple-silicon Mac. |
 | End-to-end suite | < 2 min | **check.sh** (`scripts/check.sh e2e`, informational) | 16 s locally (15 tests) |
