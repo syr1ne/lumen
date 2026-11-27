@@ -20,7 +20,7 @@ phase).
 | Admin: registration mode, feed cap, invites | ✅ | ✅ | |
 | Per-account feed cap, sign-in and sign-up rate limits | ✅ | | |
 | `GET /meta` (versions, registration, features) | ✅ | ✅ | ✅ (checked when connecting) |
-| Export your data (one JSON with OPML inside; whole-server backups: `pg_dump`) | ✅ | ✅ | |
+| Export your data (one JSON with OPML inside; whole-server backups: `pg_dump`) | ✅ | ✅ | ✅ (saved to Downloads) |
 
 ## Feeds
 
@@ -86,6 +86,7 @@ phase).
 | AI: summaries, translation, chat, semantic search (pgvector); then scheduled tasks, MCP, TTS | 5 |
 | Web Push (VAPID), desktop notifications, offline cache | 6 |
 | Desktop: connect + keychain, `api_request`, tray and badge from Rust-held SSE, deep links (`feed:`, `lumen://`), single instance, start at login (off by default), close to tray, window state, signed auto-update | ✅ 3 |
+| Desktop: native app menu (Settings ⌘,, Add Feed ⌘N, Discover, Refresh All ⌘⇧R, OPML, Command Palette, Reload, Always on Top, Help, update check) running the page's commands, in the app's language; tray "Refresh all feeds" and unread line; start at login stays in the tray (`--hidden`); daily background update check (installs only on "Restart to update"); badge on/off; system notifications for rules' "notify me" while in the background (click opens the entry); exports (data, rules, quote cards) saved to Downloads; `http:` podcast media | ✅ B12 |
 | Native Android and iOS apps | later |
 
 Dropped in the rebuild: email newsletters (IMAP, inbox webhooks), "send to"
