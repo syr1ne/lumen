@@ -24,16 +24,6 @@
   margin: 0 0 18px;
   color: var(--muted);
 }
-.crash-actions {
-  flex-wrap: wrap;
-  border: 1px solid var(--line);
-}
-.crash-actions > .cell {
-  flex: 1 1 auto;
-}
-.crash-actions > .cell + .cell {
-  border-inline-start: 1px solid var(--line);
-}
 .crash-details {
   margin-top: 18px;
 }
@@ -70,7 +60,7 @@
 /* Four large cells in a hairline grid. */
 .welcome-steps {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
   border-top: 1px solid var(--line);
   border-inline-start: 1px solid var(--line);
 }
@@ -160,15 +150,22 @@
   margin: 0;
   font-family: var(--mono);
 }
-.about-links {
-  flex-wrap: wrap;
+/* Two by two, with hairlines between (the gap shows the rule colour). */
+.about-links,
+.crash-actions {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 1px;
   border: 1px solid var(--line);
+  background: var(--line);
 }
-.about-links > .cell {
-  flex: 1 1 auto;
+.about-links > .cell,
+.crash-actions > .cell {
+  border: 0;
 }
-.about-links > .cell + .cell {
-  border-inline-start: 1px solid var(--line);
+.about-links > .cell:not(.primary),
+.crash-actions > .cell:not(.primary) {
+  background: var(--surface);
 }
 .about-tips {
   margin: 0;
@@ -214,9 +211,6 @@
   display: grid;
   grid-template-columns: repeat(4, 1fr);
   border-top: 1px solid var(--line);
-}
-.sidebar-foot .cell + .cell {
-  border-inline-start: 1px solid var(--line);
 }
 
 /* ── Pane resizers: a thin hit strip over the rule between two panes ──────── */
