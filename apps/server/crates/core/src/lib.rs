@@ -7,6 +7,14 @@
 
 pub mod fetch;
 pub mod net;
+pub mod parse;
+pub mod sanitize;
+pub mod view;
 
 pub use fetch::{FetchError, FetchOutcome, FetchSettings, Fetched, Fetcher, Validators};
 pub use net::{Guard, PrivateNetworks};
+pub use parse::{
+    Attachment, ExtraLink, Media, MediaKind, ParseError, ParsedEntry, ParsedFeed, parse_feed,
+    suggest_view,
+};
+pub use view::ViewType;

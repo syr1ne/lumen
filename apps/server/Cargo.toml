@@ -15,14 +15,18 @@ repository = "https://github.com/syr1ne/lumen"
 lumen-api = { path = "crates/api" }
 lumen-store = { path = "crates/store" }
 
+ammonia = "4"
 argon2 = "0.6"
 axum = { version = "0.8", features = ["macros"] }
 base64 = "0.23"
 bytes = "1"
 chrono = { version = "0.4", default-features = false, features = ["clock", "serde", "std"] }
+feed-rs = "3"
 futures = "0.3"
 getrandom = "0.4"
+quick-xml = "0.42"
 reqwest = { version = "0.13", default-features = false, features = ["rustls", "http2", "gzip", "brotli", "deflate", "charset"] }
+scraper = "0.29"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 sha2 = "0.11"

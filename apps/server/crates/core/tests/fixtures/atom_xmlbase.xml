@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<feed xmlns="http://www.w3.org/2005/Atom" xml:base="https://atom.example/blog/">
+  <title type="html">Atom &amp;lt;b&amp;gt;Blog&amp;lt;/b&amp;gt;</title>
+  <link href="https://atom.example/blog/" rel="alternate" type="text/html"/>
+  <link href="https://atom.example/blog/atom.xml" rel="self"/>
+  <id>urn:uuid:feed</id>
+  <updated>2025-02-01T00:00:00Z</updated>
+  <logo>/logo.png</logo>
+  <entry xml:lang="fr">
+    <title>Atom entry</title>
+    <link href="entries/1" rel="alternate"/>
+    <link href="https://atom.example/files/talk.mp4" rel="enclosure" type="video/mp4" length="999"/>
+    <id>urn:uuid:1</id>
+    <updated>2025-02-01T00:00:00Z</updated>
+    <author><name>Grace</name><uri>/people/grace</uri></author>
+    <content type="html">&lt;p&gt;See &lt;a href="../about"&gt;about&lt;/a&gt;&lt;/p&gt;</content>
+    <category term="rust" label="Rust"/>
+  </entry>
+</feed>
