@@ -1,5 +1,7 @@
 import { createSignal, onCleanup, onMount } from "solid-js";
 import type { EntrySummary } from "../../api/client";
+import { type DeepLink, desktop, onShellEvent } from "../../api/desktop";
+import { isDesktop } from "../../api/transport";
 import { layout, sidebarSide } from "../../lib/prefs";
 import { installShortcuts } from "../../lib/shortcuts";
 import { useCommands } from "../commands/commands";
@@ -14,7 +16,7 @@ import { Sidebar } from "../library/Sidebar";
 import { Reader } from "../reader/Reader";
 import { Timeline } from "../timeline/Timeline";
 import { useReaderState } from "./state";
-import { drawerOpen, setDrawerOpen } from "./ui";
+import { drawerOpen, setAddFeedInput, setAddFeedOpen, setDrawerOpen } from "./ui";
 import { VersionBanner } from "./VersionBanner";
 
 /**
@@ -31,6 +33,26 @@ export function ReaderLayout() {
       installShortcuts(() => commands().flatMap((c) => (c.keys ? [{ keys: c.keys, run: c.run }] : []))),
     ),
   );
+  // Desktop: `feed:` and `lumen://` links opened the app.
+  const followLink = (link: DeepLink) => {
+    if (link.kind === "subscribe") {
+      setAddFeedInput(link.url);
+      setAddFeedOpen(true);
+    } else {
+      state.open(link.id);
+    }
+  };
+  onMount(() => {
+    if (!isDesktop()) return;
+    const stop = onShellEvent<DeepLink>("lumen://deeplink", followLink);
+    void desktop
+      .takeDeepLinks()
+      .then((links) => {
+        for (const link of links) followLink(link);
+      })
+      .catch(() => {});
+    onCleanup(() => void stop.then((s) => s()));
+  });
   return (
     <div
       class="reader-layout"

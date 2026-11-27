@@ -8,9 +8,11 @@ import { t } from "../../i18n";
 import { errorText } from "../../lib/errors";
 import { useLibrary } from "../layout/state";
 import {
+  addFeedInput,
   addFeedOpen,
   editing,
   newFolderOpen,
+  setAddFeedInput,
   setAddFeedOpen,
   setEditing,
   setNewFolderOpen,
@@ -68,6 +70,7 @@ export function AddFeedDialog() {
   const [busy, setBusy] = createSignal(false);
   const close = () => {
     setAddFeedOpen(false);
+    setAddFeedInput("");
     setCandidates(undefined);
     setError(undefined);
   };
@@ -122,6 +125,7 @@ export function AddFeedDialog() {
               type="text"
               inputmode="url"
               placeholder="https://example.com"
+              value={addFeedInput()}
               required
               autofocus
               aria-describedby="feed-address-hint"

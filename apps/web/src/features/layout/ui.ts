@@ -8,6 +8,8 @@ export type Editing = { kind: "subscription"; id: number } | { kind: "folder"; i
 export const [paletteOpen, setPaletteOpen] = createSignal(false);
 export const [helpOpen, setHelpOpen] = createSignal(false);
 export const [addFeedOpen, setAddFeedOpen] = createSignal(false);
+/** Prefills the add-feed dialog (a `feed:` link opened the app). */
+export const [addFeedInput, setAddFeedInput] = createSignal("");
 export const [newFolderOpen, setNewFolderOpen] = createSignal(false);
 export const [editing, setEditing] = createSignal<Editing>();
 /** The sidebar drawer on narrow screens. */

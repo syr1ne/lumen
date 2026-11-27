@@ -2,7 +2,9 @@ import { A, useNavigate, useParams } from "@solidjs/router";
 import { createQuery, useQueryClient } from "@tanstack/solid-query";
 import { createSignal, For, type JSX, Match, Show, Switch } from "solid-js";
 import { api, type Invite, type ServerSettings, unwrap } from "../../api/client";
+import { desktop } from "../../api/desktop";
 import { keys } from "../../api/queries";
+import { isDesktop } from "../../api/transport";
 import { Icon } from "../../components/Icon";
 import { dateTime, type Key, LOCALES, type Locale, locale, relativeTime, setLocale, t } from "../../i18n";
 import { errorText } from "../../lib/errors";
@@ -20,12 +22,14 @@ import {
   theme,
 } from "../../lib/prefs";
 import { useUser } from "../auth/AuthGate";
+import { desktopKey, useDesktopState } from "../auth/ConnectPage";
 
-const TABS: { id: string; label: Key; admin?: boolean }[] = [
+const TABS: { id: string; label: Key; admin?: boolean; desktop?: boolean }[] = [
   { id: "account", label: "settings.account" },
   { id: "devices", label: "settings.devices" },
   { id: "appearance", label: "settings.appearance" },
   { id: "library", label: "settings.library" },
+  { id: "desktop", label: "desktop.tab", desktop: true },
   { id: "server", label: "settings.server", admin: true },
 ];
 
@@ -65,7 +69,16 @@ function useFormStatus() {
     setOk(undefined);
     setError(message);
   };
-  return { ok, error, run, fail };
+  const succeed = (message: string) => {
+    setError(undefined);
+    setOk(message);
+  };
+  return { ok, error, run, fail, succeed };
+}
+
+/** The desktop shell rejects with a plain (English) message. */
+function shellError(e: unknown): string {
+  return t("error.invalid", { detail: e instanceof Error ? e.message : String(e) });
 }
 
 function Account() {
@@ -354,10 +367,29 @@ function LibrarySettings() {
           </div>
         )}
       </Show>
-      {/* Same origin with the session cookie: a plain download link works. */}
-      <a class="button" href="/api/v1/opml" download="lumen.opml">
-        {t("settings.opml_export")}
-      </a>
+      <Show
+        when={isDesktop()}
+        fallback={
+          // Same origin with the session cookie: a plain download link works.
+          <a class="button" href="/api/v1/opml" download="lumen.opml">
+            {t("settings.opml_export")}
+          </a>
+        }
+      >
+        <button
+          type="button"
+          class="button"
+          onClick={async () => {
+            try {
+              status.succeed(t("desktop.saved_to", { path: await desktop.exportOpml() }));
+            } catch (e) {
+              status.fail(shellError(e));
+            }
+          }}
+        >
+          {t("settings.opml_export")}
+        </button>
+      </Show>
       <Status ok={status.ok()} error={status.error()} />
     </section>
   );
@@ -504,6 +536,120 @@ function Server() {
   );
 }
 
+function DesktopSettings() {
+  const qc = useQueryClient();
+  const navigate = useNavigate();
+  const state = useDesktopState();
+  const status = useFormStatus();
+  const [update, setUpdate] = createSignal<{ version: string } | null>();
+  const refresh = () => qc.invalidateQueries({ queryKey: desktopKey });
+  return (
+    <Show when={state.data}>
+      {(s) => (
+        <>
+          <section class="settings-section stack">
+            <h2>{t("desktop.server")}</h2>
+            <p>
+              <code>{s().server_url}</code>
+            </p>
+            <div class="row">
+              <A class="button" href="/connect">
+                {t("desktop.change_server")}
+              </A>
+              <button
+                type="button"
+                class="button danger"
+                onClick={async () => {
+                  if (!confirm(t("desktop.disconnect_confirm"))) return;
+                  await desktop.disconnect().catch(() => {});
+                  qc.clear();
+                  navigate("/connect", { replace: true });
+                }}
+              >
+                {t("desktop.disconnect")}
+              </button>
+            </div>
+          </section>
+          <section class="settings-section stack">
+            <h2>{t("desktop.app")}</h2>
+            <label class="check">
+              <input
+                type="checkbox"
+                checked={s().start_at_login}
+                onChange={async (e) => {
+                  try {
+                    await desktop.setStartAtLogin(e.currentTarget.checked);
+                    await refresh();
+                    status.succeed(t("status.saved"));
+                  } catch (err) {
+                    status.fail(shellError(err));
+                  }
+                }}
+              />
+              {t("desktop.start_at_login")}
+            </label>
+            <label class="check">
+              <input
+                type="checkbox"
+                checked={s().close_to_tray}
+                onChange={async (e) => {
+                  try {
+                    await desktop.setCloseToTray(e.currentTarget.checked);
+                    await refresh();
+                    status.succeed(t("status.saved"));
+                  } catch (err) {
+                    status.fail(shellError(err));
+                  }
+                }}
+              />
+              {t("desktop.close_to_tray")}
+            </label>
+          </section>
+          <section class="settings-section stack">
+            <h2>{t("desktop.updates")}</h2>
+            <p class="muted">{t("desktop.version", { version: s().version })}</p>
+            <Show when={s().can_update} fallback={<p class="muted">{t("desktop.no_updater")}</p>}>
+              <div class="row">
+                <button
+                  type="button"
+                  class="button"
+                  onClick={async () => {
+                    try {
+                      const found = await desktop.checkUpdate();
+                      setUpdate(found);
+                      status.succeed(
+                        found
+                          ? t("desktop.update_found", { version: found.version })
+                          : t("desktop.up_to_date"),
+                      );
+                    } catch (e) {
+                      status.fail(shellError(e));
+                    }
+                  }}
+                >
+                  {t("desktop.check_updates")}
+                </button>
+                <Show when={update()}>
+                  {(u) => (
+                    <button
+                      type="button"
+                      class="button primary"
+                      onClick={() => desktop.installUpdate().catch((e) => status.fail(shellError(e)))}
+                    >
+                      {t("desktop.install_update", { version: u().version })}
+                    </button>
+                  )}
+                </Show>
+              </div>
+            </Show>
+          </section>
+          <Status ok={status.ok()} error={status.error()} />
+        </>
+      )}
+    </Show>
+  );
+}
+
 export function SettingsPage() {
   const params = useParams<{ tab?: string }>();
   const user = useUser();
@@ -515,7 +661,7 @@ export function SettingsPage() {
           <Icon name="back" />
           <span class="nav-label">{t("settings.back")}</span>
         </A>
-        <For each={TABS.filter((x) => !x.admin || user().is_admin)}>
+        <For each={TABS.filter((x) => (!x.admin || user().is_admin) && (!x.desktop || isDesktop()))}>
           {(x) => (
             <A href={`/settings/${x.id}`} class="nav-item" classList={{ active: tab() === x.id }}>
               <span class="nav-label">{t(x.label)}</span>
@@ -536,6 +682,9 @@ export function SettingsPage() {
           </Match>
           <Match when={tab() === "library"}>
             <LibrarySettings />
+          </Match>
+          <Match when={tab() === "desktop" && isDesktop()}>
+            <DesktopSettings />
           </Match>
           <Match when={tab() === "server" && user().is_admin}>
             <Server />

@@ -5,6 +5,7 @@ import { api, unwrap } from "../../api/client";
 import { fetchMeta, keys } from "../../api/queries";
 import { t } from "../../i18n";
 import { errorText } from "../../lib/errors";
+import { ServerLine } from "./ConnectPage";
 
 function AuthCard(props: { title: string; children: JSX.Element }) {
   return (
@@ -78,6 +79,7 @@ export function SignIn() {
           {t("auth.no_account")} <A href="/signup">{t("auth.sign_up")}</A>
         </p>
       </Show>
+      <ServerLine />
     </AuthCard>
   );
 }
@@ -180,6 +182,7 @@ export function SignUp() {
           </Show>
         </Match>
       </Switch>
+      <ServerLine />
     </AuthCard>
   );
 }

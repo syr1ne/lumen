@@ -1,10 +1,15 @@
 import { Navigate, Route, Router, type RouteSectionProps } from "@solidjs/router";
 import { QueryClient, QueryClientProvider } from "@tanstack/solid-query";
+import { createEffect } from "solid-js";
 import { ApiError } from "./api/client";
+import { desktop } from "./api/desktop";
+import { isDesktop } from "./api/transport";
 import { AuthGate } from "./features/auth/AuthGate";
 import { SignIn, SignUp } from "./features/auth/AuthPages";
+import { ConnectPage, NeedsServer } from "./features/auth/ConnectPage";
 import { ReaderLayout } from "./features/layout/ReaderLayout";
 import { SettingsPage } from "./features/settings/SettingsPage";
+import { locale, t } from "./i18n";
 
 export function makeQueryClient(): QueryClient {
   return new QueryClient({
@@ -21,16 +26,44 @@ export function makeQueryClient(): QueryClient {
 }
 
 function Signed(props: RouteSectionProps) {
-  return <AuthGate>{props.children}</AuthGate>;
+  return (
+    <NeedsServer>
+      <AuthGate>{props.children}</AuthGate>
+    </NeedsServer>
+  );
+}
+
+const GuardedSignIn = () => (
+  <NeedsServer>
+    <SignIn />
+  </NeedsServer>
+);
+const GuardedSignUp = () => (
+  <NeedsServer>
+    <SignUp />
+  </NeedsServer>
+);
+
+/** The tray menu speaks the app's language. */
+function TrayLabels() {
+  createEffect(() => {
+    locale();
+    void desktop
+      .setTrayLabels({ open: t("tray.open"), quit: t("tray.quit"), unread: t("tray.unread") })
+      .catch(() => {});
+  });
+  return null;
 }
 
 export function App(props: { client?: QueryClient }) {
   const client = props.client ?? makeQueryClient();
   return (
     <QueryClientProvider client={client}>
+      {isDesktop() && <TrayLabels />}
       <Router>
-        <Route path="/login" component={SignIn} />
-        <Route path="/signup" component={SignUp} />
+        <Route path="/connect" component={ConnectPage} />
+        <Route path="/login" component={GuardedSignIn} />
+        <Route path="/signup" component={GuardedSignUp} />
         <Route path="/" component={Signed}>
           <Route path="/" component={ReaderLayout} />
           <Route path="/feed/:feedId" component={ReaderLayout} />

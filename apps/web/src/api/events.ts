@@ -1,10 +1,12 @@
 // Live updates. The server's SSE stream names what changed; we refetch the
 // affected queries (debounced, as a feed refresh can send several events).
-// Inside the desktop shell Rust holds the stream and re-emits events
-// (Phase 3); in browsers we use EventSource directly.
+// In browsers we use EventSource directly; inside the desktop shell Rust
+// holds the stream (so the tray badge works with the window closed) and
+// re-emits each event as `lumen://event`.
 
 import type { QueryClient } from "@tanstack/solid-query";
 import type { LiveEvent } from "./client";
+import { onShellEvent } from "./desktop";
 import { keys } from "./queries";
 import { isDesktop } from "./transport";
 
@@ -45,7 +47,6 @@ export function connectLiveEvents(
   qc: QueryClient,
   hooks: { onStatus?: (connected: boolean) => void; onNewEntries?: () => void } = {},
 ): () => void {
-  if (isDesktop() || typeof EventSource === "undefined") return () => {};
   const pending = new Set<Target>();
   let timer: ReturnType<typeof setTimeout> | undefined;
   const flush = () => {
@@ -55,16 +56,34 @@ export function connectLiveEvents(
     if (pending.has("library")) void qc.invalidateQueries({ queryKey: keys.library });
     pending.clear();
   };
-  const handle = (raw: MessageEvent<string>) => {
-    let event: LiveEvent;
-    try {
-      event = JSON.parse(raw.data) as LiveEvent;
-    } catch {
-      return;
-    }
+  const dispatch = (event: LiveEvent) => {
     for (const t of targetsFor(event)) pending.add(t);
     if (event.type === "entries_added") hooks.onNewEntries?.();
     timer ??= setTimeout(flush, 300);
+  };
+  const stopTimer = () => {
+    if (timer) clearTimeout(timer);
+  };
+
+  if (isDesktop()) {
+    const stops: Promise<() => void>[] = [
+      onShellEvent<LiveEvent>("lumen://event", dispatch),
+      // The token stopped working (revoked elsewhere): back to sign-in.
+      onShellEvent("lumen://signed-out", () => void qc.invalidateQueries({ queryKey: keys.session })),
+    ];
+    hooks.onStatus?.(true);
+    return () => {
+      stopTimer();
+      for (const s of stops) void s.then((stop) => stop());
+    };
+  }
+  if (typeof EventSource === "undefined") return () => {};
+  const handle = (raw: MessageEvent<string>) => {
+    try {
+      dispatch(JSON.parse(raw.data) as LiveEvent);
+    } catch {
+      // Not JSON: ignore.
+    }
   };
   // EventSource reconnects by itself; after a reconnect we may have missed
   // events, so treat it like a resync.
@@ -78,7 +97,7 @@ export function connectLiveEvents(
   source.onerror = () => hooks.onStatus?.(false);
   for (const name of EVENT_NAMES) source.addEventListener(name, handle);
   return () => {
-    if (timer) clearTimeout(timer);
+    stopTimer();
     source.close();
   };
 }

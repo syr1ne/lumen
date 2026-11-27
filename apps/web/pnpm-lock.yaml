@@ -194,6 +194,9 @@ importers:
       '@tanstack/solid-virtual':
         specifier: 3.13.55
         version: 3.13.55(solid-js@1.9.20)
+      '@tauri-apps/api':
+        specifier: 2.12.5
+        version: 2.12.5
       openapi-fetch:
         specifier: 0.17.0
         version: 0.17.0
@@ -568,6 +571,9 @@ packages:
 
   '@tanstack/virtual-core@3.19.13':
     resolution: {integrity: sha512-CyCvMm7m5JuvPW6eMPZkZBZk6diySrlUQNNRpQPiEnh2vakyghx82Hw3wW2THFUsl6xJ6uM4lSUaiA2T0oYW8w==}
+
+  '@tauri-apps/api@2.12.5':
+    resolution: {integrity: sha512-G9QIMt5fzED+aS4QhVK3w1HWLKpLIwH/MnpCr9z1ugGEHnS2ORmqrLkc0uALOjRK4qXJy+4Yiw8LDl/KicC1Hg==}
 
   '@testing-library/dom@10.4.2':
     resolution: {integrity: sha512-yzr2S9HyAIdhz2/6qHgbs665Q7PKVcDF05vsOlHPxG1mo36gKVesdYVeDLnXgfjJ03CrKRk08knc6+E/9m8v2Q==}
@@ -1574,6 +1580,8 @@ snapshots:
       solid-js: 1.9.20
 
   '@tanstack/virtual-core@3.19.13': {}
+
+  '@tauri-apps/api@2.12.5': {}
 
   '@testing-library/dom@10.4.2':
     dependencies:
