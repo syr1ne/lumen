@@ -636,7 +636,7 @@
         "tags": [
           "entries"
         ],
-        "summary": "The timeline, newest first, a page at a time.",
+        "summary": "The timeline, newest first, a page at a time; with `q`, a search within it.",
         "operationId": "list_entries",
         "parameters": [
           {
@@ -672,6 +672,7 @@
           {
             "name": "unread",
             "in": "query",
+            "description": "Only unread entries. Ignored while searching (`q`): a search covers\nthe whole list on screen, read or not.",
             "required": false,
             "schema": {
               "type": "boolean"
@@ -691,6 +692,15 @@
             "required": false,
             "schema": {
               "type": "boolean"
+            }
+          },
+          {
+            "name": "q",
+            "in": "query",
+            "description": "Search text. Narrows the list chosen by the other filters (feed,\nfolder, view, starred, read later) and keeps its newest-first order,\nso `cursor` pages through the results. Whole words in title, author,\nsummary and content, with web-search syntax: `\"a phrase\"`, `or`,\n`-word`. No prefix matching. Text with Chinese, Japanese or Korean\nalso matches substrings of the title and summary. Trimmed and cut to\n200 characters; empty means no search.",
+            "required": false,
+            "schema": {
+              "type": "string"
             }
           },
           {

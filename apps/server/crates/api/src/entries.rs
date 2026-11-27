@@ -5,7 +5,7 @@ use axum::{
     extract::{Path, Query, State},
 };
 use chrono::{DateTime, Utc};
-use lumen_store::{Entry, EntryQuery, EntryStatePatch, EntrySummary, MarkReadScope};
+use lumen_store::{Entry, EntryQuery, EntryStatePatch, EntrySummary, MarkReadScope, search_text};
 use serde::{Deserialize, Serialize};
 use utoipa::{IntoParams, ToSchema};
 
@@ -30,12 +30,22 @@ pub struct EntryListQuery {
     pub folder_id: Option<i64>,
     /// Only subscriptions with this view (0 to 5).
     pub view: Option<i16>,
+    /// Only unread entries. Ignored while searching (`q`): a search covers
+    /// the whole list on screen, read or not.
     #[serde(default)]
     pub unread: bool,
     #[serde(default)]
     pub starred: bool,
     #[serde(default)]
     pub read_later: bool,
+    /// Search text. Narrows the list chosen by the other filters (feed,
+    /// folder, view, starred, read later) and keeps its newest-first order,
+    /// so `cursor` pages through the results. Whole words in title, author,
+    /// summary and content, with web-search syntax: `"a phrase"`, `or`,
+    /// `-word`. No prefix matching. Text with Chinese, Japanese or Korean
+    /// also matches substrings of the title and summary. Trimmed and cut to
+    /// 200 characters; empty means no search.
+    pub q: Option<String>,
     /// `next_cursor` from the previous page.
     pub cursor: Option<String>,
     /// Page size, 1 to 200 (default 50).
@@ -99,7 +109,7 @@ fn decode_cursor(cursor: &str) -> ApiResult<(DateTime<Utc>, i64)> {
     Ok((at, id.parse().map_err(|_| bad())?))
 }
 
-/// The timeline, newest first, a page at a time.
+/// The timeline, newest first, a page at a time; with `q`, a search within it.
 #[utoipa::path(get, path = "/api/v1/entries", tag = "entries", params(EntryListQuery),
     responses((status = 200, body = EntryPage), (status = 422, body = ErrorBody)))]
 pub async fn list_entries(
@@ -108,13 +118,16 @@ pub async fn list_entries(
     Query(q): Query<EntryListQuery>,
 ) -> ApiResult<Json<EntryPage>> {
     let limit = q.limit.unwrap_or(DEFAULT_PAGE).clamp(1, MAX_PAGE);
+    let search = q.q.as_deref().and_then(search_text);
     let query = EntryQuery {
         feed_id: q.feed_id,
         folder_id: q.folder_id,
         view_type: q.view,
-        unread_only: q.unread,
+        // ADR 0013: the list's own toggles don't filter search results.
+        unread_only: q.unread && search.is_none(),
         starred_only: q.starred,
         read_later_only: q.read_later,
+        search,
         before: q.cursor.as_deref().map(decode_cursor).transpose()?,
         // One extra row tells whether another page exists.
         limit: limit + 1,

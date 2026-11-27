@@ -491,6 +491,163 @@ async fn library_and_entries(pool: sqlx::PgPool) {
     assert_eq!(gone.status, StatusCode::NO_CONTENT);
 }
 
+/// Percent-encodes a query parameter value.
+fn enc(value: &str) -> String {
+    value
+        .bytes()
+        .map(|b| {
+            if b.is_ascii_alphanumeric() {
+                (b as char).to_string()
+            } else {
+                format!("%{b:02X}")
+            }
+        })
+        .collect()
+}
+
+#[sqlx::test(migrator = "lumen_store::MIGRATOR")]
+async fn entry_search(pool: sqlx::PgPool) {
+    let c = Client::new(pool);
+    let me = c.signup("me@example.com", json!({})).await.cookie.unwrap();
+    let mut feeds = Vec::new();
+    for url in ["https://a.example/feed", "https://b.example/feed"] {
+        let sub = c
+            .send(
+                "POST",
+                "/api/v1/subscriptions",
+                Some(&me),
+                Some(json!({ "url": url })),
+            )
+            .await;
+        assert_eq!(sub.status, StatusCode::CREATED, "{:?}", sub.body);
+        feeds.push(sub.body["feed_id"].as_i64().unwrap());
+    }
+    let entry = |n: i64, title: &str, summary: Option<&str>| NewEntry {
+        guid: format!("g{n}"),
+        dedupe_hash: format!("h{n}"),
+        title: Some(title.to_owned()),
+        summary: summary.map(str::to_owned),
+        published_at: Some(chrono::Utc::now() - chrono::Duration::minutes(n)),
+        ..Default::default()
+    };
+    let a_ids = c
+        .store
+        .insert_entries(
+            feeds[0],
+            &[
+                entry(1, "Rust 2026 edition", None),
+                entry(2, "Gardening", Some("Rust on old tools")),
+                entry(3, "今天的天气很好", None),
+            ],
+        )
+        .await
+        .unwrap();
+    c.store
+        .insert_entries(feeds[1], &[entry(4, "Rust in the kernel", None)])
+        .await
+        .unwrap();
+    let read = c
+        .send(
+            "POST",
+            "/api/v1/entries/state",
+            Some(&me),
+            Some(json!({"ids": [a_ids[0]], "read": true})),
+        )
+        .await;
+    assert_eq!(read.status, StatusCode::OK);
+
+    let titles = |reply: &Reply| -> Vec<String> {
+        reply.body["entries"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|e| e["title"].as_str().unwrap().to_owned())
+            .collect()
+    };
+
+    // A search ignores `unread`: the read entry is still a result.
+    let found = c
+        .send("GET", "/api/v1/entries?q=rust&unread=true", Some(&me), None)
+        .await;
+    assert_eq!(found.status, StatusCode::OK, "{:?}", found.body);
+    assert_eq!(
+        titles(&found),
+        ["Rust 2026 edition", "Gardening", "Rust in the kernel"]
+    );
+    // Blank search is no search, so `unread` applies again.
+    let blank = c
+        .send("GET", "/api/v1/entries?q=%20&unread=true", Some(&me), None)
+        .await;
+    assert_eq!(blank.body["entries"].as_array().unwrap().len(), 3);
+
+    // It narrows the list it's given and pages with the cursor.
+    let in_feed = c
+        .send(
+            "GET",
+            &format!("/api/v1/entries?q=rust&feed_id={}&limit=1", feeds[0]),
+            Some(&me),
+            None,
+        )
+        .await;
+    assert_eq!(titles(&in_feed), ["Rust 2026 edition"]);
+    let cursor = in_feed.body["next_cursor"].as_str().unwrap();
+    let next = c
+        .send(
+            "GET",
+            &format!(
+                "/api/v1/entries?q=rust&feed_id={}&limit=1&cursor={cursor}",
+                feeds[0]
+            ),
+            Some(&me),
+            None,
+        )
+        .await;
+    assert_eq!(titles(&next), ["Gardening"]);
+    assert!(next.body["next_cursor"].is_null());
+
+    // Chinese inside a title, by substring.
+    let cjk = c
+        .send(
+            "GET",
+            &format!("/api/v1/entries?q={}", enc("天气")),
+            Some(&me),
+            None,
+        )
+        .await;
+    assert_eq!(titles(&cjk), ["今天的天气很好"]);
+    // Search syntax is never an error.
+    let odd = c
+        .send(
+            "GET",
+            &format!("/api/v1/entries?q={}", enc("\"rust -(:* & '")),
+            Some(&me),
+            None,
+        )
+        .await;
+    assert_eq!(odd.status, StatusCode::OK);
+
+    // Another account finds nothing of it.
+    let open = c
+        .send(
+            "PUT",
+            "/api/v1/admin/settings",
+            Some(&me),
+            Some(json!({"registration": "open"})),
+        )
+        .await;
+    assert_eq!(open.status, StatusCode::OK);
+    let other = c
+        .signup("other@example.com", json!({}))
+        .await
+        .cookie
+        .unwrap();
+    let theirs = c
+        .send("GET", "/api/v1/entries?q=rust", Some(&other), None)
+        .await;
+    assert_eq!(theirs.status, StatusCode::OK);
+    assert!(theirs.body["entries"].as_array().unwrap().is_empty());
+}
+
 #[sqlx::test(migrator = "lumen_store::MIGRATOR")]
 async fn feed_cap_applies(pool: sqlx::PgPool) {
     let c = Client::new(pool);
