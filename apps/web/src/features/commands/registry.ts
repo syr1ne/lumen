@@ -167,6 +167,7 @@ export const COMMANDS = [
   { id: "go.starred", label: "command.go_starred", category: "navigate", keys: ["g s"] },
   { id: "go.later", label: "command.go_later", category: "navigate", keys: ["g l"] },
   { id: "go.history", label: "command.go_history", category: "navigate", keys: ["g h"] },
+  { id: "go.highlights", label: "command.go_highlights", category: "navigate", keys: ["g n"] },
   { id: "view.articles", label: "command.view_articles", category: "navigate", keys: ["1"] },
   { id: "view.social", label: "command.view_social", category: "navigate", keys: ["2"] },
   { id: "view.pictures", label: "command.view_pictures", category: "navigate", keys: ["3"] },
@@ -198,6 +199,11 @@ export const COMMANDS = [
     keys: ["p"],
     dialog: "dialog.quick-look",
   },
+  // Highlights and notes (batch B10). Legacy had no keys for them.
+  { id: "entry.highlight", label: "command.highlight", category: "entry", keys: ["shift+h"] },
+  { id: "entry.note", label: "command.note", category: "entry", keys: ["shift+n"] },
+  { id: "entry.highlights_markdown", label: "command.highlights_markdown", category: "entry", keys: [] },
+  { id: "highlights.export", label: "command.highlights_export", category: "app", keys: [] },
   { id: "entry.read_above", label: "command.mark_above_read", category: "entry", keys: [] },
   { id: "entry.read_below", label: "command.mark_below_read", category: "entry", keys: [] },
   // Timeline
@@ -218,6 +224,9 @@ export const COMMANDS = [
   { id: "sub.collapse_all", label: "command.collapse_all", category: "subscriptions", keys: ["shift+c"] },
   { id: "sub.expand_all", label: "command.expand_all", category: "subscriptions", keys: ["shift+e"] },
   { id: "sub.manager", label: "command.feed_manager", category: "subscriptions", keys: [] },
+  // No default key: browsers keep Mod+Shift+R for a hard reload. The
+  // desktop app's File menu gives it Mod+Shift+R.
+  { id: "app.refresh_all", label: "command.refresh_all", category: "subscriptions", keys: [] },
   { id: "app.new_folder", label: "command.new_folder", category: "subscriptions", keys: [] },
   // Media (the podcast player). Space plays from the list; in the reader
   // it scrolls, as legacy.

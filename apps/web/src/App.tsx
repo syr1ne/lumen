@@ -2,15 +2,16 @@ import { Navigate, Route, Router, type RouteSectionProps, useLocation, useNaviga
 import { QueryCache, QueryClient, QueryClientProvider } from "@tanstack/solid-query";
 import { createEffect, lazy, onCleanup, onMount } from "solid-js";
 import { ApiError } from "./api/client";
-import { type DeepLink, desktop, onShellEvent } from "./api/desktop";
+import { type DeepLink, desktop, onShellEvent, shellLabels, type UpdateNotice } from "./api/desktop";
 import { keys } from "./api/queries";
 import { isDesktop } from "./api/transport";
 import { ConfirmHost } from "./components/Confirm";
 import { SafeModeBanner } from "./components/SafeModeBanner";
-import { Toasts } from "./components/Toasts";
+import { Toasts, toast } from "./components/Toasts";
 import { AuthGate } from "./features/auth/AuthGate";
 import { SignIn, SignUp } from "./features/auth/AuthPages";
 import { ConnectPage, NeedsServer } from "./features/auth/ConnectPage";
+import { listenShellCommands } from "./features/commands/shellCommands";
 import { ReaderLayout } from "./features/layout/ReaderLayout";
 import { setAddFeedInput, setAddFeedOpen } from "./features/layout/ui";
 import { SettingsPage } from "./features/settings/SettingsPage";
@@ -63,7 +64,7 @@ const GuardedSignUp = () => (
 );
 
 /** Reader paths: a deep link to an entry opens it over the current one. */
-const READER_PATH = /^\/($|feed\/|folder\/|view\/|smart\/|list\/|starred$|later$|history$)/;
+const READER_PATH = /^\/($|feed\/|folder\/|view\/|smart\/|list\/|starred$|later$|history$|highlights$)/;
 
 /**
  * Desktop: `feed:` and `lumen://` links that opened the app. Listened for
@@ -95,6 +96,37 @@ function DeepLinks() {
   return null;
 }
 
+/**
+ * Desktop: the native menu's items (`lumen://command`) and update notices
+ * (`lumen://update`: found by the daily check or the menu's "Check for
+ * Updates…"; installing waits for a click).
+ */
+function MenuCommands() {
+  const navigate = useNavigate();
+  const onUpdate = (n: UpdateNotice) => {
+    if (n.status === "available")
+      toast({
+        title: t("desktop.update_found", { version: n.version }),
+        actionLabel: t("desktop.restart_to_update"),
+        action: () =>
+          void desktop
+            .installUpdate()
+            .catch((e: unknown) => toast({ title: t("error.invalid", { detail: String(e) }) })),
+      });
+    else if (n.status === "none") toast({ title: t("desktop.up_to_date") });
+    else toast({ title: t("error.invalid", { detail: n.message }) });
+  };
+  onMount(() => {
+    const stopCommands = listenShellCommands(navigate);
+    const stopUpdates = onShellEvent<UpdateNotice>("lumen://update", onUpdate);
+    onCleanup(() => {
+      stopCommands();
+      void stopUpdates.then((stop) => stop());
+    });
+  });
+  return null;
+}
+
 /** Around every page: notifications, confirmations and desktop links. */
 function Shell(props: RouteSectionProps) {
   return (
@@ -104,17 +136,24 @@ function Shell(props: RouteSectionProps) {
       <ConfirmHost />
       <SafeModeBanner />
       {isDesktop() && <DeepLinks />}
+      {isDesktop() && <MenuCommands />}
     </>
   );
 }
 
-/** The tray menu speaks the app's language. */
+/** The tray and the app menu speak the app's language. */
 function TrayLabels() {
   createEffect(() => {
     locale();
     void desktop
-      .setTrayLabels({ open: t("tray.open"), quit: t("tray.quit"), unread: t("tray.unread") })
+      .setTrayLabels({
+        open: t("tray.open"),
+        quit: t("tray.quit"),
+        unread: t("tray.unread"),
+        refresh: t("tray.refresh"),
+      })
       .catch(() => {});
+    void desktop.setMenuLabels(shellLabels()).catch(() => {});
   });
   return null;
 }
@@ -139,6 +178,7 @@ export function App(props: { client?: QueryClient }) {
           <Route path="/starred" component={ReaderLayout} />
           <Route path="/later" component={ReaderLayout} />
           <Route path="/history" component={ReaderLayout} />
+          <Route path="/highlights" component={ReaderLayout} />
           <Route path="/settings/:tab?" component={SettingsPage} />
           <Route path="*" component={() => <Navigate href="/" />} />
         </Route>

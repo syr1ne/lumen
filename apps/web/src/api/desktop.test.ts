@@ -4,7 +4,8 @@ import { QueryClient } from "@tanstack/solid-query";
 import { emit } from "@tauri-apps/api/event";
 import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { desktop } from "./desktop";
+import { saveBlob } from "../lib/save";
+import { desktop, exportName } from "./desktop";
 import { connectLiveEvents } from "./events";
 import { keys } from "./queries";
 import { defaultTransport, isDesktop } from "./transport";
@@ -37,7 +38,7 @@ describe("inside the desktop shell", () => {
       return null;
     });
     await desktop.setStartAtLogin(true);
-    await desktop.setTrayLabels({ open: "Open", quit: "Quit", unread: "{count} unread" });
+    await desktop.setTrayLabels({ open: "Open", quit: "Quit", unread: "{count} unread", refresh: "Refresh" });
     expect(await desktop.takeDeepLinks()).toEqual([{ kind: "entry", id: 7 }]);
     expect(seen[0]).toBe('set_start_at_login {"value":true}');
     expect(seen[1]).toContain('"unread":"{count} unread"');
@@ -58,5 +59,26 @@ describe("inside the desktop shell", () => {
     await new Promise((r) => setTimeout(r, 0));
     expect(invalidate).toHaveBeenCalledWith({ queryKey: keys.session });
     stop();
+  });
+
+  it("saves exports through the shell: raw bytes, a clean name", async () => {
+    const invoke = vi.fn().mockResolvedValue("/Users/me/Downloads/lumen-rules.json");
+    const w = window as unknown as { __TAURI_INTERNALS__?: unknown };
+    const before = w.__TAURI_INTERNALS__;
+    w.__TAURI_INTERNALS__ = { invoke };
+    try {
+      await saveBlob(new Blob(["{}"], { type: "application/json" }), "lumen-rules.json");
+      const [cmd, body, options] = invoke.mock.calls[0] ?? [];
+      expect(cmd).toBe("save_export");
+      expect(body).toBeInstanceOf(Uint8Array);
+      expect(new TextDecoder().decode(body as Uint8Array)).toBe("{}");
+      expect(options).toEqual({ headers: { "x-lumen-file-name": "lumen-rules.json" } });
+      // The shell's refusal reaches the caller.
+      invoke.mockRejectedValueOnce("the app can't save that kind of file");
+      await expect(saveBlob(new Blob(["x"]), "x.command")).rejects.toThrow("can't save");
+    } finally {
+      w.__TAURI_INTERNALS__ = before;
+    }
+    expect(exportName("Résumé 1/2.json")).toBe("R-sum--1-2.json");
   });
 });

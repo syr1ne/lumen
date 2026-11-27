@@ -1,8 +1,10 @@
 // A quote as a picture in the current theme's colours, downloaded as PNG
 // (the selection toolbar's "Quote card"). Loaded on first use.
 
+import { isDesktop } from "../../api/transport";
 import { toast } from "../../components/Toasts";
 import { t } from "../../i18n";
+import { saveBlob } from "../../lib/save";
 
 /** Splits `text` into lines no wider than `max` (by `measure`), at most `limit` lines. */
 export function wrapLines(text: string, max: number, measure: (s: string) => number, limit = 18): string[] {
@@ -63,13 +65,7 @@ export async function saveQuoteCard(quote: string, source: string): Promise<void
 
   const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, "image/png"));
   if (!blob) throw new Error(t("reader.quote_card_failed"));
-  const href = URL.createObjectURL(blob);
-  const a = document.createElement("a");
-  a.href = href;
-  a.download = "lumen-quote.png";
-  document.body.append(a);
-  a.click();
-  a.remove();
-  setTimeout(() => URL.revokeObjectURL(href), 10_000);
-  toast({ title: t("reader.quote_card_saved") });
+  await saveBlob(blob, "lumen-quote.png");
+  // The desktop app has said where it went.
+  if (!isDesktop()) toast({ title: t("reader.quote_card_saved") });
 }

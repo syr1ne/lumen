@@ -20,7 +20,7 @@ phase).
 | Admin: registration mode, feed cap, invites | ✅ | ✅ | |
 | Per-account feed cap, sign-in and sign-up rate limits | ✅ | | |
 | `GET /meta` (versions, registration, features) | ✅ | ✅ | ✅ (checked when connecting) |
-| Export your data (one JSON with OPML inside; whole-server backups: `pg_dump`) | ✅ | ✅ | |
+| Export your data (one JSON with OPML inside; whole-server backups: `pg_dump`) | ✅ | ✅ | ✅ (saved to Downloads) |
 
 ## Feeds
 
@@ -68,7 +68,8 @@ phase).
 | Reading typography: article font, size, line height, width, text colour; reset | | ✅ |
 | Reader toolbar and view tab editors (show, hide, reorder); Spotlight keyword and regex highlighting; custom CSS with safe mode (`?safe`); reset this device | | ✅ |
 | Reader extras: copy link / title / Markdown, share (Web Share, else copy), print or save as PDF, find in the article (`⌘F`), table of contents, code colouring, image gallery (`i`), quick look (`p`), previous / next and "Next entry", breadcrumb (folder › feed, host, via RSSHub), author link, categories, attachments, "Full text" badge, podcast show notes / transcript tabs, auto-hiding toolbar, the feed's own styles on or off, external-link question with trusted sites | | ✅ |
-| Selection toolbar (mouse, keyboard or touch): copy, link to the passage (`#:~:text=`), Markdown quote, quote card (PNG) | | ✅ |
+| Selection toolbar (mouse, keyboard or touch): highlight, note, copy, link to the passage (`#:~:text=`), Markdown quote, quote card (PNG) | | ✅ |
+| Highlights and notes: five colours, a note on each, found again after the text changes or full text is toggled; edit or delete (with undo) from the mark; notes panel under the article; the Highlights view (`/highlights`, `g n`) with search, a feed filter and jump to the passage; Markdown export per entry and for all; `Shift+H` / `Shift+N`; synced live; kept by retention and in the data export | ✅ | ✅ |
 | Views: Articles, Social, Pictures, Videos (Shorts filter), Audio | ✅ | ✅ (grids, social cards, lightbox, video players, podcast player, transcripts) |
 | Podcast player: resume on any device (synced position, "Played"), OS media keys and lock screen (Media Session), speed, volume and mute, skip amounts, download, buffering and error feedback, full-screen player, player commands and keys (`Space`, `Shift+←/→`) | ✅ | ✅ |
 | Transcripts: current line or full text, follow along, search within, copy | ✅ | ✅ |
@@ -86,6 +87,7 @@ phase).
 | AI: summaries, translation, chat, semantic search (pgvector); then scheduled tasks, MCP, TTS | 5 |
 | Web Push (VAPID), desktop notifications, offline cache | 6 |
 | Desktop: connect + keychain, `api_request`, tray and badge from Rust-held SSE, deep links (`feed:`, `lumen://`), single instance, start at login (off by default), close to tray, window state, signed auto-update | ✅ 3 |
+| Desktop: native app menu (Settings ⌘,, Add Feed ⌘N, Discover, Refresh All ⌘⇧R, OPML, Command Palette, Reload, Always on Top, Help, update check) running the page's commands, in the app's language; tray "Refresh all feeds" and unread line; start at login stays in the tray (`--hidden`); daily background update check (installs only on "Restart to update"); badge on/off; system notifications for rules' "notify me" while in the background (click opens the entry); exports (data, rules, quote cards) saved to Downloads; `http:` podcast media | ✅ B12 |
 | Native Android and iOS apps | later |
 
 Dropped in the rebuild: email newsletters (IMAP, inbox webhooks), "send to"

@@ -1,0 +1,310 @@
+/* Highlights and notes (batch B10): marks in the article, the selection
+   toolbar's colours, the editor next to a mark, the notes panel under the
+   article and the Highlights view. */
+
+:root {
+  --hl-yellow: #e9b10c;
+  --hl-green: #2fa86b;
+  --hl-blue: #3d8fd8;
+  --hl-pink: #e0558f;
+  --hl-purple: #8a63d2;
+  --hl-mix: 30%;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --hl-yellow: #f0c43f;
+    --hl-green: #4cc98a;
+    --hl-blue: #64a9ec;
+    --hl-pink: #ee7aac;
+    --hl-purple: #a888ec;
+    --hl-mix: 34%;
+  }
+}
+:root[data-theme="dark"] {
+  --hl-yellow: #f0c43f;
+  --hl-green: #4cc98a;
+  --hl-blue: #64a9ec;
+  --hl-pink: #ee7aac;
+  --hl-purple: #a888ec;
+  --hl-mix: 34%;
+}
+
+[data-color="yellow"] {
+  --hl: var(--hl-yellow);
+}
+[data-color="green"] {
+  --hl: var(--hl-green);
+}
+[data-color="blue"] {
+  --hl: var(--hl-blue);
+}
+[data-color="pink"] {
+  --hl: var(--hl-pink);
+}
+[data-color="purple"] {
+  --hl: var(--hl-purple);
+}
+
+/* ── Marks in the article ─────────────────────────────────────────────── */
+mark.hl {
+  background: color-mix(in srgb, var(--hl, var(--hl-yellow)) var(--hl-mix), transparent);
+  color: inherit;
+  cursor: pointer;
+  transition: background var(--fast) var(--ease);
+}
+mark.hl[data-overlap] {
+  background: color-mix(in srgb, var(--hl, var(--hl-yellow)) calc(var(--hl-mix) + 18%), transparent);
+}
+mark.hl[data-flash] {
+  animation: hl-flash var(--slow) var(--ease) 3;
+}
+@keyframes hl-flash {
+  50% {
+    background: color-mix(in srgb, var(--hl, var(--hl-yellow)) 75%, transparent);
+  }
+}
+@media (hover: hover) {
+  mark.hl:hover {
+    background: color-mix(in srgb, var(--hl, var(--hl-yellow)) calc(var(--hl-mix) + 14%), transparent);
+  }
+}
+
+/* A colour dot (toolbar, editor, panel). */
+.hl-dot {
+  display: inline-block;
+  flex: none;
+  width: 14px;
+  height: 14px;
+  background: var(--hl, var(--hl-yellow));
+  box-shadow: inset 0 0 0 1px var(--line-strong);
+}
+.hl-swatch {
+  padding: 0;
+}
+.hl-swatch[aria-pressed="true"] {
+  background: transparent;
+  box-shadow: inset 0 0 0 2px var(--fg);
+}
+.hl-swatch.small {
+  min-width: 36px;
+  min-height: 36px;
+}
+
+/* The selection toolbar's highlight cells: it may wrap on narrow screens. */
+.selection-bar {
+  flex-wrap: wrap;
+  max-width: 100%;
+}
+
+/* ── Editor next to a mark ────────────────────────────────────────────── */
+.hl-editor {
+  position: absolute;
+  z-index: 6;
+  width: min(340px, 100%);
+  border: 1px solid var(--line-strong);
+  background: var(--surface);
+  box-shadow: 0 6px 24px rgb(0 0 0 / 0.14);
+  animation: rise var(--fast) var(--ease);
+}
+.hl-editor[hidden] {
+  display: none;
+}
+.hl-editor-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding-inline-start: 14px;
+  border-bottom: 1px solid var(--line);
+}
+.hl-editor-head h2 {
+  margin: 0;
+  color: var(--faint);
+}
+/* Colour rows are fieldsets: no fieldset frame, only the grid's rules. */
+.hl-colors,
+.hl-item-tools {
+  min-inline-size: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+.hl-colors {
+  border-bottom: 1px solid var(--line);
+}
+.hl-colors > .hl-swatch {
+  flex: 1;
+}
+.hl-editor .hl-note-input {
+  display: block;
+  border: 0;
+  border-bottom: 1px solid var(--line);
+  resize: vertical;
+}
+.hl-editor-actions > .cell {
+  flex: 1 1 auto;
+  white-space: nowrap;
+}
+.cell.danger {
+  color: var(--danger);
+}
+
+/* ── Notes panel under the article ────────────────────────────────────── */
+.hl-panel {
+  margin-top: 32px;
+}
+.hl-panel-head {
+  align-items: center;
+  border-bottom: 1px solid var(--line);
+}
+.hl-panel-head h2 {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+  color: var(--faint);
+}
+.hl-panel-head .count {
+  margin-inline-start: 4px;
+}
+.hl-items {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.hl-item {
+  display: grid;
+  border-inline: 1px solid var(--line);
+  border-bottom: 1px solid var(--line);
+  border-inline-start: 4px solid var(--hl, var(--hl-yellow));
+  animation: rise var(--fast) var(--ease);
+}
+.hl-quote {
+  display: block;
+  width: 100%;
+  padding: 12px 14px;
+  border: 0;
+  background: transparent;
+  color: var(--fg);
+  font: 400 15px / 1.5 var(--reading);
+  text-align: start;
+  cursor: pointer;
+}
+.hl-item[data-missing] .hl-quote {
+  color: var(--muted);
+  cursor: default;
+}
+.hl-missing {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+  padding: 0 14px 10px;
+}
+.hl-item .hl-note-input {
+  min-height: 40px;
+  border: 0;
+  border-top: 1px solid var(--line);
+  background: transparent;
+  field-sizing: content;
+  resize: none;
+}
+.hl-item-tools {
+  border-top: 1px solid var(--line);
+}
+.hl-item-tools > .hl-delete {
+  margin-inline-start: auto;
+  border-inline-start: 1px solid var(--line);
+}
+@media (hover: hover) {
+  .hl-quote:hover:not([aria-disabled="true"]),
+  .hl-row:hover {
+    background: var(--hover);
+  }
+}
+
+/* ── The Highlights view (in the timeline's place) ────────────────────── */
+.hl-filters {
+  border-bottom: 1px solid var(--line);
+}
+.hl-filters > .search-box {
+  flex: 1;
+  min-width: 0;
+  border-bottom: 0;
+  animation: none;
+}
+.hl-filters > .hl-feed {
+  width: auto;
+  max-width: 42%;
+  padding-inline-end: 12px;
+  min-height: var(--cell);
+  border: 0;
+  border-inline-start: 1px solid var(--line);
+  background: transparent;
+}
+.hl-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.hl-list > li {
+  border-bottom: 1px solid var(--line);
+  border-inline-start: 4px solid var(--hl, var(--hl-yellow));
+}
+.hl-row {
+  display: grid;
+  gap: 6px;
+  width: 100%;
+  padding: 14px 18px;
+  border: 0;
+  background: transparent;
+  color: var(--fg);
+  text-align: start;
+  cursor: pointer;
+  transition: background var(--fast) var(--ease);
+}
+.hl-row[aria-current="true"] {
+  background: var(--selected);
+}
+.hl-row-source {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  color: var(--faint);
+}
+.hl-row-source > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.hl-row-title {
+  font-weight: 600;
+}
+.hl-row-quote {
+  font: 400 15px / 1.5 var(--reading);
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 4;
+  line-clamp: 4;
+  overflow: hidden;
+}
+.hl-row-note {
+  padding-inline-start: 10px;
+  border-inline-start: 2px solid var(--line-strong);
+  color: var(--muted);
+  white-space: pre-wrap;
+}
+.hl-more {
+  display: flex;
+  justify-content: center;
+  padding: 16px;
+}
+
+@media print {
+  .hl-editor,
+  .hl-panel-head .icon-button,
+  .hl-item-tools {
+    display: none;
+  }
+}

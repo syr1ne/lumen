@@ -96,12 +96,14 @@ describe("live events", () => {
     expect(targetsFor({ type: "entries_added", feed_id: 1, count: 2 })).toEqual(["lists", "library"]);
     expect(targetsFor({ type: "library_changed" })).toEqual(["library"]);
     expect(targetsFor({ type: "resync" })).toContain("details");
+    expect(targetsFor({ type: "highlights_changed", entry_id: 3 })).toEqual(["highlights"]);
   });
   it("refetches everything for events this client doesn't know", () => {
     expect(targetsFor({ type: "something_new" } as unknown as Parameters<typeof targetsFor>[0])).toEqual([
       "lists",
       "details",
       "library",
+      "highlights",
     ]);
   });
 });

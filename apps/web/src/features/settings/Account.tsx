@@ -11,8 +11,9 @@ import { confirmAction } from "../../components/Confirm";
 import { FormStatus, useFormStatus } from "../../components/FormStatus";
 import { Icon } from "../../components/Icon";
 import { t } from "../../i18n";
+import { saveBlob } from "../../lib/save";
 import { useUser } from "../auth/AuthGate";
-import { FieldCell, FormActions, saveBlob } from "./forms";
+import { FieldCell, FormActions } from "./forms";
 
 /** A wrong current password reads as such, not as "wrong email or password". */
 function passwordError(e: unknown): unknown {
@@ -175,7 +176,7 @@ function YourData() {
       const name =
         /filename="([^"]+)"/.exec(response.headers.get("content-disposition") ?? "")?.[1] ??
         "lumen-export.json";
-      saveBlob(data as Blob, name);
+      await saveBlob(data as Blob, name);
     }, t("account.export_done"));
     setBusy(false);
   };
