@@ -7,12 +7,13 @@ import { createMemo } from "solid-js";
 import type { Library, SmartFolder } from "../../api/client";
 import type { MarkReadScope, TimelineFilter } from "../../api/queries";
 import { t } from "../../i18n";
-import { unreadOnly } from "../../lib/prefs";
+import { sortOrder, unreadOnly } from "../../lib/prefs";
 
 export type Scope =
   | { kind: "all" }
   | { kind: "starred" }
   | { kind: "later" }
+  | { kind: "history" }
   | { kind: "feed"; feedId: number }
   | { kind: "folder"; folderId: number }
   | { kind: "view"; view: number }
@@ -39,6 +40,8 @@ function scopePath(s: Scope): string {
       return "/starred";
     case "later":
       return "/later";
+    case "history":
+      return "/history";
     case "feed":
       return `/feed/${s.feedId}`;
     case "folder":
@@ -52,24 +55,32 @@ function scopePath(s: Scope): string {
   }
 }
 
-function scopeFilter(s: Scope, unread: boolean): TimelineFilter {
+/** Collections (starred, read later, history) have no unread filter, sort or mark-all. */
+export function isCollection(s: Scope): boolean {
+  return s.kind === "starred" || s.kind === "later" || s.kind === "history";
+}
+
+function scopeFilter(s: Scope, unread: boolean, oldest: boolean): TimelineFilter {
+  const order = oldest ? { order: "oldest" as const } : {};
   switch (s.kind) {
     case "all":
-      return { unread };
+      return { unread, ...order };
     case "starred":
       return { starred: true };
     case "later":
       return { readLater: true };
+    case "history":
+      return { history: true };
     case "feed":
-      return { feedId: s.feedId, unread };
+      return { feedId: s.feedId, unread, ...order };
     case "folder":
-      return { folderId: s.folderId, unread };
+      return { folderId: s.folderId, unread, ...order };
     case "view":
-      return { view: s.view, unread };
+      return { view: s.view, unread, ...order };
     case "smart":
-      return { smartFolderId: s.id, unread };
+      return { smartFolderId: s.id, unread, ...order };
     case "list":
-      return { listId: s.id, unread };
+      return { listId: s.id, unread, ...order };
   }
 }
 
@@ -83,6 +94,8 @@ export function scopeMarkRead(s: Scope): MarkReadScope | undefined {
       return { scope: "folder", id: s.folderId };
     case "view":
       return { scope: "view", id: s.view };
+    case "list":
+      return { scope: "list", id: s.id };
     default:
       return undefined;
   }
@@ -96,6 +109,8 @@ export function scopeTitle(s: Scope, library: Library | undefined, smart?: Smart
       return t("nav.starred");
     case "later":
       return t("nav.read_later");
+    case "history":
+      return t("nav.history");
     case "feed":
       return library?.subscriptions.find((x) => x.feed_id === s.feedId)?.title ?? t("nav.feed");
     case "folder":
@@ -109,11 +124,15 @@ export function scopeTitle(s: Scope, library: Library | undefined, smart?: Smart
   }
 }
 
-/** Which view's layout a list uses: the view itself, or a feed's own view. */
-export function scopeView(s: Scope, library: Library | undefined): number {
+/**
+ * Which view's layout a list uses: the view itself, a feed's or list's own
+ * view, or the view a smart folder's query asks for.
+ */
+export function scopeView(s: Scope, library: Library | undefined, smart?: SmartFolder[]): number {
   if (s.kind === "view") return s.view;
   if (s.kind === "feed") return library?.subscriptions.find((x) => x.feed_id === s.feedId)?.view_type ?? 0;
   if (s.kind === "list") return library?.lists.find((x) => x.id === s.id)?.view_type ?? 0;
+  if (s.kind === "smart") return smart?.find((x) => x.id === s.id)?.query.view ?? VIEW.articles;
   return VIEW.articles;
 }
 
@@ -140,6 +159,7 @@ export function useReaderState() {
     }
     if (location.pathname === "/starred") return { kind: "starred" };
     if (location.pathname === "/later") return { kind: "later" };
+    if (location.pathname === "/history") return { kind: "history" };
     return { kind: "all" };
   });
   const query = () => (search.q ?? "").trim();
@@ -149,7 +169,10 @@ export function useReaderState() {
       const q = query();
       const s = scope();
       // A smart folder is a saved search of its own: words don't combine with it.
-      return q && s.kind !== "smart" ? { ...scopeFilter(s, false), q } : scopeFilter(s, unreadOnly());
+      // Search results keep newest first (legacy hid the sort while searching).
+      return q && s.kind !== "smart"
+        ? { ...scopeFilter(s, false, false), q }
+        : scopeFilter(s, unreadOnly(), sortOrder() === "oldest");
     },
     undefined,
     { equals: (a, b) => JSON.stringify(a) === JSON.stringify(b) },

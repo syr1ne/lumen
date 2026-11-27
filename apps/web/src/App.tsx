@@ -61,7 +61,7 @@ const GuardedSignUp = () => (
 );
 
 /** Reader paths: a deep link to an entry opens it over the current one. */
-const READER_PATH = /^\/($|feed\/|folder\/|view\/|smart\/|list\/|starred$|later$)/;
+const READER_PATH = /^\/($|feed\/|folder\/|view\/|smart\/|list\/|starred$|later$|history$)/;
 
 /**
  * Desktop: `feed:` and `lumen://` links that opened the app. Listened for
@@ -136,6 +136,7 @@ export function App(props: { client?: QueryClient }) {
           <Route path="/list/:listId" component={ReaderLayout} />
           <Route path="/starred" component={ReaderLayout} />
           <Route path="/later" component={ReaderLayout} />
+          <Route path="/history" component={ReaderLayout} />
           <Route path="/settings/:tab?" component={SettingsPage} />
           <Route path="*" component={() => <Navigate href="/" />} />
         </Route>

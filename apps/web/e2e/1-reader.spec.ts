@@ -42,7 +42,7 @@ test.describe("signed in", () => {
     // The first fetch runs in the background; its entries arrive live.
     const list = page.getByRole("region", { name: "Entries" });
     await expect(async () => {
-      const button = page.getByRole("button", { name: /New entries/ });
+      const button = page.getByRole("button", { name: /new entr/i });
       if (await button.isVisible()) await button.click();
       else await page.reload();
       await expect(list.getByText("Second story", { exact: true })).toBeVisible({ timeout: 2000 });

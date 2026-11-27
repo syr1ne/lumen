@@ -45,6 +45,11 @@ const PATHS = {
     "M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8zM19 16l.8 2.2L22 19l-2.2.8L19 22l-.8-2.2L16 19l2.2-.8z",
   "panel-left": "M3 4h18v16H3zM9 4v16M16 10l-2 2 2 2",
   "panel-right": "M3 4h18v16H3zM15 4v16M8 10l2 2-2 2",
+  // Timeline (batch B2): history, masonry, sort newest / oldest first.
+  history: "M4 12a8 8 0 1 0 2.3-5.7M4 4v4h4M12 8v4l3 2",
+  masonry: "M4 4h7v9H4zM13 4h7v5h-7zM4 15h7v5H4zM13 11h7v9h-7z",
+  "sort-down": "M7 4v16M3 16l4 4 4-4M14 6h7M14 11h5M14 16h3",
+  "sort-up": "M7 20V4M3 8l4-4 4 4M14 6h3M14 11h5M14 16h7",
 } as const;
 
 export type IconName = keyof typeof PATHS;

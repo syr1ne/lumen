@@ -8,7 +8,7 @@ import { Spinner } from "../../components/Spinner";
 import { toast } from "../../components/Toasts";
 import { t } from "../../i18n";
 import { pullPrefs, startPrefSync } from "../../lib/prefsync";
-import { setNewEntries } from "../layout/ui";
+import { noteArrival } from "../layout/ui";
 
 const UserContext = createContext<() => User>();
 
@@ -64,7 +64,7 @@ function Live(props: { user: number }) {
     onCleanup(
       connectLiveEvents(qc, {
         onPreferences: pullPrefs,
-        onNewEntries: () => setNewEntries(true),
+        onNewEntries: noteArrival,
         onNotify: (e) =>
           toast({
             title: e.title || t("entry.untitled"),
