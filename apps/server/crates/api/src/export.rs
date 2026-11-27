@@ -77,7 +77,7 @@ pub async fn export(State(s): State<AppState>, me: CurrentUser) -> ApiResult<Res
     });
     let body = DataExport {
         format: "lumen-export",
-        // 2: lists and smart folders were removed.
+        // 2: two collections were removed (ADR 0017).
         version: 2,
         exported_at: Utc::now(),
         account: ExportAccount {

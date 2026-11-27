@@ -668,7 +668,24 @@ async fn export_is_scoped_and_limited(pool: sqlx::PgPool) {
     assert!(!b.to_string().contains("admin-only"), "only alice's data");
     assert_eq!(b["saved_entries"][0]["title"], "Kept for later");
     assert!(b["rules"].is_array());
-    assert!(b.get("lists").is_none() && b.get("smart_folders").is_none());
+    let mut fields: Vec<&str> = b.as_object().unwrap().keys().map(String::as_str).collect();
+    fields.sort_unstable();
+    assert_eq!(
+        fields,
+        [
+            "account",
+            "exported_at",
+            "folders",
+            "format",
+            "highlights",
+            "preferences",
+            "rules",
+            "saved_entries",
+            "subscriptions",
+            "subscriptions_opml",
+            "version"
+        ]
+    );
     assert!(b["preferences"]["prefs"].is_object());
     assert!(b["highlights"].is_array());
     assert!(b.get("password_hash").is_none());
