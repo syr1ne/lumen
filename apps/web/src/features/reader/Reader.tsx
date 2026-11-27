@@ -1,21 +1,26 @@
 import { createQuery, useQueryClient } from "@tanstack/solid-query";
-import { createEffect, createMemo, createSignal, on, Show } from "solid-js";
+import { createEffect, createMemo, createSignal, For, Match, on, Show, Switch } from "solid-js";
 import { api, type Entry, unwrap } from "../../api/client";
 import { fetchEntry, keys, setEntryState, toggleEntryFlag } from "../../api/queries";
 import { FormStatus } from "../../components/FormStatus";
 import { Icon } from "../../components/Icon";
 import { Spinner } from "../../components/Spinner";
+import { Spot } from "../../components/Spot";
 import { toastError } from "../../components/Toasts";
 import { dateTime, t } from "../../i18n";
 import { errorText } from "../../lib/errors";
 import { safeUrl, textParagraph } from "../../lib/html";
 import { markReadOnOpen } from "../../lib/prefs";
+import { currentRules, highlightDom } from "../../lib/spotlight";
 import { AskAi } from "../layout/Chrome";
 import type { ReaderState } from "../layout/state";
 import { feedHtmlClick, prepareHtml } from "../media/article";
 import { audioOf, hasTranscript, imageSrc, videoOf } from "../media/media";
 import { episode, play, playing } from "../media/player";
 import { TranscriptView } from "../media/Transcript";
+import { READER_TOOLS, shownTools } from "./tools";
+
+const WIDE = new Set(READER_TOOLS.filter((x) => x.wide).map((x) => x.id));
 
 export function Reader(props: { state: ReaderState }) {
   const qc = useQueryClient();
@@ -25,6 +30,8 @@ export function Reader(props: { state: ReaderState }) {
     enabled: props.state.selectedId() !== undefined,
   }));
   let scroller: HTMLDivElement | undefined;
+  const leadTools = createMemo(() => shownTools().filter((id) => WIDE.has(id)));
+  const iconTools = createMemo(() => shownTools().filter((id) => !WIDE.has(id)));
   // Full text: shown instead of the feed's text once fetched; per opening.
   const [showFull, setShowFull] = createSignal(false);
   const [fullBusy, setFullBusy] = createSignal(false);
@@ -47,6 +54,17 @@ export function Reader(props: { state: ReaderState }) {
     return prepareHtml(
       (showFull() ? e.content_full : null) ?? e.content_html ?? (e.summary ? textParagraph(e.summary) : ""),
     );
+  });
+  // The body is set by hand so Spotlight can mark it; it is only replaced
+  // when the text or the Spotlight rules change.
+  const [body, setBody] = createSignal<HTMLDivElement>();
+  createEffect(() => {
+    const el = body();
+    const content = html();
+    const rules = currentRules();
+    if (!el) return;
+    el.innerHTML = content;
+    highlightDom(rules, el);
   });
   const loadFull = async (id: number) => {
     if (query.data?.content_full) {
@@ -99,76 +117,98 @@ export function Reader(props: { state: ReaderState }) {
           >
             <Icon name="back" />
           </button>
-          <div class="tool-group lead not-narrow">
-            <AskAi />
-            <Show when={query.data?.url}>
-              <button
-                type="button"
-                class="cell"
-                aria-pressed={showFull()}
-                aria-busy={fullBusy()}
-                disabled={fullBusy()}
-                onClick={() => {
-                  const e = query.data;
-                  if (!e) return;
-                  if (showFull()) setShowFull(false);
-                  else void loadFull(e.id);
-                }}
-              >
-                <Show when={fullBusy()} fallback={<Icon name="text" size={16} />}>
-                  <Spinner label={t("status.loading")} />
-                </Show>
-                {showFull() ? t("reader.show_feed_text") : t("reader.show_full_text")}
-              </button>
-            </Show>
-          </div>
+          <Show when={leadTools().length > 0}>
+            <div class="tool-group lead not-narrow">
+              <For each={leadTools()}>
+                {(id) => (
+                  <Switch>
+                    <Match when={id === "ai"}>
+                      <AskAi />
+                    </Match>
+                    <Match when={id === "full_text" && query.data?.url}>
+                      <button
+                        type="button"
+                        class="cell"
+                        aria-pressed={showFull()}
+                        aria-busy={fullBusy()}
+                        disabled={fullBusy()}
+                        onClick={() => {
+                          const e = query.data;
+                          if (!e) return;
+                          if (showFull()) setShowFull(false);
+                          else void loadFull(e.id);
+                        }}
+                      >
+                        <Show when={fullBusy()} fallback={<Icon name="text" size={16} />}>
+                          <Spinner label={t("status.loading")} />
+                        </Show>
+                        {showFull() ? t("reader.show_feed_text") : t("reader.show_full_text")}
+                      </button>
+                    </Match>
+                  </Switch>
+                )}
+              </For>
+            </div>
+          </Show>
           <Show when={query.data}>
             {(e) => (
               <div class="tool-group">
-                <button
-                  type="button"
-                  class="icon-button"
-                  aria-pressed={!!e().read_at}
-                  aria-label={e().read_at ? t("entry.mark_unread") : t("entry.mark_read")}
-                  title={e().read_at ? t("entry.mark_unread") : t("entry.mark_read")}
-                  onClick={() => void toggleEntryFlag(qc, e(), "read").catch(toastError)}
-                >
-                  <Icon name={e().read_at ? "circle" : "check"} />
-                </button>
-                <button
-                  type="button"
-                  class="icon-button"
-                  aria-pressed={!!e().starred_at}
-                  aria-label={e().starred_at ? t("entry.unstar") : t("entry.star")}
-                  title={e().starred_at ? t("entry.unstar") : t("entry.star")}
-                  onClick={() => void toggleEntryFlag(qc, e(), "starred").catch(toastError)}
-                >
-                  <Icon name="star" filled={!!e().starred_at} />
-                </button>
-                <button
-                  type="button"
-                  class="icon-button"
-                  aria-pressed={!!e().read_later_at}
-                  aria-label={e().read_later_at ? t("entry.remove_later") : t("entry.read_later")}
-                  title={e().read_later_at ? t("entry.remove_later") : t("entry.read_later")}
-                  onClick={() => void toggleEntryFlag(qc, e(), "read_later").catch(toastError)}
-                >
-                  <Icon name="bookmark" filled={!!e().read_later_at} />
-                </button>
-                <Show when={safeUrl(e().url)}>
-                  {(url) => (
-                    <a
-                      class="icon-button"
-                      href={url()}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      aria-label={t("entry.open_original")}
-                      title={t("entry.open_original")}
-                    >
-                      <Icon name="external" />
-                    </a>
+                <For each={iconTools()}>
+                  {(id) => (
+                    <Switch>
+                      <Match when={id === "read"}>
+                        <button
+                          type="button"
+                          class="icon-button"
+                          aria-pressed={!!e().read_at}
+                          aria-label={e().read_at ? t("entry.mark_unread") : t("entry.mark_read")}
+                          title={e().read_at ? t("entry.mark_unread") : t("entry.mark_read")}
+                          onClick={() => void toggleEntryFlag(qc, e(), "read").catch(toastError)}
+                        >
+                          <Icon name={e().read_at ? "circle" : "check"} />
+                        </button>
+                      </Match>
+                      <Match when={id === "star"}>
+                        <button
+                          type="button"
+                          class="icon-button"
+                          aria-pressed={!!e().starred_at}
+                          aria-label={e().starred_at ? t("entry.unstar") : t("entry.star")}
+                          title={e().starred_at ? t("entry.unstar") : t("entry.star")}
+                          onClick={() => void toggleEntryFlag(qc, e(), "starred").catch(toastError)}
+                        >
+                          <Icon name="star" filled={!!e().starred_at} />
+                        </button>
+                      </Match>
+                      <Match when={id === "later"}>
+                        <button
+                          type="button"
+                          class="icon-button"
+                          aria-pressed={!!e().read_later_at}
+                          aria-label={e().read_later_at ? t("entry.remove_later") : t("entry.read_later")}
+                          title={e().read_later_at ? t("entry.remove_later") : t("entry.read_later")}
+                          onClick={() => void toggleEntryFlag(qc, e(), "read_later").catch(toastError)}
+                        >
+                          <Icon name="bookmark" filled={!!e().read_later_at} />
+                        </button>
+                      </Match>
+                      <Match when={id === "open" && safeUrl(e().url)}>
+                        {(url) => (
+                          <a
+                            class="icon-button"
+                            href={url()}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            aria-label={t("entry.open_original")}
+                            title={t("entry.open_original")}
+                          >
+                            <Icon name="external" />
+                          </a>
+                        )}
+                      </Match>
+                    </Switch>
                   )}
-                </Show>
+                </For>
               </div>
             )}
           </Show>
@@ -189,10 +229,10 @@ export function Reader(props: { state: ReaderState }) {
               <article class="article">
                 <p class="article-feed label">{e().feed_title}</p>
                 <h1 class="article-title">
-                  <Show when={safeUrl(e().url)} fallback={e().title || t("entry.untitled")}>
+                  <Show when={safeUrl(e().url)} fallback={<Spot text={e().title || t("entry.untitled")} />}>
                     {(url) => (
                       <a href={url()} target="_blank" rel="noopener noreferrer">
-                        {e().title || t("entry.untitled")}
+                        <Spot text={e().title || t("entry.untitled")} />
                       </a>
                     )}
                   </Show>
@@ -238,7 +278,7 @@ export function Reader(props: { state: ReaderState }) {
                 {/* Feed HTML is sanitised on the server before storage, and the CSP blocks scripts. */}
                 {/* biome-ignore lint/a11y/noStaticElementInteractions: delegates clicks on the article's own links (keyboard activation fires click too). */}
                 {/* biome-ignore lint/a11y/useKeyWithClickEvents: as above. */}
-                <div class="article-body" onClick={feedHtmlClick} innerHTML={html()} />
+                <div class="article-body" onClick={feedHtmlClick} ref={setBody} />
                 <Show when={hasTranscript(e())}>
                   <TranscriptView entryId={e().id} onPlay={() => playEntry(e())} />
                 </Show>

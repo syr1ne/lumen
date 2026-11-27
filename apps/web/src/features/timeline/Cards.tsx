@@ -2,13 +2,15 @@
 // Audio), a card (Social), a tile (Pictures, Videos).
 
 import { useQueryClient } from "@tanstack/solid-query";
-import { createMemo, Show } from "solid-js";
+import { createEffect, createMemo, createSignal, Show } from "solid-js";
 import type { EntrySummary } from "../../api/client";
 import { setEntryState } from "../../api/queries";
 import { Icon } from "../../components/Icon";
+import { Spot } from "../../components/Spot";
 import { relativeTime, t } from "../../i18n";
 import { textParagraph } from "../../lib/html";
 import { markReadOnOpen } from "../../lib/prefs";
+import { currentRules, highlightDom } from "../../lib/spotlight";
 import { feedHtmlClick, prepareHtml } from "../media/article";
 import { openLightbox } from "../media/Lightbox";
 import { audioOf, clock, imageSrc, imagesOf, isShort, thumbnailOf } from "../media/media";
@@ -71,9 +73,15 @@ export function Row(props: CardProps & { audio?: boolean }) {
         <span class="entry-dot" aria-hidden="true" />
         <span class="entry-text">
           <Meta entry={props.entry} />
-          <span class="entry-title">{props.entry.title || t("entry.untitled")}</span>
+          <span class="entry-title">
+            <Spot text={props.entry.title || t("entry.untitled")} />
+          </span>
           <Show when={props.entry.summary}>
-            <span class="entry-summary">{props.entry.summary}</span>
+            {(summary) => (
+              <span class="entry-summary">
+                <Spot text={summary()} />
+              </span>
+            )}
           </Show>
           <Show when={audio()?.duration}>{(d) => <span class="muted small">{clock(d())}</span>}</Show>
         </span>
@@ -100,6 +108,16 @@ export function SocialCard(props: CardProps) {
   const html = createMemo(() =>
     prepareHtml(props.entry.inline_html ?? (props.entry.summary ? textParagraph(props.entry.summary) : "")),
   );
+  // Set by hand so Spotlight can mark the post's text.
+  const [text, setText] = createSignal<HTMLDivElement>();
+  createEffect(() => {
+    const el = text();
+    const content = html();
+    const rules = currentRules();
+    if (!el) return;
+    el.innerHTML = content;
+    highlightDom(rules, el);
+  });
   return (
     <article
       class="social-card"
@@ -119,7 +137,7 @@ export function SocialCard(props: CardProps) {
         {/* Sanitised on the server; scripts are blocked by the CSP too. */}
         {/* biome-ignore lint/a11y/noStaticElementInteractions: delegates clicks on the post's own links (keyboard activation fires click too). */}
         {/* biome-ignore lint/a11y/useKeyWithClickEvents: as above. */}
-        <div class="social-text" onClick={feedHtmlClick} innerHTML={html()} />
+        <div class="social-text" onClick={feedHtmlClick} ref={setText} />
         <Show when={images().length > 0 && !props.entry.inline_html?.includes("<img")}>
           <div class="social-media" data-count={Math.min(images().length, 4)}>
             {images()
@@ -185,7 +203,9 @@ export function VideoTile(props: CardProps) {
           <Icon name="play" filled />
         </span>
       </span>
-      <span class="tile-title">{props.entry.title || t("entry.untitled")}</span>
+      <span class="tile-title">
+        <Spot text={props.entry.title || t("entry.untitled")} />
+      </span>
       <span class="muted small">
         {props.entry.feed_title} · {relativeTime(props.entry.sort_at)}
       </span>

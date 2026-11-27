@@ -1,0 +1,132 @@
+// Settings → Appearance: choose and order the reader toolbar's cells and
+// the view strip's cells.
+
+import { For, Show } from "solid-js";
+import { Icon, type IconName } from "../../components/Icon";
+import { t } from "../../i18n";
+import { type CellChoice, moveCell, orderCells, toggleCell } from "../../lib/cells";
+import { readerTools, setReaderTools, setViewTabs, viewTabs } from "../../lib/prefs";
+import { VIEW_ICONS } from "../layout/Chrome";
+import { VIEW, VIEW_KEYS } from "../layout/state";
+import { ALL_VIEWS } from "../layout/views";
+import { READER_TOOLS } from "../reader/tools";
+
+interface Item<T> {
+  id: T;
+  label: string;
+  icon: IconName;
+}
+
+/** A list of cells, each shown or hidden and moved up or down. */
+function OrderList<T>(props: {
+  label: string;
+  items: readonly Item<T>[];
+  choice: CellChoice<T>;
+  onChange: (c: CellChoice<T>) => void;
+  fixed?: T;
+}) {
+  const ordered = () =>
+    orderCells(
+      props.items.map((i) => i.id),
+      props.choice,
+      props.fixed,
+    );
+  const item = (id: T) => props.items.find((i) => i.id === id);
+  const move = (i: number, delta: number) =>
+    props.onChange({ order: moveCell(ordered(), i, delta, props.fixed), hidden: props.choice.hidden });
+  return (
+    <ol class="order-list" aria-label={props.label}>
+      <For each={ordered()}>
+        {(id, i) => {
+          const it = () => item(id);
+          const hidden = () => props.choice.hidden.includes(id) && id !== props.fixed;
+          const first = () => i() === (props.fixed === undefined ? 0 : 1);
+          return (
+            <li data-hidden={hidden() ? "" : undefined}>
+              <span class="order-name">
+                <Icon name={it()?.icon ?? "article"} size={16} />
+                {it()?.label}
+              </span>
+              <Show
+                when={id !== props.fixed}
+                fallback={<span class="fixed-note label">{t("appearance.always_first")}</span>}
+              >
+                <button
+                  type="button"
+                  class="icon-button"
+                  disabled={first()}
+                  aria-label={t("appearance.move_up", { name: it()?.label ?? "" })}
+                  title={t("appearance.move_up", { name: it()?.label ?? "" })}
+                  onClick={() => move(i(), -1)}
+                >
+                  <span class="rot-up">
+                    <Icon name="back" size={16} />
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  class="icon-button"
+                  disabled={i() === ordered().length - 1}
+                  aria-label={t("appearance.move_down", { name: it()?.label ?? "" })}
+                  title={t("appearance.move_down", { name: it()?.label ?? "" })}
+                  onClick={() => move(i(), 1)}
+                >
+                  <span class="rot-down">
+                    <Icon name="back" size={16} />
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  class="toggle"
+                  aria-pressed={!hidden()}
+                  aria-label={t("appearance.show_item", { name: it()?.label ?? "" })}
+                  onClick={() => props.onChange(toggleCell(props.choice, id, hidden()))}
+                >
+                  {hidden() ? t("appearance.hidden") : t("appearance.shown")}
+                </button>
+              </Show>
+            </li>
+          );
+        }}
+      </For>
+    </ol>
+  );
+}
+
+export function ReaderToolbarSettings() {
+  const items = () => READER_TOOLS.map((x) => ({ id: x.id, label: t(x.label), icon: x.icon }));
+  return (
+    <section class="settings-section" aria-labelledby="toolbar-h">
+      <h2 id="toolbar-h">{t("appearance.toolbar")}</h2>
+      <p class="setting-hint section-hint">{t("appearance.toolbar_hint")}</p>
+      <OrderList
+        label={t("appearance.toolbar")}
+        items={items()}
+        choice={readerTools()}
+        onChange={setReaderTools}
+      />
+    </section>
+  );
+}
+
+export function ViewTabSettings() {
+  const items = () =>
+    ALL_VIEWS.map((v) => ({
+      id: v,
+      label: t(VIEW_KEYS[v] ?? "view.articles"),
+      icon: VIEW_ICONS[v] ?? "article",
+    }));
+  return (
+    <section class="settings-section" aria-labelledby="views-h">
+      <h2 id="views-h">{t("appearance.view_tabs")}</h2>
+      <p class="setting-hint section-hint">{t("appearance.view_tabs_hint")}</p>
+      <OrderList
+        label={t("appearance.view_tabs")}
+        items={items()}
+        choice={viewTabs()}
+        onChange={setViewTabs}
+        fixed={VIEW.articles}
+      />
+    </section>
+  );
+}

@@ -82,9 +82,12 @@ test.describe("signed in", () => {
     await page.keyboard.press("Enter");
     await expect(page).toHaveURL(/\/settings/);
     await page.getByRole("link", { name: "Appearance" }).click();
-    await page.getByLabel("Language").selectOption("ja");
+    // Languages are a row of cells (radios drawn as cells).
+    const language = (name: string) =>
+      page.locator("label", { has: page.getByRole("radio", { name, exact: true }) }).click();
+    await language("日本語");
     await expect(page.getByRole("link", { name: "閲覧に戻る" })).toBeVisible();
-    await page.getByLabel("言語").selectOption("en");
+    await language("English");
     await expect(page.getByRole("link", { name: "Back to reading" })).toBeVisible();
   });
 

@@ -11,8 +11,9 @@ import { t } from "../../i18n";
 import type { Command } from "../commands/commands";
 import { type ReaderState, VIEW_KEYS } from "./state";
 import { setDrawerOpen } from "./ui";
+import { visibleViews } from "./views";
 
-const VIEW_ICONS: IconName[] = ["article", "social", "image", "video", "audio", "bell"];
+export const VIEW_ICONS: IconName[] = ["article", "social", "image", "video", "audio", "bell"];
 
 /** Unread entries per view, from the library's counts. */
 function useViewUnread() {
@@ -36,23 +37,23 @@ export function BrandCell() {
   );
 }
 
-/** Articles, Social, Pictures, Videos, Audio, Notifications: one thin row of cells. */
+/** Articles, Social, Pictures, Videos, Audio, Notifications (as chosen in Settings): one thin row of cells. */
 export function ViewStrip() {
   const unread = useViewUnread();
   return (
     <nav class="view-strip" aria-label={t("nav.views")}>
-      <For each={VIEW_ICONS}>
-        {(icon, view) => (
+      <For each={visibleViews()}>
+        {(view) => (
           <A
-            href={`/view/${view()}`}
+            href={`/view/${view}`}
             class="cell"
             activeClass="active"
-            title={t(VIEW_KEYS[view()] ?? "view.articles")}
+            title={t(VIEW_KEYS[view] ?? "view.articles")}
           >
-            <Icon name={icon} size={16} />
-            <span class="label-text">{t(VIEW_KEYS[view()] ?? "view.articles")}</span>
-            <Show when={(unread()[view()] ?? 0) > 0}>
-              <span class="count">{unread()[view()]}</span>
+            <Icon name={VIEW_ICONS[view] ?? "article"} size={16} />
+            <span class="label-text">{t(VIEW_KEYS[view] ?? "view.articles")}</span>
+            <Show when={(unread()[view] ?? 0) > 0}>
+              <span class="count">{unread()[view]}</span>
             </Show>
           </A>
         )}
