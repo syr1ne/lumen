@@ -152,4 +152,23 @@ gzip. It is the only UI: browsers load it from the server
 
 ## Desktop (`apps/desktop`)
 
-Phase 3; see the blueprint §6.
+A thin Tauri 2 shell, its own Cargo workspace; it shares no crates with the
+server. See [apps/desktop/README.md](../apps/desktop/README.md).
+
+```
+ web view (bundled apps/web)          Rust (lumen-desktop)              lumen-server
+ ─────────────────────────            ────────────────────              ────────────
+ openapi-fetch → transport ── invoke("api_request") ──▶ path guard, + Bearer token ──▶ /api/v1/…
+                 ◀───────────── body (token blanked) ◀──────────────────────────────
+ listen("lumen://event")   ◀── emit ◀── SSE reader ◀──────────────── /api/v1/events
+                                         └─ unread total ─▶ tray tooltip, Dock/taskbar badge
+                                         OS keychain: one device token per server origin
+```
+
+- **The token stays in Rust.** The page never holds it, and the CSP lets the
+  page reach only the IPC bridge. The page sends no cookies (there are none)
+  and no `Authorization` header (Rust drops it).
+- **The window shows only the bundled UI**, and only `/api/v1` paths can be
+  called. Links open in the system browser.
+- **Capabilities:** core events plus the shell's own eleven commands, each
+  declared in `build.rs` so Tauri requires a permission for it.

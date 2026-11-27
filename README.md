@@ -7,13 +7,14 @@
 > [blueprint](docs/REBUILD-BLUEPRINT.md), [ARCHITECTURE](docs/ARCHITECTURE.md)
 > and [FEATURES](docs/FEATURES.md).
 >
-> **Status:** Phases 1 and 2 are in place. `apps/server` runs accounts,
+> **Status:** Phases 1 to 3 are in place. `apps/server` runs accounts,
 > feeds, folders, entries, refresh, SSE and the OpenAPI contract (see
 > [apps/server/README.md](apps/server/README.md)); `apps/web` is the core
 > reader (sign-in, sidebar, timeline, reader, settings, OPML, shortcuts,
 > command palette, three languages). Serve it from the server with
 > `LUMEN_WEB_DIR=apps/web/dist`, or run `pnpm dev` in `apps/web` next to a
-> local server. The desktop shell is still a scaffold. The rest of this README describes the
+> local server. `apps/desktop` is the Tauri shell for Windows, macOS and
+> Linux (see [apps/desktop/README.md](apps/desktop/README.md)). The rest of this README describes the
 > legacy build (tag `legacy-v0`), whose code stays under `crates/` as a
 > reference until it is ported.
 >

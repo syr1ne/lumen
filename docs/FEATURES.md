@@ -8,14 +8,14 @@ phase).
 
 | Feature | Server | Web | Desktop |
 |---|---|---|---|
-| Sign-up (first account is admin), sign-in, sign-out | ✅ | ✅ | ⏳ 3 |
+| Sign-up (first account is admin), sign-in, sign-out | ✅ | ✅ | ✅ (device token in the OS keychain) |
 | Registration open / invite-only / closed, invites | ✅ | ✅ | |
-| Per-device tokens, list and revoke sessions | ✅ | ✅ | ⏳ 3 |
+| Per-device tokens, list and revoke sessions | ✅ | ✅ | ✅ |
 | Password change (signs out other sessions) | ✅ | ✅ | |
 | Admin: list, disable, promote, delete, reset password | ✅ | ⏳ 6 | |
 | Admin: registration mode, feed cap, invites | ✅ | ✅ | |
 | Per-account feed cap, sign-in and sign-up rate limits | ✅ | | |
-| `GET /meta` (versions, registration, features) | ✅ | ✅ | ⏳ 3 |
+| `GET /meta` (versions, registration, features) | ✅ | ✅ | ✅ (checked when connecting) |
 | Export your data | ⏳ 6 | ⏳ 6 | |
 
 ## Feeds
@@ -51,7 +51,7 @@ phase).
 |---|---|
 | AI: summaries, translation, chat, semantic search (pgvector); then scheduled tasks, MCP, TTS | 5 |
 | Web Push (VAPID), desktop notifications, offline cache | 6 |
-| Desktop: tray badge, deep links, auto-update, start at login | 3 |
+| Desktop: connect + keychain, `api_request`, tray and badge from Rust-held SSE, deep links (`feed:`, `lumen://`), single instance, start at login (off by default), close to tray, window state, signed auto-update | ✅ 3 |
 | Native Android and iOS apps | later |
 
 Dropped in the rebuild: email newsletters (IMAP, inbox webhooks), "send to"
