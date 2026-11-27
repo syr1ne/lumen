@@ -29,7 +29,7 @@ function mediaOf(e: Pick<EntrySummary, "media">): Media[] {
   return Array.isArray(raw) ? (raw.filter((m) => m && typeof m.url === "string") as Media[]) : [];
 }
 
-function attachmentsOf(e: { attachments: unknown }): Attachment[] {
+export function attachmentsOf(e: { attachments: unknown }): Attachment[] {
   return Array.isArray(e.attachments)
     ? (e.attachments.filter((a) => a && typeof a.url === "string") as Attachment[])
     : [];

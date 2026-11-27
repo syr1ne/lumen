@@ -64,6 +64,12 @@ const PATHS = {
   monitor: "M3 5h18v12H3zM8 21h8M12 17v4",
   phone: "M7 3h10v18H7zM11 18h2",
   user: "M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM4 21a8 8 0 0 1 16 0",
+  // Reader (batch B3): contents, print, quick look, attachments, quote.
+  toc: "M4 6h1M9 6h11M4 12h1M9 12h11M4 18h1M9 18h11",
+  print: "M7 9V3h10v6M7 17H4V9h16v8h-3M7 14h10v7H7z",
+  eye: "M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12zM12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6z",
+  paperclip: "M20 11l-8.5 8.5a5 5 0 0 1-7-7L13 4a3.3 3.3 0 0 1 4.7 4.7L9.2 17.2a1.7 1.7 0 0 1-2.4-2.4L14.5 7",
+  quote: "M5 17c2 0 4-1.5 4-5V7H4v5h4M15 17c2 0 4-1.5 4-5V7h-5v5h4",
 } as const;
 
 export type IconName = keyof typeof PATHS;
