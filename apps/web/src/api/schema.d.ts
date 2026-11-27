@@ -272,7 +272,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** The timeline, newest first, a page at a time. */
+        /** The timeline, newest first, a page at a time; with `q`, a search within it. */
         get: operations["list_entries"];
         put?: never;
         post?: never;
@@ -325,6 +325,43 @@ export interface paths {
         };
         /** One entry with its content, for the reader. */
         get: operations["get_entry"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/entries/{id}/fulltext": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Fetch the original page of an entry and keep its article text. The result
+         *     is stored on the (shared) entry, so it is fetched once for everyone.
+         */
+        post: operations["full_text"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/entries/{id}/transcript": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The transcript an episode links to (`<podcast:transcript>`), parsed. */
+        get: operations["transcript"];
         put?: never;
         post?: never;
         delete?: never;
@@ -459,6 +496,27 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/proxy/image": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Load an image through the server: for `http:` images on an `https:`
+         *     page, and for people who don't want image hosts to see their address.
+         *     Signed-in only; raster images only; at most 12 MB.
+         */
+        get: operations["image"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/subscriptions": {
         parameters: {
             query?: never;
@@ -534,7 +592,11 @@ export interface components {
         Entry: components["schemas"]["EntrySummary"] & {
             attachments: Record<string, never>[];
             categories: string[];
+            /** @description The article extracted from the original page (full text), if fetched. */
+            content_full?: string | null;
             content_html?: string | null;
+            extra_links: Record<string, never>[];
+            language?: string | null;
         };
         EntryPage: {
             entries: components["schemas"]["EntrySummary"][];
@@ -544,11 +606,18 @@ export interface components {
         /** @description An entry as listed in the timeline, with the user's state. */
         EntrySummary: {
             author?: string | null;
+            author_avatar?: string | null;
+            author_url?: string | null;
             /** Format: int64 */
             feed_id: number;
             feed_title: string;
             /** Format: int64 */
             id: number;
+            /**
+             * @description The content, only for subscriptions shown in the Social view (posts
+             *     are read in the list there); otherwise absent.
+             */
+            inline_html?: string | null;
             media: Record<string, never>[];
             /** Format: date-time */
             published_at?: string | null;
@@ -876,6 +945,24 @@ export interface components {
             title?: string | null;
             /** Format: int32 */
             view_type?: number | null;
+        };
+        /** @description An episode's transcript: timed cues, or untimed paragraphs. */
+        Transcript: {
+            cues: components["schemas"]["TranscriptCue"][];
+            paragraphs: string[];
+            url: string;
+        };
+        /** @description One timed line of a transcript. */
+        TranscriptCue: {
+            /** Format: double */
+            end?: number | null;
+            speaker?: string | null;
+            /**
+             * Format: double
+             * @description Start, in seconds.
+             */
+            start: number;
+            text: string;
         };
         /** @description An account, without its password hash. */
         User: {
@@ -1435,9 +1522,23 @@ export interface operations {
                 folder_id?: number;
                 /** @description Only subscriptions with this view (0 to 5). */
                 view?: number;
+                /**
+                 * @description Only unread entries. Ignored while searching (`q`): a search covers
+                 *     the whole list on screen, read or not.
+                 */
                 unread?: boolean;
                 starred?: boolean;
                 read_later?: boolean;
+                /**
+                 * @description Search text. Narrows the list chosen by the other filters (feed,
+                 *     folder, view, starred, read later) and keeps its newest-first order,
+                 *     so `cursor` pages through the results. Whole words in title, author,
+                 *     summary and content, with web-search syntax: `"a phrase"`, `or`,
+                 *     `-word`. No prefix matching. Text with Chinese, Japanese or Korean
+                 *     also matches substrings of the title and summary. Trimmed and cut to
+                 *     200 characters; empty means no search.
+                 */
+                q?: string;
                 /** @description `next_cursor` from the previous page. */
                 cursor?: string;
                 /** @description Page size, 1 to 200 (default 50). */
@@ -1549,6 +1650,82 @@ export interface operations {
                 };
             };
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    full_text: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Entry"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description No link, the page couldn't be fetched, or no article was found */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    transcript: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Transcript"];
+                };
+            };
+            /** @description No such entry, or it has no transcript */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            422: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -1780,6 +1957,46 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ImportReport"];
+                };
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    image: {
+        parameters: {
+            query: {
+                /** @description The image's `http(s)` address. */
+                url: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The image */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "image/*": unknown;
+                };
+            };
+            /** @description Not a raster image */
+            415: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
                 };
             };
             422: {

@@ -4,7 +4,7 @@ import type { Subscription } from "../../api/client";
 import { Icon, type IconName } from "../../components/Icon";
 import { t } from "../../i18n";
 import { readPref, writePref } from "../../lib/storage";
-import { useLibrary } from "../layout/state";
+import { useLibrary, VIEW_KEYS } from "../layout/state";
 import { setAddFeedOpen, setDrawerOpen, setEditing, setNewFolderOpen } from "../layout/ui";
 import { buildTree, type FolderNode } from "./tree";
 
@@ -132,8 +132,16 @@ function FolderItem(props: { node: FolderNode }): JSX.Element {
   );
 }
 
+const VIEW_ICONS: IconName[] = ["article", "social", "image", "video", "audio", "bell"];
+
 export function Sidebar() {
   const library = useLibrary();
+  const viewUnread = createMemo(() => {
+    const counts = [0, 0, 0, 0, 0, 0];
+    for (const s of library.data?.subscriptions ?? [])
+      counts[s.view_type] = (counts[s.view_type] ?? 0) + s.unread_count;
+    return counts;
+  });
   const tree = createMemo(() => (library.data ? buildTree(library.data) : undefined));
   const location = useLocation();
   return (
@@ -153,6 +161,19 @@ export function Sidebar() {
         <NavLink href="/" end icon="all" label={t("nav.all")} count={tree()?.unread ?? 0} />
         <NavLink href="/starred" icon="star" label={t("nav.starred")} />
         <NavLink href="/later" icon="bookmark" label={t("nav.read_later")} />
+        <div class="sidebar-section">
+          <span>{t("nav.views")}</span>
+        </div>
+        <For each={VIEW_ICONS}>
+          {(icon, view) => (
+            <NavLink
+              href={`/view/${view()}`}
+              icon={icon}
+              label={t(VIEW_KEYS[view()] ?? "view.articles")}
+              count={viewUnread()[view()] ?? 0}
+            />
+          )}
+        </For>
         <div class="sidebar-section">
           <span>{t("nav.subscriptions")}</span>
           <button

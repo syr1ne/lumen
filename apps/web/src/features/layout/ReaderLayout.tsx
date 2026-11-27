@@ -13,6 +13,8 @@ import {
   NewFolderDialog,
 } from "../library/LibraryDialogs";
 import { Sidebar } from "../library/Sidebar";
+import { Lightbox } from "../media/Lightbox";
+import { PlayerBar } from "../media/PlayerBar";
 import { Reader } from "../reader/Reader";
 import { Timeline } from "../timeline/Timeline";
 import { useReaderState } from "./state";
@@ -72,6 +74,8 @@ export function ReaderLayout() {
       />
       <Timeline state={state} onLoaded={(get) => setLoaded(() => get)} />
       <Reader state={state} />
+      <PlayerBar />
+      <Lightbox />
       <AddFeedDialog />
       <NewFolderDialog />
       <EditSubscriptionDialog />

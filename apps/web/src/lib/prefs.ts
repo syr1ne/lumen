@@ -29,6 +29,10 @@ export const [sidebarSide, setSidebarSide] = pref<Side>("sidebarSide", "left", o
 export const [layout, setLayout] = pref<Layout>("layout", "auto", oneOf("auto", "three", "wide"));
 export const [markReadOnOpen, setMarkReadOnOpen] = pref("markReadOnOpen", true, isBool);
 export const [unreadOnly, setUnreadOnly] = pref("unreadOnly", false, isBool);
+/** Load images through the server (hides your address from image hosts). */
+export const [proxyImages, setProxyImages] = pref("proxyImages", false, isBool);
+/** Show YouTube Shorts in the Videos view. */
+export const [showShorts, setShowShorts] = pref("showShorts", false, isBool);
 
 /** Applies the theme to <html data-theme>, which the CSS tokens follow. */
 export function applyTheme(): void {

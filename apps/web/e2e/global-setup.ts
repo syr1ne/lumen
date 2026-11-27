@@ -15,14 +15,81 @@ const FEED = `<?xml version="1.0"?>
     <pubDate>Thu, 26 Nov 2026 10:00:00 GMT</pubDate></item>
 </channel></rss>`;
 
+const BASE = `http://127.0.0.1:${FEED_PORT}`;
+
+// A 1×1 PNG.
+const PNG = Buffer.from(
+  "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==",
+  "base64",
+);
+
+const PHOTOS = `<?xml version="1.0"?>
+<rss version="2.0" xmlns:media="http://search.yahoo.com/mrss/"><channel>
+  <title>E2E Photos</title><link>${BASE}/</link>
+  <item><guid>p1</guid><title>Sunrise</title><link>${BASE}/p1</link>
+    <media:content url="${BASE}/p1.png" medium="image" type="image/png"/>
+    <media:content url="${BASE}/p2.png" medium="image" type="image/png"/>
+    <pubDate>Wed, 25 Nov 2026 09:00:00 GMT</pubDate></item>
+</channel></rss>`;
+
+const PODCAST = `<?xml version="1.0"?>
+<rss version="2.0" xmlns:podcast="https://podcastindex.org/namespace/1.0"><channel>
+  <title>E2E Podcast</title><link>${BASE}/</link>
+  <item><guid>ep1</guid><title>Episode one</title><link>${BASE}/ep1</link>
+    <description>The first episode.</description>
+    <enclosure url="${BASE}/ep1.mp3" type="audio/mpeg" length="1000"/>
+    <podcast:transcript url="${BASE}/ep1.vtt" type="text/vtt"/>
+    <pubDate>Wed, 25 Nov 2026 08:00:00 GMT</pubDate></item>
+</channel></rss>`;
+
+const TRANSCRIPT =
+  "WEBVTT\n\n00:00:01.000 --> 00:00:04.000\n<v Ana>Welcome to the show.\n\n00:00:05.000 --> 00:00:09.000\n<v Ben>Glad to be here, thanks for having me on today.\n";
+
+const SOCIAL = `<?xml version="1.0"?>
+<rss version="2.0"><channel>
+  <title>E2E Social</title><link>${BASE}/</link>
+  <item><guid>s1</guid><link>${BASE}/s1</link><author>ana@example.com (Ana)</author>
+    <description>&lt;p&gt;Posting from the e2e social feed.&lt;/p&gt;</description>
+    <pubDate>Wed, 25 Nov 2026 07:00:00 GMT</pubDate></item>
+  <item><guid>s2</guid><title>你好世界</title><link>${BASE}/s2</link>
+    <description>&lt;p&gt;今天的新闻：你好世界。&lt;/p&gt;</description>
+    <pubDate>Wed, 25 Nov 2026 06:00:00 GMT</pubDate></item>
+</channel></rss>`;
+
+const BLOG = `<?xml version="1.0"?>
+<rss version="2.0"><channel>
+  <title>E2E Blog</title><link>${BASE}/</link>
+  <item><guid>b1</guid><title>A long read</title><link>${BASE}/long</link>
+    <description>Just the teaser.</description>
+    <pubDate>Wed, 25 Nov 2026 05:00:00 GMT</pubDate></item>
+</channel></rss>`;
+
+const LONG = `<!doctype html><html><head><title>A long read</title></head><body>
+<nav><a href="/">Home</a></nav><article><h1>A long read</h1>
+${"<p>The whole article continues here with plenty of words so readability keeps it as the main content of the page.</p>".repeat(6)}
+</article><footer>footer</footer></body></html>`;
+
 const PAGE = `<!doctype html><html><head><title>E2E Gazette</title>
 <link rel="alternate" type="application/rss+xml" title="E2E Gazette" href="/feed.xml"></head>
 <body>The gazette.</body></html>`;
 
 export default async function globalSetup() {
   const server = createServer((req, res) => {
-    if (req.url === "/feed.xml") {
-      res.writeHead(200, { "content-type": "application/rss+xml" }).end(FEED);
+    const routes: Record<string, [string, string | Buffer]> = {
+      "/feed.xml": ["application/rss+xml", FEED],
+      "/photos.xml": ["application/rss+xml", PHOTOS],
+      "/podcast.xml": ["application/rss+xml", PODCAST],
+      "/social.xml": ["application/rss+xml", SOCIAL],
+      "/blog.xml": ["application/rss+xml", BLOG],
+      "/long": ["text/html", LONG],
+      "/ep1.vtt": ["text/vtt", TRANSCRIPT],
+      "/p1.png": ["image/png", PNG],
+      "/p2.png": ["image/png", PNG],
+      "/ep1.mp3": ["audio/mpeg", Buffer.alloc(0)],
+    };
+    const hit = routes[req.url ?? ""];
+    if (hit) {
+      res.writeHead(200, { "content-type": hit[0] }).end(hit[1]);
     } else {
       res.writeHead(200, { "content-type": "text/html" }).end(PAGE);
     }

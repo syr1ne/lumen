@@ -12,9 +12,11 @@ import {
   type Layout,
   layout,
   markReadOnOpen,
+  proxyImages,
   type Side,
   setLayout,
   setMarkReadOnOpen,
+  setProxyImages,
   setSidebarSide,
   setTheme,
   sidebarSide,
@@ -313,6 +315,16 @@ function Appearance() {
         />
         {t("settings.mark_read_on_open")}
       </label>
+      <Show when={!isDesktop()}>
+        <label class="check">
+          <input
+            type="checkbox"
+            checked={proxyImages()}
+            onChange={(e) => setProxyImages(e.currentTarget.checked)}
+          />
+          {t("settings.proxy_images")}
+        </label>
+      </Show>
     </section>
   );
 }

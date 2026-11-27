@@ -6,7 +6,7 @@ import { keys, markRead, refreshReading } from "../../api/queries";
 import { Dialog } from "../../components/Dialog";
 import { t } from "../../i18n";
 import { errorText } from "../../lib/errors";
-import { useLibrary } from "../layout/state";
+import { useLibrary, VIEW_KEYS } from "../layout/state";
 import {
   addFeedInput,
   addFeedOpen,
@@ -19,14 +19,7 @@ import {
 } from "../layout/ui";
 import { buildTree, flattenFolders } from "./tree";
 
-export const VIEW_KEYS = [
-  "view.articles",
-  "view.social",
-  "view.pictures",
-  "view.videos",
-  "view.audio",
-  "view.notifications",
-] as const;
+export { VIEW_KEYS } from "../layout/state";
 
 function FolderSelect(props: { name: string; value?: number | null | undefined; exclude?: number }) {
   const library = useLibrary();

@@ -9,7 +9,7 @@ import { type Key, t } from "../../i18n";
 import { errorText } from "../../lib/errors";
 import { setTheme, setUnreadOnly, theme, unreadOnly } from "../../lib/prefs";
 import { type ReaderState, scopeMarkRead } from "../layout/state";
-import { setAddFeedOpen, setHelpOpen, setNewFolderOpen, setPaletteOpen } from "../layout/ui";
+import { setAddFeedOpen, setHelpOpen, setNewFolderOpen, setPaletteOpen, setSearchOpen } from "../layout/ui";
 
 export interface Command {
   id: string;
@@ -69,6 +69,7 @@ export function useCommands(state: ReaderState, loaded: () => EntrySummary[]): (
       },
     },
     { id: "unread", label: "command.toggle_unread_only", keys: "u", run: () => setUnreadOnly(!unreadOnly()) },
+    { id: "search", label: "command.search", keys: "/", run: () => setSearchOpen(true) },
     { id: "refresh", label: "command.reload", keys: "r", run: () => void refreshReading(qc) },
     { id: "go-all", label: "command.go_all", keys: "g a", run: () => navigate("/") },
     { id: "go-starred", label: "command.go_starred", keys: "g s", run: () => navigate("/starred") },

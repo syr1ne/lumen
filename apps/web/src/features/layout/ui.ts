@@ -16,3 +16,5 @@ export const [editing, setEditing] = createSignal<Editing>();
 export const [drawerOpen, setDrawerOpen] = createSignal(false);
 /** Entries arrived since the timeline was loaded (shown as a button). */
 export const [newEntries, setNewEntries] = createSignal(false);
+/** The timeline's search box is open. */
+export const [searchOpen, setSearchOpen] = createSignal(false);

@@ -12,6 +12,8 @@ export interface TimelineFilter {
   unread?: boolean;
   starred?: boolean;
   readLater?: boolean;
+  /** Search words: narrows the list (the list's unread toggle doesn't apply). */
+  q?: string;
 }
 
 export const keys = {
@@ -46,6 +48,7 @@ export function fetchEntries(f: TimelineFilter, cursor: string | undefined): Pro
           unread: f.unread ?? false,
           starred: f.starred ?? false,
           read_later: f.readLater ?? false,
+          ...(f.q && { q: f.q }),
           ...(cursor !== undefined && { cursor }),
           limit: PAGE_SIZE,
         },

@@ -1,6 +1,6 @@
 import { createQuery, useQueryClient } from "@tanstack/solid-query";
-import { createEffect, on, Show } from "solid-js";
-import type { Entry } from "../../api/client";
+import { createEffect, createSignal, on, Show } from "solid-js";
+import { api, type Entry, unwrap } from "../../api/client";
 import { fetchEntry, keys, setEntryState } from "../../api/queries";
 import { Icon } from "../../components/Icon";
 import { Spinner } from "../../components/Spinner";
@@ -8,13 +8,49 @@ import { dateTime, t } from "../../i18n";
 import { errorText } from "../../lib/errors";
 import { markReadOnOpen } from "../../lib/prefs";
 import type { ReaderState } from "../layout/state";
+import { openLightbox } from "../media/Lightbox";
+import { audioOf, hasTranscript, imageSrc, videoOf } from "../media/media";
+import { episode, play, playing } from "../media/player";
+import { TranscriptView } from "../media/Transcript";
 
-/** Opens article links in a new tab (the desktop shell sends them to the system browser). */
-function externalLinks(e: MouseEvent) {
-  const a = (e.target as HTMLElement).closest("a");
+/**
+ * Clicks inside the article: an image opens the lightbox with all of the
+ * article's images; a link opens in a new tab (the desktop shell sends it
+ * to the system browser).
+ */
+function articleClick(e: MouseEvent) {
+  const target = e.target as HTMLElement;
+  const img = target.closest("img");
+  if (img && !target.closest("a")) {
+    const body = img.closest(".article-body");
+    const all = [...(body?.querySelectorAll("img") ?? [])].map((i) => i.dataset.src ?? i.src);
+    openLightbox(all, all.indexOf(img.dataset.src ?? img.src));
+    return;
+  }
+  const a = target.closest("a");
   if (!a?.href || a.href.startsWith("javascript:")) return;
   e.preventDefault();
   window.open(a.href, "_blank", "noopener,noreferrer");
+}
+
+/**
+ * Article images load through the server when people ask for it (and for
+ * `http:` images on `https:`); the original address stays in `data-src`
+ * for the lightbox.
+ */
+function routeImages(body: HTMLElement) {
+  for (const img of body.querySelectorAll("img")) {
+    const original = img.getAttribute("src");
+    if (!original) continue;
+    const src = imageSrc(original);
+    if (src !== original) {
+      img.dataset.src = original;
+      img.removeAttribute("srcset");
+      img.src = src;
+    }
+    img.loading = "lazy";
+    img.referrerPolicy = "no-referrer";
+  }
 }
 
 export function toggleState(
@@ -35,6 +71,44 @@ export function Reader(props: { state: ReaderState }) {
     enabled: props.state.selectedId() !== undefined,
   }));
   let scroller: HTMLDivElement | undefined;
+  let body: HTMLDivElement | undefined;
+  // Full text: shown instead of the feed's text once fetched; per opening.
+  const [showFull, setShowFull] = createSignal(false);
+  const [fullBusy, setFullBusy] = createSignal(false);
+  const [fullError, setFullError] = createSignal<string>();
+  createEffect(
+    on(
+      () => props.state.selectedId(),
+      () => {
+        setShowFull(false);
+        setFullError(undefined);
+      },
+    ),
+  );
+  // Route images after each render of the article (entry, or full text).
+  createEffect(
+    on(
+      () => [query.data?.id, query.data?.content_html, query.data?.content_full, showFull()],
+      () => queueMicrotask(() => body && routeImages(body)),
+    ),
+  );
+  const loadFull = async (id: number) => {
+    if (query.data?.content_full) {
+      setShowFull(true);
+      return;
+    }
+    setFullBusy(true);
+    setFullError(undefined);
+    try {
+      const entry = await unwrap(api.POST("/api/v1/entries/{id}/fulltext", { params: { path: { id } } }));
+      qc.setQueryData(keys.entry(id), entry);
+      setShowFull(true);
+    } catch (err) {
+      setFullError(t("reader.full_text_failed", { detail: errorText(err) }));
+    } finally {
+      setFullBusy(false);
+    }
+  };
 
   // Opening an unread entry marks it read (a setting), once per opening.
   createEffect(
@@ -140,6 +214,7 @@ export function Reader(props: { state: ReaderState }) {
                     </a>
                   </Show>
                 </h1>
+                <EntryMedia entry={e()} />
                 <p class="article-byline muted">
                   <Show when={e().author}>
                     <span>{e().author}</span>
@@ -149,16 +224,44 @@ export function Reader(props: { state: ReaderState }) {
                     {dateTime(e().published_at ?? e().sort_at)}
                   </time>
                 </p>
+                <Show when={e().url}>
+                  <div class="article-tools">
+                    <button
+                      type="button"
+                      class="toggle"
+                      aria-pressed={showFull()}
+                      disabled={fullBusy()}
+                      onClick={() => (showFull() ? setShowFull(false) : void loadFull(e().id))}
+                    >
+                      <Icon name="text" size={14} />{" "}
+                      {showFull() ? t("reader.show_feed_text") : t("reader.show_full_text")}
+                    </button>
+                    <Show when={fullBusy()}>
+                      <Spinner label={t("status.loading")} />
+                    </Show>
+                  </div>
+                </Show>
+                <Show when={fullError()}>
+                  <p class="form-error" role="alert">
+                    {fullError()}
+                  </p>
+                </Show>
                 {/* Feed HTML is sanitised on the server before storage, and the CSP blocks scripts. */}
                 {/* biome-ignore lint/a11y/noStaticElementInteractions: delegates clicks on the article's own links (keyboard activation fires click too). */}
                 {/* biome-ignore lint/a11y/useKeyWithClickEvents: as above. */}
                 <div
                   class="article-body"
-                  onClick={externalLinks}
+                  onClick={articleClick}
+                  ref={body}
                   innerHTML={
-                    e().content_html ?? (e().summary ? `<p>${escapeHtml(e().summary ?? "")}</p>` : "")
+                    (showFull() ? e().content_full : null) ??
+                    e().content_html ??
+                    (e().summary ? `<p>${escapeHtml(e().summary ?? "")}</p>` : "")
                   }
                 />
+                <Show when={hasTranscript(e())}>
+                  <TranscriptView entryId={e().id} onPlay={() => playEntry(e())} />
+                </Show>
               </article>
             )}
           </Show>
@@ -170,4 +273,51 @@ export function Reader(props: { state: ReaderState }) {
 
 function escapeHtml(s: string): string {
   return s.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
+}
+
+function playEntry(e: Entry) {
+  const audio = audioOf(e);
+  if (audio) play({ entryId: e.id, title: e.title ?? "", feedTitle: e.feed_title, src: audio.url });
+}
+
+/** A video player or the episode's play button, above the text. */
+function EntryMedia(props: { entry: Entry }) {
+  const video = () => videoOf(props.entry);
+  const audio = () => audioOf(props.entry);
+  const isPlaying = () => playing() && episode()?.entryId === props.entry.id;
+  return (
+    <>
+      <Show when={video()}>
+        {(v) => {
+          const current = v();
+          return "embed" in current ? (
+            <div class="video-frame">
+              <iframe
+                src={current.embed}
+                title={props.entry.title ?? ""}
+                allow="autoplay; encrypted-media; picture-in-picture; fullscreen"
+                referrerpolicy="strict-origin-when-cross-origin"
+                allowfullscreen
+              />
+            </div>
+          ) : (
+            // biome-ignore lint/a11y/useMediaCaption: feeds don't provide caption tracks for their videos.
+            <video
+              class="video-file"
+              controls
+              preload="metadata"
+              src={current.src}
+              poster={current.poster ? imageSrc(current.poster) : undefined}
+            />
+          );
+        }}
+      </Show>
+      <Show when={!video() && audio()}>
+        <button type="button" class="button primary episode-play" onClick={() => playEntry(props.entry)}>
+          <Icon name={isPlaying() ? "pause" : "play"} filled />{" "}
+          {isPlaying() ? t("player.pause") : t("player.play_episode")}
+        </button>
+      </Show>
+    </>
+  );
 }

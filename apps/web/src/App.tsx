@@ -68,6 +68,7 @@ export function App(props: { client?: QueryClient }) {
           <Route path="/" component={ReaderLayout} />
           <Route path="/feed/:feedId" component={ReaderLayout} />
           <Route path="/folder/:folderId" component={ReaderLayout} />
+          <Route path="/view/:view" component={ReaderLayout} />
           <Route path="/starred" component={ReaderLayout} />
           <Route path="/later" component={ReaderLayout} />
           <Route path="/settings/:tab?" component={SettingsPage} />
