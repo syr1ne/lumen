@@ -11,6 +11,7 @@ import { toastError } from "../../components/Toasts";
 import { t } from "../../i18n";
 import { safeUrl } from "../../lib/html";
 import { highlightColor, setHighlightColor } from "../../lib/prefs";
+import { uiZoom } from "../../lib/uiZoom";
 import { COLORS } from "../highlights/data";
 import { copyLink } from "../media/share";
 import { barPosition, passageLink, quoteMarkdown } from "./extras";
@@ -58,15 +59,16 @@ export default function SelectionBar(props: {
     if (selected !== text()) setColors(false);
     saved = range.cloneRange();
     setText(selected);
-    setPos(
-      barPosition(
-        box,
-        container.getBoundingClientRect(),
-        { width: bar?.offsetWidth || 320, height: bar?.offsetHeight || 48 },
-        // Touch screens show their own menu above a selection.
-        { visibleTop, below: coarse() },
-      ),
+    // Placed in window pixels, set in the zoomed app's (interface size).
+    const k = uiZoom(container);
+    const p = barPosition(
+      box,
+      container.getBoundingClientRect(),
+      { width: (bar?.offsetWidth || 320) * k, height: (bar?.offsetHeight || 48) * k },
+      // Touch screens show their own menu above a selection.
+      { visibleTop, below: coarse() },
     );
+    setPos({ ...p, top: p.top / k, left: p.left / k });
   };
   // Selections change while dragging: wait until the pointer is up and the
   // selection has settled (touch handles fire many changes).

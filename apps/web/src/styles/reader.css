@@ -250,7 +250,7 @@
   }
 }
 .toc-list {
-  max-height: min(50vh, 420px);
+  max-height: min(50 * var(--vh), 420px);
   overflow-y: auto;
   margin: 0;
   padding: 0;
@@ -391,8 +391,8 @@
 
 /* ── Quick look ────────────────────────────────────────────────────────── */
 .dialog.quick-look {
-  width: min(880px, calc(100vw - 24px));
-  height: min(88vh, 960px);
+  width: min(880px, calc(100 * var(--vw) - 24px));
+  height: min(88 * var(--vh), 960px);
   max-height: none;
 }
 .dialog.quick-look[open] {
@@ -440,8 +440,8 @@
 }
 @media (max-width: 700px) {
   .dialog.quick-look {
-    width: 100vw;
-    height: 100dvh;
+    width: calc(100 * var(--vw));
+    height: calc(100 * var(--dvh));
     max-width: none;
     border: 0;
   }

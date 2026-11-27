@@ -13,6 +13,7 @@ import { toastError } from "../../components/Toasts";
 import { t } from "../../i18n";
 import { safeUrl } from "../../lib/html";
 import { autoplayVideo } from "../../lib/prefs";
+import { uiZoom } from "../../lib/uiZoom";
 import { openExternal } from "../reader/links";
 import { closeLightbox, copyLink, gallery, type Slide, shareLink, slideEntry, stepLightbox } from "./gallery";
 import { imageSrc } from "./media";
@@ -68,28 +69,36 @@ export default function Lightbox(props: { onOpenEntry: (id: number) => void; onS
 
   const close = () => dialog?.close();
 
-  /** The fitted image's size and its on-screen centre. */
+  /**
+   * The fitted image's size (in the app's CSS pixels, which the transform
+   * uses), its on-screen centre (window pixels, like pointers) and how many
+   * window pixels a CSS pixel is (the interface size).
+   */
   const box = () => {
     const r = frame?.getBoundingClientRect();
     if (!r) return undefined;
     const z = zoom();
+    const k = uiZoom(dialog);
     return {
-      w: r.width / z.scale,
-      h: r.height / z.scale,
+      w: r.width / z.scale / k,
+      h: r.height / z.scale / k,
       cx: r.left + r.width / 2,
       cy: r.top + r.height / 2,
+      k,
     };
   };
+  /** Zooms by `factor` at a pointer (window pixels), else at the centre. */
   const zoomBy = (factor: number, at?: { x: number; y: number }) => {
     const b = box();
     if (!b || !isImage()) return;
-    const px = at ? at.x - b.cx : 0;
-    const py = at ? at.y - b.cy : 0;
+    const px = at ? (at.x - b.cx) / b.k : 0;
+    const py = at ? (at.y - b.cy) / b.k : 0;
     setZoom(zoomAt(zoom(), factor, px, py, b.w, b.h));
   };
+  /** Pans by a pointer's movement (window pixels). */
   const panBy = (dx: number, dy: number) => {
     const b = box();
-    if (b) setZoom(pan(zoom(), dx, dy, b.w, b.h));
+    if (b) setZoom(pan(zoom(), dx / b.k, dy / b.k, b.w, b.h));
   };
   const zoomStep = (dir: -1 | 0 | 1) => {
     if (dir === 0) setZoom(FIT);

@@ -4,7 +4,7 @@
 
 /* Add a feed */
 .dialog.add-feed-dialog {
-  width: min(600px, calc(100vw - 24px));
+  width: min(600px, calc(100 * var(--vw) - 24px));
 }
 .candidates .choice.cell {
   justify-content: flex-start;
@@ -78,8 +78,8 @@
 
 /* Discover */
 .dialog.discover-dialog {
-  width: min(1000px, calc(100vw - 24px));
-  height: min(88vh, 860px);
+  width: min(1000px, calc(100 * var(--vw) - 24px));
+  height: min(88 * var(--vh), 860px);
   max-height: none;
 }
 .discover-dialog[open] {
@@ -248,7 +248,7 @@
   padding: 0;
 }
 .opml-tree {
-  max-height: min(56vh, 520px);
+  max-height: min(56 * var(--vh), 520px);
   overflow-y: auto;
   border-top: 1px solid var(--line);
 }
@@ -318,8 +318,8 @@
     grid-template-columns: minmax(0, 1fr);
   }
   .dialog.discover-dialog {
-    width: 100vw;
-    height: 100dvh;
+    width: calc(100 * var(--vw));
+    height: calc(100 * var(--dvh));
     max-width: none;
   }
 }

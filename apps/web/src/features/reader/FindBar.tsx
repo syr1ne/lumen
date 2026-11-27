@@ -6,6 +6,7 @@
 import { createEffect, createSignal, on, onCleanup, onMount } from "solid-js";
 import { Icon } from "../../components/Icon";
 import { t } from "../../i18n";
+import { uiZoom } from "../../lib/uiZoom";
 import { findRanges, stepMatch } from "./extras";
 
 const ALL = "lumen-find";
@@ -55,8 +56,9 @@ export default function FindBar(props: {
     if (!r || !scroller) return;
     const box = r.getBoundingClientRect();
     const view = scroller.getBoundingClientRect();
+    // Window pixels; the scroll position is in the zoomed app's.
     if (box.top < view.top + 64 || box.bottom > view.bottom - 24)
-      scroller.scrollBy({ top: box.top - view.top - view.height / 3 });
+      scroller.scrollBy({ top: (box.top - view.top - view.height / 3) / uiZoom(scroller) });
   };
   const go = (delta: number) => {
     const next = stepMatch(index(), ranges().length, delta);

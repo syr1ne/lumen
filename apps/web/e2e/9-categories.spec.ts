@@ -232,3 +232,41 @@ test("social is one centred column of posts beside the sidebar, opened over the 
   await expect(look).toBeHidden();
   await expect(page).toHaveURL(/\/view\/1$/);
 });
+
+test("at every interface size the viewer covers the window and menus open at the pointer", async ({
+  page,
+}) => {
+  await follow(page, "/gallery.xml", 2);
+  const viewport = page.viewportSize() ?? { width: 0, height: 0 };
+  for (const uiScale of [0.8, 1.1]) {
+    await page.request.put("/api/v1/account/preferences", { data: { prefs: { uiScale } } });
+    await page.goto("/view/2");
+    const list = page.getByRole("region", { name: "Entries" });
+    const tile = list.getByRole("button", { name: "Mountain" });
+    await expect(tile).toBeVisible();
+    await expect
+      .poll(() => page.evaluate(() => document.documentElement.style.getPropertyValue("--ui-scale")))
+      .toBe(String(uiScale));
+
+    const at = (await tile.boundingBox()) ?? { x: 0, y: 0, width: 0, height: 0 };
+    await page.mouse.click(at.x + at.width / 2, at.y + at.height / 2, { button: "right" });
+    const menu = page.getByRole("menu");
+    await expect(menu).toBeVisible();
+    const m = (await menu.boundingBox()) ?? { x: 0, y: 0 };
+    expect(Math.abs(m.x - (at.x + at.width / 2))).toBeLessThan(12);
+    expect(Math.abs(m.y - (at.y + at.height / 2))).toBeLessThan(12);
+    await page.keyboard.press("Escape");
+
+    await tile.click();
+    const box = page.getByRole("dialog", { name: "Media viewer" });
+    await expect(box).toBeVisible();
+    const b = (await box.boundingBox()) ?? { x: -1, y: -1, width: 0, height: 0 };
+    expect(Math.round(b.x)).toBe(0);
+    expect(Math.round(b.y)).toBe(0);
+    expect(Math.abs(b.width - viewport.width)).toBeLessThan(2);
+    expect(Math.abs(b.height - viewport.height)).toBeLessThan(2);
+    await page.keyboard.press("Escape");
+    await expect(box).toBeHidden();
+  }
+  await page.request.put("/api/v1/account/preferences", { data: { prefs: {} } });
+});

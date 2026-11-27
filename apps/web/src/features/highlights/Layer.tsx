@@ -22,6 +22,7 @@ import { toast, toastError } from "../../components/Toasts";
 import { t } from "../../i18n";
 import { setHighlightColor } from "../../lib/prefs";
 import { saveBlob } from "../../lib/save";
+import { uiZoom } from "../../lib/uiZoom";
 import { offerUndo } from "../../lib/undo";
 import { copyLink } from "../media/share";
 import { barPosition } from "../reader/extras";
@@ -276,13 +277,15 @@ function Editor(props: {
     const a = first.getBoundingClientRect();
     const z = (marks[marks.length - 1] as HTMLElement).getBoundingClientRect();
     const sel = { left: a.left, top: a.top, width: a.width, height: z.bottom - a.top };
+    // Placed in window pixels, set in the zoomed app's (interface size).
+    const k = uiZoom(container);
     const p = barPosition(
       sel,
       container.getBoundingClientRect(),
-      { width: box?.offsetWidth || 320, height: box?.offsetHeight || 200 },
+      { width: (box?.offsetWidth || 320) * k, height: (box?.offsetHeight || 200) * k },
       { visibleTop: props.scroller()?.getBoundingClientRect().top ?? 0, below: true },
     );
-    setPos({ top: p.top, left: p.left });
+    setPos({ top: p.top / k, left: p.left / k });
   };
   // Placed again when the marks are redone (another colour, a new render).
   createEffect(

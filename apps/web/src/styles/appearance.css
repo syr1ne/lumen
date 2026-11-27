@@ -28,6 +28,14 @@
 :root[data-ui-scale] #root {
   zoom: var(--ui-scale);
 }
+/* Window units for the zoomed app: zoom scales vw / vh too, so 100vw would
+   be 90% of the window at 90%. `calc(100 * var(--vw))` is the whole window
+   at every interface size; use these instead of bare vw / vh / dvh. */
+:root {
+  --vw: calc(1vw / var(--ui-scale, 1));
+  --vh: calc(1vh / var(--ui-scale, 1));
+  --dvh: calc(1dvh / var(--ui-scale, 1));
+}
 /* "Reduce motion" in the app works like the system setting. */
 :root[data-reduce-motion] {
   --fast: 0ms;
@@ -116,7 +124,7 @@ mark.spot {
   z-index: 60;
   display: flex;
   align-items: stretch;
-  max-width: calc(100vw - 24px);
+  max-width: calc(100 * var(--vw) - 24px);
   border: 1px solid var(--line-strong);
   background: var(--inverse);
   color: var(--inverse-fg);

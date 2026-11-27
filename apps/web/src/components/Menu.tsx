@@ -7,6 +7,7 @@
 // right (the layout mirrors).
 
 import { createEffect, createSignal, For, Match, onCleanup, Show, Switch } from "solid-js";
+import { uiZoom } from "../lib/uiZoom";
 import { Icon, type IconName } from "./Icon";
 
 export type MenuEntry =
@@ -182,7 +183,10 @@ export function MenuHost() {
     );
     // Logical offsets: left-to-right documents measure from the left edge.
     const rtl = getComputedStyle(document.documentElement).direction === "rtl";
-    setPos(rtl ? { x: window.innerWidth - p.x - rect.width, y: p.y } : p);
+    const at = rtl ? { x: window.innerWidth - p.x - rect.width, y: p.y } : p;
+    // Placed in window pixels; the menu's offsets are in the zoomed app's.
+    const k = uiZoom(ref);
+    setPos({ x: at.x / k, y: at.y / k });
     queueMicrotask(() => focusAt(0));
     const away = (e: Event) => {
       if (ref && e.target instanceof Node && ref.contains(e.target)) return;

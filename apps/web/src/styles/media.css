@@ -193,8 +193,8 @@
 
 /* ── Full-screen player ───────────────────────────────────────────────────── */
 .expanded-player {
-  width: 100vw;
-  height: 100dvh;
+  width: calc(100 * var(--vw));
+  height: calc(100 * var(--dvh));
   max-width: none;
   max-height: none;
   margin: 0;
@@ -243,7 +243,7 @@
 .xp-art {
   display: grid;
   place-items: center;
-  width: min(320px, 70vw);
+  width: min(320px, 70 * var(--vw));
   aspect-ratio: 1;
   border: 1px solid var(--line);
   background: var(--sidebar);
@@ -479,8 +479,8 @@
 
 /* ── Lightbox ─────────────────────────────────────────────────────────────── */
 .lightbox {
-  width: 100vw;
-  height: 100dvh;
+  width: calc(100 * var(--vw));
+  height: calc(100 * var(--dvh));
   max-width: none;
   max-height: none;
   margin: 0;
@@ -594,8 +594,8 @@
 }
 .lb-image img {
   display: block;
-  max-width: 96vw;
-  max-height: calc(100dvh - var(--cell) - 32px);
+  max-width: calc(96 * var(--vw));
+  max-height: calc(100 * var(--dvh) - var(--cell) - 32px);
   object-fit: contain;
   -webkit-user-drag: none;
 }
@@ -610,8 +610,8 @@
 }
 .lb-video,
 .lb-embed {
-  width: min(96vw, 1280px);
-  max-height: calc(100dvh - var(--cell) - 32px);
+  width: min(96 * var(--vw), 1280px);
+  max-height: calc(100 * var(--dvh) - var(--cell) - 32px);
   border: 0;
   background: #000;
 }
