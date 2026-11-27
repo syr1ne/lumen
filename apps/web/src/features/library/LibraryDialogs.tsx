@@ -200,6 +200,10 @@ function FeedFacts(props: { sub: Subscription }) {
           {" "}
           <span class="chip">{t("feed.rsshub")}</span>
         </Show>
+        <Show when={props.sub.url.startsWith("scrape://")}>
+          {" "}
+          <span class="chip">{t("feed.page_to_feed")}</span>
+        </Show>
       </p>
       <p class="muted small">
         {props.sub.last_checked_at
