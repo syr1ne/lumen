@@ -844,3 +844,65 @@ async fn rsshub_settings_saved_by_an_admin_apply_to_discovery(pool: sqlx::PgPool
     assert_eq!(r.body["url"], "rsshub://x/feed");
     assert_eq!(r.body["title"], "Mock News");
 }
+
+#[sqlx::test(migrator = "lumen_store::MIGRATOR")]
+async fn public_lists_never_show_scrape_addresses(pool: sqlx::PgPool) {
+    let c = Client::new(pool, None);
+    let me = c.signup("me@example.com").await;
+    let sub = c
+        .store
+        .upsert_scrape_feed(
+            "scrape://abc",
+            "https://town.example/notices",
+            &json!({"item": "li"}),
+            "town.example",
+        )
+        .await
+        .unwrap();
+    let user = c.send("GET", "/api/v1/auth/session", &me, None).await.body["user"]["id"]
+        .as_i64()
+        .unwrap();
+    c.store
+        .subscribe(user, sub.id, &lumen_store::NewSubscription::default())
+        .await
+        .unwrap();
+    let r = c
+        .send(
+            "POST",
+            "/api/v1/lists",
+            &me,
+            Some(json!({"title": "Mine", "is_public": true})),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::CREATED, "{:?}", r.body);
+    let id = r.body["id"].as_i64().unwrap();
+    let slug = r.body["share_slug"].as_str().unwrap().to_owned();
+    let r = c
+        .send(
+            "POST",
+            &format!("/api/v1/lists/{id}/feeds"),
+            &me,
+            Some(json!({"feed_ids": [sub.id]})),
+        )
+        .await;
+    assert!(r.status.is_success(), "{:?}", r.body);
+    let r = c
+        .send("GET", &format!("/api/v1/public/lists/{slug}"), "", None)
+        .await;
+    assert_eq!(r.status, StatusCode::OK, "{:?}", r.body);
+    assert!(!r.text.contains("scrape://"), "{}", r.text);
+    assert_eq!(r.body["feeds"][0]["title"], "town.example");
+    assert_eq!(
+        r.body["feeds"][0]["site_url"],
+        "https://town.example/notices"
+    );
+    let r = c
+        .send(
+            "GET",
+            &format!("/api/v1/public/lists/{slug}/opml"),
+            "",
+            None,
+        )
+        .await;
+    assert!(!r.text.contains("scrape://"), "{}", r.text);
+}

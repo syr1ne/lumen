@@ -2328,8 +2328,11 @@ export interface components {
             url?: string | null;
         };
         PublicFeed: {
-            /** @description The address to follow it at in any reader. */
-            feed_url: string;
+            /**
+             * @description The address to follow it at in any reader; absent for a page-to-feed
+             *     feed, which only works in Lumen (`site_url` is its page).
+             */
+            feed_url?: string | null;
             site_url?: string | null;
             /** @description The feed's own title, else its address. */
             title: string;

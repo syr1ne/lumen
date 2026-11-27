@@ -105,7 +105,9 @@ export function PublicList() {
                             </a>
                           )}
                         </Show>
-                        <small class="muted"> · {f.feed_url}</small>
+                        <Show when={f.feed_url}>
+                          <small class="muted"> · {f.feed_url}</small>
+                        </Show>
                       </li>
                     )}
                   </For>

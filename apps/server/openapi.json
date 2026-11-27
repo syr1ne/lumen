@@ -6440,13 +6440,15 @@
       "PublicFeed": {
         "type": "object",
         "required": [
-          "title",
-          "feed_url"
+          "title"
         ],
         "properties": {
           "feed_url": {
-            "type": "string",
-            "description": "The address to follow it at in any reader."
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The address to follow it at in any reader; absent for a page-to-feed\nfeed, which only works in Lumen (`site_url` is its page)."
           },
           "site_url": {
             "type": [
