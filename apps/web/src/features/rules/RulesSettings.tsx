@@ -10,7 +10,8 @@ import { FormStatus, useFormStatus } from "../../components/FormStatus";
 import { Icon } from "../../components/Icon";
 import { toast } from "../../components/Toasts";
 import { t } from "../../i18n";
-import { FormActions, saveBlob } from "../settings/forms";
+import { saveBlob } from "../../lib/save";
+import { FormActions } from "../settings/forms";
 import { parseRulesFile } from "./conditions";
 import { RuleEditor } from "./RuleEditor";
 
@@ -94,7 +95,7 @@ export function RulesSettings() {
   const exportAll = async () => {
     await status.run(async () => {
       const list = await unwrap(api.GET("/api/v1/rules/export"));
-      saveBlob(
+      await saveBlob(
         new Blob([`${JSON.stringify(list, null, 2)}\n`], { type: "application/json" }),
         "lumen-rules.json",
       );

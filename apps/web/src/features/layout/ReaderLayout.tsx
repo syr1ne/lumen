@@ -5,6 +5,7 @@ import { installShortcuts, type Shortcut } from "../../lib/shortcuts";
 import { shortcutsFor } from "../commands/bindings";
 import { type TimelineHandle, useCommands } from "../commands/commands";
 import { HelpSheet, Palette } from "../commands/Palette";
+import { setCommandRunner } from "../commands/shellCommands";
 import { EditFolderDialog, EditSubscriptionDialog, NewFolderDialog } from "../library/LibraryDialogs";
 import { MoveDialog } from "../library/MoveDialog";
 import { Sidebar } from "../library/Sidebar";
@@ -54,6 +55,16 @@ export function ReaderLayout() {
   // Every key of every command (custom or default) that works in the pane
   // with the keyboard.
   const shortcuts = createMemo<Shortcut[]>(() => shortcutsFor(commands(), pane()));
+  // The desktop app's menu runs commands too.
+  onMount(() =>
+    onCleanup(
+      setCommandRunner((id) =>
+        commands()
+          .find((c) => c.id === id)
+          ?.run(),
+      ),
+    ),
+  );
   onMount(() =>
     onCleanup(
       installShortcuts(shortcuts, {
