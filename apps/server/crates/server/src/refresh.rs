@@ -106,6 +106,8 @@ struct RulesApplied {
     hidden: HashMap<i64, usize>,
     /// Notify events to send, per user, in entry order.
     notify: Vec<(i64, Event)>,
+    /// Entries a rule asked to fetch the full text of.
+    full_text: Vec<i64>,
 }
 
 enum Failure {
@@ -248,7 +250,8 @@ impl Refresher {
                         )
                         .await?;
                     let applied = self.apply_rules(feed_id, &inserted).await;
-                    self.queue_full_text(feed_id, &inserted).await;
+                    self.queue_full_text(feed_id, &inserted, &applied.full_text)
+                        .await;
                     let subscribers = self.store.feed_subscribers(feed_id).await?;
                     if !inserted.is_empty() {
                         // Entries a user's rule hid aren't new to them.
@@ -329,7 +332,9 @@ impl Refresher {
             let Some(src) = sources.get(&user) else {
                 continue;
             };
-            let (effects, notify) = evaluate_new(&rules, src, &entries, &ctxs);
+            let actions = evaluate_new(&rules, src, &entries, &ctxs);
+            applied.full_text.extend(actions.full_text);
+            let (effects, notify) = (actions.effects, actions.notify);
             if let Err(e) = self.store.apply_rule_effects(user, &effects).await {
                 tracing::warn!(feed_id, user, error = %e, "storing rule actions failed");
                 continue;
@@ -354,9 +359,11 @@ impl Refresher {
         Ok(applied)
     }
 
-    /// Queues fetching the full text of new entries when a subscriber asked
-    /// for it. Failures are logged: the entries are stored either way.
-    async fn queue_full_text(&self, feed_id: i64, ids: &[i64]) {
+    /// Queues fetching the full text of new entries: all of them when a
+    /// subscriber asked for it on the feed or its folder, else those a rule
+    /// asked for (`by_rules`). Failures are logged: the entries are stored
+    /// either way.
+    async fn queue_full_text(&self, feed_id: i64, ids: &[i64], by_rules: &[i64]) {
         if ids.is_empty() {
             return;
         }
@@ -364,14 +371,19 @@ impl Refresher {
             Ok(wanted) => wanted,
             Err(e) => {
                 tracing::warn!(feed_id, error = %e, "checking full-text settings failed");
-                return;
+                false
             }
         };
-        if !wanted {
-            return;
-        }
         // Inserted in feed order, newest first for most feeds.
-        for &id in ids.iter().take(MAX_FULL_TEXT_PER_REFRESH) {
+        let queue: Vec<i64> = if wanted {
+            ids.to_vec()
+        } else {
+            ids.iter()
+                .copied()
+                .filter(|id| by_rules.contains(id))
+                .collect()
+        };
+        for &id in queue.iter().take(MAX_FULL_TEXT_PER_REFRESH) {
             if let Err(e) = enqueue_full_text_job(&self.store, id).await {
                 tracing::warn!(feed_id, entry_id = id, error = %e, "queueing full text failed");
             }

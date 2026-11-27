@@ -1,5 +1,7 @@
-// A shared list's public page (/l/:slug): no sign-in needed. Shows the
-// list's feeds and recent entries, with ways to follow it from anywhere.
+// A shared list's public page (/l/:slug, the random link or the address
+// its owner chose): no sign-in needed. Shows the list's picture, feeds and
+// recent entries, with ways to follow it from anywhere (RSS, JSON Feed,
+// OPML). Loaded only when someone opens a shared list.
 
 import { A, useParams } from "@solidjs/router";
 import { createInfiniteQuery, createQuery } from "@tanstack/solid-query";
@@ -30,7 +32,8 @@ export function PublicList() {
   const [report, setReport] = createSignal<string>();
   const first = () => query.data?.pages[0];
   const entries = () => query.data?.pages.flatMap((p) => p.entries) ?? [];
-  const base = () => `/api/v1/public/lists/${encodeURIComponent(params.slug)}`;
+  // Files by the address the owner chose, when there is one.
+  const base = () => `/api/v1/public/lists/${encodeURIComponent(first()?.address ?? params.slug)}`;
   const followAll = async () => {
     try {
       const r = await unwrap(
@@ -61,7 +64,10 @@ export function PublicList() {
         <Match when={first()}>
           {(list) => (
             <>
-              <header class="public-head">
+              <header class="public-head" classList={{ "with-image": !!safeUrl(list().image_url) }}>
+                <Show when={safeUrl(list().image_url)}>
+                  {(src) => <img class="public-image" src={src()} alt="" referrerpolicy="no-referrer" />}
+                </Show>
                 <p class="muted small">{t("public.title")}</p>
                 <h1>{list().title}</h1>
                 <Show when={list().description}>
@@ -83,6 +89,9 @@ export function PublicList() {
                   {/* rel="external": the router must not handle these (they're API files). */}
                   <a class="button" href={`${base()}/feed.xml`} rel="noopener external" target="_blank">
                     {t("public.rss")}
+                  </a>
+                  <a class="button" href={`${base()}/feed.json`} rel="noopener external" target="_blank">
+                    {t("public.json_feed")}
                   </a>
                   <a class="button" href={`${base()}/opml`} download="list.opml" rel="external">
                     {t("public.opml")}
@@ -157,3 +166,5 @@ export function PublicList() {
     </main>
   );
 }
+
+export default PublicList;

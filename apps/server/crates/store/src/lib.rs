@@ -40,7 +40,7 @@ pub mod users;
 pub use chrono::{DateTime, Utc};
 pub use entries::{
     Entry, EntryQuery, EntryStatePatch, EntrySummary, MAX_SEARCH_CHARS, MarkReadBounds,
-    MarkReadScope, NewEntry, RuleEffect, RuleEntry, ScanQuery, search_text,
+    MarkReadScope, NewEntry, OpenMode, RuleEffect, RuleEntry, ScanQuery, search_text,
 };
 pub use export::SavedEntry;
 pub use feeds::{Feed, FetchError, FetchSuccess};

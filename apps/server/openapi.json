@@ -1153,7 +1153,7 @@
           {
             "name": "smart_folder_id",
             "in": "query",
-            "description": "A smart folder's timeline. Combines only with `unread`, `order`,\n`cursor` and `limit`. Its pages are filled by checking at most 5,000 entries per\nrequest, so a page can be shorter than `limit` (even empty) and still\nhave a `next_cursor`: keep paging until it is absent.",
+            "description": "A smart folder's timeline. Combines only with `unread`, `order`, `q`\n(on top of the folder's own search words), `cursor` and `limit`. Its pages are filled by checking at most 5,000 entries per\nrequest, so a page can be shorter than `limit` (even empty) and still\nhave a `next_cursor`: keep paging until it is absent.",
             "required": false,
             "schema": {
               "type": "integer",
@@ -1915,7 +1915,7 @@
         "tags": [
           "lists"
         ],
-        "summary": "Rename, describe, reorder, or make a list public or private.",
+        "summary": "Rename, describe, reorder, picture, or make a list public or private.",
         "operationId": "update_list",
         "parameters": [
           {
@@ -1949,6 +1949,75 @@
             }
           },
           "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/lists/{id}/address": {
+      "put": {
+        "tags": [
+          "lists"
+        ],
+        "summary": "Choose the list's public address (`/l/{slug}`), or remove it with\n`null`. The random link keeps working; a previous chosen address stops\nworking at once. 409 when another list has it.",
+        "operationId": "set_address",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ListAddress"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/List"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Another list has this address",
             "content": {
               "application/json": {
                 "schema": {
@@ -2434,6 +2503,57 @@
         ]
       }
     },
+    "/api/v1/public/lists/{slug}/feed.json": {
+      "get": {
+        "tags": [
+          "public"
+        ],
+        "summary": "The list's newest entries as a JSON Feed 1.1, to follow in any reader.",
+        "operationId": "public_list_json",
+        "parameters": [
+          {
+            "name": "slug",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/feed+json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {}
+        ]
+      }
+    },
     "/api/v1/public/lists/{slug}/feed.xml": {
       "get": {
         "tags": [
@@ -2682,6 +2802,118 @@
             }
           },
           "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/rules/export": {
+      "get": {
+        "tags": [
+          "rules"
+        ],
+        "summary": "Your rules as a file to keep or share (`lumen-rules.json`): what\n`POST /api/v1/rules/import` takes.",
+        "operationId": "export_rules",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/PortableRule"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/rules/import": {
+      "post": {
+        "tags": [
+          "rules"
+        ],
+        "summary": "Import rules (as exported).",
+        "description": "Every rule is checked first: shape, conditions, actions, a scope in your\nlibrary, the 200-rule limit. With a problem anywhere nothing is created\nand each problem is listed, unless `skip_invalid` is set: then the valid\nrules are created and the others listed. Imported rules run after yours.",
+        "operationId": "import_rules",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RuleImport"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RuleImportReport"
+                }
+              }
+            }
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/rules/preview": {
+      "post": {
+        "tags": [
+          "rules"
+        ],
+        "summary": "Count how many of your recent entries conditions match.",
+        "description": "For the rule editor's \"matches N of the last M entries\" while you edit:\nlooks at your newest entries in the scope (500 by default, at most\n1,000), and returns the count and the newest few matches. Nothing is\nsaved. Limited to 60 previews a minute per account.",
+        "operationId": "preview_rule",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RulePreview"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RulePreviewResult"
+                }
+              }
+            }
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "429": {
             "content": {
               "application/json": {
                 "schema": {
@@ -3540,6 +3772,36 @@
           },
           {
             "type": "object",
+            "description": "Fetch the article from its website when the entry arrives (stored\nonce for every reader of the feed), and open it in full text.",
+            "required": [
+              "type"
+            ],
+            "properties": {
+              "type": {
+                "type": "string",
+                "enum": [
+                  "full_text"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "Open the entry's website in the reader instead of the feed's text.",
+            "required": [
+              "type"
+            ],
+            "properties": {
+              "type": {
+                "type": "string",
+                "enum": [
+                  "open_website"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
             "description": "Find and replace in the text shown to this user. The stored entry is\nunchanged, so search sees the original.",
             "required": [
               "from",
@@ -4107,6 +4369,17 @@
                 "type": [
                   "string",
                   "null"
+                ]
+              },
+              "open_mode": {
+                "oneOf": [
+                  {
+                    "$ref": "#/components/schemas/OpenMode",
+                    "description": "Set when one of the user's rules asks to open it in full text or on\nits website; the API fills it in when serving the entry."
+                  },
+                  {
+                    "type": "null"
+                  }
                 ]
               }
             }
@@ -5148,6 +5421,13 @@
             "type": "string",
             "format": "date-time"
           },
+          "custom_slug": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The address the owner chose (`/l/{custom_slug}`), which works next to\nthe random one while the list is public."
+          },
           "description": {
             "type": "string"
           },
@@ -5162,6 +5442,13 @@
           "id": {
             "type": "integer",
             "format": "int64"
+          },
+          "image_url": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "A picture for the public page and its feeds (https)."
           },
           "is_public": {
             "type": "boolean",
@@ -5186,6 +5473,19 @@
             "type": "integer",
             "format": "int32",
             "description": "The view its timeline opens in: 0 articles, 1 social, 2 pictures,\n3 videos, 4 audio, 5 notifications."
+          }
+        }
+      },
+      "ListAddress": {
+        "type": "object",
+        "description": "The address a list's owner chooses for its public page.",
+        "properties": {
+          "slug": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "3 to 40 lower-case letters, digits and single hyphens, not starting\nor ending with one (upper case is lowered); some words are reserved.\n`null` or `\"\"` removes it (the random link keeps working)."
           }
         }
       },
@@ -5214,6 +5514,13 @@
               "string",
               "null"
             ]
+          },
+          "image_url": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "A picture for the public page (`https`); `null` or `\"\"` removes it."
           },
           "is_public": {
             "type": [
@@ -5407,6 +5714,13 @@
             "type": "string",
             "description": "At most 2000 characters."
           },
+          "image_url": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "A picture for the public page and its feeds: an `https` address."
+          },
           "is_public": {
             "type": "boolean",
             "description": "Whether the public link works (default false)."
@@ -5483,6 +5797,14 @@
           "gt",
           "lt",
           "regex"
+        ]
+      },
+      "OpenMode": {
+        "type": "string",
+        "description": "How the reader opens an entry when one of the user's rules asks.",
+        "enum": [
+          "full_text",
+          "website"
         ]
       },
       "Outbound": {
@@ -5651,6 +5973,38 @@
           }
         }
       },
+      "PortableRule": {
+        "type": "object",
+        "description": "A rule as exported and imported: no id, version or order.",
+        "required": [
+          "name",
+          "actions"
+        ],
+        "properties": {
+          "actions": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Action"
+            }
+          },
+          "conditions": {
+            "$ref": "#/components/schemas/Conditions"
+          },
+          "enabled": {
+            "type": "boolean"
+          },
+          "name": {
+            "type": "string"
+          },
+          "scope": {
+            "$ref": "#/components/schemas/RuleScope",
+            "description": "Folder and feed scopes name ids in the exporting account: they import\nonly into the same account."
+          },
+          "trigger": {
+            "$ref": "#/components/schemas/RuleTrigger"
+          }
+        }
+      },
       "Preferences": {
         "type": "object",
         "description": "The account's preferences.",
@@ -5703,6 +6057,29 @@
             ],
             "format": "int64",
             "description": "The version this document was based on (0 if there was none). When\nthe stored version differs, nothing is saved and the answer is 409.\nLeave it out to overwrite whatever is stored."
+          }
+        }
+      },
+      "PreviewSample": {
+        "type": "object",
+        "description": "An entry a preview matched.",
+        "required": [
+          "id",
+          "feed_title"
+        ],
+        "properties": {
+          "feed_title": {
+            "type": "string"
+          },
+          "id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "title": {
+            "type": [
+              "string",
+              "null"
+            ]
           }
         }
       },
@@ -5788,6 +6165,13 @@
           "entries"
         ],
         "properties": {
+          "address": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The address its owner chose, if any: the one to link to."
+          },
           "description": {
             "type": "string"
           },
@@ -5804,6 +6188,13 @@
               "$ref": "#/components/schemas/PublicFeed"
             },
             "description": "The list's feeds, in the owner's order."
+          },
+          "image_url": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The list's picture (`https`), if it has one."
           },
           "next_cursor": {
             "type": [
@@ -6172,6 +6563,121 @@
             ],
             "format": "date-time",
             "description": "Updates only: the `updated_at` you loaded. If the rule changed since\n(another device), the answer is 409 and nothing is saved. Leave it out\nto overwrite."
+          }
+        }
+      },
+      "RuleImport": {
+        "type": "object",
+        "description": "Rules to import, as exported (`PortableRule`); other fields are ignored.",
+        "required": [
+          "rules"
+        ],
+        "properties": {
+          "rules": {
+            "type": "array",
+            "items": {
+              "type": "object"
+            },
+            "description": "At most 200. Each is checked on its own, so one bad rule is reported\nwithout hiding the others."
+          },
+          "skip_invalid": {
+            "type": "boolean",
+            "description": "Import the valid rules even when some aren't. By default nothing is\nimported unless every rule is valid."
+          }
+        }
+      },
+      "RuleImportError": {
+        "type": "object",
+        "description": "Why one rule of an import was refused.",
+        "required": [
+          "index",
+          "message"
+        ],
+        "properties": {
+          "index": {
+            "type": "integer",
+            "description": "Its position in `rules`, from 0.",
+            "minimum": 0
+          },
+          "message": {
+            "type": "string"
+          },
+          "name": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Its name, when it has one."
+          }
+        }
+      },
+      "RuleImportReport": {
+        "type": "object",
+        "required": [
+          "created",
+          "errors"
+        ],
+        "properties": {
+          "created": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Rule"
+            },
+            "description": "The rules created, in order (empty when some were invalid and\n`skip_invalid` was off)."
+          },
+          "errors": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/RuleImportError"
+            }
+          }
+        }
+      },
+      "RulePreview": {
+        "type": "object",
+        "description": "Conditions to count on your recent entries, for the editor's \"matches\nN of the last M\" line. Nothing is saved or changed.",
+        "properties": {
+          "conditions": {
+            "$ref": "#/components/schemas/Conditions"
+          },
+          "limit": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "description": "How many of your newest entries in the scope to look at: 1 to 1,000\n(default 500).",
+            "minimum": 0
+          },
+          "scope": {
+            "$ref": "#/components/schemas/RuleScope",
+            "description": "Default: all subscriptions."
+          }
+        }
+      },
+      "RulePreviewResult": {
+        "type": "object",
+        "required": [
+          "checked",
+          "matched",
+          "samples"
+        ],
+        "properties": {
+          "checked": {
+            "type": "integer",
+            "description": "Entries looked at, newest first (fewer than asked when the scope has\nfewer).",
+            "minimum": 0
+          },
+          "matched": {
+            "type": "integer",
+            "description": "Of those, the ones the conditions match.",
+            "minimum": 0
+          },
+          "samples": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PreviewSample"
+            },
+            "description": "The newest few matches."
           }
         }
       },
@@ -6676,6 +7182,13 @@
             "format": "int32",
             "description": "Only entries from the last this many days (1 to 3650).",
             "minimum": 0
+          },
+          "search": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Search words, as in the timeline's search box (whole words,\n`\"phrases\"`, `or`, `-excluded`); at most 200 characters."
           },
           "unread_only": {
             "type": "boolean",

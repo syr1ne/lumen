@@ -16,6 +16,7 @@ import "./styles/timeline.css";
 import "./styles/accounts.css";
 import "./styles/media.css";
 import "./styles/reader.css";
+import "./styles/rules.css";
 
 const root = document.getElementById("root");
 if (!root) throw new Error("missing #root");

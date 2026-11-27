@@ -238,6 +238,7 @@ pub fn router(state: AppState) -> Router {
                 .delete(lists::delete_list),
         )
         .route("/lists/{id}/slug", post(lists::regenerate_slug))
+        .route("/lists/{id}/address", put(lists::set_address))
         .route("/lists/{id}/feeds", post(lists::add_feeds))
         .route("/lists/{id}/feeds/order", put(lists::reorder_feeds))
         .route("/lists/{id}/feeds/{feed_id}", delete(lists::remove_feed))
@@ -246,6 +247,10 @@ pub fn router(state: AppState) -> Router {
         .route(
             "/public/lists/{slug}/feed.xml",
             get(public::public_list_rss),
+        )
+        .route(
+            "/public/lists/{slug}/feed.json",
+            get(public::public_list_json),
         )
         .route("/public/lists/{slug}/opml", get(public::public_list_opml))
         .route(
@@ -267,6 +272,9 @@ pub fn router(state: AppState) -> Router {
         .route("/proxy/image", get(media::image))
         .route("/rules", get(rules::list_rules).post(rules::create_rule))
         .route("/rules/test", post(rules::test_rule))
+        .route("/rules/preview", post(rules::preview_rule))
+        .route("/rules/import", post(rules::import_rules))
+        .route("/rules/export", get(rules::export_rules))
         .route(
             "/rules/{id}",
             get(rules::get_rule)
@@ -292,6 +300,8 @@ pub fn router(state: AppState) -> Router {
         .fallback(|| async { error::ApiError::not_found() });
     Router::new()
         .nest("/api/v1", api)
+        // Short addresses of a public list's feeds, next to its web page.
+        .route("/l/{slug}/{file}", get(public::short_link))
         .layer(middleware::from_fn_with_state(
             state.clone(),
             auth::require_auth,
@@ -330,16 +340,18 @@ pub fn router(state: AppState) -> Router {
         manage::bulk, manage::stats, manage::refresh, manage::restore_subscriptions,
         manage::restore_folders,
         lists::list_lists, lists::create_list, lists::get_list, lists::update_list,
-        lists::delete_list, lists::regenerate_slug, lists::add_feeds, lists::remove_feed,
-        lists::reorder_feeds,
-        public::public_list, public::public_list_rss, public::public_list_opml,
+        lists::delete_list, lists::regenerate_slug, lists::set_address, lists::add_feeds,
+        lists::remove_feed, lists::reorder_feeds,
+        public::public_list, public::public_list_rss, public::public_list_json,
+        public::public_list_opml,
         public::subscribe_all,
         entries::list_entries, entries::get_entry, entries::set_state, entries::mark_read,
         media::full_text, media::transcript, media::image,
         playback::get_playback, playback::put_playback, playback::recent_playback,
         playback::import_playback,
         rules::list_rules, rules::get_rule, rules::create_rule, rules::update_rule,
-        rules::delete_rule, rules::test_rule, rules::run_rule,
+        rules::delete_rule, rules::test_rule, rules::preview_rule, rules::run_rule,
+        rules::import_rules, rules::export_rules,
         smart_folders::list_smart_folders, smart_folders::get_smart_folder,
         smart_folders::create_smart_folder, smart_folders::update_smart_folder,
         smart_folders::delete_smart_folder, smart_folders::smart_folder_counts,
@@ -408,6 +420,11 @@ mod tests {
             "/api/v1/subscriptions/{id}/refresh",
             "/api/v1/lists/{id}/feeds/order",
             "/api/v1/public/lists/{slug}/feed.xml",
+            "/api/v1/public/lists/{slug}/feed.json",
+            "/api/v1/lists/{id}/address",
+            "/api/v1/rules/preview",
+            "/api/v1/rules/import",
+            "/api/v1/rules/export",
             "/api/v1/rules/{id}/run",
             "/api/v1/smart-folders/counts",
             "/api/v1/account/preferences",

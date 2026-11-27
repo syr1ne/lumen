@@ -280,6 +280,11 @@ pub enum Action {
     Hide,
     /// Send a live notification.
     Notify,
+    /// Fetch the article from its website when the entry arrives (stored
+    /// once for every reader of the feed), and open it in full text.
+    FullText,
+    /// Open the entry's website in the reader instead of the feed's text.
+    OpenWebsite,
     /// Find and replace in the text shown to this user. The stored entry is
     /// unchanged, so search sees the original.
     Rewrite {
@@ -786,7 +791,15 @@ impl CompiledRule {
     pub fn acts_on_arrival(&self) -> bool {
         self.actions
             .iter()
-            .any(|a| a.is_state() || *a == Action::Notify)
+            .any(|a| a.is_state() || matches!(a, Action::Notify | Action::FullText))
+    }
+
+    /// Whether the rule changes how the reader opens an entry (full text or
+    /// the website), which is decided when the entry is served.
+    pub fn sets_open_mode(&self) -> bool {
+        self.actions
+            .iter()
+            .any(|a| matches!(a, Action::FullText | Action::OpenWebsite))
     }
 }
 
@@ -828,6 +841,10 @@ pub struct Outcome {
     pub hide: bool,
     /// Notify (never for a hidden entry).
     pub notify: bool,
+    /// Fetch the full text.
+    pub full_text: bool,
+    /// Open the website in the reader.
+    pub open_website: bool,
 }
 
 impl Outcome {
@@ -848,6 +865,8 @@ pub fn outcome<'a>(rules: impl IntoIterator<Item = &'a CompiledRule>) -> Outcome
             Action::ReadLater => o.read_later = true,
             Action::Hide => o.hide = true,
             Action::Notify => o.notify = true,
+            Action::FullText => o.full_text = true,
+            Action::OpenWebsite => o.open_website = true,
             Action::Rewrite { .. } => {}
         }
     }
@@ -927,14 +946,37 @@ pub struct SmartQuery {
     /// Only entries from the last this many days (1 to 3650).
     #[serde(default)]
     pub max_age_days: Option<u32>,
+    /// Search words, as in the timeline's search box (whole words,
+    /// `"phrases"`, `or`, `-excluded`); at most 200 characters.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub search: Option<String>,
     /// Rule conditions every entry must match.
     #[serde(default)]
     pub conditions: Conditions,
 }
 
+/// Longest smart folder search, in characters (the timeline search's limit).
+pub const MAX_SEARCH_CHARS: usize = 200;
+
 impl SmartQuery {
+    /// The search words, trimmed; `None` when there are none.
+    pub fn search_words(&self) -> Option<&str> {
+        self.search
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+    }
+
     /// Checks the query and compiles its conditions.
     pub fn compile(&self) -> Result<CompiledConditions, InvalidRule> {
+        if self
+            .search_words()
+            .is_some_and(|s| chars(s) > MAX_SEARCH_CHARS)
+        {
+            return invalid(format!(
+                "search words can be at most {MAX_SEARCH_CHARS} characters"
+            ));
+        }
         if self.view.is_some_and(|v| !(0..=5).contains(&v)) {
             return invalid("view must be 0 to 5");
         }
@@ -1077,6 +1119,103 @@ mod tests {
         // Huge compiled programs are refused rather than built.
         assert!(check(vec![], vec![rewrite(r"\w{1000}\w{1000}\w{1000}", true)]).is_err());
         assert!(check(vec![vec![c(Field::EntryTitle, Op::Eq, "x")]], star()).is_ok());
+    }
+
+    #[test]
+    fn each_field_takes_only_its_operators_and_values() {
+        const OPS: [Op; 7] = [
+            Op::Contains,
+            Op::NotContains,
+            Op::Eq,
+            Op::NotEq,
+            Op::Gt,
+            Op::Lt,
+            Op::Regex,
+        ];
+        // A value each kind accepts, so only the operator decides.
+        let good = |f: Field| match f.kind() {
+            FieldKind::Text => "rust",
+            FieldKind::Number => "3",
+            FieldKind::View => "pictures",
+            FieldKind::Status => "starred",
+        };
+        for field in Field::ALL {
+            for op in OPS {
+                let ok = CompiledConditions::compile(&Conditions {
+                    any: vec![vec![c(field, op, good(field))]],
+                })
+                .is_ok();
+                assert_eq!(ok, field.ops().contains(&op), "{field:?} {op:?}");
+            }
+        }
+        // Per kind: text takes anything, numbers need numbers, views and
+        // statuses come from fixed lists (any case for views, 0 to 5 too).
+        let compiles = |f, op, v| {
+            CompiledConditions::compile(&Conditions {
+                any: vec![vec![c(f, op, v)]],
+            })
+            .is_ok()
+        };
+        assert!(compiles(Field::MediaCount, Op::Gt, " 2 "));
+        assert!(compiles(Field::AttachmentDuration, Op::Lt, "90.5"));
+        assert!(!compiles(Field::AttachmentDuration, Op::Lt, ""));
+        assert!(!compiles(Field::MediaCount, Op::Eq, "inf"));
+        assert!(compiles(Field::View, Op::Eq, "Videos"));
+        assert!(compiles(Field::View, Op::NotEq, "5"));
+        assert!(!compiles(Field::View, Op::Eq, "6"));
+        for status in ["read", "unread", "starred", "unstarred"] {
+            assert!(compiles(Field::Status, Op::Eq, status));
+        }
+        assert!(
+            !compiles(Field::Status, Op::Eq, "Read"),
+            "statuses are lower case"
+        );
+        assert!(
+            compiles(Field::Folder, Op::Eq, ""),
+            "an empty text value is allowed"
+        );
+        assert!(!compiles(Field::EntryUrl, Op::Regex, "[a-"));
+        // The editor's field order covers every field exactly once.
+        let mut seen = Field::ALL.to_vec();
+        seen.dedup();
+        assert_eq!(seen.len(), 13);
+    }
+
+    #[test]
+    fn full_text_and_website_actions() {
+        let ft = rule(vec![], vec![Action::FullText]);
+        let web = rule(vec![], vec![Action::OpenWebsite, Action::MarkRead]);
+        let o = outcome([&ft, &web]);
+        assert!(o.full_text && o.open_website && o.mark_read);
+        assert!(!outcome([&ft]).changes_state(), "not a state change");
+        assert!(ft.acts_on_arrival(), "full text is queued on arrival");
+        assert!(ft.sets_open_mode() && web.sets_open_mode());
+        let website_only = rule(vec![], vec![Action::OpenWebsite]);
+        assert!(!website_only.acts_on_arrival(), "decided when served");
+        assert!(!Action::FullText.is_state() && !Action::OpenWebsite.is_state());
+        let actions: Vec<Action> =
+            serde_json::from_str(r#"[{"type": "full_text"}, {"type": "open_website"}]"#).unwrap();
+        assert_eq!(actions, vec![Action::FullText, Action::OpenWebsite]);
+    }
+
+    #[test]
+    fn smart_folder_search_words() {
+        let q: SmartQuery = serde_json::from_str(r#"{"search": "  rust -python "}"#).unwrap();
+        assert_eq!(q.search_words(), Some("rust -python"));
+        assert!(q.compile().is_ok());
+        let blank = SmartQuery {
+            search: Some("   ".into()),
+            ..Default::default()
+        };
+        assert_eq!(blank.search_words(), None);
+        let long = SmartQuery {
+            search: Some("w".repeat(MAX_SEARCH_CHARS + 1)),
+            ..Default::default()
+        };
+        assert!(long.compile().is_err());
+        // Left out of the stored JSON when unset.
+        let json = serde_json::to_value(SmartQuery::default()).unwrap();
+        assert!(json.get("search").is_none());
     }
 
     #[test]

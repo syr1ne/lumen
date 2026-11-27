@@ -713,8 +713,29 @@ export interface paths {
         delete: operations["delete_list"];
         options?: never;
         head?: never;
-        /** Rename, describe, reorder, or make a list public or private. */
+        /** Rename, describe, reorder, picture, or make a list public or private. */
         patch: operations["update_list"];
+        trace?: never;
+    };
+    "/api/v1/lists/{id}/address": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Choose the list's public address (`/l/{slug}`), or remove it with
+         *     `null`. The random link keeps working; a previous chosen address stops
+         *     working at once. 409 when another list has it.
+         */
+        put: operations["set_address"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
         trace?: never;
     };
     "/api/v1/lists/{id}/feeds": {
@@ -911,6 +932,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/public/lists/{slug}/feed.json": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The list's newest entries as a JSON Feed 1.1, to follow in any reader. */
+        get: operations["public_list_json"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/public/lists/{slug}/feed.xml": {
         parameters: {
             query?: never;
@@ -1002,6 +1040,72 @@ export interface paths {
          *     `POST /api/v1/rules/{id}/run` for existing ones.
          */
         post: operations["create_rule"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/rules/export": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Your rules as a file to keep or share (`lumen-rules.json`): what
+         *     `POST /api/v1/rules/import` takes.
+         */
+        get: operations["export_rules"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/rules/import": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Import rules (as exported).
+         * @description Every rule is checked first: shape, conditions, actions, a scope in your
+         *     library, the 200-rule limit. With a problem anywhere nothing is created
+         *     and each problem is listed, unless `skip_invalid` is set: then the valid
+         *     rules are created and the others listed. Imported rules run after yours.
+         */
+        post: operations["import_rules"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/rules/preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Count how many of your recent entries conditions match.
+         * @description For the rule editor's "matches N of the last M entries" while you edit:
+         *     looks at your newest entries in the scope (500 by default, at most
+         *     1,000), and returns the count and the newest few matches. Nothing is
+         *     saved. Limited to 60 previews a minute per account.
+         */
+        post: operations["preview_rule"];
         delete?: never;
         options?: never;
         head?: never;
@@ -1275,6 +1379,12 @@ export interface components {
             /** @enum {string} */
             type: "notify";
         } | {
+            /** @enum {string} */
+            type: "full_text";
+        } | {
+            /** @enum {string} */
+            type: "open_website";
+        } | {
             /** @description Text to find (a regex when `regex` is true). */
             from: string;
             /**
@@ -1461,6 +1571,7 @@ export interface components {
              */
             hidden_at?: string | null;
             language?: string | null;
+            open_mode?: components["schemas"]["OpenMode"] | null;
         };
         EntryPage: {
             entries: components["schemas"]["EntrySummary"][];
@@ -1803,11 +1914,18 @@ export interface components {
         List: {
             /** Format: date-time */
             created_at: string;
+            /**
+             * @description The address the owner chose (`/l/{custom_slug}`), which works next to
+             *     the random one while the list is public.
+             */
+            custom_slug?: string | null;
             description: string;
             /** @description The list's feeds (`feeds.id`, a subscription's `feed_id`) in order. */
             feed_ids: number[];
             /** Format: int64 */
             id: number;
+            /** @description A picture for the public page and its feeds (https). */
+            image_url?: string | null;
             /** @description Whether the public pages (`/api/v1/public/lists/{share_slug}`) answer. */
             is_public: boolean;
             /**
@@ -1827,6 +1945,15 @@ export interface components {
              */
             view_type: number;
         };
+        /** @description The address a list's owner chooses for its public page. */
+        ListAddress: {
+            /**
+             * @description 3 to 40 lower-case letters, digits and single hyphens, not starting
+             *     or ending with one (upper case is lowered); some words are reserved.
+             *     `null` or `""` removes it (the random link keeps working).
+             */
+            slug?: string | null;
+        };
         ListFeeds: {
             /** @description Feed ids (a subscription's `feed_id`). */
             feed_ids: number[];
@@ -1834,6 +1961,8 @@ export interface components {
         /** @description A partial update; a missing field is left as it is. */
         ListPatchBody: {
             description?: string | null;
+            /** @description A picture for the public page (`https`); `null` or `""` removes it. */
+            image_url?: string | null;
             /** @description Turn the public link on or off. */
             is_public?: boolean | null;
             /**
@@ -1916,6 +2045,8 @@ export interface components {
         NewListBody: {
             /** @description At most 2000 characters. */
             description?: string;
+            /** @description A picture for the public page and its feeds: an `https` address. */
+            image_url?: string | null;
             /** @description Whether the public link works (default false). */
             is_public?: boolean;
             /** @description 1 to 200 characters. */
@@ -1955,6 +2086,11 @@ export interface components {
          * @enum {string}
          */
         Op: "contains" | "not_contains" | "eq" | "not_eq" | "gt" | "lt" | "regex";
+        /**
+         * @description How the reader opens an entry when one of the user's rules asks.
+         * @enum {string}
+         */
+        OpenMode: "full_text" | "website";
         /** @description How outbound requests look. */
         Outbound: {
             /**
@@ -2035,6 +2171,19 @@ export interface components {
              */
             position_secs: number;
         };
+        /** @description A rule as exported and imported: no id, version or order. */
+        PortableRule: {
+            actions: components["schemas"]["Action"][];
+            conditions?: components["schemas"]["Conditions"];
+            enabled?: boolean;
+            name: string;
+            /**
+             * @description Folder and feed scopes name ids in the exporting account: they import
+             *     only into the same account.
+             */
+            scope?: components["schemas"]["RuleScope"];
+            trigger?: components["schemas"]["RuleTrigger"];
+        };
         /** @description The account's preferences. */
         Preferences: {
             /** @description Preference name → value. Names and values are the clients' own. */
@@ -2065,6 +2214,13 @@ export interface components {
              */
             version?: number | null;
         };
+        /** @description An entry a preview matched. */
+        PreviewSample: {
+            feed_title: string;
+            /** Format: int64 */
+            id: number;
+            title?: string | null;
+        };
         ProfilePatch: {
             name: string;
         };
@@ -2086,11 +2242,15 @@ export interface components {
         };
         /** @description A public list and a page of its newest entries. */
         PublicListPage: {
+            /** @description The address its owner chose, if any: the one to link to. */
+            address?: string | null;
             description: string;
             /** @description Newest first, 50 at a time. */
             entries: components["schemas"]["PublicEntry"][];
             /** @description The list's feeds, in the owner's order. */
             feeds: components["schemas"]["PublicFeed"][];
+            /** @description The list's picture (`https`), if it has one. */
+            image_url?: string | null;
             /** @description Pass as `cursor` for the next (older) page; absent on the last page. */
             next_cursor?: string | null;
             title: string;
@@ -2241,6 +2401,60 @@ export interface components {
              *     to overwrite.
              */
             updated_at?: string | null;
+        };
+        /** @description Rules to import, as exported (`PortableRule`); other fields are ignored. */
+        RuleImport: {
+            /**
+             * @description At most 200. Each is checked on its own, so one bad rule is reported
+             *     without hiding the others.
+             */
+            rules: Record<string, never>[];
+            /**
+             * @description Import the valid rules even when some aren't. By default nothing is
+             *     imported unless every rule is valid.
+             */
+            skip_invalid?: boolean;
+        };
+        /** @description Why one rule of an import was refused. */
+        RuleImportError: {
+            /** @description Its position in `rules`, from 0. */
+            index: number;
+            message: string;
+            /** @description Its name, when it has one. */
+            name?: string | null;
+        };
+        RuleImportReport: {
+            /**
+             * @description The rules created, in order (empty when some were invalid and
+             *     `skip_invalid` was off).
+             */
+            created: components["schemas"]["Rule"][];
+            errors: components["schemas"]["RuleImportError"][];
+        };
+        /**
+         * @description Conditions to count on your recent entries, for the editor's "matches
+         *     N of the last M" line. Nothing is saved or changed.
+         */
+        RulePreview: {
+            conditions?: components["schemas"]["Conditions"];
+            /**
+             * @description How many of your newest entries in the scope to look at: 1 to 1,000
+             *     (default 500).
+             */
+            limit?: number | null;
+            /** @description Default: all subscriptions. */
+            scope?: components["schemas"]["RuleScope"];
+        };
+        RulePreviewResult: {
+            /**
+             * @description Entries looked at, newest first (fewer than asked when the scope has
+             *     fewer).
+             */
+            checked: number;
+            /** @description Of those, the ones the conditions match. */
+            matched: number;
+            /** @description The newest few matches. */
+            samples: components["schemas"]["PreviewSample"][];
         };
         RuleRun: {
             /** @description Entries looked at (newest first, at most 5,000). */
@@ -2440,6 +2654,11 @@ export interface components {
              * @description Only entries from the last this many days (1 to 3650).
              */
             max_age_days?: number | null;
+            /**
+             * @description Search words, as in the timeline's search box (whole words,
+             *     `"phrases"`, `or`, `-excluded`); at most 200 characters.
+             */
+            search?: string | null;
             /** @description Only unread entries. */
             unread_only?: boolean;
             /**
@@ -3561,8 +3780,8 @@ export interface operations {
                  */
                 q?: string;
                 /**
-                 * @description A smart folder's timeline. Combines only with `unread`, `order`,
-                 *     `cursor` and `limit`. Its pages are filled by checking at most 5,000 entries per
+                 * @description A smart folder's timeline. Combines only with `unread`, `order`, `q`
+                 *     (on top of the folder's own search words), `cursor` and `limit`. Its pages are filled by checking at most 5,000 entries per
                  *     request, so a page can be shorter than `limit` (even empty) and still
                  *     have a `next_cursor`: keep paging until it is absent.
                  */
@@ -4198,6 +4417,56 @@ export interface operations {
             };
         };
     };
+    set_address: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ListAddress"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["List"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Another list has this address */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
     add_feeds: {
         parameters: {
             query?: never;
@@ -4545,6 +4814,43 @@ export interface operations {
             };
         };
     };
+    public_list_json: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/feed+json": Record<string, never>;
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
     public_list_rss: {
         parameters: {
             query?: never;
@@ -4736,6 +5042,95 @@ export interface operations {
                 };
             };
             422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    export_rules: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PortableRule"][];
+                };
+            };
+        };
+    };
+    import_rules: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RuleImport"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RuleImportReport"];
+                };
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    preview_rule: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RulePreview"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RulePreviewResult"];
+                };
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            429: {
                 headers: {
                     [name: string]: unknown;
                 };

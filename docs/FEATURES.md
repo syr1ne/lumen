@@ -69,8 +69,9 @@ phase).
 | Video: YouTube, Vimeo and Bilibili privacy embeds, video files and attachments, autoplay setting, no second player when the article embeds the video; the Videos view plays in the lightbox | | ✅ |
 | Lightbox: wheel, pinch and double-click zoom, pan, swipe, zoom keys, captions, open the entry or original, download (through the server), copy link, share, retry, video slides; Pictures browse the whole list | ✅ | ✅ |
 | Search (Postgres full text; Chinese and Japanese by substring), following the list on screen | ✅ | ✅ |
-| Rules (mark read, star, later, hide, notify, rewrite), smart folders | ✅ | ✅ |
-| Lists with public share links, RSS and OPML; follow a shared list | ✅ | ✅ |
+| Rules (mark read, star, later, hide, notify, rewrite, fetch full text, open the website), smart folders with search words | ✅ | ✅ |
+| Rule editor: typed condition inputs, live "matches N of the last M entries" preview, import / export / copy as JSON, confirmations for run-on-existing and unsaved changes | ✅ | ✅ |
+| Lists with public share links and an address of the owner's choosing (`/l/<address>`), a picture, RSS, JSON Feed and OPML; follow a shared list | ✅ | ✅ |
 
 ## Later
 

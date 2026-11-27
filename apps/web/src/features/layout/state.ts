@@ -168,9 +168,9 @@ export function useReaderState() {
     () => {
       const q = query();
       const s = scope();
-      // A smart folder is a saved search of its own: words don't combine with it.
+      // Words narrow a smart folder too (on top of its own words).
       // Search results keep newest first (legacy hid the sort while searching).
-      return q && s.kind !== "smart"
+      return q
         ? { ...scopeFilter(s, false, false), q }
         : scopeFilter(s, unreadOnly(), sortOrder() === "oldest");
     },

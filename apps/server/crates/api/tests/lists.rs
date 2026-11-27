@@ -678,3 +678,208 @@ async fn public_pages_are_rate_limited(pool: sqlx::PgPool) {
     }
     assert!(limited);
 }
+
+#[sqlx::test(migrator = "lumen_store::MIGRATOR")]
+async fn chosen_addresses_pictures_and_json_feed(pool: sqlx::PgPool) {
+    let c = Client::with_config(
+        pool,
+        ApiConfig {
+            public_url: Some("https://reader.example/".parse().unwrap()),
+            ..Default::default()
+        },
+    );
+    let (a, b) = c.two_users(100).await;
+    let feed = c.follow(&a, "https://one.example/feed", Some("Mine")).await;
+    c.entries(feed, &[("Newest", "n"), ("Older", "o")]).await;
+    let list = c
+        .create_list(
+            &a,
+            json!({"title": "Picks", "is_public": true,
+                   "image_url": "https://img.example/cover.png"}),
+        )
+        .await;
+    assert_eq!(list["image_url"], "https://img.example/cover.png");
+    assert_eq!(list["custom_slug"], Value::Null);
+    let id = list["id"].as_i64().unwrap();
+    let random = list["share_slug"].as_str().unwrap().to_owned();
+    assert_eq!(c.add_feeds(&a, id, &[feed]).await.status, StatusCode::OK);
+    let address = |slug: Value| json!({ "slug": slug });
+    let put = |who: &str, list: i64, body: Value| {
+        let who = who.to_owned();
+        let c = &c;
+        async move {
+            c.send(
+                "PUT",
+                &format!("/api/v1/lists/{list}/address"),
+                Some(&who),
+                Some(body),
+            )
+            .await
+        }
+    };
+
+    // Shape and reserved words are refused with a reason.
+    for bad in ["ab", "has space", "-x-", "a--b", "admin", "RSS", "café"] {
+        let r = put(&a, id, address(json!(bad))).await;
+        assert_eq!(r.status, StatusCode::UNPROCESSABLE_ENTITY, "{bad}");
+        assert!(r.body["message"].as_str().is_some_and(|m| !m.is_empty()));
+    }
+    // Chosen (any case, stored lower), and the list answers there signed
+    // out, while the random link keeps working.
+    let r = put(&a, id, address(json!(" Morning-Picks "))).await;
+    assert_eq!(r.status, StatusCode::OK, "{:?}", r.body);
+    assert_eq!(r.body["custom_slug"], "morning-picks");
+    let page = c.get(&public("morning-picks"), None).await;
+    assert_eq!(page.status, StatusCode::OK);
+    assert_eq!(page.body["title"], "Picks");
+    assert_eq!(page.body["address"], "morning-picks");
+    assert_eq!(page.body["image_url"], "https://img.example/cover.png");
+    assert_eq!(
+        c.get(&public("Morning-Picks"), None).await.status,
+        StatusCode::OK
+    );
+    assert_eq!(c.get(&public(&random), None).await.status, StatusCode::OK);
+    // Someone else's list: not found; someone else's address: taken.
+    let theirs = c
+        .create_list(&b, json!({"title": "Theirs", "is_public": true}))
+        .await["id"]
+        .as_i64()
+        .unwrap();
+    assert_eq!(
+        put(&b, id, address(json!("stolen"))).await.status,
+        StatusCode::NOT_FOUND
+    );
+    let taken = put(&b, theirs, address(json!("morning-picks"))).await;
+    assert_eq!(taken.status, StatusCode::CONFLICT);
+    assert_eq!(taken.body["error"], "address_taken");
+
+    // JSON Feed: valid, linked to the chosen address, with the picture.
+    let feed_json = c.get(&format!("{}/feed.json", public(&random)), None).await;
+    assert_eq!(feed_json.status, StatusCode::OK);
+    assert!(
+        feed_json.headers[header::CONTENT_TYPE]
+            .to_str()
+            .unwrap()
+            .starts_with("application/feed+json")
+    );
+    assert_eq!(
+        feed_json.headers[header::CACHE_CONTROL],
+        "public, max-age=300"
+    );
+    let doc = &feed_json.body;
+    assert_eq!(doc["version"], "https://jsonfeed.org/version/1.1");
+    assert_eq!(doc["title"], "Picks");
+    assert_eq!(
+        doc["home_page_url"],
+        "https://reader.example/l/morning-picks"
+    );
+    assert_eq!(
+        doc["feed_url"],
+        "https://reader.example/api/v1/public/lists/morning-picks/feed.json"
+    );
+    assert_eq!(doc["icon"], "https://img.example/cover.png");
+    let items = doc["items"].as_array().unwrap();
+    assert_eq!(items.len(), 2);
+    assert_eq!(items[0]["title"], "Newest");
+    assert_eq!(items[0]["_source"]["title"], "https://one.example/feed");
+    for item in items {
+        assert!(item["id"].as_str().is_some_and(|s| !s.is_empty()));
+        assert!(item["content_text"].is_string());
+    }
+    // The subscriber's own title for the feed never leaks.
+    assert!(!feed_json.text.contains("Mine"));
+    let parsed = lumen_core::parse_feed(feed_json.text.as_bytes(), "https://x.example/").unwrap();
+    assert_eq!(parsed.entries.len(), 2);
+    // RSS carries the picture too.
+    let rss = c
+        .get(&format!("{}/feed.xml", public("morning-picks")), None)
+        .await;
+    assert!(
+        rss.text
+            .contains("<url>https://img.example/cover.png</url>")
+    );
+
+    // Short links next to the page redirect to the files.
+    for file in ["feed.xml", "feed.json", "opml"] {
+        let r = c.get(&format!("/l/morning-picks/{file}"), None).await;
+        assert_eq!(r.status, StatusCode::PERMANENT_REDIRECT, "{file}");
+        assert_eq!(
+            r.headers[header::LOCATION],
+            format!("/api/v1/public/lists/morning-picks/{file}")
+        );
+    }
+    for bad in [
+        "/l/morning-picks/other",
+        "/l/a%2Fb/feed.xml",
+        "/l/ab/feed.json",
+    ] {
+        assert_eq!(
+            c.get(bad, None).await.status,
+            StatusCode::NOT_FOUND,
+            "{bad}"
+        );
+    }
+
+    // Changing the address retires the old one; clearing leaves the
+    // random link.
+    let moved = put(&a, id, address(json!("evening-picks"))).await;
+    assert_eq!(moved.status, StatusCode::OK);
+    assert_eq!(
+        c.get(&public("morning-picks"), None).await.status,
+        StatusCode::NOT_FOUND
+    );
+    assert_eq!(
+        c.get(&public("evening-picks"), None).await.status,
+        StatusCode::OK
+    );
+    // Now free for others.
+    assert_eq!(
+        put(&b, theirs, address(json!("morning-picks")))
+            .await
+            .status,
+        StatusCode::OK
+    );
+    let cleared = put(&a, id, address(Value::Null)).await;
+    assert_eq!(cleared.body["custom_slug"], Value::Null);
+    assert_eq!(
+        c.get(&public("evening-picks"), None).await.status,
+        StatusCode::NOT_FOUND
+    );
+    assert_eq!(c.get(&public(&random), None).await.status, StatusCode::OK);
+
+    // Pictures: https only; "" or null removes.
+    let patch = |body: Value| {
+        let c = &c;
+        let a = a.clone();
+        async move {
+            c.send(
+                "PATCH",
+                &format!("/api/v1/lists/{id}"),
+                Some(&a),
+                Some(body),
+            )
+            .await
+        }
+    };
+    let r = patch(json!({"image_url": "http://img.example/x.png"})).await;
+    assert_eq!(r.status, StatusCode::UNPROCESSABLE_ENTITY);
+    let r = patch(json!({"image_url": "javascript:alert(1)"})).await;
+    assert_eq!(r.status, StatusCode::UNPROCESSABLE_ENTITY);
+    let r = patch(json!({"title": "Still picks"})).await;
+    assert_eq!(
+        r.body["image_url"], "https://img.example/cover.png",
+        "left alone"
+    );
+    let r = patch(json!({"image_url": ""})).await;
+    assert_eq!(r.status, StatusCode::OK);
+    assert_eq!(r.body["image_url"], Value::Null);
+    let r = c
+        .send(
+            "POST",
+            "/api/v1/lists",
+            Some(&a),
+            Some(json!({"title": "Bad", "image_url": "ftp://x.example/a.png"})),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::UNPROCESSABLE_ENTITY);
+}

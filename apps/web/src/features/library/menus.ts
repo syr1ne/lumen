@@ -36,6 +36,7 @@ import {
   refreshSubscription,
   unsubscribeWithUndo,
 } from "./actions";
+import { shareUrl } from "./share";
 import {
   clearSelection,
   collapseAll,
@@ -253,12 +254,18 @@ export function listMenu(ctx: MenuContext, list: List): MenuSpec {
       run: () => void bulkWithToast(ctx.qc, subs(), { op: "mark_read" }, ""),
     },
     { label: t("list.edit_menu"), icon: "edit", run: () => setListDialog(list.id) },
+    { label: t("list.copy_id"), run: () => void copyText(String(list.id), t("list.copied_id")) },
   ];
   if (list.is_public) {
     items.push({
       label: t("list.copy_link"),
       icon: "copy",
-      run: () => void copyText(`${location.origin}/l/${list.share_slug}`, t("list.copied")),
+      run: () => void copyText(shareUrl(list), t("list.copied")),
+    });
+    items.push({
+      label: t("list.open_page"),
+      icon: "external",
+      run: () => openExternal(shareUrl(list)),
     });
   }
   items.push(SEP, {

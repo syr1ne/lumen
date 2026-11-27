@@ -17,7 +17,7 @@ import {
   setPaletteOpen,
   setSearchOpen,
 } from "../layout/ui";
-import { shareUrl } from "../library/ListDialog";
+import { shareUrl } from "../library/share";
 import { TABS } from "../settings/SettingsPage";
 import { isCustom, keysOf } from "./bindings";
 import type { Command } from "./commands";
@@ -211,8 +211,7 @@ export function Palette(props: { commands: () => Command[]; state: ReaderState }
   const searches = (q: string): Item[] => {
     const scope = props.state.scope();
     const out: Item[] = [];
-    // A smart folder is a saved search: words don't combine with it.
-    if (scope.kind !== "all" && scope.kind !== "smart") {
+    if (scope.kind !== "all") {
       out.push({
         id: "search-here",
         label: t("palette.search_here", {
