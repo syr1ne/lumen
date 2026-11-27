@@ -6,6 +6,7 @@ import { type DeepLink, desktop, onShellEvent } from "./api/desktop";
 import { keys } from "./api/queries";
 import { isDesktop } from "./api/transport";
 import { ConfirmHost } from "./components/Confirm";
+import { SafeModeBanner } from "./components/SafeModeBanner";
 import { Toasts } from "./components/Toasts";
 import { AuthGate } from "./features/auth/AuthGate";
 import { SignIn, SignUp } from "./features/auth/AuthPages";
@@ -99,6 +100,7 @@ function Shell(props: RouteSectionProps) {
       {props.children}
       <Toasts />
       <ConfirmHost />
+      <SafeModeBanner />
       {isDesktop() && <DeepLinks />}
     </>
   );

@@ -78,6 +78,85 @@
         }
       }
     },
+    "/api/v1/account/preferences": {
+      "get": {
+        "tags": [
+          "account"
+        ],
+        "summary": "Get the account's UI preferences.",
+        "description": "An account that never saved any gets an empty document at version 0.",
+        "operationId": "get_preferences",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Preferences"
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "tags": [
+          "account"
+        ],
+        "summary": "Replace the account's UI preferences.",
+        "description": "Send the whole document with the `version` it was based on. If another\ndevice saved in between, the answer is 409 (`stale`) and nothing is\nsaved: load them again, merge, and retry. The other devices hear about a\nsave through the `preferences_changed` event.",
+        "operationId": "put_preferences",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PreferencesPut"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Preferences"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Changed on another device since `version`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Larger than 64 KB",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/account/sessions": {
       "get": {
         "tags": [
@@ -3114,6 +3193,26 @@
           },
           {
             "type": "object",
+            "description": "The account's UI preferences were saved (possibly on another device);\nclients holding an older `version` load them again.",
+            "required": [
+              "version",
+              "type"
+            ],
+            "properties": {
+              "type": {
+                "type": "string",
+                "enum": [
+                  "preferences_changed"
+                ]
+              },
+              "version": {
+                "type": "integer",
+                "format": "int64"
+              }
+            }
+          },
+          {
+            "type": "object",
             "description": "A rule with a \"notify\" action matched a new entry. There is no push\nchannel yet; clients show it while they are open.",
             "required": [
               "entry_id",
@@ -3751,6 +3850,61 @@
           "password": {
             "type": "string",
             "description": "A new random password for the account, shown once. The user's\nsessions and devices were signed out."
+          }
+        }
+      },
+      "Preferences": {
+        "type": "object",
+        "description": "The account's preferences.",
+        "required": [
+          "prefs",
+          "version"
+        ],
+        "properties": {
+          "prefs": {
+            "type": "object",
+            "description": "Preference name → value. Names and values are the clients' own.",
+            "additionalProperties": {},
+            "propertyNames": {
+              "type": "string"
+            }
+          },
+          "updated_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "When they were last saved; `null` until the first save."
+          },
+          "version": {
+            "type": "integer",
+            "format": "int64",
+            "description": "0 until the first save; each save that changes something adds one."
+          }
+        }
+      },
+      "PreferencesPut": {
+        "type": "object",
+        "required": [
+          "prefs"
+        ],
+        "properties": {
+          "prefs": {
+            "type": "object",
+            "description": "The whole document (it replaces the stored one).",
+            "additionalProperties": {},
+            "propertyNames": {
+              "type": "string"
+            }
+          },
+          "version": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "The version this document was based on (0 if there was none). When\nthe stored version differs, nothing is saved and the answer is 409.\nLeave it out to overwrite whatever is stored."
           }
         }
       },

@@ -2,7 +2,6 @@
 // be tested without a page).
 
 import type { Library } from "../../api/client";
-import type { Theme } from "../../lib/prefs";
 import type { Scope } from "../layout/state";
 import type { Tree } from "../library/tree";
 
@@ -46,22 +45,16 @@ export function scopeRow(scope: Scope): TreeKey | undefined {
   return undefined;
 }
 
-/** Tab / Shift+Tab: the next view, wrapping; from a non-view list, the first or last. */
-export function stepView(scope: Scope, delta: number, count = 6): number {
-  if (scope.kind !== "view") return delta > 0 ? 0 : count - 1;
-  return (((scope.view + delta) % count) + count) % count;
-}
-
 /**
- * The theme toggle's next choice: always the opposite of what's on screen,
- * and "match system" whenever that's what the device shows anyway (so the
- * first press works for "system" people on a dark device).
+ * Tab / Shift+Tab: the next view in the strip's order (people reorder and
+ * hide views), wrapping; from a non-view list, the first or last.
  */
-export function toggledTheme(theme: Theme, systemDark: boolean): Theme {
-  const dark = theme === "system" ? systemDark : theme === "dark";
-  const wantDark = !dark;
-  if (wantDark === systemDark) return "system";
-  return wantDark ? "dark" : "light";
+export function stepView(scope: Scope, delta: number, order: readonly number[] = [0, 1, 2, 3, 4, 5]): number {
+  const n = order.length;
+  if (n === 0) return 0;
+  const at = scope.kind === "view" ? order.indexOf(scope.view) : -1;
+  if (at < 0) return (delta > 0 ? order[0] : order[n - 1]) ?? 0;
+  return order[(((at + delta) % n) + n) % n] ?? 0;
 }
 
 /** A folder and all its subfolders. */

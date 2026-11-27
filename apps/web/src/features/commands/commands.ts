@@ -27,7 +27,7 @@ import {
   showShorts,
   sidebarHidden,
   sidebarSide,
-  theme,
+  toggleTheme,
   unreadOnly,
 } from "../../lib/prefs";
 import type { ReaderState } from "../layout/state";
@@ -47,10 +47,11 @@ import {
   setSearchOpen,
   setSmartDialog,
 } from "../layout/ui";
+import { visibleViews } from "../layout/views";
 import { collapsed, setAllCollapsed, toggleFolder } from "../library/Sidebar";
 import { buildTree } from "../library/tree";
 import { runProvided } from "./handlers";
-import { folderAndBelow, scopeRow, stepRow, stepView, type TreeKey, toggledTheme, visibleRows } from "./nav";
+import { folderAndBelow, scopeRow, stepRow, stepView, type TreeKey, visibleRows } from "./nav";
 import { COMMANDS, type CommandDef, type CommandId, type Pane } from "./registry";
 
 export interface Command extends CommandDef {
@@ -66,8 +67,6 @@ export interface TimelineHandle {
 }
 
 const phone = () => typeof matchMedia !== "undefined" && matchMedia("(max-width: 700px)").matches;
-const systemDark = () =>
-  typeof matchMedia !== "undefined" && matchMedia("(prefers-color-scheme: dark)").matches;
 
 /** The sidebar's rows (links), in screen order: the keyboard cursor moves over them. */
 function treeLinks(): HTMLElement[] {
@@ -295,8 +294,8 @@ export function useCommands(state: ReaderState, timeline: () => TimelineHandle |
     },
     "sub.next": () => stepFeed(1),
     "sub.prev": () => stepFeed(-1),
-    "view.next": () => navigate(`/view/${stepView(state.scope(), 1)}`),
-    "view.prev": () => navigate(`/view/${stepView(state.scope(), -1)}`),
+    "view.next": () => navigate(`/view/${stepView(state.scope(), 1, visibleViews())}`),
+    "view.prev": () => navigate(`/view/${stepView(state.scope(), -1, visibleViews())}`),
     "go.all": () => navigate("/"),
     "go.starred": () => navigate("/starred"),
     "go.later": () => navigate("/later"),
@@ -353,7 +352,7 @@ export function useCommands(state: ReaderState, timeline: () => TimelineHandle |
     },
     "layout.side": () => setSidebarSide(sidebarSide() === "right" ? "left" : "right"),
     "layout.wide": () => setLayout(layout() === "wide" ? "auto" : "wide"),
-    "theme.toggle": () => setTheme(toggledTheme(theme(), systemDark())),
+    "theme.toggle": () => toggleTheme(),
     "theme.light": () => setTheme("light"),
     "theme.dark": () => setTheme("dark"),
     "theme.system": () => setTheme("system"),

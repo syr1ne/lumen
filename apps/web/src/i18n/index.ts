@@ -5,7 +5,8 @@ import { createSignal } from "solid-js";
 import en from "../../locales/en.json";
 import ja from "../../locales/ja.json";
 import zhCN from "../../locales/zh-CN.json";
-import { readPref, writePref } from "../lib/storage";
+import { type DateFormat, dateFormat } from "../lib/prefs";
+import { readPref, watchPref, writePref } from "../lib/storage";
 
 export type Key = keyof typeof en;
 export type Locale = "en" | "zh-CN" | "ja";
@@ -34,13 +35,18 @@ function isLocale(v: unknown): v is Locale {
   return v === "en" || v === "zh-CN" || v === "ja";
 }
 
-const saved = readPref("locale");
-const initial: Locale = isLocale(saved)
-  ? saved
-  : typeof navigator === "undefined"
-    ? "en"
-    : pickLocale(navigator.languages);
-const [locale, setLocaleSignal] = createSignal<Locale>(initial);
+function savedLocale(): Locale {
+  const saved = readPref("locale");
+  if (isLocale(saved)) return saved;
+  return typeof navigator === "undefined" ? "en" : pickLocale(navigator.languages);
+}
+const [locale, setLocaleSignal] = createSignal<Locale>(savedLocale());
+// The language follows the account: another device may change it.
+watchPref("locale", () => {
+  const next = savedLocale();
+  setLocaleSignal(next);
+  if (typeof document !== "undefined") document.documentElement.lang = next;
+});
 
 export { locale };
 
@@ -65,7 +71,18 @@ export function tIn(lang: Locale, key: Key, vars?: Vars): string {
   return format(catalogs[lang][key] ?? en[key], vars);
 }
 
-/** "3 minutes ago"-style text in the current locale. */
+/**
+ * A date as 2026-11-25, 25/11/2026 or 11/25/2026 (the date format
+ * preference), optionally with the time, in local time.
+ */
+export function numericDate(date: Date, format: Exclude<DateFormat, "">, withTime: boolean): string {
+  const pad = (n: number) => String(n).padStart(2, "0");
+  const [y, m, d] = [date.getFullYear(), pad(date.getMonth() + 1), pad(date.getDate())];
+  const day = format === "dmy" ? `${d}/${m}/${y}` : format === "mdy" ? `${m}/${d}/${y}` : `${y}-${m}-${d}`;
+  return withTime ? `${day} ${pad(date.getHours())}:${pad(date.getMinutes())}` : day;
+}
+
+/** "3 minutes ago"-style text in the current locale; older dates follow the date format. */
 export function relativeTime(iso: string, now: number = Date.now()): string {
   const seconds = Math.round((new Date(iso).getTime() - now) / 1000);
   const rtf = new Intl.RelativeTimeFormat(locale(), { numeric: "auto", style: "short" });
@@ -74,10 +91,14 @@ export function relativeTime(iso: string, now: number = Date.now()): string {
   if (abs < 3600) return rtf.format(Math.round(seconds / 60), "minute");
   if (abs < 86_400) return rtf.format(Math.round(seconds / 3600), "hour");
   if (abs < 7 * 86_400) return rtf.format(Math.round(seconds / 86_400), "day");
+  const format = dateFormat();
+  if (format) return numericDate(new Date(iso), format, false);
   return new Intl.DateTimeFormat(locale(), { dateStyle: "medium" }).format(new Date(iso));
 }
 
-/** A full date and time in the current locale. */
+/** A full date and time in the current locale (or the date format). */
 export function dateTime(iso: string): string {
+  const format = dateFormat();
+  if (format) return numericDate(new Date(iso), format, true);
   return new Intl.DateTimeFormat(locale(), { dateStyle: "long", timeStyle: "short" }).format(new Date(iso));
 }

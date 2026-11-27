@@ -7,6 +7,7 @@ import { fetchSession, keys, useMeta } from "../../api/queries";
 import { Spinner } from "../../components/Spinner";
 import { toast } from "../../components/Toasts";
 import { t } from "../../i18n";
+import { pullPrefs, startPrefSync } from "../../lib/prefsync";
 import { setNewEntries } from "../layout/ui";
 
 const UserContext = createContext<() => User>();
@@ -32,7 +33,7 @@ export function AuthGate(props: { children: JSX.Element }) {
       <Match when={session.data}>
         {(s) => (
           <UserContext.Provider value={() => s().user}>
-            <Live />
+            <Live user={s().user.id} />
             {props.children}
           </UserContext.Provider>
         )}
@@ -54,13 +55,15 @@ export function AuthGate(props: { children: JSX.Element }) {
   );
 }
 
-/** Keeps the live event stream open while signed in. */
-function Live() {
+/** Keeps the live event stream open and preferences synced while signed in. */
+function Live(props: { user: number }) {
   const qc = useQueryClient();
   const navigate = useNavigate();
+  onMount(() => onCleanup(startPrefSync(props.user)));
   onMount(() =>
     onCleanup(
       connectLiveEvents(qc, {
+        onPreferences: pullPrefs,
         onNewEntries: () => setNewEntries(true),
         onNotify: (e) =>
           toast({

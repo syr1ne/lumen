@@ -41,6 +41,10 @@ phase).
 | Reader, read / star / read later, mark all read | ✅ | ✅ |
 | Live updates (SSE) | ✅ | ✅ |
 | Keyboard shortcuts (one registry of commands, pane focus, rebinding in Settings › Shortcuts with conflict checks), command palette (commands, feeds, folders, smart folders, lists, settings, full-text search), help sheet by category, themes, layouts (three-pane, wide, phone; sidebar side; hide the sidebar) | | ✅ |
+| UI preferences synced to the account (live; theme, phone sidebar side, pane layout and custom CSS stay per device) | ✅ | ✅ |
+| Appearance: accent colour, interface size and font, date format, reduce motion, cursor, dialog dimming, read-entry dimming, thumbnails | | ✅ |
+| Reading typography: article font, size, line height, width, text colour; reset | | ✅ |
+| Reader toolbar and view tab editors (show, hide, reorder); Spotlight keyword and regex highlighting; custom CSS with safe mode (`?safe`); reset this device | | ✅ |
 | Views: Articles, Social, Pictures, Videos (Shorts filter), Audio | ✅ | ✅ (grids, social cards, lightbox, video players, podcast player, transcripts) |
 | Search (Postgres full text; Chinese and Japanese by substring), following the list on screen | ✅ | ✅ |
 | Rules (mark read, star, later, hide, notify, rewrite), smart folders | ✅ | ✅ |

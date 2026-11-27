@@ -101,6 +101,17 @@ reclaimed after ten minutes.
   feed and OPML; it shows no owner data, answers unknown and private links
   alike, is rate-limited per address and cacheable for five minutes.
 
+### UI preferences
+
+`GET/PUT /api/v1/account/preferences` holds one JSON document per account
+(`user_preferences`, migration 0007): a flat map of preference name → JSON
+value that the clients own. The server only bounds it: names of 1-64
+characters from `A-Z a-z 0-9 _ . : -`, at most 256 keys, 64 KB of JSON
+(413 above that). Each save that changes something bumps `version`; a save
+that names an older version is refused with 409 `stale`, so two devices
+never overwrite each other silently. The web client syncs it from
+`lib/prefsync.ts` (see the client section).
+
 ### Live updates
 
 `GET /api/v1/events` is a per-user Server-Sent Events stream. Events name what
@@ -108,6 +119,8 @@ changed, carry no data, and clients refetch:
 
 - `entries_added`, `entries_changed`, `entries_bulk_changed`
 - `library_changed`, `feed_updated`
+- `preferences_changed` (with the new `version`): the account's UI
+  preferences were saved, possibly on another device
 - `resync`, sent when a client fell behind
 
 The hub is an in-process broadcast channel. Multiple replicas would need
@@ -154,7 +167,7 @@ gzip. It is the only UI: browsers load it from the server
 | `src/api` | `schema.d.ts` (generated from `openapi.json`: `pnpm gen:api`; CI checks it), the openapi-fetch client, the transport, query keys, shared queries and mutations (`queries.ts`), live events, the desktop shell's commands and state (`desktop.ts`) |
 | `src/features` | `auth` (sign-in, setup, the desktop connect page), `layout` (the three panes and URL state), `library` (sidebar, feed, folder and list dialogs), `timeline`, `reader`, `media` (players, lightbox, transcripts, feed HTML preparation), `rules` (rules, conditions, smart folders), `public` (a shared list's page), `settings` (one file per tab), `commands` (the command registry, what each command does, custom keys, palette, help) |
 | `src/components` | Shared UI: dialog, confirmation, form status, toasts, icons, spinner |
-| `src/lib` | Preferences, storage, shortcut matching and rebinding rules (conflicts, swap, replace), error text, HTML escaping and safe links |
+| `src/lib` | Preferences (`prefs.ts`) and their storage and account sync (`storage.ts`, `prefsync.ts`), appearance (`appearance.ts`), Spotlight, reorderable cell rows (`cells.ts`), shortcut matching and rebinding rules (conflicts, swap, replace), error text, HTML escaping and safe links |
 | `src/i18n`, `locales/` | `t()` and the English, Simplified Chinese and Japanese strings (CI checks the keys match) |
 
 - **Transport.** Every request goes through one function. In browsers it is
@@ -168,6 +181,20 @@ gzip. It is the only UI: browsers load it from the server
     lists stale, so the list being read never shifts. New entries show a
     button instead.
   - **UI state** (dialogs, drawer, preferences) is in Solid signals.
+  - **Preferences** are read from localStorage (instant first paint, works
+    offline) and synced to the account: everything written through
+    `writePref` syncs except the per-device list in `storage.ts` (theme
+    override, pane layout, the sidebar side chosen on a phone, custom CSS,
+    playback positions, `device.*`). On sign-in, on `preferences_changed` /
+    `resync` and when back online the client loads the account document and
+    merges it per key against the last document it saw: the account wins,
+    except for keys only this device changed, which it then saves with the
+    version (on 409 it loads, merges and retries). The first device to sync
+    an account without a document seeds it.
+  - **Appearance** is CSS custom properties and data attributes on
+    `<html>` (`lib/appearance.ts`, `styles/appearance.css`). Custom CSS goes
+    in its own `<style>`; opening the app with `?safe` keeps it off for the
+    session.
 - **URL.** The scope is in the path (`/`, `/feed/:id`, `/folder/:id`,
   `/starred`, `/later`) and the open entry in `?entry=`. Back, forward and
   links all work.

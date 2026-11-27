@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Library } from "../../api/client";
+import { toggledTheme } from "../../lib/prefs";
 import {
   allConflicts,
   bindKeys,
@@ -17,7 +18,7 @@ import {
 } from "../../lib/shortcuts";
 import { buildTree } from "../library/tree";
 import { shortcutsFor } from "./bindings";
-import { stepRow, stepView, toggledTheme, visibleRows } from "./nav";
+import { stepRow, stepView, visibleRows } from "./nav";
 import { fuzzyScore } from "./Palette";
 import { COMMAND_DEFS, type Pane } from "./registry";
 
@@ -271,6 +272,9 @@ describe("navigation helpers", () => {
     expect(stepView({ kind: "view", view: 0 }, -1)).toBe(5);
     expect(stepView({ kind: "all" }, 1)).toBe(0);
     expect(stepView({ kind: "starred" }, -1)).toBe(5);
+    // Follows the strip's order and skips hidden views.
+    expect(stepView({ kind: "view", view: 2 }, 1, [0, 2, 4])).toBe(4);
+    expect(stepView({ kind: "view", view: 0 }, -1, [0, 2, 4])).toBe(4);
   });
 
   it("steps through the visible sidebar rows", () => {

@@ -1,0 +1,498 @@
+/* Appearance preferences (lib/appearance.ts sets the custom properties and
+   data attributes on <html>) and the Appearance settings tab. */
+
+/* ── Accent ──────────────────────────────────────────────────────────────── */
+:root[data-accent] {
+  --accent: var(--accent-light);
+  --accent-fg: var(--accent-ink-light);
+  --accent-soft: color-mix(in srgb, var(--accent) 9%, transparent);
+  --selected: color-mix(in srgb, var(--accent) 9%, transparent);
+}
+@media (prefers-color-scheme: dark) {
+  :root[data-accent]:not([data-theme="light"]) {
+    --accent: var(--accent-dark);
+    --accent-fg: var(--accent-ink-dark);
+    --accent-soft: color-mix(in srgb, var(--accent) 10%, transparent);
+    --selected: color-mix(in srgb, var(--accent) 10%, transparent);
+  }
+}
+:root[data-accent][data-theme="dark"] {
+  --accent: var(--accent-dark);
+  --accent-fg: var(--accent-ink-dark);
+  --accent-soft: color-mix(in srgb, var(--accent) 10%, transparent);
+  --selected: color-mix(in srgb, var(--accent) 10%, transparent);
+}
+
+/* ── Interface ───────────────────────────────────────────────────────────── */
+/* Interface size: the app is zoomed (its height still fills the window). */
+:root[data-ui-scale] #root {
+  zoom: var(--ui-scale);
+}
+/* "Reduce motion" in the app works like the system setting. */
+:root[data-reduce-motion] {
+  --fast: 0ms;
+  --slow: 0ms;
+}
+:root[data-reduce-motion] .spinner {
+  animation-duration: 3s;
+}
+:root[data-reduce-motion] .live[data-on]::before {
+  animation: none;
+}
+/* Without the hand cursor: the arrow on controls; links keep theirs. */
+:root[data-no-pointer]
+  :is(button, .cell, .button, .icon-button, .toggle, label, select, summary, [role="button"]) {
+  cursor: default;
+}
+:root[data-no-scrim] ::backdrop {
+  background: transparent;
+}
+
+/* ── Lists ───────────────────────────────────────────────────────────────── */
+:root[data-no-dim-read] .entry-row:not(.unread),
+:root[data-no-dim-read] .entry-row:not(.unread) .entry-summary {
+  color: var(--fg);
+}
+:root[data-no-dim-read] .entry-row:not(.unread) .entry-summary {
+  color: var(--muted);
+}
+:root[data-no-dim-read] .tile.video:not(.unread) .tile-title {
+  color: var(--fg);
+}
+:root[data-no-thumbs] .entry-thumb {
+  display: none;
+}
+:root[data-thumbs="original"] .entry-thumb {
+  width: auto;
+  height: auto;
+  max-width: 112px;
+  max-height: 84px;
+  object-fit: contain;
+}
+
+/* ── Reading ─────────────────────────────────────────────────────────────── */
+.article {
+  max-width: var(--measure, 720px);
+}
+.article-title {
+  font-size: var(--title-size, 34px);
+}
+.article-body {
+  font-size: var(--read-size, 18px);
+  line-height: var(--read-lh, 1.68);
+}
+:root[data-reader-color="high_contrast"] .article-body {
+  color: light-dark(#000000, #ffffff);
+}
+:root[data-reader-color="soft"] .article-body {
+  color: var(--muted);
+}
+:root[data-reader-color="warm"] .article-body {
+  color: light-dark(#3b2f22, #e8dcc6);
+}
+/* Phones: the column always fits the screen, the title keeps its size. */
+@media (max-width: 700px) {
+  .article {
+    max-width: none;
+  }
+  .article-title {
+    font-size: 26px;
+  }
+  .article-body {
+    font-size: var(--read-size, 17px);
+  }
+}
+
+/* ── Spotlight ───────────────────────────────────────────────────────────── */
+mark.spot {
+  padding: 0 1px;
+  background: color-mix(in srgb, var(--spot) 28%, transparent);
+  box-shadow: inset 0 -2px 0 color-mix(in srgb, var(--spot) 70%, transparent);
+  color: inherit;
+}
+
+/* ── Safe mode banner ────────────────────────────────────────────────────── */
+.safe-banner {
+  position: fixed;
+  inset-block-end: 12px;
+  inset-inline-start: 12px;
+  z-index: 60;
+  display: flex;
+  align-items: stretch;
+  max-width: calc(100vw - 24px);
+  border: 1px solid var(--line-strong);
+  background: var(--inverse);
+  color: var(--inverse-fg);
+  animation: rise var(--slow) var(--ease);
+}
+[data-side="left"] .safe-banner {
+  inset-inline-start: auto;
+  inset-inline-end: 12px;
+}
+.safe-banner p {
+  align-self: center;
+  margin: 0;
+  padding: 8px 14px;
+}
+@media (max-width: 700px) {
+  /* Above the phone's bottom bar. */
+  .safe-banner {
+    inset-block-end: calc(var(--cell) + 16px);
+  }
+}
+.safe-banner .cell {
+  color: inherit;
+  border-inline-start: 1px solid color-mix(in srgb, var(--inverse-fg) 25%, transparent);
+}
+
+/* ── Settings → Appearance ───────────────────────────────────────────────── */
+.appearance {
+  max-width: 720px;
+  margin: 0 auto;
+  display: grid;
+  gap: 28px;
+}
+.appearance .settings-section {
+  max-width: none;
+  margin: 0;
+  padding: 0;
+}
+.appearance .settings-section h2 {
+  margin: 0;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+.appearance .settings-section h2 .sync-state {
+  color: var(--faint);
+  letter-spacing: 0.1em;
+}
+/* One setting: its name (and hint) above a row of cells. */
+.setting {
+  display: grid;
+  gap: 0;
+  border-bottom: 1px solid var(--line);
+}
+.setting:last-child {
+  border-bottom: 0;
+}
+.setting-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 14px 20px 10px;
+}
+.setting-head .label {
+  color: var(--muted);
+}
+.setting-hint {
+  margin: -4px 20px 10px;
+  color: var(--faint);
+  font-size: 12px;
+}
+/* A hint under a section's heading. */
+.section-hint,
+.custom-css-hint,
+.device-hint {
+  margin: 14px 20px;
+}
+.setting .value {
+  font: 500 11px / 1 var(--mono);
+  color: var(--faint);
+}
+/* Choices: cells sharing rules, wrapping onto more rows on narrow screens.
+   Each cell draws its trailing and bottom rule; the row overlaps the
+   section's own border by 1 px so the outer rules don't double. */
+.choice-cells {
+  display: grid;
+  gap: 0;
+  min-width: 0;
+  grid-template-columns: repeat(auto-fit, minmax(min(140px, 100%), 1fr));
+  margin-inline-end: -1px;
+  margin-block-end: -1px;
+  border-top: 1px solid var(--line);
+}
+.choice-cells > .cell {
+  justify-content: flex-start;
+  min-height: var(--cell);
+  padding: 10px 16px;
+  border-inline-end: 1px solid var(--line);
+  border-bottom: 1px solid var(--line);
+  text-align: start;
+  line-height: 1.3;
+  letter-spacing: 0.08em;
+}
+.choice-cells > .cell:has(input:checked) {
+  background: var(--inverse);
+  color: var(--inverse-fg);
+}
+.choice-cells > .cell:has(input:focus-visible),
+.swatch-cells > .swatch:has(input:focus-visible) {
+  outline: 2px solid var(--accent);
+  outline-offset: -3px;
+}
+.choice-cells.fonts > .cell [data-font] {
+  text-transform: none;
+  letter-spacing: 0;
+  font-size: 14px;
+}
+.choice-cells > .cell .sample {
+  font-size: 15px;
+  text-transform: none;
+  letter-spacing: 0;
+}
+/* A switch row: the whole row is the hit target. */
+.switch-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  width: 100%;
+  min-height: var(--cell);
+  padding: 8px 20px;
+  border: 0;
+  border-bottom: 1px solid var(--line);
+  background: transparent;
+  color: var(--fg);
+  font: inherit;
+  text-align: start;
+  cursor: pointer;
+  transition: background var(--fast) var(--ease);
+}
+.switch-row:last-child {
+  border-bottom: 0;
+}
+.switch-row small {
+  display: block;
+  color: var(--faint);
+  font-size: 12px;
+}
+.switch-row .switch-mark {
+  flex: none;
+  min-width: 56px;
+  padding: 6px 8px;
+  border: 1px solid var(--line-strong);
+  color: var(--muted);
+  font: 500 10px / 1 var(--mono);
+  letter-spacing: 0.14em;
+  text-align: center;
+  text-transform: uppercase;
+}
+.switch-row[aria-checked="true"] .switch-mark {
+  border-color: var(--inverse);
+  background: var(--inverse);
+  color: var(--inverse-fg);
+}
+@media (hover: hover) {
+  .switch-row:hover {
+    background: var(--hover);
+  }
+}
+/* Accent swatches: square cells with the colour filling them. */
+.swatch-cells {
+  display: flex;
+  gap: 0;
+  min-width: 0;
+  flex-wrap: wrap;
+  margin-block-end: -1px;
+  border-top: 1px solid var(--line);
+}
+.swatch-cells > .swatch {
+  position: relative;
+  width: var(--cell);
+  height: var(--cell);
+  border: 0;
+  border-inline-end: 1px solid var(--line);
+  border-bottom: 1px solid var(--line);
+  padding: 9px;
+  background: transparent;
+  cursor: pointer;
+}
+.swatch-cells .swatch-fill {
+  display: block;
+  width: 100%;
+  height: 100%;
+  background: var(--swatch);
+}
+.swatch-cells > .swatch:is(:has(input:checked), [data-checked]) {
+  background: var(--inverse);
+}
+.swatch-cells > .swatch:is(:has(input:checked), [data-checked]) .swatch-fill {
+  outline: 2px solid var(--inverse-fg);
+  outline-offset: -4px;
+}
+.swatch-cells .swatch-custom {
+  position: relative;
+  display: grid;
+  place-items: center;
+  color: var(--muted);
+}
+.swatch-cells .swatch-custom input[type="color"] {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+  padding: 0;
+  border: 0;
+  opacity: 0;
+  cursor: pointer;
+}
+.setting-field {
+  padding: 0 20px 14px;
+}
+.setting input[type="range"] {
+  min-height: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  accent-color: var(--accent);
+}
+.range-row {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 0 20px 16px;
+}
+.range-row .value {
+  flex: none;
+  min-width: 48px;
+  text-align: end;
+}
+/* The reading preview: what the settings do, as you change them. */
+.reading-preview {
+  border-top: 1px solid var(--line);
+  padding: 20px;
+  background: var(--bg);
+}
+.reading-preview .article-body {
+  max-width: var(--measure, 720px);
+}
+.reading-preview .article-body p {
+  margin: 0;
+}
+/* Reorderable cell lists (reader toolbar, view tabs). */
+.order-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  border-top: 1px solid var(--line);
+}
+.order-list li {
+  display: flex;
+  align-items: stretch;
+  min-height: var(--cell);
+  border-bottom: 1px solid var(--line);
+  animation: fade var(--fast) var(--ease);
+}
+.order-list li:last-child {
+  border-bottom: 0;
+}
+.order-list .order-name {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 0 20px;
+}
+.order-list li[data-hidden] .order-name {
+  color: var(--faint);
+  text-decoration: line-through;
+}
+.order-list .icon-button,
+.order-list .toggle {
+  height: auto;
+  min-height: var(--cell);
+  border: 0;
+  border-inline-start: 1px solid var(--line);
+}
+.order-list .toggle {
+  min-width: 84px;
+}
+.order-list .fixed-note {
+  align-self: center;
+  padding: 0 16px;
+  color: var(--faint);
+}
+.rot-up {
+  transform: rotate(90deg);
+}
+.rot-down {
+  transform: rotate(-90deg);
+}
+/* Spotlight rules. */
+.spot-rules {
+  border-top: 1px solid var(--line);
+}
+.spot-rule {
+  display: grid;
+  border-bottom: 1px solid var(--line);
+  animation: rise var(--fast) var(--ease);
+}
+.spot-rule .cells {
+  flex-wrap: wrap;
+}
+.spot-rule input[type="text"] {
+  flex: 1 1 180px;
+  min-height: var(--cell);
+  border: 0;
+  background: transparent;
+}
+.spot-rule .cells > .toggle,
+.spot-rule .cells > .icon-button {
+  height: auto;
+  min-height: var(--cell);
+  border: 0;
+  border-inline-start: 1px solid var(--line);
+}
+.spot-rule .swatch-cells {
+  border-top: 1px solid var(--line);
+}
+.spot-rule .swatch-cells > .swatch {
+  width: 40px;
+  height: 40px;
+  padding: 8px;
+}
+.spot-rule .form-error {
+  padding: 8px 20px;
+  border-top: 1px solid var(--line);
+}
+.spot-preview {
+  margin: 0;
+  padding: 16px 20px;
+  border-top: 1px solid var(--line);
+  color: var(--muted);
+}
+.section-actions {
+  display: flex;
+  flex-wrap: wrap;
+  border-top: 1px solid var(--line);
+}
+.section-actions > .cell {
+  border-inline-end: 1px solid var(--line);
+}
+.css-editor {
+  display: block;
+  min-height: 200px;
+  border: 0;
+  border-top: 1px solid var(--line);
+  font: 12.5px / 1.55 var(--mono);
+  resize: vertical;
+}
+@media (max-width: 700px) {
+  .setting-head,
+  .switch-row,
+  .order-list .order-name {
+    padding-inline: 14px;
+  }
+  .setting-hint {
+    margin-inline: 14px;
+  }
+  .range-row,
+  .setting-field {
+    padding-inline: 14px;
+  }
+}

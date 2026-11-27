@@ -1,7 +1,11 @@
-// Appearance and reading preferences (per device), as Solid signals.
+// Appearance and reading preferences, as Solid signals. They are saved
+// through lib/storage.ts, so they sync to the account except the per-device
+// ones (theme, phone sidebar side, pane layout, custom CSS), and they update
+// live when another device changes them.
 
 import { createEffect, createRoot, createSignal } from "solid-js";
-import { readPref, writePref } from "./storage";
+import { type CellChoice, isCellChoice } from "./cells";
+import { readPref, removePref, watchPref, writePref } from "./storage";
 
 export type Theme = "system" | "light" | "dark";
 export type Side = "left" | "right";
@@ -9,8 +13,12 @@ export type Side = "left" | "right";
 export type Layout = "auto" | "three" | "wide";
 
 function pref<T>(name: string, fallback: T, valid: (v: unknown) => v is T) {
-  const saved = readPref(name);
-  const [get, set] = createSignal<T>(valid(saved) ? saved : fallback);
+  const read = () => {
+    const saved = readPref(name);
+    return valid(saved) ? saved : fallback;
+  };
+  const [get, set] = createSignal<T>(read());
+  watchPref(name, () => set(() => read()));
   const update = (v: T) => {
     set(() => v);
     writePref(name, v);
@@ -23,11 +31,66 @@ const oneOf =
   (v: unknown): v is T =>
     typeof v === "string" && (values as string[]).includes(v);
 const isBool = (v: unknown): v is boolean => typeof v === "boolean";
+const isString = (v: unknown): v is string => typeof v === "string";
+const inRange =
+  (min: number, max: number) =>
+  (v: unknown): v is number =>
+    typeof v === "number" && Number.isFinite(v) && v >= min && v <= max;
+const isSide = oneOf<Side>("left", "right");
+
+// ── Per device ───────────────────────────────────────────────────────────
 
 export const [theme, setTheme] = pref<Theme>("theme", "system", oneOf("system", "light", "dark"));
-/** The sidebar sits on the right by default; the layout mirrors with it. */
-export const [sidebarSide, setSidebarSide] = pref<Side>("sidebarSide", "right", oneOf("left", "right"));
 export const [layout, setLayout] = pref<Layout>("layout", "auto", oneOf("auto", "three", "wide"));
+/** Custom CSS for the whole app (per device: broken CSS can't spread). */
+export const [customCss, setCustomCss] = pref("customCss", "", isString);
+/** The longest custom CSS kept. */
+export const CUSTOM_CSS_MAX = 50_000;
+
+/** Whether the device prefers dark right now. */
+const darkQuery = typeof matchMedia === "function" ? matchMedia("(prefers-color-scheme: dark)") : undefined;
+const [systemDark, setSystemDark] = createSignal(darkQuery?.matches ?? false);
+darkQuery?.addEventListener("change", (e) => setSystemDark(e.matches));
+
+/**
+ * The theme button's next choice: always the opposite of what is on screen,
+ * and "system" whenever that is what the device shows anyway.
+ */
+export function toggledTheme(current: Theme, deviceDark: boolean): Theme {
+  const dark = current === "system" ? deviceDark : current === "dark";
+  const want = !dark;
+  if (want === deviceDark) return "system";
+  return want ? "dark" : "light";
+}
+
+/** Flips what is on screen between light and dark (the theme command). */
+export function toggleTheme(): void {
+  setTheme(toggledTheme(theme(), systemDark()));
+}
+
+// ── Synced to the account ────────────────────────────────────────────────
+
+/** Phones (the layout breakpoint), where the sidebar side is per device. */
+const phoneQuery = typeof matchMedia === "function" ? matchMedia("(max-width: 700px)") : undefined;
+export const [isPhone, setIsPhone] = createSignal(phoneQuery?.matches ?? false);
+phoneQuery?.addEventListener("change", (e) => setIsPhone(e.matches));
+
+const [accountSide, setAccountSide] = pref<Side>("sidebarSide", "right", isSide);
+const [phoneSide, setPhoneSide] = pref<Side | null>(
+  "phoneSidebarSide",
+  null,
+  (v): v is Side | null => v === null || isSide(v),
+);
+/**
+ * The sidebar sits on the right by default; the layout mirrors with it. The
+ * account's choice applies everywhere except on a phone that picked its own.
+ */
+export const sidebarSide = (): Side => (isPhone() ? (phoneSide() ?? accountSide()) : accountSide());
+export function setSidebarSide(side: Side): void {
+  if (isPhone()) setPhoneSide(side);
+  else setAccountSide(side);
+}
+
 /** The sidebar is hidden on wide screens (⌘B). */
 export const [sidebarHidden, setSidebarHidden] = pref("sidebarHidden", false, isBool);
 export const [markReadOnOpen, setMarkReadOnOpen] = pref("markReadOnOpen", true, isBool);
@@ -36,6 +99,103 @@ export const [unreadOnly, setUnreadOnly] = pref("unreadOnly", false, isBool);
 export const [proxyImages, setProxyImages] = pref("proxyImages", false, isBool);
 /** Show YouTube Shorts in the Videos view. */
 export const [showShorts, setShowShorts] = pref("showShorts", false, isBool);
+
+// Look
+/** Accent: "" for Lumen's own, a preset name (ACCENTS) or `#rrggbb`. */
+export const [accent, setAccent] = pref("accent", "", isString);
+/** Interface size (page zoom). */
+export const UI_SCALES = [0.9, 1, 1.1, 1.2] as const;
+export const [uiScale, setUiScale] = pref("uiScale", 1, inRange(0.8, 1.3));
+/** Fonts: "" for the default, `sans`, `serif`, `mono` or a font's name. */
+export const [uiFont, setUiFont] = pref("uiFont", "", isString);
+export const [dateFormat, setDateFormat] = pref<DateFormat>("dateFormat", "", oneOf("", "ymd", "dmy", "mdy"));
+export type DateFormat = "" | "ymd" | "dmy" | "mdy";
+/** Turns animations off even when the system doesn't ask for less motion. */
+export const [reduceMotion, setReduceMotion] = pref("reduceMotion", false, isBool);
+/** A hand cursor on buttons and other clickable things. */
+export const [pointerCursor, setPointerCursor] = pref("pointerCursor", true, isBool);
+/** Dims the page behind dialogs. */
+export const [dimDialogs, setDimDialogs] = pref("dimDialogs", true, isBool);
+
+// Lists
+export const [dimRead, setDimRead] = pref("dimRead", true, isBool);
+export const [showThumbnails, setShowThumbnails] = pref("showThumbnails", true, isBool);
+export type ThumbShape = "square" | "original";
+export const [thumbShape, setThumbShape] = pref<ThumbShape>(
+  "thumbShape",
+  "square",
+  oneOf("square", "original"),
+);
+
+// Reading
+export const [readerFont, setReaderFont] = pref("readerFont", "", isString);
+export const READER_SIZE = { min: 14, max: 26, fallback: 18 } as const;
+export const [readerSize, setReaderSize] = pref("readerSize", READER_SIZE.fallback, inRange(10, 40));
+export const LINE_HEIGHTS = [1.25, 1.4, 1.55, 1.68, 2] as const;
+export const [readerLineHeight, setReaderLineHeight] = pref("readerLineHeight", 1.68, inRange(1, 3));
+export type ReaderWidth = "standard" | "wide" | "wider" | "full";
+export const [readerWidth, setReaderWidth] = pref<ReaderWidth>(
+  "readerWidth",
+  "standard",
+  oneOf("standard", "wide", "wider", "full"),
+);
+export type ReaderColor = "default" | "high_contrast" | "soft" | "warm";
+export const [readerColor, setReaderColor] = pref<ReaderColor>(
+  "readerColor",
+  "default",
+  oneOf("default", "high_contrast", "soft", "warm"),
+);
+
+// Rows of cells
+const noChoice = { order: [], hidden: [] };
+/** Reader toolbar cells: order and hidden ones (features/reader/tools.ts). */
+export const [readerTools, setReaderTools] = pref<CellChoice<string>>(
+  "readerToolbar",
+  noChoice,
+  isCellChoice((v): v is string => typeof v === "string"),
+);
+/** View strip cells: order and hidden views (Articles stays first). */
+export const [viewTabs, setViewTabs] = pref<CellChoice<number>>(
+  "viewTabs",
+  noChoice,
+  isCellChoice((v): v is number => Number.isInteger(v)),
+);
+
+/** Spotlight: words or patterns highlighted in lists and articles (lib/spotlight.ts). */
+export interface SpotRule {
+  enabled: boolean;
+  pattern: string;
+  /** `pattern` is a JavaScript regular expression. */
+  regex: boolean;
+  caseSensitive: boolean;
+  /** `#rrggbb`. */
+  color: string;
+}
+const isSpotRule = (v: unknown): v is SpotRule => {
+  const r = v as Partial<SpotRule> | null;
+  return (
+    !!r &&
+    typeof r === "object" &&
+    typeof r.pattern === "string" &&
+    typeof r.enabled === "boolean" &&
+    typeof r.regex === "boolean" &&
+    typeof r.caseSensitive === "boolean" &&
+    typeof r.color === "string"
+  );
+};
+export const [spotRules, setSpotRules] = pref<SpotRule[]>(
+  "spotlight",
+  [],
+  (v): v is SpotRule[] => Array.isArray(v) && v.every(isSpotRule),
+);
+
+/** The reading preferences "Reset reading" puts back to their defaults. */
+export const READING_PREFS = ["readerFont", "readerSize", "readerLineHeight", "readerWidth", "readerColor"];
+export function resetPrefs(names: readonly string[]): void {
+  for (const name of names) removePref(name);
+}
+
+// ── Applying them ────────────────────────────────────────────────────────
 
 /** Applies the theme (and the sidebar side) to <html>, which the CSS follows. */
 export function applyTheme(): void {

@@ -19,6 +19,7 @@ pub mod limits;
 pub mod lists;
 pub mod media;
 pub mod meta;
+pub mod preferences;
 pub mod public;
 pub mod rules;
 pub mod settings;
@@ -138,6 +139,10 @@ pub fn router(state: AppState) -> Router {
         .route("/account/password", post(account::change_password))
         .route("/account/sessions", get(account::sessions))
         .route("/account/sessions/{id}", delete(account::revoke_session))
+        .route(
+            "/account/preferences",
+            get(preferences::get_preferences).put(preferences::put_preferences),
+        )
         .route("/admin/users", get(admin::list_users))
         .route(
             "/admin/users/{id}",
@@ -258,6 +263,7 @@ pub fn router(state: AppState) -> Router {
         account::signup, account::login, account::logout, account::session,
         account::update_profile, account::change_password, account::sessions,
         account::revoke_session,
+        preferences::get_preferences, preferences::put_preferences,
         admin::list_users, admin::update_user, admin::delete_user, admin::reset_password,
         admin::list_invites, admin::create_invite, admin::delete_invite,
         settings::get_settings, settings::put_settings,
@@ -344,6 +350,7 @@ mod tests {
             "/api/v1/public/lists/{slug}/feed.xml",
             "/api/v1/rules/{id}/run",
             "/api/v1/smart-folders/counts",
+            "/api/v1/account/preferences",
         ] {
             assert!(paths.iter().any(|p| *p == expected), "{expected} missing");
         }
