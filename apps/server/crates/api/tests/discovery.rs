@@ -385,6 +385,26 @@ async fn opml_preview_marks_feeds_and_imports_only_the_chosen(pool: sqlx::PgPool
     assert!(urls.contains(&"https://b.example/feed".to_owned()));
     assert!(!urls.contains(&"https://a.example/feed".to_owned()));
 
+    // A feed listed twice is imported from its first folder only.
+    let r = c
+        .send(
+            "POST",
+            "/api/v1/opml/import",
+            &me,
+            Some(json!({"opml": OPML, "include": ["https://a.example/feed"]})),
+        )
+        .await;
+    assert_eq!(r.body["added"], 1, "{:?}", r.body);
+    let library = c.send("GET", "/api/v1/library", &me, None).await.body;
+    assert!(
+        !library["folders"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|f| f["name"] == "News"),
+        "News only held the duplicate"
+    );
+
     // Neither or both, and broken files.
     let r = c
         .send("POST", "/api/v1/opml/preview", &me, Some(json!({})))

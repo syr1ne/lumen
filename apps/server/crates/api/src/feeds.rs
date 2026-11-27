@@ -180,8 +180,10 @@ pub async fn import_opml_selected(
 ) -> ApiResult<Json<ImportReport>> {
     let mut doc = parse_opml(&body.opml)?;
     if let Some(include) = body.include {
-        let include: HashSet<String> = include.into_iter().collect();
-        doc.root = opml::retain_feeds(doc.root, &|u| include.contains(u));
+        // Each chosen address once: a later copy (the preview's
+        // "duplicate") would otherwise create its folder for nothing.
+        let left = std::cell::RefCell::new(include.into_iter().collect::<HashSet<String>>());
+        doc.root = opml::retain_feeds(doc.root, &|u| left.borrow_mut().remove(u));
     }
     Ok(Json(import_doc(&s, me.id, doc).await?))
 }
