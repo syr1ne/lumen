@@ -1,12 +1,13 @@
-import { A } from "@solidjs/router";
+import { A, useLocation, useNavigate } from "@solidjs/router";
+import { useQueryClient } from "@tanstack/solid-query";
 import { createMemo, createSignal, For, type JSX, Show } from "solid-js";
-import type { Subscription } from "../../api/client";
+import type { Folder, Subscription } from "../../api/client";
 import { useLibrary, useSmartCounts, useSmartFolders } from "../../api/queries";
 import { Icon, type IconName } from "../../components/Icon";
+import { type MenuSpec, menuTrigger, openMenu } from "../../components/Menu";
 import { t } from "../../i18n";
 import { setSidebarSide, sidebarSide } from "../../lib/prefs";
 import { displayKeys } from "../../lib/shortcuts";
-import { readPref, writePref } from "../../lib/storage";
 import {
   setAddFeedOpen,
   setDrawerOpen,
@@ -16,19 +17,33 @@ import {
   setPaletteOpen,
   setSmartDialog,
 } from "../layout/ui";
-import { buildTree, type FolderNode } from "./tree";
-
-const saved = readPref("collapsedFolders");
-const [collapsed, setCollapsed] = createSignal<Set<number>>(
-  new Set(Array.isArray(saved) ? saved.filter((n): n is number => typeof n === "number") : []),
-);
-function toggleFolder(id: number) {
-  const next = new Set(collapsed());
-  if (next.has(id)) next.delete(id);
-  else next.add(id);
-  setCollapsed(next);
-  writePref("collapsedFolders", [...next]);
-}
+import { imageSrc } from "../media/media";
+import {
+  feedMenu,
+  folderMenu,
+  listMenu,
+  type MenuContext,
+  selectionMenu,
+  sidebarOptionsMenu,
+  smartFolderMenu,
+} from "./menus";
+import {
+  clearSelection,
+  collapseAll,
+  collapsed,
+  expandAll,
+  groupSites,
+  hideReadFeeds,
+  openGroups,
+  type RowKey,
+  selection,
+  selectRange,
+  subscriptionSort,
+  toggleFolder,
+  toggleGroup,
+  toggleSelected,
+} from "./sidebarState";
+import { buildTree, type FolderNode, groupBySite, isSiteGroup, type SiteGroup } from "./tree";
 
 function Count(props: { n: number; atLeast?: boolean }) {
   return (
@@ -41,7 +56,27 @@ function Count(props: { n: number; atLeast?: boolean }) {
   );
 }
 
-/** A sidebar row with an edit button (smart folders, lists). */
+/** A feed's icon through the image-proxy preference; the RSS glyph when it has none or it fails. */
+export function Favicon(props: { src: string | null | undefined }) {
+  const [failed, setFailed] = createSignal<string>();
+  const src = () => (props.src && props.src !== failed() ? props.src : undefined);
+  return (
+    <Show when={src()} fallback={<Icon name="rss" size={16} />}>
+      {(url) => (
+        <img
+          class="favicon"
+          src={imageSrc(url())}
+          alt=""
+          loading="lazy"
+          referrerpolicy="no-referrer"
+          onError={() => setFailed(url())}
+        />
+      )}
+    </Show>
+  );
+}
+
+/** A sidebar row with an edit button and a context menu (smart folders, lists). */
 function EditableLink(props: {
   href: string;
   icon: IconName;
@@ -50,9 +85,10 @@ function EditableLink(props: {
   atLeast?: boolean;
   editLabel: string;
   onEdit: () => void;
+  menu: () => MenuSpec;
 }) {
   return (
-    <div class="tree-row">
+    <div class="tree-row" ref={(el) => menuTrigger(el, () => props.menu())}>
       <A href={props.href} class="nav-item" activeClass="active" onClick={() => setDrawerOpen(false)}>
         <Icon name={props.icon} size={16} />
         <span class="nav-label">{props.label}</span>
@@ -81,26 +117,62 @@ function NavLink(props: { href: string; icon: IconName; label: string; count?: n
   );
 }
 
-function FeedItem(props: { sub: Subscription }) {
+interface RowProps {
+  ctx: MenuContext;
+  /** Every visible row in order, for shift-click ranges. */
+  order: () => RowKey[];
+}
+
+/** Plain click navigates; ⌘/Ctrl-click and Shift-click select instead. */
+function selectOnClick(e: MouseEvent, key: RowKey, order: () => RowKey[]): boolean {
+  if (e.metaKey || e.ctrlKey) {
+    e.preventDefault();
+    toggleSelected(key);
+    return true;
+  }
+  if (e.shiftKey) {
+    e.preventDefault();
+    selectRange(key, order());
+    return true;
+  }
+  clearSelection();
+  setDrawerOpen(false);
+  return false;
+}
+
+/** The menu for a row: the selection's when the row is part of it, else the row's own. */
+function rowMenu(ctx: MenuContext, key: RowKey, own: () => MenuSpec): MenuSpec {
+  if (selection().size > 1 && selection().has(key)) return selectionMenu(ctx);
+  if (selection().size > 0 && !selection().has(key)) clearSelection();
+  return own();
+}
+
+function FeedItem(props: RowProps & { sub: Subscription }) {
+  const key = (): RowKey => `s${props.sub.id}`;
   return (
-    <div class="tree-row">
+    <div
+      class="tree-row"
+      data-selected={selection().has(key()) ? "" : undefined}
+      ref={(el) => menuTrigger(el, () => rowMenu(props.ctx, key(), () => feedMenu(props.ctx, props.sub)))}
+    >
       <A
         href={`/feed/${props.sub.feed_id}`}
         class="nav-item feed"
         activeClass="active"
         title={props.sub.last_error ? t("feed.error", { error: props.sub.last_error }) : props.sub.title}
-        onClick={() => setDrawerOpen(false)}
+        onClick={(e) => selectOnClick(e, key(), props.order)}
       >
-        <Show when={props.sub.image} fallback={<Icon name="rss" size={16} />}>
-          <img
-            class="favicon"
-            src={props.sub.image ?? ""}
-            alt=""
-            loading="lazy"
-            referrerpolicy="no-referrer"
-          />
-        </Show>
+        <Favicon src={props.sub.image} />
         <span class="nav-label">{props.sub.title}</span>
+        <Show when={selection().has(key())}>
+          <span class="visually-hidden">{t("library.is_selected")}</span>
+        </Show>
+        <Show when={props.sub.paused}>
+          <span class="feed-paused" title={t("feed.is_paused")}>
+            <Icon name="pause" size={12} />
+            <span class="visually-hidden">{t("feed.is_paused")}</span>
+          </span>
+        </Show>
         <Show when={props.sub.error_count > 0}>
           <span class="feed-error" title={t("feed.has_error")}>
             !<span class="visually-hidden">{t("feed.has_error")}</span>
@@ -120,11 +192,84 @@ function FeedItem(props: { sub: Subscription }) {
   );
 }
 
-function FolderItem(props: { node: FolderNode }): JSX.Element {
-  const open = () => !collapsed().has(props.node.folder.id);
+/** "3 feeds from example.com": a closed group of feeds from one website. */
+function SiteGroupItem(props: RowProps & { group: SiteGroup }) {
+  const open = () => openGroups().has(props.group.key);
   return (
     <li>
-      <div class="tree-row">
+      <div class="tree-row site-group">
+        <button
+          type="button"
+          class="twisty"
+          aria-expanded={open()}
+          aria-label={open() ? t("folder.collapse") : t("folder.expand")}
+          onClick={() => toggleGroup(props.group.key)}
+        >
+          <Icon name="chevron" size={14} />
+        </button>
+        <button type="button" class="nav-item group-label" onClick={() => toggleGroup(props.group.key)}>
+          <Favicon src={props.group.subscriptions.find((s) => s.image)?.image} />
+          <span class="nav-label">
+            {t("library.site_group", { n: props.group.subscriptions.length, host: props.group.host })}
+          </span>
+          <Count n={props.group.unread} />
+        </button>
+      </div>
+      <Show when={open()}>
+        <ul class="tree">
+          <For each={props.group.subscriptions}>
+            {(sub) => (
+              <li>
+                <FeedItem sub={sub} ctx={props.ctx} order={props.order} />
+              </li>
+            )}
+          </For>
+        </ul>
+      </Show>
+    </li>
+  );
+}
+
+/** A folder's feeds, grouped by website when asked. */
+function Subscriptions(props: RowProps & { subs: Subscription[]; scope: string }) {
+  const rows = () => (groupSites() ? groupBySite(props.subs, props.scope) : props.subs);
+  return (
+    <For each={rows()}>
+      {(row) =>
+        isSiteGroup(row) ? (
+          <SiteGroupItem group={row} ctx={props.ctx} order={props.order} />
+        ) : (
+          <li>
+            <FeedItem sub={row} ctx={props.ctx} order={props.order} />
+          </li>
+        )
+      }
+    </For>
+  );
+}
+
+function FolderIcon(props: { folder: Folder }) {
+  return (
+    <span class="folder-icon" data-color={props.folder.color ?? undefined}>
+      <Show when={props.folder.icon} fallback={<Icon name="folder" size={16} />}>
+        {(icon) => <span class="folder-emoji">{icon()}</span>}
+      </Show>
+    </span>
+  );
+}
+
+function FolderItem(props: RowProps & { node: FolderNode }): JSX.Element {
+  const open = () => !collapsed().has(props.node.folder.id);
+  const key = (): RowKey => `f${props.node.folder.id}`;
+  return (
+    <li>
+      <div
+        class="tree-row"
+        data-selected={selection().has(key()) ? "" : undefined}
+        ref={(el) =>
+          menuTrigger(el, () => rowMenu(props.ctx, key(), () => folderMenu(props.ctx, props.node.folder)))
+        }
+      >
         <button
           type="button"
           class="twisty"
@@ -138,10 +283,13 @@ function FolderItem(props: { node: FolderNode }): JSX.Element {
           href={`/folder/${props.node.folder.id}`}
           class="nav-item folder"
           activeClass="active"
-          onClick={() => setDrawerOpen(false)}
+          onClick={(e) => selectOnClick(e, key(), props.order)}
         >
-          <Icon name="folder" size={16} />
+          <FolderIcon folder={props.node.folder} />
           <span class="nav-label">{props.node.folder.name}</span>
+          <Show when={selection().has(key())}>
+            <span class="visually-hidden">{t("library.is_selected")}</span>
+          </Show>
           <Count n={props.node.unread} />
         </A>
         <button
@@ -155,27 +303,91 @@ function FolderItem(props: { node: FolderNode }): JSX.Element {
       </div>
       <Show when={open()}>
         <ul class="tree">
-          <For each={props.node.children}>{(child) => <FolderItem node={child} />}</For>
-          <For each={props.node.subscriptions}>
-            {(sub) => (
-              <li>
-                <FeedItem sub={sub} />
-              </li>
-            )}
+          <For each={props.node.children}>
+            {(child) => <FolderItem node={child} ctx={props.ctx} order={props.order} />}
           </For>
+          <Subscriptions
+            subs={props.node.subscriptions}
+            scope={`f${props.node.folder.id}`}
+            ctx={props.ctx}
+            order={props.order}
+          />
         </ul>
       </Show>
     </li>
   );
 }
 
+/** Visible rows top to bottom (open folders, open site groups), for range selection. */
+function visibleRows(folders: FolderNode[], subs: Subscription[]): RowKey[] {
+  const out: RowKey[] = [];
+  const addSubs = (list: Subscription[], scope: string) => {
+    const rows = groupSites() ? groupBySite(list, scope) : list;
+    for (const row of rows) {
+      if (!isSiteGroup(row)) out.push(`s${row.id}`);
+      else if (openGroups().has(row.key)) for (const s of row.subscriptions) out.push(`s${s.id}`);
+    }
+  };
+  const walk = (nodes: FolderNode[]) => {
+    for (const n of nodes) {
+      out.push(`f${n.folder.id}`);
+      if (collapsed().has(n.folder.id)) continue;
+      walk(n.children);
+      addSubs(n.subscriptions, `f${n.folder.id}`);
+    }
+  };
+  walk(folders);
+  addSubs(subs, "top");
+  return out;
+}
+
 export function Sidebar() {
+  const qc = useQueryClient();
+  const navigate = useNavigate();
+  const location = useLocation();
   const library = useLibrary();
   const smartFolders = useSmartFolders();
   const smartCounts = useSmartCounts();
-  const tree = createMemo(() => (library.data ? buildTree(library.data) : undefined));
+  const active = createMemo(() => {
+    const m = location.pathname.match(/^\/(feed|folder)\/(\d+)/);
+    return {
+      feed: m?.[1] === "feed" ? Number(m[2]) : undefined,
+      folder: m?.[1] === "folder" ? Number(m[2]) : undefined,
+    };
+  });
+  const tree = createMemo(() =>
+    library.data
+      ? buildTree(library.data, {
+          sort: subscriptionSort(),
+          hideRead: hideReadFeeds(),
+          keepFeedId: active().feed,
+          keepFolderId: active().folder,
+        })
+      : undefined,
+  );
+  const order = createMemo(() => {
+    const tr = tree();
+    return tr ? visibleRows(tr.folders, tr.subscriptions) : [];
+  });
+  const ctx: MenuContext = {
+    qc,
+    library: () => library.data,
+    leave: (path) => {
+      if (location.pathname === path) navigate("/");
+    },
+  };
+  const anyOpen = () => (library.data?.folders ?? []).some((f) => !collapsed().has(f.id));
   return (
-    <nav class="sidebar" aria-label={t("nav.label")}>
+    <nav
+      class="sidebar"
+      aria-label={t("nav.label")}
+      onKeyDown={(e) => {
+        if (e.key === "Escape" && selection().size > 0) {
+          clearSelection();
+          e.stopPropagation();
+        }
+      }}
+    >
       <div class="sidebar-tools cells">
         <button
           type="button"
@@ -244,6 +456,7 @@ export function Sidebar() {
                 atLeast={count()?.exact === false}
                 editLabel={t("smart.edit_named", { name: f.name })}
                 onEdit={() => setSmartDialog(f.id)}
+                menu={() => smartFolderMenu(ctx, f)}
               />
             );
           }}
@@ -268,45 +481,106 @@ export function Sidebar() {
               count={l.unread_count}
               editLabel={t("list.edit_named", { name: l.title })}
               onEdit={() => setListDialog(l.id)}
+              menu={() => listMenu(ctx, l)}
             />
           )}
         </For>
         <div class="sidebar-section">
           <span>{t("nav.subscriptions")}</span>
-          <button
-            type="button"
-            class="icon-button small"
-            aria-label={t("folder.new")}
-            onClick={() => setNewFolderOpen(true)}
-          >
-            <Icon name="folder" size={14} />
-          </button>
+          <span class="section-tools">
+            <Show when={(library.data?.folders.length ?? 0) > 0}>
+              <button
+                type="button"
+                class="icon-button small"
+                aria-label={anyOpen() ? t("library.collapse_all") : t("library.expand_all")}
+                title={anyOpen() ? t("library.collapse_all") : t("library.expand_all")}
+                onClick={() =>
+                  anyOpen() ? collapseAll((library.data?.folders ?? []).map((f) => f.id)) : expandAll()
+                }
+              >
+                <Icon name={anyOpen() ? "chevron-up" : "chevron-down"} size={14} />
+              </button>
+            </Show>
+            <button
+              type="button"
+              class="icon-button small"
+              aria-label={t("library.options")}
+              aria-haspopup="menu"
+              title={t("library.options")}
+              onClick={(e) =>
+                openMenu(sidebarOptionsMenu(ctx), e.currentTarget.getBoundingClientRect(), e.currentTarget)
+              }
+            >
+              <Icon name="more" size={14} />
+            </button>
+            <button
+              type="button"
+              class="icon-button small"
+              aria-label={t("folder.new")}
+              title={t("folder.new")}
+              onClick={() => setNewFolderOpen(true)}
+            >
+              <Icon name="folder" size={14} />
+            </button>
+          </span>
         </div>
         <Show when={tree()}>
           {(tr) => (
             <>
               <ul class="tree">
-                <For each={tr().folders}>{(node) => <FolderItem node={node} />}</For>
-                <For each={tr().subscriptions}>
-                  {(sub) => (
-                    <li>
-                      <FeedItem sub={sub} />
-                    </li>
-                  )}
-                </For>
+                <For each={tr().folders}>{(node) => <FolderItem node={node} ctx={ctx} order={order} />}</For>
+                <Subscriptions subs={tr().subscriptions} scope="top" ctx={ctx} order={order} />
               </ul>
-              <Show when={tr().folders.length === 0 && tr().subscriptions.length === 0}>
+              <Show
+                when={
+                  (library.data?.subscriptions.length ?? 0) === 0 && (library.data?.folders.length ?? 0) === 0
+                }
+              >
                 <div class="empty-hint">
                   <p>{t("library.empty")}</p>
                   <button type="button" class="button primary" onClick={() => setAddFeedOpen(true)}>
                     {t("feed.add")}
                   </button>
+                  <A href="/settings/library" class="button" onClick={() => setDrawerOpen(false)}>
+                    {t("settings.opml_import")}
+                  </A>
                 </div>
               </Show>
             </>
           )}
         </Show>
+        <Show when={library.isError}>
+          <div class="empty-hint">
+            <p class="form-error">{t("library.load_failed")}</p>
+            <button type="button" class="button" onClick={() => void library.refetch()}>
+              {t("action.retry")}
+            </button>
+          </div>
+        </Show>
       </div>
+      <Show when={selection().size > 0}>
+        <div class="selection-bar cells" role="status">
+          <span class="cell selection-count">{t("library.selected", { n: selection().size })}</span>
+          <button
+            type="button"
+            class="cell"
+            aria-haspopup="menu"
+            onClick={(e) =>
+              openMenu(selectionMenu(ctx), e.currentTarget.getBoundingClientRect(), e.currentTarget)
+            }
+          >
+            {t("library.actions")}
+          </button>
+          <button
+            type="button"
+            class="cell"
+            aria-label={t("library.clear_selection")}
+            onClick={clearSelection}
+          >
+            <Icon name="x" size={16} />
+          </button>
+        </div>
+      </Show>
     </nav>
   );
 }

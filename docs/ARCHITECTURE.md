@@ -36,6 +36,13 @@ One Cargo workspace, five crates, layered so each knows only the ones below:
 - **What a person sees is theirs.** `subscriptions` (title, folder, view,
   order), `folders` (a tree per user) and `entry_states` (read, starred, read
   later) all carry a `user_id`. No `entry_states` row means unread.
+- **Library settings** (migration 0006). A subscription has a refresh
+  interval, a pause flag, "fetch full text on arrival" and "hide from All";
+  a folder has an icon, a colour, a default view for new feeds and the same
+  three settings. NULL means "as the folder says": the SQL function
+  `folder_inherited(folder_id)` walks up the tree to the nearest folder that
+  sets each one. Because feeds are shared, the scheduler combines every
+  subscriber's wishes (below).
 - A starred or saved entry stays visible after unsubscribing, and its feed
   survives the hourly sweep of feeds nobody follows.
 - Every store method that acts for a user takes the user id and filters by it
@@ -64,18 +71,47 @@ Several server processes could share them, and a job whose worker died is
 reclaimed after ten minutes.
 
 - **Scheduler** (every 30 s): queues a `refresh_feed` job for each due feed
-  that has subscribers. A dedupe key keeps one queued refresh per feed.
+  that has a subscriber who hasn't paused it. A dedupe key keeps one queued
+  refresh per feed.
 - **Refresh**: a conditional GET (ETag / Last-Modified) through the SSRF guard,
   at most `FETCH_PER_HOST` at a time per host. Then lumen-core parses and
   sanitises the feed, and new entries are stored, deduplicated by guid and by a
   hash of URL and title.
   - **Next check:** about a quarter of the feed's average gap between posts,
     never sooner than its TTL or `Cache-Control` hint, within the configured
-    bounds and with ±10% jitter.
+    bounds and with ±10% jitter. Subscribers' intervals (their own or their
+    folder's) override it: when every active subscriber sets one, the
+    shortest wins; when only some do, the sooner of that and the automatic
+    schedule. Never below the configured minimum. Shortening an interval
+    pulls the next check in at once.
+  - **Full text on arrival:** when an active subscriber asks for it, each
+    new entry (at most 20 per refresh) gets a `full_text` job that fetches
+    the page through the SSRF guard and the per-host limit (5 MB, 20 s) and
+    stores the extracted article on the shared entry.
   - **Failures** back off exponentially and honour `Retry-After`.
   - **`rsshub://` feeds** use the configured instance; without one, they're
     refused.
 - **Housekeeping** (hourly): removes expired sessions and feeds nobody follows.
+
+### Managing the library
+
+`lumen-api::manage` serves the feed manager and the sidebar's multi-select:
+
+- `POST /subscriptions/bulk`: one action (move, view, interval, pause, full
+  text, hide from All, mark read, refresh, unsubscribe) on up to 1000 of the
+  user's subscriptions, all or nothing (one foreign id is a 404).
+- `GET /subscriptions/stats`: entries in the last 30 days and the newest
+  entry's time, per subscription.
+- `POST /refresh`: queue a folder's feeds or all of them, skipping paused
+  feeds, feeds checked in the last minute and failing feeds backing off
+  (the same rule as refreshing one subscription); answers 202 with the count.
+- Undo: unsubscribing and deleting a folder commit at once.
+  `POST /subscriptions/restore` subscribes again by URL with every setting
+  (read state was never removed), and `POST /folders/restore` rebuilds a
+  deleted folder tree, parents first, and moves its subscriptions back.
+  `DELETE /folders/{id}?unsubscribe=true` also unsubscribes the feeds inside.
+- "Hide from All": the All and per-view timelines (and their "mark all
+  read") leave those subscriptions out; a feed, folder or list shows them.
 
 ### Search, rules, smart folders, lists (Phase 4)
 
@@ -152,8 +188,8 @@ gzip. It is the only UI: browsers load it from the server
 | Folder | Holds |
 |---|---|
 | `src/api` | `schema.d.ts` (generated from `openapi.json`: `pnpm gen:api`; CI checks it), the openapi-fetch client, the transport, query keys, shared queries and mutations (`queries.ts`), live events, the desktop shell's commands and state (`desktop.ts`) |
-| `src/features` | `auth` (sign-in, setup, the desktop connect page), `layout` (the three panes and URL state), `library` (sidebar, feed, folder and list dialogs), `timeline`, `reader`, `media` (players, lightbox, transcripts, feed HTML preparation), `rules` (rules, conditions, smart folders), `public` (a shared list's page), `settings` (one file per tab), `commands` (shortcuts, palette, help) |
-| `src/components` | Shared UI: dialog, confirmation, form status, toasts, icons, spinner |
+| `src/features` | `auth` (sign-in, setup, the desktop connect page), `layout` (the three panes and URL state), `library` (sidebar with context menus and multi-select, feed, folder, list and move dialogs, the lazy-loaded feed manager, undo actions), `timeline`, `reader`, `media` (players, lightbox, transcripts, feed HTML preparation), `rules` (rules, conditions, smart folders), `public` (a shared list's page), `settings` (one file per tab), `commands` (shortcuts, palette, help) |
+| `src/components` | Shared UI: dialog, confirmation, context menu (`Menu.tsx`: right-click, long-press, menu key; roving focus; mirror-safe placement), form status, toasts, icons, spinner |
 | `src/lib` | Preferences, storage, shortcut matching, error text, HTML escaping and safe links |
 | `src/i18n`, `locales/` | `t()` and the English, Simplified Chinese and Japanese strings (CI checks the keys match) |
 

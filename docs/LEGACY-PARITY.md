@@ -35,7 +35,7 @@ Leaving out excluded and later rows, the Phase 2-4 surface is 623 rows: 202 pres
 | Area | present | partial | missing | excluded | later |
 |---|---|---|---|---|---|
 | accounts/auth | 9 | 3 | 2 | – | – |
-| sidebar/library (incl. feed manager, menus, edit dialogs) | 24 | 25 | 41 | 1 | 7 (5: 2, 6: 1, unsched: 4) |
+| sidebar/library (incl. feed manager, menus, edit dialogs) | 73 | 10 | 7 | 1 | 7 (5: 2, 6: 1, unsched: 4) |
 | subscribing & discovery | 10 | 8 | 17 | 1 | – |
 | timeline/views | 23 | 19 | 21 | – | – |
 | reader | 11 | 12 | 19 | – | – |
@@ -258,14 +258,14 @@ Rows: missing 2, partial 3, present 9
 
 ### sidebar/library
 
-Rows: excluded 1, later-5 2, later-6 1, later-unscheduled 4, missing 41, partial 25, present 24
+Rows: excluded 1, later-5 2, later-6 1, later-unscheduled 4, missing 7, partial 10, present 73
 
 #### Tree, folders, feeds
 
 | Feature | Legacy ref | Status | Rebuild ref / what is missing | Server on rebuild |
 |---|---|---|---|---|
 | Add-feed button in sidebar header (⌘N) | sidebar.rs:62-65 | **present** | features/library/Sidebar.tsx:188-195 (key is `n`, commands.ts:76) |  |
-| Search/commands button in sidebar header (opens palette, ⌘K) | sidebar.rs:58-61 | **partial** | No button in the sidebar; palette only via `mod+k` (commands.ts:84-90); timeline has a search toggle (Timeline.tsx:188-196) | n/a (client) |
+| Search/commands button in sidebar header (opens palette, ⌘K) | sidebar.rs:58-61 | **present** | Sidebar.tsx tool row: palette cell (grid redesign) | n/a (client) |
 | View switcher (6 view tabs, icon, active state, view name label, number key in tooltip) | sidebar.rs:69-87; state.rs:1100-1121 `set_view` | **partial** | Views are plain nav links `/view/N` (Sidebar.tsx:201-213); no tab strip, no number-key switching; switching a view does not re-filter the tree | n/a |
 | Per-view unread indicator on view tabs | sidebar.rs:72-81; state.rs:1974-1990 `unread_by_view` | **present** | Sidebar.tsx:176-181, 210 (shown as counts) |  |
 | "All" = all entries of the current view, with view unread count | sidebar.rs:90-91; state.rs:934 | **present** | `/view/N` links with counts (Sidebar.tsx:204-213) |  |
@@ -276,102 +276,102 @@ Rows: excluded 1, later-5 2, later-6 1, later-unscheduled 4, missing 41, partial
 | Smart folders in sidebar with unread counts | state.rs:650-681 | **present** | Sidebar.tsx:214-240 (adds "N+" for inexact counts) |  |
 | Inboxes (email) in sidebar / as a source | state.rs:32, 41, 674-677, 1130 | **excluded** | Blueprint §4 "Drop: email newsletters (IMAP, inbox webhooks)"; ADR 0015:39-40 "inboxes" |  |
 | New folder (creates "New folder" and starts inline rename) | sidebar.rs:36-51, 102-104 | **present** | Different UX: NewFolderDialog with name + parent (Sidebar.tsx:264-273; LibraryDialogs.tsx:162-202) |  |
-| Expand all / collapse all folders toggle (icon names next action; Shift+E / Shift+C) | sidebar.rs:105-122; state.rs:788-813 | **missing** | No expand/collapse-all | n/a (collapse state is local in rebuild) |
+| Expand all / collapse all folders toggle (icon names next action; Shift+E / Shift+C) | sidebar.rs:105-122; state.rs:788-813 | **present** | features/library/Sidebar.tsx (Subscriptions header toggle names the next action) and the options menu (menus.ts `sidebarOptionsMenu`); `Shift+E`/`Shift+C` keys belong to the keyboard batch | n/a |
 | Nested tree: folders, subfolders, feeds, indentation, ARIA tree roles/levels | sidebar.rs:126-135, 313-371 | **present** | Nested `<ul class="tree">` (Sidebar.tsx:121-168, 275-287); no `role=tree`/`treeitem`/`aria-level` semantics |  |
 | Folder expand/collapse, saved on the server (follows you across devices) | state.rs:764-786 | **partial** | Saved per device in localStorage (Sidebar.tsx:19-29) | no endpoint (`FolderPatch` has no `collapsed`) |
 | Folder unread roll-up | state.rs:734-762, 1777-1784 | **present** | tree.ts:44-45 |  |
 | View-filtered tree: only feeds of the current view, folders without such feeds hidden (empty folders shown), per-view folder counts | state.rs:1760-1784, 1876-1882, 1943-1955 | **missing** | Tree always shows every subscription regardless of view (tree.ts:24-52) | n/a (client-side; `view_type` is on Subscription) |
-| Feed favicon, proxied, with RSS-glyph fallback when it fails to load | sidebar.rs:227-229, 413-428 | **partial** | Uses `sub.image` with RSS fallback only when absent (Sidebar.tsx:92-100); no `onError` fallback; not routed through the image-proxy pref (`imageSrc` unused) | `GET /api/v1/proxy/image` exists |
+| Feed favicon, proxied, with RSS-glyph fallback when it fails to load | sidebar.rs:227-229, 413-428 | **present** | features/library/Sidebar.tsx `Favicon`: `imageSrc()` (proxy preference) with an `onError` fallback to the RSS glyph | `GET /api/v1/proxy/image` exists |
 | Failing-feed marker and tooltip ("Failing since {time} ago: {error}" / "Last refresh failed") | sidebar.rs:216-226, 326, 361 | **present** | Sidebar.tsx:89, 102-106 ("Last update failed: {error}"; no "since") |  |
 | Unread count badges; setting to hide them (`show_unread_counts`) | sidebar.rs:194, 362, 402 | **partial** | Counts always shown (999+ cap, Sidebar.tsx:31-40); no toggle | n/a (local pref possible) |
-| Subscription sort: manual, name A–Z / Z–A, most / fewest unread (folders and feeds) | state.rs:1786-1795, 1844-1867 | **missing** | Always manual `sort_order` (tree.ts:21-22) | n/a (client-side) |
-| Group feeds from the same website inside a folder (collapsible virtual group, "{n} feeds from {host}", summed unread) | state.rs:1894-1934; sidebar.rs:373-411 | **missing** |  | n/a (client-side; `site_url` on Subscription) |
-| Hide subscriptions/folders with nothing unread while "Unread" is on | state.rs:1791, 1830, 1881, 1950 | **missing** |  | n/a (client-side) |
+| Subscription sort: manual, name A–Z / Z–A, most / fewest unread (folders and feeds) | state.rs:1786-1795, 1844-1867 | **present** | features/library/tree.ts `buildTree({sort})`: manual, name A–Z / Z–A, most / fewest unread, recently added; options menu, per device (sidebarState.ts) | n/a |
+| Group feeds from the same website inside a folder (collapsible virtual group, "{n} feeds from {host}", summed unread) | state.rs:1894-1934; sidebar.rs:373-411 | **present** | features/library/tree.ts `groupBySite`, Sidebar.tsx `SiteGroupItem` (closed by default, summed unread) | n/a |
+| Hide subscriptions/folders with nothing unread while "Unread" is on | state.rs:1791, 1830, 1881, 1950 | **present** | features/library/tree.ts `buildTree({hideRead})`: an options-menu toggle (not tied to the Unread filter); the open feed or folder stays visible | n/a |
 | Click feed/folder opens its timeline; on phones it then shows the list | sidebar.rs:243-258; state.rs:1073-1075 | **present** | `<A href>` + `setDrawerOpen(false)` (Sidebar.tsx:85-91, 135-140) |  |
-| Cmd/Ctrl-click multi-select of feeds/folders | sidebar.rs:244-251, 324 | **missing** |  | n/a |
+| Cmd/Ctrl-click multi-select of feeds/folders | sidebar.rs:244-251, 324 | **present** | features/library/Sidebar.tsx `selectOnClick` (⌘/Ctrl toggles, Shift selects a range), sidebarState.ts; a selection bar with Actions and Clear; Escape clears | `POST /api/v1/subscriptions/bulk` |
 | Inline rename by double-click (Enter saves, Esc cancels, blur saves; empty feed name restores the feed's own title) | sidebar.rs:330, 356-360, 430-495 | **partial** | Rename only via edit dialogs (LibraryDialogs.tsx:228-247 empty → `null`; 360-377 folders); no inline/double-click rename | `PATCH /api/v1/subscriptions/{id}` (`title`), `PATCH /api/v1/folders/{id}` |
-| Right-click context menu on feeds/folders (menu items live in overlays.rs, other slice) | sidebar.rs:296-303 | **partial** | Per-row edit (pencil) button opens a dialog (Sidebar.tsx:109-116, 145-152); no context menu | n/a |
+| Right-click context menu on feeds/folders (menu items live in overlays.rs, other slice) | sidebar.rs:296-303 | **present** | components/Menu.tsx (right-click, long-press, menu key / Shift+F10; roving focus; mirror-safe placement); features/library/menus.ts for feeds, folders, smart folders, lists and the selection | n/a |
 | Drag and drop a feed/folder into a folder (middle of a folder row) | sidebar.rs:275-294, 507-525, 551-561 | **later (unscheduled)** | docs/FEATURES.md:29 "reorder by drag: later" (no phase number). Moving works via the edit dialogs' folder select | `PATCH subscriptions/{id}` `folder_id`, `PATCH folders/{id}` `parent_id` |
 | Drag reorder before/after (top/bottom quarter), midpoint sort values | sidebar.rs:562-582, 600-636 | **later (unscheduled)** | docs/FEATURES.md:29 | `sort_order` on both PATCH bodies |
 | Drag several selected items at once, keeping their order | sidebar.rs:260-273, 547-549 | **later (unscheduled)** | docs/FEATURES.md:29 | as above |
 | "Drop here to move to the top level" zone | sidebar.rs:143-157 | **later (unscheduled)** | docs/FEATURES.md:29 (dialogs offer "No folder") | as above |
-| Refuse moving a folder into itself or a subfolder (client message) | sidebar.rs:556-558, 572-575, 596-598; state.rs:2012-2016 | **partial** | Server refuses (apps/server/crates/store/src/folders.rs:101-127) and the dialog shows the error; FolderSelect only excludes the folder itself, not its descendants (LibraryDialogs.tsx:389) | server check exists |
-| Empty-library hint with "add a feed" and "import OPML" links | sidebar.rs:136-142 | **partial** | Text + Add feed button (Sidebar.tsx:288-295); no OPML import link | `POST /api/v1/opml` exists |
+| Refuse moving a folder into itself or a subfolder (client message) | sidebar.rs:556-558, 572-575, 596-598; state.rs:2012-2016 | **present** | features/library/tree.ts `folderChoices(library, exclude)` leaves out the folder's whole subtree (edit dialog and MoveDialog.tsx); the server still refuses | server check exists |
+| Empty-library hint with "add a feed" and "import OPML" links | sidebar.rs:136-142 | **present** | features/library/Sidebar.tsx: Add feed button and an Import OPML link to Settings → Library | `POST /api/v1/opml` exists |
 | Keyboard tree cursor: feed/folder actions apply to the sidebar cursor, else the open feed/folder | state.rs:1674-1684; sidebar.rs:239, 254 | **missing** |  | n/a |
-| Unsubscribe with a 6-second undo window (row hidden at once, Undo/⌘Z cancels) | state.rs:479-505, 1602-1634 | **partial** | Confirm dialog, then immediate DELETE (LibraryDialogs.tsx:315-337); no undo | `DELETE /api/v1/subscriptions/{id}` |
+| Unsubscribe with a 6-second undo window (row hidden at once, Undo/⌘Z cancels) | state.rs:479-505, 1602-1634 | **present** | features/library/actions.ts `unsubscribeWithUndo`: deleted at once, the toast's Undo re-subscribes with every setting (improvement §5 item 2) | `POST /api/v1/subscriptions/restore` |
 | Leave the feed/folder's timeline when it's removed | state.rs:1608-1610, 1642-1644 | **present** | `navigate("/")` (LibraryDialogs.tsx:332, 408) |  |
-| Delete folder with 6-second undo; choice "keep feeds" vs "delete feeds too" | state.rs:1636-1663 | **partial** | Confirm + delete; feeds always move to top level (LibraryDialogs.tsx:396-415); no undo, no delete-feeds mode | no endpoint for delete-with-feeds (`DELETE /api/v1/folders/{id}` moves subscriptions to top level) |
-| Mark a feed or folder as read from the tree, "Marked {n} as read" with Undo | state.rs:1425-1462 | **partial** | Feed only, from its edit dialog (LibraryDialogs.tsx:304-314); no folder action, no toast/undo | `POST /api/v1/entries/mark-read` (folder scope ok); response is `{count}` only, no ids for undo |
-| Refresh current feed / folder / everything, "Refreshing {n} feeds…" toast | state.rs:1464-1488 | **partial** | Per-subscription "Refresh now" in the edit dialog, no feedback (LibraryDialogs.tsx:291-303); no folder/all refresh | only `POST /api/v1/subscriptions/{id}/refresh` (202, no folder/all) |
+| Delete folder with 6-second undo; choice "keep feeds" vs "delete feeds too" | state.rs:1636-1663 | **present** | features/library/actions.ts `deleteFolderWithUndo`: "Delete folder" (feeds to the top level) or "Delete folder and its feeds" (confirmed); Undo rebuilds the tree and puts the feeds back | `DELETE /api/v1/folders/{id}?unsubscribe=true`, `POST /api/v1/folders/restore` |
+| Mark a feed or folder as read from the tree, "Marked {n} as read" with Undo | state.rs:1425-1462 | **partial** | features/library/menus.ts: feed, folder, list and selection menus, "Marked {n} as read" toast; no Undo yet (mark-read returns a count, not ids) | `POST /api/v1/entries/mark-read` returns `{count}` only |
+| Refresh current feed / folder / everything, "Refreshing {n} feeds…" toast | state.rs:1464-1488 | **present** | features/library/actions.ts `refreshFeeds` / `refreshSubscription`: folder and feed menus, "Refresh everything" in the options menu, "Refreshing {n} feeds…" toast | `POST /api/v1/refresh` (202 with the count) |
 | Re-fetch ignoring HTTP caches with result ("{n} new entries" / "Feed is up to date" / error) | state.rs:1803-1823 | **partial** | Refresh is fire-and-forget | no endpoint returning a result or bypassing caches |
 | Coalesce bursts of live events into one tree reload | state.rs:709-723 | **present** | api/events.ts:58-75 (300 ms) |  |
-| Library load failure reported (toast; offline flag) | state.rs:700-705 | **partial** | Sidebar renders nothing on error (Sidebar.tsx:275 `<Show when={tree()}>`), no message; offline flag is the offline slice's | n/a |
+| Library load failure reported (toast; offline flag) | state.rs:700-705 | **present** | features/library/Sidebar.tsx: an error line with Try again | n/a |
 
 #### Feed manager
 
 | Feature | Legacy ref | Status | Rebuild ref / what is missing | Server on rebuild |
 |---|---|---|---|---|
-| Feed manager dialog: every feed in one table (open from settings/palette; click a name to open its timeline) | feed_manager.rs:97-310, 290 | **missing** | Nothing similar; feeds only editable one by one | `GET /api/v1/library` has the data |
-| Text filter by name, address or folder; "{shown} of {total} feeds" | feed_manager.rs:115-128, 202-203, 306 | **missing** |  | n/a (client-side) |
-| Sortable columns (feed, folder, view, added, per week, latest, status) with aria-sort | feed_manager.rs:137-161, 188-196, 265-271 | **missing** |  | per-week/latest: no endpoint |
-| Folder path column ("Parent › Child") | feed_manager.rs:39-59 | **missing** |  | n/a |
-| Feed stats: posts per week (30 days), latest entry | feed_manager.rs:106-113, 297-298 | **missing** |  | no endpoint (legacy `GET /api/feeds/stats`) |
-| Row checkboxes, select-all-shown, "{n} selected" | feed_manager.rs:212-213, 258-264, 286-288 | **missing** |  | n/a |
-| Bulk move to folder / top level | feed_manager.rs:214-225 | **missing** |  | per-id `PATCH subscriptions/{id}`; no bulk endpoint |
-| Bulk change view | feed_manager.rs:226-233 | **missing** |  | per-id `PATCH subscriptions/{id}` `view_type` |
-| Bulk refresh interval (Automatic, 15 min … 1 day) | feed_manager.rs:86-95, 234-242 | **missing** |  | no endpoint (no interval field) |
-| Bulk refresh now | feed_manager.rs:243 | **missing** |  | per-id `POST subscriptions/{id}/refresh` |
-| Bulk pause / resume feeds | feed_manager.rs:244-245 | **missing** |  | no endpoint (no paused field) |
-| Bulk unsubscribe with confirmation ("Starred entries are kept") | feed_manager.rs:246-253 | **missing** |  | per-id `DELETE subscriptions/{id}` |
-| Bulk result toast "{action}: {n} feeds" | feed_manager.rs:175-179 | **missing** |  | n/a |
-| RSSHub chip on RSSHub feeds | feed_manager.rs:291 | **missing** |  | no `is_rsshub` field (could derive from `rsshub://` url) |
+| Feed manager dialog: every feed in one table (open from settings/palette; click a name to open its timeline) | feed_manager.rs:97-310, 290 | **present** | features/library/FeedManager.tsx (lazy-loaded): every subscription in a table; opened from the options menu and Settings → Library; a name opens its timeline | `GET /api/v1/library` |
+| Text filter by name, address or folder; "{shown} of {total} feeds" | feed_manager.rs:115-128, 202-203, 306 | **present** | features/library/manager.ts `filterRows`, FeedManager.tsx | n/a |
+| Sortable columns (feed, folder, view, added, per week, latest, status) with aria-sort | feed_manager.rs:137-161, 188-196, 265-271 | **present** | features/library/FeedManager.tsx (aria-sort), manager.ts | `GET /api/v1/subscriptions/stats` |
+| Folder path column ("Parent › Child") | feed_manager.rs:39-59 | **present** | features/library/tree.ts `folderPath` | n/a |
+| Feed stats: posts per week (30 days), latest entry | feed_manager.rs:106-113, 297-298 | **present** | features/library/manager.ts `managerRows`, FeedManager.tsx | `GET /api/v1/subscriptions/stats` |
+| Row checkboxes, select-all-shown, "{n} selected" | feed_manager.rs:212-213, 258-264, 286-288 | **present** | features/library/FeedManager.tsx | n/a |
+| Bulk move to folder / top level | feed_manager.rs:214-225 | **present** | features/library/FeedManager.tsx, MoveDialog.tsx | `POST /api/v1/subscriptions/bulk` `move` |
+| Bulk change view | feed_manager.rs:226-233 | **present** | features/library/FeedManager.tsx | bulk `set_view` |
+| Bulk refresh interval (Automatic, 15 min … 1 day) | feed_manager.rs:86-95, 234-242 | **present** | features/library/FeedManager.tsx (Automatic, 15 min … 1 day) | bulk `set_interval` |
+| Bulk refresh now | feed_manager.rs:243 | **present** | features/library/FeedManager.tsx; selection menu | bulk `refresh` |
+| Bulk pause / resume feeds | feed_manager.rs:244-245 | **present** | features/library/FeedManager.tsx; feed and selection menus | bulk `set_paused` |
+| Bulk unsubscribe with confirmation ("Starred entries are kept") | feed_manager.rs:246-253 | **present** | features/library/FeedManager.tsx: confirmAction, then Undo in the toast | bulk `unsubscribe`, `POST /api/v1/subscriptions/restore` |
+| Bulk result toast "{action}: {n} feeds" | feed_manager.rs:175-179 | **present** | features/library/FeedManager.tsx `run` (controls stay disabled until the server answers: improvement §5 item 4) | n/a |
+| RSSHub chip on RSSHub feeds | feed_manager.rs:291 | **present** | features/library/FeedManager.tsx, LibraryDialogs.tsx (from the `rsshub://` address) | n/a |
 
 #### Context menus and edit dialogs (overlays.rs, dialogs.rs)
 
 | Feature | Legacy ref | Status | Rebuild ref / what is missing | Server on rebuild |
 |---|---|---|---|---|
-| Sidebar right-click menu, multi-selection: "{n} selected", Move to…, Mark all as read, Unsubscribe from N feeds | overlays.rs:68-93 | **missing** | No context menus or multi-select anywhere (no `contextmenu` handlers in apps/web/src). | per-item PATCH/DELETE exist; no bulk endpoint |
-| Folder menu: Mark all as read | overlays.rs:97 | **partial** | Open the folder, then the header mark-all button (Timeline.tsx:224-231). | `POST /api/v1/entries/mark-read` (folder) |
-| Folder menu: Refresh (folder's feeds) | overlays.rs:98 | **missing** |  | no endpoint (per subscription only) |
+| Sidebar right-click menu, multi-selection: "{n} selected", Move to…, Mark all as read, Unsubscribe from N feeds | overlays.rs:68-93 | **present** | features/library/menus.ts `selectionMenu`: {n} selected, Move to…, Mark all as read, Refresh, Pause, Resume, Unsubscribe from N feeds (confirmed, with Undo) | `POST /api/v1/subscriptions/bulk` |
+| Folder menu: Mark all as read | overlays.rs:97 | **present** | features/library/menus.ts `folderMenu` | `POST /api/v1/entries/mark-read` (folder) |
+| Folder menu: Refresh (folder's feeds) | overlays.rs:98 | **present** | features/library/menus.ts `folderMenu` | `POST /api/v1/refresh` |
 | Folder menu: Edit folder… | overlays.rs:99 | **present** | Pencil button, EditFolderDialog (LibraryDialogs.tsx:347-422) |  |
 | Folder menu: Rename (inline in the tree) | overlays.rs:100 | **partial** | Name field in the Edit dialog. No inline rename. | `PATCH /api/v1/folders/{id}` |
-| Folder menu: New sub-folder (created, expanded, then inline rename) | overlays.rs:101-113 | **partial** | New folder dialog with a parent select (LibraryDialogs.tsx:162-202). | `POST /api/v1/folders` |
-| Folder menu: Move to… | overlays.rs:114 | **partial** | Parent select in the Edit dialog. | PATCH folders |
-| Feed menu: Mark all as read | overlays.rs:134 | **present** | Edit dialog button (LibraryDialogs.tsx:304-314) |  |
-| Feed menu: Refresh, and Re-fetch (ignore cache) | overlays.rs:135-136 | **partial** | Edit dialog "Refresh" (LibraryDialogs.tsx:291-303). No cache bypass. | `POST /api/v1/subscriptions/{id}/refresh` |
+| Folder menu: New sub-folder (created, expanded, then inline rename) | overlays.rs:101-113 | **present** | features/library/menus.ts: opens New folder with the parent chosen, then expands it (a dialog instead of inline rename) | `POST /api/v1/folders` |
+| Folder menu: Move to… | overlays.rs:114 | **present** | features/library/MoveDialog.tsx | PATCH folders |
+| Feed menu: Mark all as read | overlays.rs:134 | **present** | features/library/menus.ts `feedMenu` |  |
+| Feed menu: Refresh, and Re-fetch (ignore cache) | overlays.rs:135-136 | **partial** | features/library/menus.ts "Refresh now". No cache-bypassing re-fetch with a result | `POST /api/v1/subscriptions/{id}/refresh` |
 | Feed menu: Edit feed… | overlays.rs:137 | **present** | Pencil button, EditSubscriptionDialog (LibraryDialogs.tsx:204-345) |  |
 | Feed menu: Rename (inline) | overlays.rs:138 | **partial** | Title field in the Edit dialog. | `PATCH /api/v1/subscriptions/{id}` |
-| Feed menu: Move to… | overlays.rs:139 | **partial** | Folder select in the Edit dialog. | PATCH subscriptions |
-| Feed menu: Open website | overlays.rs:140 | **missing** | `site_url` not used. | data present in library |
-| Feed menu: Open feed in browser | overlays.rs:141 | **partial** | URL shown as a link in the Edit dialog. |  |
-| Feed menu: Copy feed URL (toast) | overlays.rs:142 | **missing** |  | n/a |
-| Feed menu: Copy feed ID (toast) | overlays.rs:143 | **missing** |  | n/a |
-| Feed menu: New list with this feed… (creates the list, then opens its editor) | overlays.rs:151-165 | **missing** |  | `POST /api/v1/lists` |
-| Feed menu: Unsubscribe | overlays.rs:167 | **present** | Edit dialog, with confirmation (LibraryDialogs.tsx:315-337) |  |
+| Feed menu: Move to… | overlays.rs:139 | **present** | features/library/MoveDialog.tsx | PATCH subscriptions |
+| Feed menu: Open website | overlays.rs:140 | **present** | features/library/menus.ts (through `safeUrl`) | data present in library |
+| Feed menu: Open feed in browser | overlays.rs:141 | **present** | features/library/menus.ts (through `safeUrl`; not for `rsshub://`) |  |
+| Feed menu: Copy feed URL (toast) | overlays.rs:142 | **present** | features/library/menus.ts `copyText` (the toast waits for the clipboard) | n/a |
+| Feed menu: Copy feed ID (toast) | overlays.rs:143 | **present** | features/library/menus.ts | n/a |
+| Feed menu: New list with this feed… (creates the list, then opens its editor) | overlays.rs:151-165 | **present** | features/library/menus.ts `newListWith`: creates the list with the feed, then opens its editor | `POST /api/v1/lists` |
+| Feed menu: Unsubscribe | overlays.rs:167 | **present** | features/library/menus.ts, with Undo |  |
 | Entry right-click menu (Open, Quick look, Play/Pause episode, View images, Star, Read later, Mark read/unread, Save to…, AI Summarize/Translate/custom AI shortcuts, Mark above/below as read, Open in browser, Copy link, Copy title, Go to feed, Delete entry) | overlays.rs:180-273 | **missing** | No entry context menu. Star/read/later/open live on the reader toolbar (Reader.tsx:103-148). AI items are phase 5, Save to is excluded, Delete entry applied to inbox entries only (excluded). | mark-above/below via `POST /api/v1/entries/state` |
 | Go to feed from an entry | overlays.rs:248-250 | **missing** | The reader's feed name is plain text (Reader.tsx:166). | n/a |
 | Modal shell: title, close button, backdrop click closes | overlays.rs:298-321 | **present** | Dialog.tsx:9-51, native `<dialog>` with focus trap |  |
-| Edit feed: facts header (title, "Powered by RSSHub" chip, "Page to feed" chip, feed URL link, "Checked N ago", "moved from {url}", "Failing since {date}: {error}") | dialogs.rs:117-130 | **partial** | URL link and `last_error` only (LibraryDialogs.tsx:274-285). No last-checked, moved-from, failing-since or badges. | `last_success_at`, `error_count` in Subscription; no previous-url/RSSHub flag |
+| Edit feed: facts header (title, "Powered by RSSHub" chip, "Page to feed" chip, feed URL link, "Checked N ago", "moved from {url}", "Failing since {date}: {error}") | dialogs.rs:117-130 | **partial** | features/library/LibraryDialogs.tsx `FeedFacts`: address, RSSHub chip, "Checked … ago", "Failing since {date}: {error}". No "moved from" or "Page to feed" (no such data) | no previous-url field |
 | Edit feed: custom name (placeholder is the feed's title) | dialogs.rs:132 | **present** | LibraryDialogs.tsx:254-257 |  |
 | Edit feed: folder | dialogs.rs:133 | **present** | LibraryDialogs.tsx:258-261 |  |
 | Edit feed: view | dialogs.rs:134-138 | **present** | LibraryDialogs.tsx:262-273 |  |
-| Edit feed: refresh interval override (minutes; empty means automatic) | dialogs.rs:140-143 | **missing** |  | no endpoint (SubscriptionPatchBody: title, folder_id, view_type, sort_order) |
-| Edit feed: fetch full text for new entries (inherit / on / off) | dialogs.rs:144 | **missing** |  | no endpoint |
+| Edit feed: refresh interval override (minutes; empty means automatic) | dialogs.rs:140-143 | **present** | features/library/LibraryDialogs.tsx `IntervalSelect` (presets; the inherit choice names the folder's value) | `refresh_interval_secs` on `PATCH /api/v1/subscriptions/{id}` |
+| Edit feed: fetch full text for new entries (inherit / on / off) | dialogs.rs:144 | **present** | features/library/LibraryDialogs.tsx `TriState`; the refresh worker fetches it in the background (server/src/refresh.rs) | `full_text` |
 | Edit feed: AI summary and AI translation (inherit / on / off) | dialogs.rs:145-146 | **later (5)** | Phase 5 | no endpoint |
-| Edit feed: hide from the All timeline | dialogs.rs:147-148 | **missing** |  | no endpoint |
+| Edit feed: hide from the All timeline | dialogs.rs:147-148 | **present** | features/library/LibraryDialogs.tsx `TriState` (inherit / on / off) | `hide_from_all`; `GET /api/v1/entries` leaves them out of All and per-view timelines |
 | Edit feed: mute notifications | dialogs.rs:149-150 | **later (6)** | Phase 6 (notifications; FEATURES.md:54) | no endpoint |
-| Edit feed: pause refreshing | dialogs.rs:151-152 | **missing** |  | no endpoint |
+| Edit feed: pause refreshing | dialogs.rs:151-152 | **present** | features/library/LibraryDialogs.tsx; a pause mark in the sidebar | `paused`; the scheduler skips feeds every subscriber paused |
 | Edit feed: Re-fetch and Unsubscribe buttons | dialogs.rs:153-157 | **present** | Refresh and Unsubscribe (with confirmation) (LibraryDialogs.tsx:291-337) |  |
 | Edit folder: name and parent ("Inside", excluding its own sub-folders) | dialogs.rs:242-244, 31-49 | **present** | LibraryDialogs.tsx:383-390 (FolderSelect `exclude`) |  |
-| Edit folder: emoji icon | dialogs.rs:243 | **missing** |  | no endpoint (FolderPatch: name, parent_id, sort_order) |
-| Edit folder: colour swatches (8 plus none) | dialogs.rs:165-167, 246-262 | **missing** |  | no endpoint |
-| Edit folder: default view for new feeds (sub-folders inherit) | dialogs.rs:265-270 | **missing** |  | no endpoint |
+| Edit folder: emoji icon | dialogs.rs:243 | **present** | features/library/LibraryDialogs.tsx; shown in the sidebar | `icon` on `PATCH /api/v1/folders/{id}` |
+| Edit folder: colour swatches (8 plus none) | dialogs.rs:165-167, 246-262 | **present** | features/library/LibraryDialogs.tsx `ColorSwatches` (radio inputs; colours are theme tokens in styles/library.css) | `color` |
+| Edit folder: default view for new feeds (sub-folders inherit) | dialogs.rs:265-270 | **present** | features/library/LibraryDialogs.tsx; the add-feed dialog follows it, and the server uses it when `view_type` is left out | `default_view` (inherited) |
 | Edit folder: sort order (inherit / newest / oldest) | dialogs.rs:271-278 | **missing** |  | no endpoint |
-| Edit folder: refresh interval (inherits) | dialogs.rs:279-282 | **missing** |  | no endpoint |
-| Edit folder: fetch full text, hide from All (tri-state, inherited) | dialogs.rs:283, 286 | **missing** |  | no endpoint |
+| Edit folder: refresh interval (inherits) | dialogs.rs:279-282 | **present** | features/library/LibraryDialogs.tsx | `refresh_interval_secs` (inherited) |
+| Edit folder: fetch full text, hide from All (tri-state, inherited) | dialogs.rs:283, 286 | **present** | features/library/LibraryDialogs.tsx `TriState` | `full_text`, `hide_from_all` (inherited) |
 | Edit folder: AI summary / translation (tri-state) | dialogs.rs:284-285 | **later (5)** | Phase 5 | no endpoint |
 | Edit folder: Pictures layout (inherit / masonry / square grid) | dialogs.rs:287-294 | **missing** |  | no endpoint |
-| "Move to…" picker: filter folders, Top level, hides the moved folder's own sub-folders, moves several items, "Create and move" into a new folder, toast "Moved" | dialogs.rs:303-387 | **partial** | One item at a time through the edit dialogs' folder select. No filter, no create-and-move. | PATCH subscriptions/folders; `POST /api/v1/folders` |
+| "Move to…" picker: filter folders, Top level, hides the moved folder's own sub-folders, moves several items, "Create and move" into a new folder, toast "Moved" | dialogs.rs:303-387 | **present** | features/library/MoveDialog.tsx: filter, top level, hides moved folders' subtrees, several items, "Create and move", "Moved {n}" toast | PATCH subscriptions/folders; `POST /api/v1/folders` |
 
 ### subscribing & discovery
 

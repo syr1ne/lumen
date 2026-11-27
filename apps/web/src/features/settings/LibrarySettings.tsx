@@ -1,3 +1,4 @@
+import { useNavigate } from "@solidjs/router";
 import { useQueryClient } from "@tanstack/solid-query";
 import { createSignal, For, Show } from "solid-js";
 import { api, unwrap } from "../../api/client";
@@ -6,13 +7,29 @@ import { keys } from "../../api/queries";
 import { isDesktop } from "../../api/transport";
 import { FormStatus, useFormStatus } from "../../components/FormStatus";
 import { t } from "../../i18n";
+import { setFeedManagerOpen } from "../layout/ui";
 
 export function LibrarySettings() {
   const qc = useQueryClient();
   const status = useFormStatus();
   const [report, setReport] = createSignal<{ added: number; existing: number; failed: { url: string }[] }>();
+  const navigate = useNavigate();
   return (
     <section class="settings-section stack">
+      <h2>{t("manager.title")}</h2>
+      <p class="muted">{t("manager.hint")}</p>
+      <div class="row">
+        <button
+          type="button"
+          class="button"
+          onClick={() => {
+            navigate("/");
+            setFeedManagerOpen(true);
+          }}
+        >
+          {t("manager.open")}
+        </button>
+      </div>
       <h2>{t("settings.opml")}</h2>
       <p class="muted">{t("settings.opml_hint")}</p>
       <label class="button file-button">

@@ -29,7 +29,13 @@ phase).
 | Nested folders, rename, move, reorder | ✅ | ✅ (reorder by drag: later) |
 | Shared feeds (fetched once for all followers) | ✅ | |
 | Adaptive refresh, ETag / Last-Modified, backoff, per-host limits | ✅ | |
-| Manual refresh | ✅ | ✅ |
+| Manual refresh: a feed, a folder, everything | ✅ | ✅ |
+| Feed settings: refresh interval, pause, full text on arrival, hide from All (folders hand them down) | ✅ | ✅ |
+| Folder icon, colour and default view for new feeds | ✅ | ✅ |
+| Feed manager: stats, filters, sorting, bulk move / view / interval / refresh / pause / unsubscribe | ✅ | ✅ |
+| Context menus (right-click, long-press, menu key), multi-select, "Move to…" | | ✅ |
+| Sidebar: expand / collapse all, sort, group feeds by site, hide read feeds | | ✅ |
+| Undo for unsubscribe and folder delete (committed at once, restored on undo) | ✅ | ✅ |
 | Full-text extraction (fetched once, shared), image proxy | ✅ | ✅ |
 | Entries update in place when a feed edits them | ✅ | |
 

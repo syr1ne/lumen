@@ -1,5 +1,6 @@
-import { createSignal, onCleanup, onMount } from "solid-js";
+import { createSignal, lazy, onCleanup, onMount, Show } from "solid-js";
 import type { EntrySummary } from "../../api/client";
+import { MenuHost } from "../../components/Menu";
 import { layout, sidebarSide } from "../../lib/prefs";
 import { installShortcuts } from "../../lib/shortcuts";
 import { useCommands } from "../commands/commands";
@@ -11,6 +12,7 @@ import {
   NewFolderDialog,
 } from "../library/LibraryDialogs";
 import { ListDialog } from "../library/ListDialog";
+import { MoveDialog } from "../library/MoveDialog";
 import { Sidebar } from "../library/Sidebar";
 import { Lightbox } from "../media/Lightbox";
 import { PlayerBar } from "../media/PlayerBar";
@@ -19,8 +21,11 @@ import { SmartFolderDialog } from "../rules/SmartFolderDialog";
 import { Timeline } from "../timeline/Timeline";
 import { BottomBar, BrandCell, ViewStrip } from "./Chrome";
 import { useReaderState } from "./state";
-import { drawerOpen, setDrawerOpen } from "./ui";
+import { drawerOpen, feedManagerOpen, setDrawerOpen } from "./ui";
 import { VersionBanner } from "./VersionBanner";
+
+// Rarely open: loaded on first use.
+const FeedManager = lazy(() => import("../library/FeedManager"));
 
 /**
  * Sidebar, timeline and reader. CSS picks the arrangement: three panes on
@@ -66,6 +71,11 @@ export function ReaderLayout() {
       <NewFolderDialog />
       <EditSubscriptionDialog />
       <EditFolderDialog />
+      <MoveDialog />
+      <Show when={feedManagerOpen()}>
+        <FeedManager />
+      </Show>
+      <MenuHost />
       <Palette commands={commands} />
       <HelpSheet commands={commands} />
     </div>

@@ -11,6 +11,12 @@ export const [addFeedOpen, setAddFeedOpen] = createSignal(false);
 /** Prefills the add-feed dialog (a `feed:` link opened the app). */
 export const [addFeedInput, setAddFeedInput] = createSignal("");
 export const [newFolderOpen, setNewFolderOpen] = createSignal(false);
+/** The folder a new folder goes into when "New sub-folder" opened the dialog. */
+export const [newFolderParent, setNewFolderParent] = createSignal<number>();
+/** What the "Move to…" picker moves (subscription and folder ids), while open. */
+export const [moveTarget, setMoveTarget] = createSignal<{ subscriptions: number[]; folders: number[] }>();
+/** The feed manager (every subscription in one table). */
+export const [feedManagerOpen, setFeedManagerOpen] = createSignal(false);
 export const [editing, setEditing] = createSignal<Editing>();
 /** The sidebar drawer on narrow screens. */
 export const [drawerOpen, setDrawerOpen] = createSignal(false);
