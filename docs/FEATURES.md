@@ -8,37 +8,38 @@ phase).
 
 | Feature | Server | Web | Desktop |
 |---|---|---|---|
-| Sign-up (first account is admin), sign-in, sign-out | ✅ | ⏳ 2 | ⏳ 3 |
-| Registration open / invite-only / closed, invites | ✅ | ⏳ 2 | |
-| Per-device tokens, list and revoke sessions | ✅ | ⏳ 2 | ⏳ 3 |
-| Password change (signs out other sessions) | ✅ | ⏳ 2 | |
+| Sign-up (first account is admin), sign-in, sign-out | ✅ | ✅ | ⏳ 3 |
+| Registration open / invite-only / closed, invites | ✅ | ✅ | |
+| Per-device tokens, list and revoke sessions | ✅ | ✅ | ⏳ 3 |
+| Password change (signs out other sessions) | ✅ | ✅ | |
 | Admin: list, disable, promote, delete, reset password | ✅ | ⏳ 6 | |
+| Admin: registration mode, feed cap, invites | ✅ | ✅ | |
 | Per-account feed cap, sign-in and sign-up rate limits | ✅ | | |
-| `GET /meta` (versions, registration, features) | ✅ | ⏳ 2 | ⏳ 3 |
+| `GET /meta` (versions, registration, features) | ✅ | ✅ | ⏳ 3 |
 | Export your data | ⏳ 6 | ⏳ 6 | |
 
 ## Feeds
 
 | Feature | Server | Web |
 |---|---|---|
-| Subscribe by URL, discovery from web pages | ✅ | ⏳ 2 |
-| Popular-site mapping (profiles → feed or RSSHub route) | ✅ | ⏳ 2 |
-| `rsshub://` routes on the server's RSSHub instance | ✅ | ⏳ 2 |
-| OPML import / export with nested folders | ✅ | ⏳ 2 |
-| Nested folders, rename, move, reorder | ✅ | ⏳ 2 |
+| Subscribe by URL, discovery from web pages | ✅ | ✅ |
+| Popular-site mapping (profiles → feed or RSSHub route) | ✅ | ✅ |
+| `rsshub://` routes on the server's RSSHub instance | ✅ | ✅ |
+| OPML import / export with nested folders | ✅ | ✅ |
+| Nested folders, rename, move, reorder | ✅ | ✅ (reorder by drag: later) |
 | Shared feeds (fetched once for all followers) | ✅ | |
 | Adaptive refresh, ETag / Last-Modified, backoff, per-host limits | ✅ | |
-| Manual refresh | ✅ | ⏳ 2 |
+| Manual refresh | ✅ | ✅ |
 | Full-text extraction, image proxy | ⏳ 4 | ⏳ 4 |
 
 ## Reading
 
 | Feature | Server | Web |
 |---|---|---|
-| Timeline (keyset pages; by feed, folder, view; unread, starred, read later) | ✅ | ⏳ 2 |
-| Reader, read / star / read later, mark all read | ✅ | ⏳ 2 |
-| Live updates (SSE) | ✅ | ⏳ 2 |
-| Keyboard shortcuts, command palette, themes, layouts | | ⏳ 2 |
+| Timeline (keyset pages; by feed, folder, view; unread, starred, read later) | ✅ | ✅ (virtualized) |
+| Reader, read / star / read later, mark all read | ✅ | ✅ |
+| Live updates (SSE) | ✅ | ✅ |
+| Keyboard shortcuts, command palette, themes, layouts (three-pane, wide, phone; sidebar side) | | ✅ |
 | Views: Articles, Social, Pictures, Videos (Shorts filter), Audio | ⏳ 4 | ⏳ 4 |
 | Search (Postgres full text) | ⏳ 4 | ⏳ 4 |
 | Rules / actions, smart folders | ⏳ 4 | ⏳ 4 |

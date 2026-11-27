@@ -4,11 +4,12 @@ Budgets Lumen is held to, how each is checked, and the latest measurement. CI en
 
 ## Rebuild (`apps/`, ADR 0014)
 
-| What | Budget | How it's checked | Latest (2026-11-26, Phase 0 scaffold) |
+| What | Budget | How it's checked | Latest (2026-11-27, Phase 2 core reader) |
 |---|---|---|---|
-| Web client initial JS (scripts `index.html` loads, gzipped) | **≤ 200 KB** | **CI** (`web.yml`, `pnpm check:size`) | 4.4 KB: 4,527 bytes (placeholder page) |
-| First paint from cache | ≤ 300 ms | by hand, from Phase 2 | — |
-| Timeline scrolling at 10,000 entries | 60 fps | by hand, from Phase 2 | — |
+| Web client initial JS (scripts `index.html` loads, gzipped) | **≤ 200 KB** | **CI** (`web.yml`, `pnpm check:size`) | 63.1 KB (one bundle: Solid, router, TanStack Query and Virtual, openapi-fetch, three locales) |
+| First paint from cache | ≤ 300 ms | by hand: Playwright, median of 7 reloads, navigation start → first timeline row | 44 ms with a warm HTTP cache and a local server. The persisted data cache (paint before the API answers) arrives with offline reading in Phase 6; until then this depends on the API round trip. |
+| Timeline scrolling at 10,000 entries | 60 fps | by hand: Playwright, all 10,000 entries loaded, scrolled top to bottom over 600 animation frames | median frame 16.7 ms, p95 17.6 ms, worst 20.4 ms; about 30 rows in the DOM at any time (TanStack Virtual). Chromium, Apple-silicon Mac. |
+| End-to-end suite | < 2 min | **CI** (`web.yml` `e2e` job, informational) | 9 s locally (7 tests) |
 
 ## Legacy build (tag `legacy-v0`)
 

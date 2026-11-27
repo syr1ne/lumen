@@ -108,6 +108,48 @@ doesn't hang.
 - **Still to come:** encrypting secrets at rest arrives with the first secrets
   (AI keys, Phase 5; VAPID, Phase 6).
 
-## Web client (`apps/web`), desktop (`apps/desktop`)
+## Web client (`apps/web`)
 
-Phase 2 and Phase 3; see the blueprint §6 and §7.
+SolidJS + TypeScript (strict), built by Vite; one bundle of about 63 KB
+gzip. It is the only UI: browsers load it from the server
+(`LUMEN_WEB_DIR`), the desktop shell bundles it.
+
+| Folder | Holds |
+|---|---|
+| `src/api` | `schema.d.ts` (generated from `openapi.json`: `pnpm gen:api`; CI checks it), the openapi-fetch client, the transport, query keys and mutations, live events |
+| `src/features` | `auth`, `layout` (the three panes and URL state), `library` (sidebar, feed and folder dialogs), `timeline`, `reader`, `settings`, `commands` (shortcuts, palette, help) |
+| `src/components` | Shared UI: dialog, icons, spinner |
+| `src/lib` | Preferences, storage, shortcut matching, error text |
+| `src/i18n`, `locales/` | `t()` and the English, Simplified Chinese and Japanese strings (CI checks the keys match) |
+
+- **Transport.** Every request goes through one function. In browsers it is
+  `fetch` on the same origin with the session cookie. In the desktop shell
+  it is the Tauri command `api_request`, and Rust sends the request with the
+  device token from the OS keychain, so JavaScript never sees the token.
+- **State.** Server data lives only in TanStack Query.
+  - **Entry state:** read, star and read-later changes patch every cached
+    copy and the sidebar counts at once, and refetch if the server refuses.
+  - **Live events:** they refetch counts and open entries, but only mark
+    lists stale, so the list being read never shifts. New entries show a
+    button instead.
+  - **UI state** (dialogs, drawer, preferences) is in Solid signals.
+- **URL.** The scope is in the path (`/`, `/feed/:id`, `/folder/:id`,
+  `/starred`, `/later`) and the open entry in `?entry=`. Back, forward and
+  links all work.
+- **Layouts.** CSS picks the arrangement from `data-layout`, `data-side`
+  and `data-reading`:
+  - three panes on wide screens
+  - sidebar plus one pane below 1100 px (or the "wide" layout)
+  - one pane on phones, with the sidebar as a drawer
+
+  Panes scroll inside a `minmax(0, 1fr)` grid row (legacy ADR 0012).
+- **Safety.** Feed HTML arrives sanitised from the server and the CSP
+  allows only same-origin scripts. Article links open in a new tab with
+  `noopener`.
+- **Tests.** Vitest covers the logic (cache patching, events, transport,
+  shortcuts, tree). Playwright drives a real server end to end
+  (`e2e/README.md`).
+
+## Desktop (`apps/desktop`)
+
+Phase 3; see the blueprint §6.
