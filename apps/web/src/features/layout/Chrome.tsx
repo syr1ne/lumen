@@ -8,6 +8,8 @@ import { useLibrary } from "../../api/queries";
 import { Icon, type IconName } from "../../components/Icon";
 import { toast } from "../../components/Toasts";
 import { t } from "../../i18n";
+import { offline } from "../../lib/offline/network";
+import { changesWaiting } from "../../lib/offline/sync";
 import { showUnreadCounts } from "../../lib/prefs";
 import type { Command } from "../commands/commands";
 import { allUnread } from "../library/tree";
@@ -27,8 +29,27 @@ export function BrandCell() {
   return (
     <div class="brand-cell">
       <span class="brand">Lumen</span>
-      <span class="live label" data-on={liveConnected() ? "" : undefined}>
-        {liveConnected() ? t("status.live") : t("status.offline")}
+      <span class="brand-status">
+        <Show when={changesWaiting() > 0}>
+          <span
+            class="sync-waiting label"
+            role="status"
+            title={t("offline.waiting", { n: changesWaiting() })}
+            data-testid="changes-waiting"
+          >
+            <span aria-hidden="true">{t("offline.waiting_short", { n: changesWaiting() })}</span>
+            <span class="visually-hidden">{t("offline.waiting", { n: changesWaiting() })}</span>
+          </span>
+        </Show>
+        <span
+          class="live label"
+          data-on={liveConnected() && !offline() ? "" : undefined}
+          data-offline={offline() ? "" : undefined}
+          title={offline() ? t("offline.hint") : undefined}
+          data-testid="live-mark"
+        >
+          {liveConnected() && !offline() ? t("status.live") : t("status.offline")}
+        </span>
       </span>
     </div>
   );

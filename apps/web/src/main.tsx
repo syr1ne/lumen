@@ -1,7 +1,9 @@
 import { render } from "solid-js/web";
-import { App } from "./App";
+import { App, makeQueryClient } from "./App";
 import { loadLocale, locale } from "./i18n";
 import { applyAppearance } from "./lib/appearance";
+import { seedFromDevice } from "./lib/offline/seed";
+import { registerWorker } from "./lib/offline/worker";
 import { applyTheme } from "./lib/prefs";
 // Self-hosted fonts (no third-party requests); each loads only the scripts a page uses.
 import "@fontsource-variable/inter/wght.css";
@@ -20,6 +22,7 @@ import "./styles/discover.css";
 import "./styles/reader.css";
 import "./styles/rules.css";
 import "./styles/misc.css";
+import "./styles/offline.css";
 
 const root = document.getElementById("root");
 if (!root) throw new Error("missing #root");
@@ -27,6 +30,10 @@ document.documentElement.lang = locale();
 applyTheme();
 applyAppearance();
 // The page's language loads first (English is bundled); a failed load falls back to English.
-void loadLocale(locale())
-  .catch(() => {})
-  .then(() => render(() => <App />, root));
+// The last session and library saved on this device paint at once (then refresh).
+const client = makeQueryClient();
+void Promise.all([loadLocale(locale()).catch(() => {}), seedFromDevice(client)]).then(() =>
+  render(() => <App client={client} />, root),
+);
+// Offline reading and push (browsers only; not in the desktop app).
+registerWorker();

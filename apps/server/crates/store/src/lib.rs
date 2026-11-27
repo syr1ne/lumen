@@ -31,6 +31,7 @@ pub mod jobs;
 pub mod lists;
 pub mod playback;
 pub mod preferences;
+pub mod push;
 pub mod retention;
 pub mod rules;
 pub mod sessions;
@@ -55,6 +56,7 @@ pub use jobs::Job;
 pub use lists::{List, ListPatch, NewList, PublicList, PublicListEntry, PublicListFeed};
 pub use playback::{Playback, PlaybackSave};
 pub use preferences::Preferences;
+pub use push::{NewPushSubscription, PushDevice, PushTarget};
 pub use rules::{Rule, RuleInput, RuleSource, SmartFolder, SmartFolderInput};
 pub use sessions::{Session, SessionAuth, SessionKind};
 pub use subscriptions::{

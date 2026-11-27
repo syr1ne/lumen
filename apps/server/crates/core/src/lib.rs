@@ -24,6 +24,7 @@ pub mod source;
 pub mod syndication;
 pub mod transcript;
 pub mod view;
+pub mod webpush;
 
 pub use discover::Candidate;
 pub use fetch::{FetchError, FetchOutcome, FetchSettings, Fetched, Fetcher, Validators};

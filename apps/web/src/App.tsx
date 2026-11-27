@@ -22,7 +22,7 @@ import { locale, t } from "./i18n";
 // Strangers' view of a shared list: not part of the reader's first load.
 const PublicList = lazy(() => import("./features/public/PublicList"));
 
-function makeQueryClient(): QueryClient {
+export function makeQueryClient(): QueryClient {
   const client: QueryClient = new QueryClient({
     // A 401 anywhere means the session ended: let the gate find out and
     // send people to sign in.

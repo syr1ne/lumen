@@ -4,6 +4,7 @@
 import { createQuery, type InfiniteData, type QueryClient } from "@tanstack/solid-query";
 import { toast } from "../components/Toasts";
 import { t } from "../i18n";
+import { queueStateChange } from "../lib/offline/sync";
 import { api, type Entry, type EntryPage, type EntrySummary, type Library, unwrap } from "./client";
 
 /** What the timeline shows. All fields optional; empty means everything. */
@@ -218,7 +219,11 @@ export async function setEntryState(
   if (ids.length === 0) return;
   patchEntriesInCache(qc, ids, patch);
   try {
-    await unwrap(api.POST("/api/v1/entries/state", { body: { ids: [...ids], ...patch } }));
+    // Saved on the device first, then sent (lib/offline/sync.ts): offline,
+    // it waits and the change stays on screen.
+    const queued = queueStateChange(ids, patch);
+    if (queued) await queued;
+    else await unwrap(api.POST("/api/v1/entries/state", { body: { ids: [...ids], ...patch } }));
   } catch (e) {
     // Put the server's truth back.
     await refreshReading(qc);

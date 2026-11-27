@@ -6,6 +6,7 @@ import { type Key, t } from "../i18n";
 
 const BY_CODE: Record<string, Key> = {
   network: "error.server_unreachable",
+  offline: "error.offline",
   bad_credentials: "error.bad_credentials",
   wrong_password: "account.wrong_password",
   rate_limited: "error.rate_limited",

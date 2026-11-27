@@ -284,6 +284,30 @@ The hub is an in-process broadcast channel. Multiple replicas would need
 Postgres `LISTEN/NOTIFY` here. Streams end at shutdown so graceful shutdown
 doesn't hang.
 
+### Web Push (Phase 6)
+
+A rule's `notify` is a live event for open clients and, for browsers that
+turned push on, a Web Push (`lumen-api::push`, `lumen-core::webpush`):
+
+- **No third-party service.** Payloads are encrypted per RFC 8291
+  (`aes128gcm`) and signed with VAPID (RFC 8292) using the RustCrypto P-256,
+  HKDF and AES-GCM crates; a test checks the RFC's own example bytes. The
+  server makes its key pair on first start (`vapid_keys`, migration 0014)
+  unless `VAPID_PRIVATE_KEY` is set; `VAPID_SUBJECT` (default: the https
+  public URL) tells push services how to reach the operator.
+- **Endpoints** come from browsers (`/api/v1/push/*`), so deliveries use a
+  client of their own: https only, no redirects or proxy, names resolved
+  through a guard that always refuses loopback and private addresses
+  (whatever `BLOCK_PRIVATE_NETWORKS` says for feeds). Endpoints are checked
+  again when stored.
+- **Subscriptions** belong to the user and the session that made them:
+  signing out, revoking the session or its expiry removes them. A 404 or
+  410 from the push service removes one; other failures are shown in
+  Settings › Notifications. Each user gets at most 30 automatic pushes per
+  10 minutes, tests 5 a minute.
+- **Muted feeds** (`subscriptions.mute_notifications`) get neither the live
+  notification nor the push.
+
 ### Security baseline
 
 - **SSRF guard** (`lumen-core::net`), ported from legacy at the same strength.
@@ -310,10 +334,11 @@ doesn't hang.
   `nosniff`, `no-referrer` and `X-Frame-Options: DENY`. The web client is
   served with a strict CSP (`serve.rs`, `WEB_CSP`).
 - **`scripts/check.sh`** runs `cargo deny` (advisories, licenses, sources) when it is installed.
-- **Still to come:** encrypting secrets at rest arrives with the first secrets
-  (AI keys, Phase 5; VAPID, Phase 6). RSSHub access keys saved in the admin
-  page are the first stored secret: plain JSON in `server_settings` until
-  then, never returned by the API.
+- **Still to come:** encrypting secrets at rest (with AI keys, Phase 5).
+  Until then the stored secrets are plain text and never returned by the
+  API: RSSHub access keys saved in the admin page (`server_settings`) and
+  the VAPID private key (`vapid_keys`; set `VAPID_PRIVATE_KEY` to keep it
+  out of the database).
 
 ## Web client (`apps/web`)
 
@@ -326,7 +351,8 @@ gzip. It is the only UI: browsers load it from the server
 | `src/api` | `schema.d.ts` (generated from `openapi.json`: `pnpm gen:api`; `scripts/check.sh` checks it), the openapi-fetch client, the transport, query keys, shared queries and mutations (`queries.ts`), live events, the desktop shell's commands and state (`desktop.ts`) |
 | `src/features` | `auth` (sign-in, setup, the desktop connect page), `layout` (the three panes and URL state, resizers, legacy-address redirects, the first-run hints, the reconnecting note), `library` (sidebar with context menus and multi-select, feed, folder, list and move dialogs, the lazy-loaded feed manager, undo actions), `timeline`, `reader` (the article view shared by the reader and the lazy quick look; contents, find, selection toolbar, copy / share / print, the external-link question, the lazy code highlighter), `media` (the podcast player with Media Session and synced playback, the lazy full-screen player, lightbox and transcript, video embeds, feed HTML preparation), `rules` (rules, conditions, smart folders), `highlights` (marks in the reader, the lazy highlight layer with its editor and notes panel, the lazy Highlights view, Markdown export), `public` (a shared list's page), `settings` (one file per tab), `commands` (shortcuts, palette, help) |
 | `src/components` | Shared UI: dialog, confirmation, the crash screen (`CrashScreen.tsx`, in an ErrorBoundary around the app), context menu (`Menu.tsx`: right-click, long-press, menu key; roving focus; mirror-safe placement), form status, toasts, icons, spinner |
-| `src/lib` | Preferences (`prefs.ts`) and their storage and account sync (`storage.ts`, `prefsync.ts`), appearance (`appearance.ts`), Spotlight, reorderable cell rows (`cells.ts`), shortcut matching and rebinding rules (conflicts, swap, replace), error text, HTML escaping and safe links |
+| `src/lib` | Preferences (`prefs.ts`) and their storage and account sync (`storage.ts`, `prefsync.ts`), appearance (`appearance.ts`), Spotlight, reorderable cell rows (`cells.ts`), shortcut matching and rebinding rules (conflicts, swap, replace), error text, HTML escaping and safe links, system notifications and push (`notify.ts`), offline reading (`offline/`: the state-change queue, the worker's page side, reachability, first-paint seeding) |
+| `src/sw` | The service worker (`sw.ts`, built on its own into `dist/sw.js` by `vite.config.ts`, typed by `tsconfig.sw.json`) and its plain rules (`rules.ts`: what is cached, eviction) |
 | `src/i18n`, `locales/` | `t()` and the English, Simplified Chinese and Japanese strings (`pnpm check:locales` checks the keys match) |
 
 - **Transport.** Every request goes through one function. In browsers it is
@@ -336,6 +362,20 @@ gzip. It is the only UI: browsers load it from the server
 - **State.** Server data lives only in TanStack Query.
   - **Entry state:** read, star and read-later changes patch every cached
     copy and the sidebar counts at once, and refetch if the server refuses.
+    They are written to the device first (`lib/offline/queue.ts`, per
+    account) and sent from there, coalesced and in order, so changes made
+    offline or cut off by closing the tab are sent later. A 401 keeps them
+    until the same account signs in again; only 404, 409 and 422 drop one.
+  - **Offline reading** (browsers only; the desktop app goes through the
+    shell and never registers the worker): the service worker keeps this
+    build's files and recent read-only answers (session, library, entry
+    lists, entries, smart folders, preferences), network first, and serves
+    them whenever the network fails, marked `x-lumen-offline` so the brand
+    cell says Offline. Caches are capped by count and size (least recently
+    used first); another account's answers are dropped (owner marker), and
+    all of them on sign-out and on a 401. Before the first render the
+    cached session and library are put in the query cache, stale, so the
+    app paints at once and refreshes.
   - **Live events:** they refetch counts and open entries, but only mark
     lists stale, so the list being read never shifts. New entries show a
     button instead, counting the `entries_added` events for the list on

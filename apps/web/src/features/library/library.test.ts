@@ -28,6 +28,7 @@ const sub = (id: number, over: Partial<Subscription> = {}): Subscription => ({
   unread_count: 0,
   error_count: 0,
   paused: false,
+  mute_notifications: false,
   ...over,
 });
 const folder = (id: number, parent: number | null, over: Partial<Folder> = {}): Folder => ({
@@ -131,6 +132,7 @@ describe("subscription snapshots", () => {
       custom_title: "Mine",
       refresh_interval_secs: 900,
       paused: true,
+      mute_notifications: true,
       full_text: true,
       hide_from_all: null,
     });
@@ -144,6 +146,7 @@ describe("subscription snapshots", () => {
       paused: true,
       full_text: true,
       hide_from_all: null,
+      mute_notifications: true,
     });
   });
 });

@@ -2,6 +2,7 @@
 // (`pnpm gen:api`); every call goes through the transport.
 
 import createClient from "openapi-fetch";
+import { noteNetworkError, noteResponse } from "../lib/offline/network";
 import type { components, paths } from "./schema";
 import { defaultTransport, type Transport } from "./transport";
 
@@ -60,9 +61,11 @@ export async function unwrap<T>(call: Promise<Result<T>>): Promise<T> {
   try {
     result = await call;
   } catch (e) {
+    noteNetworkError();
     throw new ApiError(0, "network", e instanceof Error ? e.message : String(e));
   }
   const { data, error, response } = result;
+  noteResponse(response);
   if (response.ok) return data as T;
   const body = (error ?? {}) as Partial<Schemas["ErrorBody"]>;
   throw new ApiError(response.status, body.error ?? "http", body.message ?? response.statusText);

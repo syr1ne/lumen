@@ -161,6 +161,9 @@ pub struct SubscriptionPatchBody {
     #[serde(default, deserialize_with = "double_option")]
     #[schema(value_type = Option<bool>, nullable)]
     pub hide_from_all: Option<Option<bool>>,
+    /// Keep rules' "notify me" silent for this feed (no live notification,
+    /// no push).
+    pub mute_notifications: Option<bool>,
 }
 
 impl SubscriptionPatchBody {
@@ -177,6 +180,7 @@ impl SubscriptionPatchBody {
             paused: self.paused,
             full_text: self.full_text,
             hide_from_all: self.hide_from_all,
+            mute_notifications: self.mute_notifications,
         }
     }
 }

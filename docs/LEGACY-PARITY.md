@@ -4,6 +4,7 @@ Every user-facing feature of the legacy frontend (`main`, tag `legacy-v0`) and i
 
 - **Legacy** = `origin/main`: `crates/web/src/**` (Leptos), `crates/web/sw.js`, `crates/desktop/**` (Tauri desktop + iOS), with `crates/web/src/api.rs` and the legacy server used only to understand behaviour.
 - **Rebuild** = branch `rebuild` at commit `e947e77`: `apps/web/src/**`, `apps/desktop/src/**`, `apps/server/openapi.json`, `apps/web/locales/en.json`.
+- **Batch B11 (push and offline)** moved the Phase 6 push, system-notification and offline-reading rows to present (instant first paint is partial: the tree paints from the device, the list and article still wait for the network). The ntfy, Gotify, Telegram and e-mail channels and channel secrets are excluded by the owner decision.
 - **Batch B8 (accounts and admin)** moved the accounts/auth rows and most admin rows, including the Phase 6 user management, to present; the whole-database backup is excluded by the owner decision (`pg_dump` plus the per-user export).
 - **Since this inventory:** the grid redesign (`f22183e`) added the view strip with per-view counts, the live/offline mark and the sidebar side toggle, so those three rows are now present. Batch B1 (keyboard and commands) moved 56 rows to present and updated the counts below. Batch B2 (timeline and views) moved 32 more to present (timeline, the commands that waited for its features, History, undo). Batch B4 (media) moved 44 rows to present (the player, transcripts, video, the lightbox, and their keys). Batch B3 (reader) moved 35 more (the reader's extras, quick look, the selection toolbar, the link warning, and their keys); the website view (`w`) is partial: it opens the browser, because both CSPs frame only video players.
 - **Batch B13 (misc and the sweep)** moved 68 rows to present: legacy URL redirects, the crash screen, first-run hints, Settings › About, resizable panes, the reconnecting banner, error toasts, the entry right-click menu, lists in the feed menu, inline rename, re-fetch with a result, per-folder order and Pictures layout (migration 0015), compact notifications, card details, the reader's picture grid and the feed health list. Rows left are listed with their reasons in the rows themselves.
@@ -23,30 +24,30 @@ Every user-facing feature of the legacy frontend (`main`, tag `legacy-v0`) and i
 
 | Status | Rows |
 |---|---|
-| present | 602 |
+| present | 621 |
 | partial | 17 |
-| missing | 12 |
-| excluded | 28 |
+| missing | 6 |
+| excluded | 33 |
 | later (Phase 5) | 94 |
-| later (Phase 6) | 20 |
+| later (Phase 6) | 2 |
 | later (unscheduled: drag-and-drop) | 4 |
 | **total** | **777** |
 
-Leaving out excluded and later rows, the Phase 2-4 surface (plus the Phase 6 admin rows B8 ported) is 631 rows: 602 present (95%), 17 partial (3%) and 12 missing (2%).
+Leaving out excluded and later rows, the Phase 2-4 surface (plus the Phase 6 rows B8 and B11 ported) is 644 rows: 621 present (96%), 17 partial (3%) and 6 missing (1%).
 
 | Area | present | partial | missing | excluded | later |
 |---|---|---|---|---|---|
 | accounts/auth | 14 | – | – | – | – |
-| sidebar/library (incl. feed manager, menus, edit dialogs) | 88 | 1 | 1 | 1 | 7 (5: 2, 6: 1, unsched: 4) |
+| sidebar/library (incl. feed manager, menus, edit dialogs) | 89 | 1 | 1 | 1 | 6 (5: 2, unsched: 4) |
 | subscribing & discovery | 35 | – | – | 1 | – |
 | timeline/views | 62 | – | 1 | – | – |
 | reader | 40 | 2 | – | – | – |
 | media/player | 41 | 2 | – | – | – |
 | search | 4 | – | 1 | – | – |
-| rules/smart folders/collections | 71 | – | – | 9 | 3 (5: 2, 6: 1) |
+| rules/smart folders/collections | 72 | – | – | 9 | 2 (5) |
 | highlights/annotations | 7 | – | – | – | – |
 | AI | – | – | 1 | 1 | 80 (5) |
-| notifications/push/offline (incl. live updates) | 8 | 4 | 6 | 2 | 18 (5: 2, 6: 16) |
+| notifications/push/offline (incl. live updates) | 25 | 4 | – | 7 | 2 (5) |
 | settings/appearance | 32 | – | – | – | – |
 | keyboard/commands/palette | 103 | 3 | – | 4 | 6 (5) |
 | desktop shell | 31 | 1 | – | 2 | 1 (5) |
@@ -130,7 +131,7 @@ Grouped from the "Server on rebuild" column; none of these exist in `apps/server
   - search snippets;
   - playback position and played state.
 - **Refresh (done in B5 and B13):** ~~refresh for a folder or for everything~~ (`POST /refresh`); ~~a cache-bypassing re-fetch that returns a result~~ (`?force=true` and the `feed_refreshed` event).
-- **Subscription fields:** refresh interval, paused, fetch full text on arrival, hide from All. Mute notifications is Phase 6, and per-feed AI is Phase 5.
+- **Subscription fields:** refresh interval, paused, fetch full text on arrival, hide from All, mute notifications (B11). Per-feed AI is Phase 5.
 - **Folder fields:** icon, colour, default view, sort, interval, full text, hide from All, pictures layout (sort and pictures layout done in B13, migration 0015). Also a delete-folder-and-feeds mode, and (optionally) a server-side collapsed state.
 - **Library:** feed stats (posts per week, latest entry) and bulk subscription operations.
 - **Discovery (done in batch B6):** `POST /discover/preview`, `GET /rsshub/routes`, `POST /opml/preview` (file or URL) and `POST /opml/import` (include list), `GET /opml` options (folder, layout, rsshub), `POST /scrape/preview` and `/scrape/subscribe`.
@@ -232,7 +233,7 @@ Rows: present 14
 
 ### sidebar/library
 
-Rows: excluded 1, later-5 2, later-6 1, later-unscheduled 4, missing 1, partial 1, present 88
+Rows: excluded 1, later-5 2, later-unscheduled 4, missing 1, partial 1, present 89
 
 #### Tree, folders, feeds
 
@@ -333,7 +334,7 @@ Rows: excluded 1, later-5 2, later-6 1, later-unscheduled 4, missing 1, partial 
 | Edit feed: fetch full text for new entries (inherit / on / off) | dialogs.rs:144 | **present** | features/library/LibraryDialogs.tsx `TriState`; the refresh worker fetches it in the background (server/src/refresh.rs) | `full_text` |
 | Edit feed: AI summary and AI translation (inherit / on / off) | dialogs.rs:145-146 | **later (5)** | Phase 5 | no endpoint |
 | Edit feed: hide from the All timeline | dialogs.rs:147-148 | **present** | features/library/LibraryDialogs.tsx `TriState` (inherit / on / off) | `hide_from_all`; `GET /api/v1/entries` leaves them out of All and per-view timelines |
-| Edit feed: mute notifications | dialogs.rs:149-150 | **later (6)** | Phase 6 (notifications; FEATURES.md:54) | no endpoint |
+| Edit feed: mute notifications | dialogs.rs:149-150 | **present** | features/library/LibraryDialogs.tsx "Mute notifications from this feed"; the refresh skips notify (and push) for muted subscribers (server/src/refresh.rs); legacy stored the flag but never used it (B11) | `PATCH /api/v1/subscriptions/{id}` (`mute_notifications`) |
 | Edit feed: pause refreshing | dialogs.rs:151-152 | **present** | features/library/LibraryDialogs.tsx; a pause mark in the sidebar | `paused`; the scheduler skips feeds every subscriber paused |
 | Edit feed: Re-fetch and Unsubscribe buttons | dialogs.rs:153-157 | **present** | Refresh and Unsubscribe (with confirmation) (LibraryDialogs.tsx:291-337) |  |
 | Edit folder: name and parent ("Inside", excluding its own sub-folders) | dialogs.rs:242-244, 31-49 | **present** | LibraryDialogs.tsx:383-390 (FolderSelect `exclude`) |  |
@@ -603,7 +604,7 @@ Rows: missing 1, present 4
 
 ### rules/smart folders/collections
 
-Rows: excluded 9, later-5 2, later-6 1, present 71
+Rows: excluded 9, later-5 2, present 72
 
 #### Rules, smart folders, lists
 
@@ -643,7 +644,7 @@ Rows: excluded 9, later-5 2, later-6 1, present 71
 | Action: Send to webhooks (URLs, JSON POST) | rules.rs:538-561 | **excluded** | ADR 0015:39-40 drops webhooks and integration actions | — |
 | Action: Rewrite text: where (title & body / title / body), find, replace (empty removes), regex with `$1` | rules.rs:498-513, 674-716 | **present** | RulesSettings.tsx:179-235 (applied at serve time, ADR 0015:21-26) | — |
 | Remove one rewrite row | rules.rs:709-713 | **present** | features/rules/RuleEditor.tsx (× per rewrite) (B9) | — |
-| Notification-permission hint and "Allow" in the rule editor when Notify is on | rules.rs:432, 486-497 | **later (6)** | Rebuild never asks for permission | no endpoint needed |
+| Notification-permission hint and "Allow" in the rule editor when Notify is on | rules.rs:432, 486-497 | **present** | features/rules/RuleEditor.tsx (hint and Allow while the browser hasn't been asked) (B11) | no endpoint needed |
 | Test on recent entries: "Matches N of the last M entries" + sample titles | rules.rs:194-202, 372-380, 385 | **present** | features/rules/RuleEditor.tsx `usePreview`: live while editing (debounced), with up to five matching titles; the server's regex errors are shown next to their row (B9) | `POST /api/v1/rules/preview` (newest 1–1,000 in scope, 60 a minute) |
 | Run on existing (newest 5,000), with confirm, disabled until saved; "Applied to N of M" toast; reload tree and list | rules.rs:204-230, 386-387 | **present** | features/rules/RuleEditor.tsx `run`: confirmAction first, disabled while there are unsaved changes, "Checked N; M matched" toast, reloads lists and counts (B9) | `POST /api/v1/rules/{id}/run` |
 | Save rule | rules.rs:163-192 | **present** | RulesSettings.tsx:104-131 | `POST /api/v1/rules`, `PUT /api/v1/rules/{id}` |
@@ -822,44 +823,44 @@ Rows: excluded 1, later-5 80, missing 1
 
 ### notifications/push/offline
 
-Rows: excluded 2, later-5 2, later-6 16, missing 6, partial 4, present 8
+Rows: excluded 7, later-5 2, partial 4, present 25
 
 #### Notification channels (channels.rs)
 
 | Feature | Legacy ref | Status | Rebuild ref / what is missing | Server on rebuild |
 |---|---|---|---|---|
-| ntfy channel (server + topic) | channels.rs:281-284 | **missing** | none. Not in the blueprint §4 keep list (only Web Push + desktop notifications), and no doc drops it: needs a decision | no endpoint |
-| Gotify channel | channels.rs:285 | **missing** | none (same note) | no endpoint |
-| Telegram channel (chat id, optional API server, bot token) | channels.rs:286-289 | **missing** | none (same note) | no endpoint |
-| Email channel (SMTP host / port / user / from / to) | channels.rs:291-297 | **missing** | none (same note; the blueprint drops email *newsletters*, not email notifications) | no endpoint |
+| ntfy channel (server + topic) | channels.rs:281-284 | **excluded** | owner decision 2026-11-27: Web Push and desktop notifications only (Owner decisions table) | no endpoint |
+| Gotify channel | channels.rs:285 | **excluded** | owner decision 2026-11-27: Web Push and desktop notifications only | no endpoint |
+| Telegram channel (chat id, optional API server, bot token) | channels.rs:286-289 | **excluded** | owner decision 2026-11-27: Web Push and desktop notifications only | no endpoint |
+| Email channel (SMTP host / port / user / from / to) | channels.rs:291-297 | **excluded** | owner decision 2026-11-27: Web Push and desktop notifications only | no endpoint |
 | Webhook channel | channels.rs:290 | **excluded** | ADR 0015:39-40 "Dropped from legacy: webhooks and integration actions" (judgment call: ADR 0015:39-40 drops webhook *rule actions*; a webhook notification channel is closest to that) |  |
-| Channel list: enable switch, last sent / last error, Send test, edit, delete | channels.rs:133-189 | **missing** | none | no endpoint |
-| Channel secrets encrypted on the server, "unchanged (type to replace)" | channels.rs:299-305 | **missing** | none | no endpoint |
+| Channel list: enable switch, last sent / last error, Send test, edit, delete | channels.rs:133-189 | **present** | Push is the only channel: features/settings/Notifications.tsx lists the browsers that receive pushes with last sent / last error, a test per browser or for all, and Turn off (B11) | `GET /api/v1/push`, `POST /api/v1/push/test`, `DELETE /api/v1/push/subscriptions/{id}` |
+| Channel secrets encrypted on the server, "unchanged (type to replace)" | channels.rs:299-305 | **excluded** | No channels with secrets (owner decision 2026-11-27: Web Push and desktop notifications only). Push subscription keys are never sent back; the VAPID private key is stored in plain text until a key-encryption mechanism exists (migration 0014, `VAPID_PRIVATE_KEY` keeps it out of the database) |  |
 | Recent notifications list (jump to the entry) | channels.rs:190-202 | **partial** | A live toast with a jump-to-entry action (`features/auth/AuthGate.tsx:65-70`); no history | no endpoint (notify is only a live SSE event, ADR 0015:27-28) |
-| "How notifications work" + Open rules | channels.rs:98-102 | **present** | The rules notify action is in `features/rules/RulesSettings.tsx` (Settings > Rules tab) |  |
+| "How notifications work" + Open rules | channels.rs:98-102 | **present** | features/settings/Notifications.tsx: what sends notifications, muted feeds, where they show, and Open rules (B11) |  |
 
 #### Notifications, push, offline
 
 | Feature | Legacy ref | Status | Rebuild ref / what is missing | Server on rebuild |
 |---|---|---|---|---|
 | In-app notification for a rule's "Notify me": toast with title — body and an "Open" action | notifications.rs:81-91; sse.rs:108-115 | **present** | features/auth/AuthGate.tsx:65-70 + components/Toasts.tsx (8 s, click opens the entry) | `GET /api/v1/events` (`notify`) |
-| System notification (Notification API) when the tab is hidden and allowed; click focuses and opens the entry | notifications.rs:61-79 | **later (6)** | — | `notify` event exists; nothing else needed |
+| System notification (Notification API) when the tab is hidden and allowed; click focuses and opens the entry | notifications.rs:61-79 | **present** | lib/notify.ts `showSystemNotification` (through the service worker's registration; skipped when this browser has push on, so it never shows twice; not in the desktop app, which shows its own); click: sw/sw.ts `notificationclick` (B11) | `notify` event |
 | Desktop-app native notification when the window is hidden | notifications.rs:52-60 | **present** | apps/desktop/src/notify.rs, main.rs `show_notification` (also when the window is open but in the background) | `notify` event |
-| Ask for notification permission (granted / denied / unsupported states) | notifications.rs:10-48 | **later (6)** | — | no endpoint needed |
-| Web Push: subscribe this browser with the server's VAPID key, named "Chrome on macOS" etc. | notifications.rs:122-155, 168-198; channels.rs:55-62, 119-129 | **later (6)** | — | no endpoint |
-| Web Push: unsubscribe this browser | notifications.rs:157-166; channels.rs:89 | **later (6)** | — | no endpoint |
-| Push received: show a notification (title, body, tag, icon) | sw.js:254-269 | **later (6)** | — | no endpoint |
-| Notification click: focus an open Lumen window and navigate to the entry, or open one | sw.js:271-284 | **later (6)** | — | no endpoint needed |
-| Register the service worker | offline.rs:29-40; main.rs:48 | **later (6)** | — | no endpoint needed |
-| Offline app shell: index network-first, this build's wasm/js/css/svg/locales cached, older builds' files dropped | sw.js:200-245 | **later (6)** | — | no endpoint needed |
-| Offline API cache, network-first, for tree, entries, entry, highlights, feeds, lists, inboxes, smart folders, settings, auth status, account, AI providers | sw.js:24-38, 100-127, 189-195 | **later (6)** | — | read endpoints exist (`GET /api/v1/library`, `/entries`, `/entries/{id}`, `/smart-folders`, …) |
-| Offline cache caps (600 answers, 32 MB, 4 MB per answer), oldest dropped | sw.js:19-22, 60-98 | **later (6)** | — | no endpoint needed |
-| "You're offline, and this isn't saved on this device yet" answer; "Lumen is offline." page | sw.js:51-56, 192, 209 | **later (6)** | — | no endpoint needed |
-| Read/star changes made offline queued and replayed in order (on `online`, on page load, after any successful fetch) | sw.js:129-168, 177-182, 247-249; offline.rs:38-39 | **later (6)** | — | `POST /api/v1/entries/state` |
-| Clear cached account data on sign-in, sign-out and any 401 | sw.js:104-108, 250-251; offline.rs:42-46; auth.rs:25 | **later (6)** | — | no endpoint needed |
-| Per-account owner marker so a shared browser never shows another account's cache | offline.rs:57-108; main.rs:92-95 | **later (6)** | — | no endpoint needed |
-| Instant first paint: show cached tree, list and article, then refresh (stale-while-revalidate) | offline.rs:48-126; api.rs:80 | **later (6)** | TanStack Query cache is in memory only (no persister; grepped `persist`) | no endpoint needed |
-| Writes routed through the worker so a keepalive save during unload completes | sw.js:183-188 | **later (6)** | — | no endpoint needed |
+| Ask for notification permission (granted / denied / unsupported states) | notifications.rs:10-48 | **present** | lib/notify.ts + Settings › Notifications (Allow button, denied hint, unsupported) (B11) | no endpoint needed |
+| Web Push: subscribe this browser with the server's VAPID key, named "Chrome on macOS" etc. | notifications.rs:122-155, 168-198; channels.rs:55-62, 119-129 | **present** | features/settings/Notifications.tsx ("Push to this browser"); server: crates/api/src/push.rs, crates/core/src/webpush.rs (RFC 8291/8292, VAPID key made on first start), sent for rules' notify from server/src/refresh.rs (B11) | `GET /api/v1/push`, `POST /api/v1/push/subscriptions` |
+| Web Push: unsubscribe this browser | notifications.rs:157-166; channels.rs:89 | **present** | Notifications.tsx switch / Turn off; also on sign-out (lib/notify.ts `leaveThisDevice`) and when the session ends (rows belong to their session); expired subscriptions (404/410) are dropped by the server (B11) | `POST /api/v1/push/unsubscribe`, `DELETE /api/v1/push/subscriptions/{id}` |
+| Push received: show a notification (title, body, tag, icon) | sw.js:254-269 | **present** | sw/sw.ts `push` (not while a Lumen window is focused: the page shows a toast) (B11) | — |
+| Notification click: focus an open Lumen window and navigate to the entry, or open one | sw.js:271-284 | **present** | sw/sw.ts `notificationclick` (same-origin paths only; an open window routes it without reloading, lib/offline/worker.ts) (B11) | no endpoint needed |
+| Register the service worker | offline.rs:29-40; main.rs:48 | **present** | lib/offline/worker.ts `registerWorker` (built browsers only; never in the desktop app or `pnpm dev`); the worker is built into dist/sw.js by vite.config.ts (B11) | no endpoint needed |
+| Offline app shell: index network-first, this build's wasm/js/css/svg/locales cached, older builds' files dropped | sw.js:200-245 | **present** | sw/sw.ts: index network-first, this build's files precached and lazy chunks cached as they load (per-build cache, older ones dropped); falls back to the cache whenever the network fails, not only when `navigator.onLine` is false (legacy bug fixed) (B11) | no endpoint needed |
+| Offline API cache, network-first, for tree, entries, entry, highlights, feeds, lists, inboxes, smart folders, settings, auth status, account, AI providers | sw.js:24-38, 100-127, 189-195 | **present** | sw/rules.ts `CACHEABLE`: session, meta, library, entries lists, entries, smart folders and counts, preferences, playback; also on 502/503/504; answers from the device are marked `x-lumen-offline` (B11) | read endpoints |
+| Offline cache caps (600 answers, 32 MB, 4 MB per answer), oldest dropped | sw.js:19-22, 60-98 | **present** | sw/rules.ts `API_LIMITS`, `ASSET_LIMITS`, `evictions` (least recently used: answers served offline count as used) (B11) | no endpoint needed |
+| "You're offline, and this isn't saved on this device yet" answer; "Lumen is offline." page | sw.js:51-56, 192, 209 | **present** | sw/sw.ts `offlineJson` (code `offline`, translated by lib/errors.ts) and `OFFLINE_PAGE` (B11) | no endpoint needed |
+| Read/star changes made offline queued and replayed in order (on `online`, on page load, after any successful fetch) | sw.js:129-168, 177-182, 247-249; offline.rs:38-39 | **present** | lib/offline/queue.ts + sync.ts: read / star / read later / hide saved on the device first, coalesced, sent in order on `online`, page load, live-stream reconnect, tab shown and a backoff timer; a 401 keeps the queue until the same account signs in; only 404/409/422 drop a change (logged); per account. "N to sync" in the brand cell (B11; legacy bugs fixed) | `POST /api/v1/entries/state` |
+| Clear cached account data on sign-in, sign-out and any 401 | sw.js:104-108, 250-251; offline.rs:42-46; auth.rs:25 | **present** | lib/offline/worker.ts `clearCachedAccountData` (sign-in, sign-out), sw/sw.ts on a 401 (the change queue is kept, unlike legacy) (B11) | no endpoint needed |
+| Per-account owner marker so a shared browser never shows another account's cache | offline.rs:57-108; main.rs:92-95 | **present** | sw/sw.ts `claimOwner` (page: `claimCache`), lib/offline/seed.ts reads only the marker's account (B11) | no endpoint needed |
+| Instant first paint: show cached tree, list and article, then refresh (stale-while-revalidate) | offline.rs:48-126; api.rs:80 | **partial** | lib/offline/seed.ts puts the cached session, meta and library (the tree) in the query cache before the first render, stale so they refresh at once. The list and the article still wait for the network (served from the cache only when it fails) (B11) | no endpoint needed |
+| Writes routed through the worker so a keepalive save during unload completes | sw.js:183-188 | **present** | Done differently: state changes are written to the device before they are sent (lib/offline/queue.ts), so one cut off by unloading is sent on the next load; preferences and playback already keep device copies (B11) | no endpoint needed |
 
 #### Live updates (SSE)
 
@@ -871,7 +872,7 @@ Rows: excluded 2, later-5 2, later-6 16, missing 6, partial 4, present 8
 | `feed_updated` / `feed_error`: refresh the tree (title, error) | sse.rs:91-96 | **present** | events.ts:29-30 (`feed_updated` → library) | — |
 | `unread_changed` / `tree_changed`: refresh the tree | sse.rs:93-96 | **present** | events.ts:25-30 (`entries_changed`, `entries_bulk_changed`, `library_changed`) | — |
 | `refresh_started` / `refresh_finished`: refresh the tree | sse.rs:97-98 | **present** | covered by `entries_added` / `feed_updated` (events.ts:23-30) | — |
-| `notification` → in-app / system notification | sse.rs:108-115 | **partial** | events.ts:31-33, 73: toast only (system/desktop/push: phase 6) | `notify` |
+| `notification` → in-app / system notification | sse.rs:108-115 | **present** | features/auth/AuthGate.tsx `onNotify`: toast, or a system notification in the background (lib/notify.ts); desktop: apps/desktop/src/notify.rs; closed: Web Push (B11) | `notify` |
 | `collections_changed`: reload lists, inboxes and smart folders | sse.rs:107 | **partial** | `library_changed` refetches `library` (lists) and smart-folder counts (events.ts:64-67), but not the smart-folder list (`keys.smartFolders`) or rules, although the server sends `library_changed` on smart-folder edits (apps/server/crates/api/src/smart_folders.rs:247) | `library_changed` |
 | `inbox_updated`: reload inboxes, new-entries pill | sse.rs:99-106 | **excluded** | inboxes dropped, ADR 0015:39-40 | — |
 | `chat_message` / `chat_sessions_changed`: stream answers, refresh sessions | sse.rs:117-118 | **later (5)** | — | no such event |

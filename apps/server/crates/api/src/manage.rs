@@ -80,6 +80,8 @@ pub struct SubscriptionSnapshot {
     pub paused: bool,
     pub full_text: Option<bool>,
     pub hide_from_all: Option<bool>,
+    #[serde(default)]
+    pub mute_notifications: bool,
 }
 
 #[derive(Debug, Deserialize, ToSchema)]
@@ -418,6 +420,7 @@ pub async fn restore_subscriptions(
             paused: Some(snap.paused),
             full_text: Some(snap.full_text),
             hide_from_all: Some(snap.hide_from_all),
+            mute_notifications: Some(snap.mute_notifications),
             ..Default::default()
         };
         restored.push(

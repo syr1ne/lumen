@@ -53,6 +53,7 @@ export function subscriptionSnapshot(s: Subscription): Schemas["SubscriptionSnap
     paused: s.paused,
     full_text: s.full_text ?? null,
     hide_from_all: s.hide_from_all ?? null,
+    mute_notifications: s.mute_notifications,
   };
 }
 

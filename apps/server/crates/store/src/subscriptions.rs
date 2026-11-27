@@ -40,6 +40,8 @@ pub struct Subscription {
     pub full_text: Option<bool>,
     /// Leave the feed out of the All timelines; `None` follows the folder.
     pub hide_from_all: Option<bool>,
+    /// Rules' "notify me" stays silent for this feed.
+    pub mute_notifications: bool,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -61,6 +63,7 @@ pub struct SubscriptionPatch {
     pub paused: Option<bool>,
     pub full_text: Option<Option<bool>>,
     pub hide_from_all: Option<Option<bool>>,
+    pub mute_notifications: Option<bool>,
 }
 
 impl SubscriptionPatch {
@@ -114,7 +117,8 @@ const SUBSCRIPTION_SELECT: &str = "
            GREATEST((SELECT count(*) FROM entries e WHERE e.feed_id = s.feed_id)
                     - COALESCE(d.n, 0), 0) AS unread_count,
            f.last_success_at, f.last_checked_at, f.error_count, f.error_since, f.last_error,
-           s.refresh_interval_secs, s.paused, s.full_text, s.hide_from_all
+           s.refresh_interval_secs, s.paused, s.full_text, s.hide_from_all,
+           s.mute_notifications
     FROM subscriptions s JOIN feeds f ON f.id = s.feed_id
     LEFT JOIN done d ON d.feed_id = s.feed_id";
 
@@ -257,7 +261,8 @@ impl Store {
                 refresh_interval_secs = CASE WHEN $9 THEN $10 ELSE refresh_interval_secs END,
                 paused = COALESCE($11, paused),
                 full_text = CASE WHEN $12 THEN $13 ELSE full_text END,
-                hide_from_all = CASE WHEN $14 THEN $15 ELSE hide_from_all END
+                hide_from_all = CASE WHEN $14 THEN $15 ELSE hide_from_all END,
+                mute_notifications = COALESCE($16, mute_notifications)
              WHERE user_id = $1 AND id = ANY($2)",
         )
         .bind(user_id)
@@ -275,6 +280,7 @@ impl Store {
         .bind(patch.full_text.flatten())
         .bind(patch.hide_from_all.is_some())
         .bind(patch.hide_from_all.flatten())
+        .bind(patch.mute_notifications)
         .execute(&mut *tx)
         .await?;
         tx.commit().await?;
@@ -593,6 +599,7 @@ mod tests {
             paused: Some(true),
             full_text: Some(Some(true)),
             hide_from_all: Some(Some(true)),
+            mute_notifications: Some(true),
             ..Default::default()
         };
         store
@@ -602,6 +609,14 @@ mod tests {
         let s = store.subscription(a.id, a1.id).await.unwrap();
         assert_eq!(s.refresh_interval_secs, Some(900));
         assert!(s.paused);
+        assert!(s.mute_notifications);
+        assert_eq!(
+            store
+                .muted_subscribers(s.feed_id, &[a.id, b.id])
+                .await
+                .unwrap(),
+            vec![a.id]
+        );
         assert_eq!(s.full_text, Some(true));
         assert_eq!(s.hide_from_all, Some(true));
 

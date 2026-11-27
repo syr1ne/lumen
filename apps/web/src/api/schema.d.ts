@@ -1144,6 +1144,108 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/push": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Push key and devices.
+         * @description The public key is what browsers subscribe with; the devices are your
+         *     browsers that receive notifications.
+         */
+        get: operations["push_info"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/push/subscriptions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Turn push on for this browser.
+         * @description Stores the browser's subscription for this session (signing out removes
+         *     it). Subscribing an endpoint again updates it; an endpoint another
+         *     account used on this browser moves to you. Answers the device.
+         */
+        post: operations["push_subscribe"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/push/subscriptions/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Turn push off for one of your browsers. */
+        delete: operations["delete_push_subscription"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/push/test": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Send a test notification.
+         * @description To one of your browsers (`id`) or all of them. Waits for the push
+         *     services' answers and reports them; expired subscriptions are removed.
+         */
+        post: operations["push_test"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/push/unsubscribe": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Turn push off for a browser by its endpoint.
+         * @description Used by the browser itself, which knows its endpoint. Answers 204 even
+         *     when the endpoint wasn't yours or is already gone.
+         */
+        post: operations["push_unsubscribe"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/refresh": {
         parameters: {
             query?: never;
@@ -2708,6 +2810,78 @@ export interface components {
              */
             view_type: number;
         };
+        /** @description A browser that receives pushes, as its owner sees it (no keys). */
+        PushDevice: {
+            /** Format: date-time */
+            created_at: string;
+            /** @description Whether this row belongs to the session asking. */
+            current: boolean;
+            /**
+             * @description The browser's address at its push service (the client compares it
+             *     with its own subscription to find "this browser").
+             */
+            endpoint: string;
+            /** Format: int64 */
+            id: number;
+            /** @description Why the last delivery failed; cleared by the next success. */
+            last_error?: string | null;
+            /**
+             * Format: date-time
+             * @description When a notification last reached the push service.
+             */
+            last_sent_at?: string | null;
+            /** @description "Chrome on macOS". */
+            name: string;
+        };
+        /** @description The server's push key and your browsers that receive pushes. */
+        PushInfo: {
+            /** @description Newest first; `current` marks the ones this session made. */
+            devices: components["schemas"]["PushDevice"][];
+            /**
+             * @description The VAPID public key (base64url) for `PushManager.subscribe`;
+             *     `null` when push isn't set up on this server.
+             */
+            public_key?: string | null;
+        };
+        PushKeys: {
+            auth: string;
+            p256dh: string;
+        };
+        /** @description The outcome of sending to a user's browsers. */
+        PushReport: {
+            /**
+             * Format: int32
+             * @description Refused or unreachable (the device list shows why).
+             */
+            failed: number;
+            /**
+             * Format: int32
+             * @description Subscriptions the push service no longer knew; removed.
+             */
+            removed: number;
+            /**
+             * Format: int32
+             * @description Accepted by the push service.
+             */
+            sent: number;
+        };
+        /** @description `PushSubscription.toJSON()`, plus a name for the device list. */
+        PushSubscribe: {
+            endpoint: string;
+            keys: components["schemas"]["PushKeys"];
+            /** @description "Chrome on macOS" (at most 100 characters). */
+            name?: string;
+        };
+        PushTest: {
+            /**
+             * Format: int64
+             * @description One browser; absent: all of yours.
+             */
+            id?: number | null;
+        };
+        PushUnsubscribe: {
+            endpoint: string;
+        };
         /**
          * @description How often feeds are checked: the automatic schedule stays within these,
          *     and new feeds start at the default.
@@ -3305,6 +3479,8 @@ export interface components {
             last_error?: string | null;
             /** Format: date-time */
             last_success_at?: string | null;
+            /** @description Rules' "notify me" stays silent for this feed. */
+            mute_notifications: boolean;
             /**
              * @description Not fetched while paused (unless another subscriber still follows
              *     the feed).
@@ -3340,6 +3516,11 @@ export interface components {
             full_text?: boolean | null;
             /** @description Leave the feed out of the All timelines; `null` follows the folder. */
             hide_from_all?: boolean | null;
+            /**
+             * @description Keep rules' "notify me" silent for this feed (no live notification,
+             *     no push).
+             */
+            mute_notifications?: boolean | null;
             /** @description Stop fetching the feed (while nobody else who follows it is active). */
             paused?: boolean | null;
             /**
@@ -3373,6 +3554,7 @@ export interface components {
             folder_id?: number | null;
             full_text?: boolean | null;
             hide_from_all?: boolean | null;
+            mute_notifications?: boolean;
             paused?: boolean;
             /** Format: int32 */
             refresh_interval_secs?: number | null;
@@ -5863,6 +6045,151 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["ErrorBody"];
                 };
+            };
+        };
+    };
+    push_info: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PushInfo"];
+                };
+            };
+        };
+    };
+    push_subscribe: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PushSubscribe"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PushDevice"];
+                };
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    delete_push_subscription: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    push_test: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PushTest"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PushReport"];
+                };
+            };
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    push_unsubscribe: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PushUnsubscribe"];
+            };
+        };
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
         };
     };
