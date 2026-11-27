@@ -1,16 +1,16 @@
 //! The refresh pipeline against a mock feed server and a real database.
 
-use std::{sync::Arc, time::Duration};
+use std::sync::Arc;
 
 use futures::StreamExt;
 use lumen_api::{
     events::{Event, Events},
+    fetch_settings::{Effective, LiveSettings, RefreshIntervals},
     rules::RuleCache,
 };
 use lumen_core::{FetchSettings, Fetcher, Guard, PrivateNetworks, RsshubInstance, RsshubSettings};
 use lumen_server::{
     refresh::{HostLimits, Outcome, Refresher},
-    schedule::Bounds,
     worker::Worker,
 };
 use lumen_store::{EntryQuery, NewSubscription, NewUser, RuleInput, Store};
@@ -31,11 +31,14 @@ const RSS: &str = r#"<?xml version="1.0"?>
     <pubDate>Tue, 26 Nov 2026 10:00:00 GMT</pubDate></item>
 </channel></rss>"#;
 
-const BOUNDS: Bounds = Bounds {
-    min: Duration::from_secs(600),
-    default: Duration::from_secs(1800),
-    max: Duration::from_secs(86_400),
-};
+/// Settings as the environment's defaults give them (10 min to a day),
+/// with an RSSHub instance or none.
+fn settings(rsshub: Option<RsshubSettings>) -> LiveSettings {
+    LiveSettings::new(Effective {
+        rsshub,
+        ..Effective::default()
+    })
+}
 
 struct Setup {
     store: Store,
@@ -64,8 +67,7 @@ async fn setup(pool: sqlx::PgPool) -> Setup {
     let refresher = Arc::new(Refresher {
         store: store.clone(),
         fetcher,
-        rsshub: None,
-        bounds: BOUNDS,
+        settings: settings(None),
         events: events.clone(),
         hosts: HostLimits::new(2),
         rules: RuleCache::default(),
@@ -228,8 +230,7 @@ async fn rsshub_routes_fall_back_and_send_keys(pool: sqlx::PgPool) {
     let refresher = Refresher {
         store: s.store.clone(),
         fetcher: s.refresher.fetcher.clone(),
-        rsshub: Some(hub),
-        bounds: BOUNDS,
+        settings: settings(Some(hub)),
         events: s.events.clone(),
         hosts: HostLimits::new(2),
         rules: RuleCache::default(),
@@ -249,6 +250,68 @@ async fn rsshub_routes_fall_back_and_send_keys(pool: sqlx::PgPool) {
     assert!(matches!(
         s.refresher.refresh(feed.id).await.unwrap(),
         Outcome::Failed { .. }
+    ));
+}
+
+#[sqlx::test(migrator = "lumen_store::MIGRATOR")]
+async fn admin_settings_reach_the_refresher_live(pool: sqlx::PgPool) {
+    let s = setup(pool).await;
+    assert_eq!(s.refresher.bounds().min.as_secs(), 600);
+    // The admin narrows the bounds: the next schedule uses them.
+    s.refresher.settings.set(Effective {
+        refresh: RefreshIntervals {
+            min_secs: 120,
+            default_secs: 300,
+            max_secs: 900,
+        },
+        ..Effective::default()
+    });
+    let b = s.refresher.bounds();
+    assert_eq!(
+        (b.min.as_secs(), b.default.as_secs(), b.max.as_secs()),
+        (120, 300, 900)
+    );
+    let server = MockServer::start().await;
+    Mock::given(path("/feed.xml"))
+        .respond_with(ResponseTemplate::new(200).set_body_string(RSS))
+        .mount(&server)
+        .await;
+    let feed = s
+        .store
+        .upsert_feed(&format!("{}/feed.xml", server.uri()))
+        .await
+        .unwrap();
+    s.refresher.refresh(feed.id).await.unwrap();
+    let next = s.store.feed(feed.id).await.unwrap().next_check_at;
+    let wait = (next - chrono::Utc::now()).num_seconds();
+    assert!(
+        wait <= 990,
+        "within the new longest interval (+10% jitter): {wait}"
+    );
+
+    // RSSHub switched on while running: the route is fetched from it.
+    let hub = MockServer::start().await;
+    Mock::given(path("/github/y"))
+        .respond_with(ResponseTemplate::new(200).set_body_string(RSS))
+        .expect(1)
+        .mount(&hub)
+        .await;
+    let route = s.store.upsert_feed("rsshub://github/y").await.unwrap();
+    assert!(matches!(
+        s.refresher.refresh(route.id).await.unwrap(),
+        Outcome::Failed { .. }
+    ));
+    s.refresher.settings.set(Effective {
+        rsshub: Some(RsshubSettings {
+            url: hub.uri(),
+            key: None,
+            fallbacks: vec![],
+        }),
+        ..Effective::default()
+    });
+    assert!(matches!(
+        s.refresher.refresh(route.id).await.unwrap(),
+        Outcome::Updated { .. }
     ));
 }
 
