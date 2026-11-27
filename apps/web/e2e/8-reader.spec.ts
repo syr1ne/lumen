@@ -128,3 +128,21 @@ test("quick look previews an entry from the list without opening it", async ({ p
     page.getByRole("region", { name: "Reader" }).getByRole("heading", { name: "A short note" }),
   ).toBeVisible();
 });
+
+test("marking the open entry unread sticks, and starring keeps the scroll position", async ({ page }) => {
+  const reader = await openGuide(page);
+  // Opening marked it read; marking it unread must not be undone by the refetch.
+  await reader.getByRole("button", { name: "Mark as unread" }).click();
+  await expect(reader.getByRole("button", { name: "Mark as read" })).toBeVisible();
+  await page.waitForTimeout(1500);
+  await expect(reader.getByRole("button", { name: "Mark as read" })).toBeVisible();
+
+  // Starring refetches the entry: the article stays where it was.
+  const scroller = reader.locator(".reader-scroll");
+  await scroller.evaluate((el) => el.scrollTo({ top: 400 }));
+  await reader.getByRole("button", { name: "Star", exact: true }).click();
+  await expect(reader.getByRole("button", { name: "Remove star" })).toBeVisible();
+  await page.waitForTimeout(800);
+  expect(await scroller.evaluate((el) => el.scrollTop)).toBeGreaterThan(300);
+  await reader.getByRole("button", { name: "Remove star" }).click();
+});

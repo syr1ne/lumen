@@ -59,21 +59,21 @@ export function ListDialog() {
   const [selected, setSelected] = createSignal(new Set<number>(current()?.feed_ids ?? []));
   const [filter, setFilter] = createSignal("");
   // The library can arrive after the dialog opens: take the list's values
-  // once it does (and whenever another list is opened).
+  // once it does (and whenever another list is opened). Keyed by a memo of
+  // the id: `current()` is a new object on every library refetch, and
+  // re-reading it would overwrite what's being typed.
+  const currentId = createMemo(() => current()?.id);
   createEffect(
-    on(
-      () => current()?.id,
-      () => {
-        const l = current();
-        if (!l) return;
-        setTitle(l.title);
-        setPublic(l.is_public);
-        setAddress(l.custom_slug ?? "");
-        setImage(l.image_url ?? "");
-        setSelected(new Set(l.feed_ids));
-        setCopied(false);
-      },
-    ),
+    on(currentId, () => {
+      const l = current();
+      if (!l) return;
+      setTitle(l.title);
+      setPublic(l.is_public);
+      setAddress(l.custom_slug ?? "");
+      setImage(l.image_url ?? "");
+      setSelected(new Set(l.feed_ids));
+      setCopied(false);
+    }),
   );
   const subscriptions = () => library.data?.subscriptions ?? [];
   const shown = createMemo(() => {
