@@ -1,4 +1,4 @@
-//! Rules (automatic actions) and the conditions smart folders share with them.
+//! Rules (automatic actions).
 //!
 //! A rule belongs to one user. Its *scope* picks which of that user's
 //! subscriptions it looks at (all, a folder subtree, or one feed); its
@@ -25,7 +25,7 @@ use crate::{
     view::ViewType,
 };
 
-/// Longest rule or smart folder name, in characters.
+/// Longest rule name, in characters.
 pub const MAX_NAME_CHARS: usize = 200;
 /// Most condition groups (OR) in one rule.
 pub const MAX_GROUPS: usize = 20;
@@ -56,7 +56,7 @@ fn rewrite_budget(original: Option<&str>, ceiling: usize) -> usize {
         .min(ceiling)
 }
 
-/// An invalid rule or smart folder, with a message for the person editing it.
+/// An invalid rule, with a message for the person editing it.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 #[error("{0}")]
 pub struct InvalidRule(pub String);
@@ -595,11 +595,6 @@ impl CompiledConditions {
                 .any(|g| g.iter().all(|c| c.matches(s, e)))
     }
 
-    /// Whether there are no conditions (everything matches).
-    pub fn is_empty(&self) -> bool {
-        self.groups.is_empty()
-    }
-
     /// Whether any condition looks at `field`.
     pub fn uses(&self, field: Field) -> bool {
         self.groups.iter().flatten().any(|c| c.field == field)
@@ -809,19 +804,19 @@ pub fn validate(
     conditions: &Conditions,
     actions: &[Action],
 ) -> Result<(), InvalidRule> {
-    validate_name(name, "rule")?;
+    validate_name(name)?;
     CompiledRule::compile(0, RuleScope::All, conditions, actions.to_vec()).map(|_| ())
 }
 
-/// Checks a rule or smart folder name: 1 to [`MAX_NAME_CHARS`] characters.
-pub fn validate_name(name: &str, what: &str) -> Result<(), InvalidRule> {
+/// Checks a rule name: 1 to [`MAX_NAME_CHARS`] characters.
+fn validate_name(name: &str) -> Result<(), InvalidRule> {
     let name = name.trim();
     if name.is_empty() {
-        return invalid(format!("give the {what} a name"));
+        return invalid("give the rule a name");
     }
     if chars(name) > MAX_NAME_CHARS {
         return invalid(format!(
-            "a {what} name can be at most {MAX_NAME_CHARS} characters"
+            "a rule name can be at most {MAX_NAME_CHARS} characters"
         ));
     }
     Ok(())
@@ -927,64 +922,6 @@ pub fn rewrite<'a>(
         }
     }
     changed || html_changed
-}
-
-/// A smart folder's saved query: SQL narrows by the simple parts, then the
-/// rules engine checks `conditions` on each candidate.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
-pub struct SmartQuery {
-    /// Only unread entries.
-    #[serde(default)]
-    pub unread_only: bool,
-    /// Only subscriptions with this view (0 to 5).
-    #[serde(default)]
-    pub view: Option<i16>,
-    /// Only feeds in this folder or its subfolders.
-    #[serde(default)]
-    pub folder_id: Option<i64>,
-    /// Only entries from the last this many days (1 to 3650).
-    #[serde(default)]
-    pub max_age_days: Option<u32>,
-    /// Search words, as in the timeline's search box (whole words,
-    /// `"phrases"`, `or`, `-excluded`); at most 200 characters.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub search: Option<String>,
-    /// Rule conditions every entry must match.
-    #[serde(default)]
-    pub conditions: Conditions,
-}
-
-/// Longest smart folder search, in characters (the timeline search's limit).
-pub const MAX_SEARCH_CHARS: usize = 200;
-
-impl SmartQuery {
-    /// The search words, trimmed; `None` when there are none.
-    pub fn search_words(&self) -> Option<&str> {
-        self.search
-            .as_deref()
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-    }
-
-    /// Checks the query and compiles its conditions.
-    pub fn compile(&self) -> Result<CompiledConditions, InvalidRule> {
-        if self
-            .search_words()
-            .is_some_and(|s| chars(s) > MAX_SEARCH_CHARS)
-        {
-            return invalid(format!(
-                "search words can be at most {MAX_SEARCH_CHARS} characters"
-            ));
-        }
-        if self.view.is_some_and(|v| !(0..=5).contains(&v)) {
-            return invalid("view must be 0 to 5");
-        }
-        if self.max_age_days.is_some_and(|d| !(1..=3650).contains(&d)) {
-            return invalid("max_age_days must be 1 to 3650");
-        }
-        CompiledConditions::compile(&self.conditions)
-    }
 }
 
 /// Convenience for callers holding the rules of one user: the ones that
@@ -1199,26 +1136,6 @@ mod tests {
     }
 
     #[test]
-    fn smart_folder_search_words() {
-        let q: SmartQuery = serde_json::from_str(r#"{"search": "  rust -python "}"#).unwrap();
-        assert_eq!(q.search_words(), Some("rust -python"));
-        assert!(q.compile().is_ok());
-        let blank = SmartQuery {
-            search: Some("   ".into()),
-            ..Default::default()
-        };
-        assert_eq!(blank.search_words(), None);
-        let long = SmartQuery {
-            search: Some("w".repeat(MAX_SEARCH_CHARS + 1)),
-            ..Default::default()
-        };
-        assert!(long.compile().is_err());
-        // Left out of the stored JSON when unset.
-        let json = serde_json::to_value(SmartQuery::default()).unwrap();
-        assert!(json.get("search").is_none());
-    }
-
-    #[test]
     fn rewrites_literal_and_regex() {
         let r = rule(
             vec![],
@@ -1389,24 +1306,6 @@ mod tests {
         assert!(serde_json::from_str::<Action>(r#"{"type": "webhook"}"#).is_err());
         let scope: RuleScope = serde_json::from_str(r#"{"kind": "folder", "id": 4}"#).unwrap();
         assert_eq!(scope, RuleScope::Folder { id: 4 });
-        let q: SmartQuery = serde_json::from_str(r#"{"unread_only": true}"#).unwrap();
-        assert!(q.unread_only && q.conditions.any.is_empty());
-        assert!(
-            SmartQuery {
-                view: Some(9),
-                ..Default::default()
-            }
-            .compile()
-            .is_err()
-        );
-        assert!(
-            SmartQuery {
-                max_age_days: Some(0),
-                ..Default::default()
-            }
-            .compile()
-            .is_err()
-        );
     }
 
     #[test]

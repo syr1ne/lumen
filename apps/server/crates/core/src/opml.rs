@@ -368,22 +368,15 @@ fn write_nodes(out: &mut String, nodes: &[OpmlNode], depth: usize) {
     }
 }
 
-/// Download an OPML document (at most [`MAX_OPML_BYTES`]). A public Lumen
-/// list's page (`/l/{slug}`, or its API address) is fetched as its OPML
-/// version, and so is a legacy Lumen list page (`/public/lists/…`).
+/// Download an OPML document (at most [`MAX_OPML_BYTES`]).
 pub async fn fetch_opml(fetcher: &Fetcher, url: &str) -> Result<String, OpmlError> {
     let u = url::Url::parse(url.trim())
         .map_err(|_| OpmlError::Download("that isn't a valid address".into()))?;
     if !matches!(u.scheme(), "http" | "https") {
         return Err(OpmlError::Download("use an http(s) address".into()));
     }
-    let target = opml_address(u);
     let page = fetcher
-        .get(
-            target.as_str(),
-            MAX_OPML_BYTES,
-            Some(Duration::from_secs(30)),
-        )
+        .get(u.as_str(), MAX_OPML_BYTES, Some(Duration::from_secs(30)))
         .await
         .map_err(|e| OpmlError::Download(format!("couldn't download it: {e}")))?;
     let text = String::from_utf8_lossy(&page.body).into_owned();
@@ -393,32 +386,6 @@ pub async fn fetch_opml(fetcher: &Fetcher, url: &str) -> Result<String, OpmlErro
         ));
     }
     Ok(text)
-}
-
-/// Where a list's OPML lives, for a list page address; other addresses
-/// unchanged.
-pub fn opml_address(u: url::Url) -> url::Url {
-    let path = u.path().trim_end_matches('/').to_string();
-    let mut v = u.clone();
-    v.set_query(None);
-    v.set_fragment(None);
-    // The rebuild's web page and API addresses for a public list.
-    if let Some(slug) = path.strip_prefix("/l/").filter(|s| !s.contains('/')) {
-        v.set_path(&format!("/api/v1/public/lists/{slug}/opml"));
-        return v;
-    }
-    if let Some(rest) = path.strip_prefix("/api/v1/public/lists/") {
-        let slug = rest.split('/').next().unwrap_or_default();
-        v.set_path(&format!("/api/v1/public/lists/{slug}/opml"));
-        return v;
-    }
-    // Legacy Lumen list pages.
-    if path.starts_with("/public/lists/") && !path.ends_with(".opml") {
-        let p = path.trim_end_matches(".rss").trim_end_matches(".json");
-        v.set_path(&format!("{p}.opml"));
-        return v;
-    }
-    u
 }
 
 /// Keep only feeds for which `keep(url)` is true; drop folders left empty by
@@ -534,27 +501,6 @@ mod tests {
             "</outline>".repeat(MAX_DEPTH)
         );
         assert!(parse(&ok).is_ok());
-    }
-
-    #[test]
-    fn list_pages_map_to_their_opml() {
-        let map = |u: &str| opml_address(url::Url::parse(u).unwrap()).to_string();
-        assert_eq!(
-            map("https://r.example/l/abc123"),
-            "https://r.example/api/v1/public/lists/abc123/opml"
-        );
-        assert_eq!(
-            map("https://r.example/api/v1/public/lists/abc123/feed.xml"),
-            "https://r.example/api/v1/public/lists/abc123/opml"
-        );
-        assert_eq!(
-            map("https://old.example/public/lists/7"),
-            "https://old.example/public/lists/7.opml"
-        );
-        assert_eq!(
-            map("https://x.example/subs.opml?x=1"),
-            "https://x.example/subs.opml?x=1"
-        );
     }
 
     #[test]

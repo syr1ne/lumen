@@ -217,8 +217,8 @@ async fn import_doc(s: &AppState, user_id: i64, doc: OpmlDoc) -> ApiResult<Impor
 pub struct OpmlPreviewRequest {
     /// The OPML document (at most 5 MB)…
     pub opml: Option<String>,
-    /// …or its address, downloaded now (a public Lumen list's page works
-    /// too; at most 5 MB, through the SSRF guard).
+    /// …or its address, downloaded now (at most 5 MB, through the SSRF
+    /// guard).
     pub url: Option<String>,
 }
 

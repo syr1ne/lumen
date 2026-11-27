@@ -28,7 +28,6 @@ pub mod folders;
 pub mod highlights;
 pub mod invites;
 pub mod jobs;
-pub mod lists;
 pub mod playback;
 pub mod preferences;
 pub mod push;
@@ -53,11 +52,10 @@ pub use highlights::{
 };
 pub use invites::Invite;
 pub use jobs::Job;
-pub use lists::{List, ListPatch, NewList, PublicList, PublicListEntry, PublicListFeed};
 pub use playback::{Playback, PlaybackSave};
 pub use preferences::Preferences;
 pub use push::{NewPushSubscription, PushDevice, PushTarget};
-pub use rules::{Rule, RuleInput, RuleSource, SmartFolder, SmartFolderInput};
+pub use rules::{Rule, RuleInput, RuleSource};
 pub use sessions::{Session, SessionAuth, SessionKind};
 pub use subscriptions::{
     MAX_BULK, NewSubscription, REFRESH_INTERVAL_SECS, RefreshOverride, Subscription,
@@ -145,8 +143,8 @@ impl Store {
         let pool = PgPoolOptions::new()
             .max_connections(options.max_connections)
             .acquire_timeout(options.acquire_timeout)
-            // No query runs longer than this: a slow one (a huge smart
-            // folder, a search the index can't serve) can't hold the pool.
+            // No query runs longer than this: a slow one (a search the
+            // index can't serve) can't hold the pool.
             .connect_with(
                 connect
                     .application_name("lumen-server")

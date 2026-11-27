@@ -105,8 +105,6 @@ pub struct EntryQuery {
     pub feed_id: Option<i64>,
     /// A folder and all of its subfolders.
     pub folder_id: Option<i64>,
-    /// One of the user's lists: only the feeds in it.
-    pub list_id: Option<i64>,
     pub view_type: Option<i16>,
     pub unread_only: bool,
     pub starred_only: bool,
@@ -128,7 +126,7 @@ pub struct EntryQuery {
     pub before: Option<(DateTime<Utc>, i64)>,
     pub limit: i64,
     /// Leave out subscriptions hidden from the All timelines (set for the
-    /// All and per-view timelines, not for a feed, folder or list).
+    /// All and per-view timelines, not for a feed or folder).
     pub skip_hidden_from_all: bool,
 }
 
@@ -140,29 +138,20 @@ pub struct EntryStatePatch {
     pub read_later: Option<bool>,
 }
 
-/// Candidates for the rules engine: a smart folder page, "run on existing".
-/// Like the timeline, only subscribed feeds and never hidden entries.
+/// Candidates for the rules engine (a rule's preview, "run on existing"),
+/// newest first. Like the timeline, only subscribed feeds and never hidden
+/// entries.
 #[derive(Debug, Clone, Default)]
 pub struct ScanQuery {
     pub feed_id: Option<i64>,
     /// A folder and all of its subfolders.
     pub folder_id: Option<i64>,
-    pub view_type: Option<i16>,
-    pub unread_only: bool,
-    /// Only entries whose timeline time is at or after this.
-    pub since: Option<DateTime<Utc>>,
-    /// Oldest first instead of newest first.
-    pub oldest_first: bool,
     /// Keyset cursor, as in [`EntryQuery::before`].
     pub before: Option<(DateTime<Utc>, i64)>,
     pub limit: i64,
     /// Load `content_html` (only when a condition looks at the content;
     /// otherwise it comes back `None`).
     pub with_content: bool,
-    /// Full-text searches the entries must all match (each cleaned with
-    /// [`search_text`]; blank ones are ignored): a smart folder's words, and
-    /// a search typed in it.
-    pub search: Vec<String>,
 }
 
 /// An entry's shared data, as the rules engine sees it.
@@ -198,8 +187,6 @@ pub enum MarkReadScope {
     Feed(i64),
     Folder(i64),
     View(i16),
-    /// One of the user's lists (its feeds that the user follows).
-    List(i64),
 }
 
 /// Limits on "mark all as read" within its scope. Bounds are timeline keys
@@ -432,17 +419,6 @@ fn push_not_hidden_from_all(qb: &mut QueryBuilder<Postgres>, user_id: i64) {
         .push(" AND COALESCE(hs.hide_from_all, hfi.hide_from_all, false))");
 }
 
-/// `AND e.feed_id IN (the feeds of one of the user's lists)`.
-fn push_list_filter(qb: &mut QueryBuilder<Postgres>, user_id: i64, list_id: i64) {
-    qb.push(
-        " AND e.feed_id IN (SELECT lf.feed_id FROM list_feeds lf JOIN lists l ON l.id = lf.list_id WHERE l.id = ",
-    )
-    .push_bind(list_id)
-    .push(" AND l.user_id = ")
-    .push_bind(user_id)
-    .push(")");
-}
-
 impl Store {
     /// Stores a feed's items. New guids are inserted, unless another item
     /// already has the same dedupe hash (the feed rewrote its guids). Known
@@ -542,9 +518,6 @@ impl Store {
         }
         if let Some(folder_id) = q.folder_id {
             push_folder_filter(&mut qb, user_id, folder_id);
-        }
-        if let Some(list_id) = q.list_id {
-            push_list_filter(&mut qb, user_id, list_id);
         }
         if let Some(view) = q.view_type {
             qb.push(" AND s.view_type = ").push_bind(view);
@@ -680,7 +653,6 @@ impl Store {
                 qb.push(" AND s.view_type = ").push_bind(view);
                 push_not_hidden_from_all(&mut qb, user_id);
             }
-            MarkReadScope::List(list_id) => push_list_filter(&mut qb, user_id, list_id),
         }
         if let Some(key) = bounds.older_than {
             push_key_bound(&mut qb, "e.sort_at", "<", key);
@@ -795,17 +767,9 @@ impl Store {
         qb.push(SUMMARY_COLUMNS)
             .push(detail_columns(q.with_content));
         push_scan(&mut qb, user_id, q);
-        push_order(&mut qb, "e.sort_at", q.oldest_first, q.before);
+        push_order(&mut qb, "e.sort_at", false, q.before);
         qb.push(" LIMIT ").push_bind(q.limit.clamp(1, 5000));
         Ok(qb.build_query_as().fetch_all(&self.pool).await?)
-    }
-
-    /// How many entries [`Store::scan_entries`] would list without a limit
-    /// or cursor (smart folders without conditions count this way).
-    pub async fn count_scan(&self, user_id: i64, q: &ScanQuery) -> StoreResult<i64> {
-        let mut qb = QueryBuilder::new("SELECT count(*)");
-        push_scan(&mut qb, user_id, q);
-        Ok(qb.build_query_scalar().fetch_one(&self.pool).await?)
     }
 }
 
@@ -841,18 +805,6 @@ fn push_scan(qb: &mut QueryBuilder<Postgres>, user_id: i64, q: &ScanQuery) {
     }
     if let Some(folder_id) = q.folder_id {
         push_folder_filter(qb, user_id, folder_id);
-    }
-    if let Some(view) = q.view_type {
-        qb.push(" AND s.view_type = ").push_bind(view);
-    }
-    if q.unread_only {
-        qb.push(" AND st.read_at IS NULL");
-    }
-    if let Some(since) = q.since {
-        qb.push(" AND e.sort_at >= ").push_bind(since);
-    }
-    for text in q.search.iter().filter_map(|s| search_text(s)) {
-        SearchPlan::new(&text).push(qb);
     }
 }
 
@@ -1340,21 +1292,6 @@ mod tests {
         )
         .await;
         assert_eq!(unread, reversed[1..]);
-
-        // Rule scans (smart folders) page oldest first too.
-        let mut scan = ScanQuery {
-            oldest_first: true,
-            limit: 3,
-            ..Default::default()
-        };
-        let mut scanned = Vec::new();
-        loop {
-            let page = store.scan_entries(u, &scan).await.unwrap();
-            let Some(last) = page.last() else { break };
-            scan.before = Some((last.summary.sort_at, last.summary.id));
-            scanned.extend(page.into_iter().map(|e| e.summary.title.unwrap()));
-        }
-        assert_eq!(scanned, reversed);
     }
 
     #[sqlx::test(migrator = "crate::MIGRATOR")]
@@ -1450,54 +1387,6 @@ mod tests {
             store.entry_key(b, ids[2]).await,
             Err(StoreError::NotFound)
         ));
-    }
-
-    #[sqlx::test(migrator = "crate::MIGRATOR")]
-    async fn mark_read_list_scope(pool: sqlx::PgPool) {
-        let store = Store::from_pool(pool);
-        let (a, feed, _) = setup(&store).await;
-        let other = store
-            .upsert_feed("https://other.example/feed")
-            .await
-            .unwrap();
-        store
-            .subscribe(a, other.id, &NewSubscription::default())
-            .await
-            .unwrap();
-        let now = Utc::now();
-        let in_list = store.insert_entries(feed, &[item(1, now)]).await.unwrap();
-        store
-            .insert_entries(other.id, &[item(1, now)])
-            .await
-            .unwrap();
-        let list = store
-            .create_list(
-                a,
-                &crate::NewList {
-                    title: "L".into(),
-                    ..Default::default()
-                },
-                "slug",
-            )
-            .await
-            .unwrap();
-        store.add_list_feeds(a, list.id, &[feed]).await.unwrap();
-        let b = user(&store, "b@example.com").await.id;
-        // Another user's list id marks nothing.
-        assert!(
-            store
-                .mark_read(b, MarkReadScope::List(list.id), MarkReadBounds::default())
-                .await
-                .unwrap()
-                .is_empty()
-        );
-        assert_eq!(
-            store
-                .mark_read(a, MarkReadScope::List(list.id), MarkReadBounds::default())
-                .await
-                .unwrap(),
-            in_list
-        );
     }
 
     #[sqlx::test(migrator = "crate::MIGRATOR")]
@@ -1991,15 +1880,12 @@ mod tests {
             ..Default::default()
         };
         assert_eq!(store.scan_entries(a, &scan).await.unwrap().len(), 2);
-        assert_eq!(store.count_scan(a, &scan).await.unwrap(), 2);
-        let unread_b = ScanQuery {
-            unread_only: true,
+        let feed_b = ScanQuery {
             feed_id: Some(feed),
-            since: Some(now - Duration::days(1)),
             limit: 2,
             ..Default::default()
         };
-        let page = store.scan_entries(b, &unread_b).await.unwrap();
+        let page = store.scan_entries(b, &feed_b).await.unwrap();
         assert_eq!(page.len(), 2);
         assert!(page[0].content_html.is_none());
         let last = &page[1].summary;
@@ -2008,13 +1894,12 @@ mod tests {
                 b,
                 &ScanQuery {
                     before: Some((last.sort_at, last.id)),
-                    ..unread_b.clone()
+                    ..feed_b.clone()
                 },
             )
             .await
             .unwrap();
         assert_eq!(rest.len(), 1);
-        assert_eq!(store.count_scan(b, &unread_b).await.unwrap(), 3);
 
         // A stranger can't touch any of it; a can un-hide.
         let c = user(&store, "c@example.com").await.id;
