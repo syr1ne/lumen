@@ -1,8 +1,8 @@
 import { expect, type Page, test } from "@playwright/test";
 import { FEED_PORT } from "./global-setup";
 
-// Rules, smart folders and shared lists. Runs after 1-reader.spec.ts and
-// 2-views.spec.ts (their feeds are reused); signs in on its own.
+// Rules. Runs after 1-reader.spec.ts and 2-views.spec.ts (their feeds are
+// reused); signs in on its own.
 test.describe.configure({ mode: "serial" });
 
 const EMAIL = "admin@example.com";
@@ -120,110 +120,4 @@ test("a rule's inputs follow its fields, and it previews what it matches", async
   await expect(ask.getByText("Discard your unsaved changes to this rule?")).toBeVisible();
   await ask.getByRole("button", { name: "Discard" }).click();
   await expect(page.getByRole("button", { name: "New rule" })).toBeVisible();
-});
-
-test("a smart folder shows what matches", async ({ page }) => {
-  await page.goto("/");
-  await page.getByRole("button", { name: "New smart folder" }).click();
-  const dialog = page.getByRole("dialog", { name: "New smart folder" });
-  await dialog.getByLabel("Name").fill("Stories");
-  // Words and conditions together: stories, but not the second one.
-  await dialog.getByLabel("Search words").fill("story -second");
-  await dialog.getByLabel("that are unread").uncheck();
-  await dialog.getByLabel("Value").fill("story");
-  await dialog.getByRole("button", { name: "Save" }).click();
-  await expect(page).toHaveURL(/\/smart\/\d+/);
-  const list = page.getByRole("region", { name: "Entries" });
-  await expect(list.getByText("First story", { exact: true })).toBeVisible();
-  await expect(list.getByText("A long read", { exact: true })).toBeHidden();
-  await expect(list.getByText("Second story", { exact: true })).toBeHidden();
-  await expect(page.getByRole("heading", { name: "Stories" })).toBeVisible();
-});
-
-test("a public list is readable without signing in", async ({ page, browser }) => {
-  await page.goto("/");
-  await page.getByRole("button", { name: "New list" }).click();
-  const dialog = page.getByRole("dialog", { name: "New list" });
-  await dialog.getByLabel("Title").fill("My picks");
-  await dialog.getByLabel("E2E Gazette").check();
-  await dialog.getByLabel("Share publicly with a link").check();
-  await dialog.getByRole("button", { name: "Save" }).click();
-  await expect(page).toHaveURL(/\/list\/\d+/);
-  await expect(
-    page.getByRole("region", { name: "Entries" }).getByText("First story", { exact: true }),
-  ).toBeVisible();
-
-  const lib = await (await page.request.get("/api/v1/library")).json();
-  const list = lib.lists.find((l: { title: string }) => l.title === "My picks");
-  expect(list.is_public).toBe(true);
-
-  // A stranger: a fresh browser with no session.
-  const stranger = await browser.newContext();
-  const other = await stranger.newPage();
-  await other.goto(`/l/${list.share_slug}`);
-  await expect(other.getByRole("heading", { name: "My picks" })).toBeVisible();
-  await expect(other.getByText("First story", { exact: true })).toBeVisible();
-  await expect(other.getByRole("link", { name: "Sign in to follow them here" })).toBeVisible();
-  const rss = await other.request.get(`/api/v1/public/lists/${list.share_slug}/feed.xml`);
-  expect(rss.ok()).toBe(true);
-  expect(await rss.text()).toContain("<rss");
-  // Unknown links say so, without revealing anything.
-  await other.goto("/l/not-a-real-link-at-all");
-  await expect(other.getByText("This list isn't shared, or the link changed.")).toBeVisible();
-  await stranger.close();
-});
-
-test("a list can have its own address, readable signed out with its JSON Feed", async ({ page, browser }) => {
-  await page.goto("/");
-  await page.getByRole("button", { name: "New list" }).click();
-  const dialog = page.getByRole("dialog", { name: "New list" });
-  await dialog.getByLabel("Title").fill("Morning picks");
-  await dialog.getByLabel("E2E Gazette").check();
-  await dialog.getByLabel("Share publicly with a link").check();
-  const address = dialog.getByLabel("Your own address");
-  // Reserved words and bad shapes are explained as you type.
-  await address.fill("admin");
-  await expect(dialog.getByText("That address is reserved. Choose another.")).toBeVisible();
-  await address.fill("Morning-Picks");
-  await expect(dialog.getByTestId("address-preview")).toContainText("/l/morning-picks");
-  await dialog.getByRole("button", { name: "Save" }).click();
-  await expect(page).toHaveURL(/\/list\/\d+/);
-  const lib = await (await page.request.get("/api/v1/library")).json();
-  const list = lib.lists.find((l: { title: string }) => l.title === "Morning picks");
-  expect(list.custom_slug).toBe("morning-picks");
-
-  // A stranger reads it at the chosen address, and at the random link.
-  const stranger = await browser.newContext();
-  const other = await stranger.newPage();
-  await other.goto("/l/morning-picks");
-  await expect(other.getByRole("heading", { name: "Morning picks" })).toBeVisible();
-  await expect(other.getByText("First story", { exact: true })).toBeVisible();
-  await expect(other.getByRole("link", { name: "JSON Feed" })).toHaveAttribute(
-    "href",
-    "/api/v1/public/lists/morning-picks/feed.json",
-  );
-  // The short address of its JSON Feed redirects to the file.
-  const json = await other.request.get("/l/morning-picks/feed.json");
-  expect(json.ok()).toBe(true);
-  expect(json.headers()["content-type"]).toContain("application/feed+json");
-  const feed = await json.json();
-  expect(feed.version).toBe("https://jsonfeed.org/version/1.1");
-  expect(feed.title).toBe("Morning picks");
-  expect(feed.items.map((i: { title: string }) => i.title)).toContain("First story");
-  await other.goto(`/l/${list.share_slug}`);
-  await expect(other.getByRole("heading", { name: "Morning picks" })).toBeVisible();
-
-  // Changing the address asks first, and the old one stops working.
-  await page.getByRole("button", { name: "Edit Morning picks" }).click();
-  const edit = page.getByRole("dialog", { name: "List" });
-  await edit.getByLabel("Your own address").fill("evening-picks");
-  await edit.getByRole("button", { name: "Save" }).click();
-  const ask = page.getByRole("dialog", { name: "Are you sure?" });
-  await expect(ask.getByText(/stops working at once/)).toBeVisible();
-  await ask.getByRole("button", { name: "Change address" }).click();
-  await expect(edit).toBeHidden();
-  expect((await other.request.get("/api/v1/public/lists/morning-picks")).status()).toBe(404);
-  await other.goto("/l/evening-picks");
-  await expect(other.getByRole("heading", { name: "Morning picks" })).toBeVisible();
-  await stranger.close();
 });

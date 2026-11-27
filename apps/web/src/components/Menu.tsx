@@ -189,15 +189,20 @@ export function MenuHost() {
       closeMenu(false);
     };
     const gone = () => closeMenu(false);
+    // Close when people scroll (wheel, touch), not on every scroll event: the
+    // timeline adjusts its own scroll position as rows settle, which used to
+    // close a menu the moment it opened.
     document.addEventListener("pointerdown", away, true);
+    document.addEventListener("wheel", away, { capture: true, passive: true });
+    document.addEventListener("touchmove", away, { capture: true, passive: true });
     window.addEventListener("resize", gone);
     window.addEventListener("blur", gone);
-    document.addEventListener("scroll", gone, true);
     onCleanup(() => {
       document.removeEventListener("pointerdown", away, true);
+      document.removeEventListener("wheel", away, true);
+      document.removeEventListener("touchmove", away, true);
       window.removeEventListener("resize", gone);
       window.removeEventListener("blur", gone);
-      document.removeEventListener("scroll", gone, true);
     });
   });
   const onKey = (e: KeyboardEvent) => {

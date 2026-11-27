@@ -20,8 +20,6 @@ const CACHEABLE: readonly RegExp[] = [
   /^\/api\/v1\/library$/,
   /^\/api\/v1\/entries$/,
   /^\/api\/v1\/entries\/\d+$/,
-  /^\/api\/v1\/smart-folders$/,
-  /^\/api\/v1\/smart-folders\/counts$/,
   /^\/api\/v1\/account\/preferences$/,
   /^\/api\/v1\/playback$/,
 ];
@@ -37,8 +35,6 @@ type Route = "api-cache" | "pass" | "navigate" | "asset";
 export function routeFor(method: string, pathname: string, mode: string): Route {
   if (method !== "GET") return "pass";
   if (pathname.startsWith("/api/")) return isCacheableApi(pathname) ? "api-cache" : "pass";
-  // Public list pages and their feed addresses are not the app.
-  if (pathname.startsWith("/l/")) return "pass";
   if (mode === "navigate") return "navigate";
   if (pathname.startsWith("/assets/")) return "asset";
   return "pass";

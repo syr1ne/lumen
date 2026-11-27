@@ -429,19 +429,10 @@ async fn order_history_and_mark_read_bounds(pool: sqlx::PgPool) {
             "POST",
             "/api/v1/entries/mark-read",
             Some(&me),
-            Some(json!({"scope": "list"})),
+            Some(json!({"scope": "feed"})),
         )
         .await;
     assert_eq!(no_id.status, StatusCode::UNPROCESSABLE_ENTITY);
-    let foreign_list = c
-        .send(
-            "POST",
-            "/api/v1/entries/mark-read",
-            Some(&me),
-            Some(json!({"scope": "list", "id": 424_242})),
-        )
-        .await;
-    assert_eq!(foreign_list.status, StatusCode::NOT_FOUND);
 
     // Undo: mark exactly the returned ids unread again.
     let undo = c
@@ -457,15 +448,6 @@ async fn order_history_and_mark_read_bounds(pool: sqlx::PgPool) {
     // History: the read entry (Item 4), with its own cursor.
     let history = walk_titles(&c, &me, "/api/v1/entries?history=true&unread=true").await;
     assert_eq!(history, ["Item 4"]);
-    let smart = c
-        .send(
-            "GET",
-            "/api/v1/entries?history=true&smart_folder_id=1",
-            Some(&me),
-            None,
-        )
-        .await;
-    assert_eq!(smart.status, StatusCode::UNPROCESSABLE_ENTITY);
 }
 
 #[sqlx::test(migrator = "lumen_store::MIGRATOR")]

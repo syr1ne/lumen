@@ -17,14 +17,7 @@ import {
   untrack,
 } from "solid-js";
 import type { EntrySummary } from "../../api/client";
-import {
-  fetchEntries,
-  fetchEntry,
-  keys,
-  setEntryState,
-  useLibrary,
-  useSmartFolders,
-} from "../../api/queries";
+import { fetchEntries, fetchEntry, keys, setEntryState, useLibrary } from "../../api/queries";
 import { Icon } from "../../components/Icon";
 import { menuTrigger } from "../../components/Menu";
 import { Spinner } from "../../components/Spinner";
@@ -96,7 +89,6 @@ export function Timeline(props: {
   const qc = useQueryClient();
   const navigate = useNavigate();
   const library = useLibrary();
-  const smartFolders = useSmartFolders();
   const query = createInfiniteQuery(() => ({
     queryKey: keys.entries(props.state.filter()),
     queryFn: ({ pageParam }) => fetchEntries(props.state.filter(), pageParam),
@@ -104,7 +96,7 @@ export function Timeline(props: {
     getNextPageParam: (last) => last.next_cursor ?? undefined,
   }));
   const scope = () => props.state.scope();
-  const layout = createMemo(() => layoutFor(scopeView(scope(), library.data, smartFolders.data)));
+  const layout = createMemo(() => layoutFor(scopeView(scope(), library.data)));
   const all = createMemo(() => query.data?.pages.flatMap((p) => p.entries) ?? []);
   // Shorts stay out of the Videos view unless asked for.
   const entries = createMemo(() =>
@@ -333,9 +325,9 @@ export function Timeline(props: {
               ? t("timeline.search_results", { q: props.state.query() })
               : t("timeline.search_in", {
                   q: props.state.query(),
-                  list: scopeTitle(scope(), library.data, smartFolders.data),
+                  list: scopeTitle(scope(), library.data),
                 })
-            : scopeTitle(scope(), library.data, smartFolders.data)}
+            : scopeTitle(scope(), library.data)}
         </h1>
         <button
           type="button"
@@ -415,11 +407,7 @@ export function Timeline(props: {
       </Show>
       <Show when={fresh() !== 0}>
         <button type="button" class="new-entries" onClick={showNew}>
-          {fresh() === null
-            ? t("timeline.new_entries")
-            : fresh() === 1
-              ? t("timeline.new_entries_one")
-              : t("timeline.new_entries_n", { n: fresh() ?? 0 })}
+          {fresh() === 1 ? t("timeline.new_entries_one") : t("timeline.new_entries_n", { n: fresh() })}
         </button>
       </Show>
       <div class="timeline-scroll" ref={scroller} onScroll={scheduleSweep}>

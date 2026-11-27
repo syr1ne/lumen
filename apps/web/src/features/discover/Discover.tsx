@@ -1,6 +1,6 @@
 // Discover: browse the RSSHub route catalogue (search, language, categories,
-// a form for a route's parameters), follow a shared list, or turn a web
-// page without a feed into one (page to feed). Loaded on first use.
+// a form for a route's parameters), or turn a web page without a feed into
+// one (page to feed). Loaded on first use.
 
 import { useNavigate } from "@solidjs/router";
 import { createQuery, keepPreviousData, useQueryClient } from "@tanstack/solid-query";
@@ -18,12 +18,10 @@ import { VIEW_KEYS } from "../layout/state";
 import { type DiscoverTab, discover, setAddFeedInput, setAddFeedOpen, setDiscover } from "../layout/ui";
 import { FolderSelect } from "../library/LibraryDialogs";
 import { hostOf } from "./AddFeed";
-import { fillRoute, listFeedAddress, type Route, routeDocsUrl } from "./logic";
-import { OpmlImport } from "./OpmlImport";
+import { fillRoute, type Route, routeDocsUrl } from "./logic";
 
 const TABS: { id: DiscoverTab; label: Key }[] = [
   { id: "rsshub", label: "discover.tab_rsshub" },
-  { id: "list", label: "discover.tab_list" },
   { id: "scrape", label: "discover.tab_scrape" },
 ];
 
@@ -66,9 +64,6 @@ export default function Discover() {
         <Switch>
           <Match when={tab() === "rsshub"}>
             <RsshubBrowser initial={discover()?.query ?? ""} />
-          </Match>
-          <Match when={tab() === "list"}>
-            <FollowList />
           </Match>
           <Match when={tab() === "scrape"}>
             <PageToFeed />
@@ -293,63 +288,6 @@ function RouteForm(props: { route: Route }) {
         {t("discover.preview_follow")}
       </button>
     </form>
-  );
-}
-
-function FollowList() {
-  const [url, setUrl] = createSignal("");
-  const [importing, setImporting] = createSignal<string>();
-  const feed = () => listFeedAddress(url());
-  return (
-    <div class="stack">
-      <p class="muted">{t("discover.list_hint")}</p>
-      <form
-        class="stack"
-        onSubmit={(e) => {
-          e.preventDefault();
-          if (url().trim()) setImporting(url().trim());
-        }}
-      >
-        <label>
-          {t("discover.list_address")}
-          <input
-            type="url"
-            inputmode="url"
-            placeholder="https://reader.example.com/l/…"
-            value={url()}
-            onInput={(e) => {
-              setUrl(e.currentTarget.value);
-              setImporting(undefined);
-            }}
-          />
-        </label>
-        <div class="row">
-          <button
-            type="button"
-            class="button"
-            disabled={!feed()}
-            title={t("discover.follow_one_hint")}
-            onClick={() => {
-              const f = feed();
-              if (f) previewAndFollow(f);
-            }}
-          >
-            {t("discover.follow_one")}
-          </button>
-          <button
-            type="submit"
-            class="button primary"
-            disabled={!url().trim()}
-            title={t("discover.import_all_hint")}
-          >
-            {t("discover.import_all")}
-          </button>
-        </div>
-      </form>
-      <Show when={importing()} keyed>
-        {(u) => <OpmlImport url={u} onDone={() => setDiscover(undefined)} />}
-      </Show>
-    </div>
   );
 }
 

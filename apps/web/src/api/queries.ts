@@ -17,8 +17,6 @@ export interface TimelineFilter {
   readLater?: boolean;
   /** Search words: narrows the list (the list's unread toggle doesn't apply). */
   q?: string;
-  smartFolderId?: number;
-  listId?: number;
   /** Oldest first (the default is newest first). */
   order?: "oldest";
   /** Entries you have read, most recently read first. */
@@ -36,11 +34,8 @@ export const keys = {
   sessions: ["sessions"] as const,
   serverSettings: ["admin", "settings"] as const,
   rules: ["rules"] as const,
-  smartFolders: ["smart-folders"] as const,
-  smartCounts: ["smart-folders", "counts"] as const,
   invites: ["admin", "invites"] as const,
   transcript: (entryId: number) => ["transcript", entryId] as const,
-  publicList: (slug: string) => ["public-list", slug] as const,
   /** The desktop shell's own state (not the server's). */
   desktop: ["desktop"] as const,
 };
@@ -49,8 +44,6 @@ const PAGE_SIZE = 50;
 
 const fetchMeta = () => unwrap(api.GET("/api/v1/meta"));
 
-const fetchSmartFolders = () => unwrap(api.GET("/api/v1/smart-folders"));
-const fetchSmartCounts = () => unwrap(api.GET("/api/v1/smart-folders/counts"));
 export const fetchRules = () => unwrap(api.GET("/api/v1/rules"));
 
 export const fetchSession = () => unwrap(api.GET("/api/v1/auth/session"));
@@ -93,10 +86,6 @@ const fetchLibrary = () => unwrap(api.GET("/api/v1/library")).then(withProvision
 export const useMeta = () =>
   createQuery(() => ({ queryKey: keys.meta, queryFn: fetchMeta, staleTime: 300_000 }));
 export const useLibrary = () => createQuery(() => ({ queryKey: keys.library, queryFn: fetchLibrary }));
-export const useSmartFolders = () =>
-  createQuery(() => ({ queryKey: keys.smartFolders, queryFn: fetchSmartFolders }));
-export const useSmartCounts = () =>
-  createQuery(() => ({ queryKey: keys.smartCounts, queryFn: fetchSmartCounts }));
 
 export function fetchEntries(f: TimelineFilter, cursor: string | undefined): Promise<EntryPage> {
   return unwrap(
@@ -110,8 +99,6 @@ export function fetchEntries(f: TimelineFilter, cursor: string | undefined): Pro
           starred: f.starred ?? false,
           read_later: f.readLater ?? false,
           ...(f.q && { q: f.q }),
-          ...(f.smartFolderId !== undefined && { smart_folder_id: f.smartFolderId }),
-          ...(f.listId !== undefined && { list_id: f.listId }),
           ...(f.order && { order: f.order }),
           ...(f.history && { history: true }),
           ...(cursor !== undefined && { cursor }),
@@ -235,8 +222,7 @@ export type MarkReadScope =
   | { scope: "all" }
   | { scope: "feed"; id: number }
   | { scope: "folder"; id: number }
-  | { scope: "view"; id: number }
-  | { scope: "list"; id: number };
+  | { scope: "view"; id: number };
 
 /** Limits on a mark-read: load time, and an entry above or below which to mark. */
 interface MarkReadBounds {
@@ -283,10 +269,7 @@ export async function setEntryStateMany(
 
 /** Refetches the sidebar's counts (not the lists, which would move). */
 export async function refreshCounts(qc: QueryClient): Promise<void> {
-  await Promise.all([
-    qc.invalidateQueries({ queryKey: keys.library }),
-    qc.invalidateQueries({ queryKey: keys.smartCounts }),
-  ]);
+  await qc.invalidateQueries({ queryKey: keys.library });
 }
 
 /** Refetches lists, open entries and counts. */

@@ -1,23 +1,14 @@
 import { A, useNavigate } from "@solidjs/router";
 import { createEffect, createMemo, createSignal, For, Show } from "solid-js";
-import { useLibrary, useSmartFolders } from "../../api/queries";
+import { useLibrary } from "../../api/queries";
 import { isDesktop } from "../../api/transport";
 import { Dialog } from "../../components/Dialog";
 import { Icon, type IconName } from "../../components/Icon";
-import { toast } from "../../components/Toasts";
 import { type Key, t, tIn } from "../../i18n";
 import { chordsOf, displayChord, displayKeys } from "../../lib/shortcuts";
 import { useUser } from "../auth/AuthGate";
 import { type ReaderState, scopeTitle, VIEW_KEYS } from "../layout/state";
-import {
-  helpOpen,
-  paletteOpen,
-  setHelpOpen,
-  setListDialog,
-  setPaletteOpen,
-  setSearchOpen,
-} from "../layout/ui";
-import { shareUrl } from "../library/share";
+import { helpOpen, paletteOpen, setHelpOpen, setPaletteOpen, setSearchOpen } from "../layout/ui";
 import { TABS } from "../settings/SettingsPage";
 import { isCustom, keysOf } from "./bindings";
 import type { Command } from "./commands";
@@ -77,19 +68,9 @@ const VIEW_COMMANDS = [
 
 const english = (label: Key, hint?: Key) => `${tIn("en", label)} ${hint ? tIn("en", hint) : ""}`;
 
-async function copy(text: string, done: Key) {
-  try {
-    await navigator.clipboard.writeText(text);
-    toast({ title: t(done) });
-  } catch {
-    toast({ title: t("palette.copy_failed") });
-  }
-}
-
 export function Palette(props: { commands: () => Command[]; state: ReaderState }) {
   const navigate = useNavigate();
   const library = useLibrary();
-  const smartFolders = useSmartFolders();
   const user = useUser();
   const [query, setQuery] = createSignal("");
   const [active, setActive] = createSignal(0);
@@ -137,64 +118,6 @@ export function Palette(props: { commands: () => Command[]; state: ReaderState }
         run: () => navigate(`/feed/${s.feed_id}`),
       };
     });
-    const smart: Item[] = (smartFolders.data ?? []).map((f) => ({
-      id: `smart-${f.id}`,
-      label: f.name,
-      hint: t("nav.smart_folder"),
-      en: `${f.name} ${tIn("en", "nav.smart_folder")}`,
-      icon: "search",
-      run: () => navigate(`/smart/${f.id}`),
-    }));
-    const lists: Item[] = (lib?.lists ?? []).flatMap((l) => {
-      const hint = t("nav.list");
-      const items: Item[] = [
-        {
-          id: `list-${l.id}`,
-          label: l.title,
-          hint,
-          en: `${l.title} ${tIn("en", "nav.list")}`,
-          icon: l.is_public ? "share" : "all",
-          run: () => navigate(`/list/${l.id}`),
-        },
-        {
-          id: `list-edit-${l.id}`,
-          label: t("palette.edit_list", { list: l.title }),
-          hint,
-          en: tIn("en", "palette.edit_list", { list: l.title }),
-          icon: "edit",
-          run: () => setListDialog(l.id),
-        },
-        {
-          id: `list-id-${l.id}`,
-          label: t("palette.copy_list_id", { list: l.title }),
-          hint,
-          en: tIn("en", "palette.copy_list_id", { list: l.title }),
-          icon: "text",
-          run: () => void copy(String(l.id), "palette.list_id_copied"),
-        },
-      ];
-      if (l.is_public) {
-        items.push(
-          {
-            id: `list-url-${l.id}`,
-            label: t("palette.copy_list_url", { list: l.title }),
-            hint,
-            en: tIn("en", "palette.copy_list_url", { list: l.title }),
-            icon: "share",
-            run: () => void copy(shareUrl(l), "palette.list_url_copied"),
-          },
-          {
-            id: `list-page-${l.id}`,
-            label: t("palette.open_list_page", { list: l.title }),
-            hint,
-            en: tIn("en", "palette.open_list_page", { list: l.title }),
-            icon: "external",
-            run: () => window.open(shareUrl(l), "_blank", "noopener,noreferrer"),
-          },
-        );
-      }
-      return items;
-    });
     const settings: Item[] = TABS.filter(
       (x) => (!x.admin || user().is_admin) && (!x.desktop || isDesktop()),
     ).map((x) => ({
@@ -205,7 +128,7 @@ export function Palette(props: { commands: () => Command[]; state: ReaderState }
       icon: "settings",
       run: () => navigate(`/settings/${x.id}`),
     }));
-    return [...commands, ...folders, ...feeds, ...smart, ...lists, ...settings];
+    return [...commands, ...folders, ...feeds, ...settings];
   });
   // Full-text search: the list on screen, and everything.
   const searches = (q: string): Item[] => {
@@ -215,7 +138,7 @@ export function Palette(props: { commands: () => Command[]; state: ReaderState }
       out.push({
         id: "search-here",
         label: t("palette.search_here", {
-          list: scopeTitle(scope, library.data, smartFolders.data),
+          list: scopeTitle(scope, library.data),
           query: q,
         }),
         hint: t("palette.full_text"),

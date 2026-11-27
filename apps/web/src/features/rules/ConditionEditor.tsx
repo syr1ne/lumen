@@ -1,5 +1,5 @@
-// Editing rule conditions: an OR of AND groups. Shared by rules and smart
-// folders. Each field offers only its own operators and the right input:
+// Editing rule conditions: an OR of AND groups. Each field offers only its
+// own operators and the right input:
 // lists for views and statuses, numbers for counts and lengths, and
 // suggestions from your library for folders and feeds. The server checks
 // again (patterns with Rust's regex engine) and its reason is shown next to
@@ -28,8 +28,6 @@ import {
   VIEW_VALUES,
   withField,
 } from "./conditions";
-
-export { cleanConditions, groupsOf } from "./conditions";
 
 /** Most "or" groups the editor offers (the server allows 20). */
 const MAX_GROUPS = 10;

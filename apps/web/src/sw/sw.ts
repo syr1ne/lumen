@@ -4,7 +4,7 @@
 //
 // - Offline reading: the app shell (this build's files) and recent
 //   read-only API answers (session, library, lists of entries, opened
-//   entries, smart folders, preferences) are kept, network first. Whenever
+//   entries, preferences, playback) are kept, network first. Whenever
 //   the network fails (not only when the browser says it is offline), the
 //   last stored answer is served, marked `x-lumen-offline: 1`. Caches are
 //   capped by count and size; the least recently used answers go first.

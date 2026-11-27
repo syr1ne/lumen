@@ -163,7 +163,6 @@ describe("new entries pill", () => {
       { feed_id: 1, view_type: 0, folder_id: 11 },
       { feed_id: 2, view_type: 2, folder_id: null },
     ],
-    lists: [{ id: 7, feed_ids: [2] }],
   } as unknown as Library;
   const arrivals: Arrival[] = [
     { feedId: 1, count: 3, at: 100 },
@@ -176,9 +175,7 @@ describe("new entries pill", () => {
     expect(newCount({ kind: "feed", feedId: 1 }, library, arrivals, 0)).toBe(3);
     expect(newCount({ kind: "view", view: 2 }, library, arrivals, 0)).toBe(2);
     expect(newCount({ kind: "folder", folderId: 10 }, library, arrivals, 0)).toBe(3);
-    expect(newCount({ kind: "list", id: 7 }, library, arrivals, 0)).toBe(2);
     expect(newCount({ kind: "starred" }, library, arrivals, 0)).toBe(0);
-    expect(newCount({ kind: "smart", id: 1 }, library, arrivals, 0)).toBeNull();
-    expect(newCount({ kind: "smart", id: 1 }, library, arrivals, 500)).toBe(0);
+    expect(newCount({ kind: "all" }, library, arrivals, 500)).toBe(0);
   });
 });

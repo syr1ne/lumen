@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { legacyPath } from "./legacy";
 
 describe("legacyPath", () => {
-  it("maps legacy lists to today's routes", () => {
+  it("maps legacy timelines to today's routes", () => {
     expect(legacyPath("/pictures")).toBe("/view/2");
     expect(legacyPath("/articles")).toBe("/view/0");
     expect(legacyPath("/notifications/")).toBe("/view/5");
@@ -11,8 +11,6 @@ describe("legacyPath", () => {
     expect(legacyPath("/starred")).toBe("/starred");
     expect(legacyPath("/later")).toBe("/later");
     expect(legacyPath("/history")).toBe("/history");
-    expect(legacyPath("/list/4")).toBe("/list/4");
-    expect(legacyPath("/smart/5")).toBe("/smart/5");
     expect(legacyPath("/everything")).toBe("/");
   });
 
@@ -39,7 +37,6 @@ describe("legacyPath", () => {
     expect(legacyPath("/inbox/2")).toBe("/");
     expect(legacyPath("/inbox/2/entry/9")).toBe("/?entry=9");
     expect(legacyPath("/articles/feed/x")).toBe("/");
-    expect(legacyPath("/list/abc")).toBe("/");
     expect(legacyPath("/ai/3")).toBe("/");
     // Blank searches and bad entry ids are dropped.
     expect(legacyPath("/starred/search/%20")).toBe("/starred");

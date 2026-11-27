@@ -25,19 +25,15 @@ import {
   discover,
   drawerOpen,
   feedManagerOpen,
-  listDialog,
   pane,
   setDrawerOpen,
   setPane,
-  smartDialog,
   welcomeOpen,
 } from "./ui";
 import { VersionBanner } from "./VersionBanner";
 
 // Rarely open: loaded on first use.
 const FeedManager = lazy(() => import("../library/FeedManager"));
-const ListDialog = lazy(() => import("../library/ListDialog"));
-const SmartFolderDialog = lazy(() => import("../rules/SmartFolderDialog"));
 const AddFeed = lazy(() => import("../discover/AddFeed"));
 const Discover = lazy(() => import("../discover/Discover"));
 // The welcome hints, opened again from Settings › About.
@@ -146,12 +142,6 @@ export function ReaderLayout() {
       <BottomBar state={state} commands={commands} />
       <LightboxHost onOpenEntry={openEntry} />
       <ReaderHosts entries={() => timeline()?.entries() ?? []} onOpen={openEntry} />
-      <Show when={smartDialog() !== undefined}>
-        <SmartFolderDialog />
-      </Show>
-      <Show when={listDialog() !== undefined}>
-        <ListDialog />
-      </Show>
       <Show when={addFeedOpen()}>
         <AddFeed />
       </Show>

@@ -48,13 +48,11 @@ import {
   setEditing,
   setFeedManagerOpen,
   setHelpOpen,
-  setListDialog,
   setMoveTarget,
   setNewFolderOpen,
   setPaletteOpen,
   setPane,
   setSearchOpen,
-  setSmartDialog,
 } from "../layout/ui";
 import { visibleViews } from "../layout/views";
 import { refetchSubscription, refreshFeeds, refreshScope } from "../library/actions";
@@ -475,8 +473,6 @@ export function useCommands(state: ReaderState, timeline: () => TimelineHandle |
       setTimeout(() => document.getElementById("toolbar-h")?.scrollIntoView({ block: "start" }), 50);
     },
     "app.data": () => navigate("/settings/library"),
-    "app.new_list": () => setListDialog("new"),
-    "app.new_smart": () => setSmartDialog("new"),
     "app.sign_out": () => void signOut(),
     "app.help": () => setHelpOpen(!helpOpen()),
   };

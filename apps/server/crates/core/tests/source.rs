@@ -224,7 +224,7 @@ async fn catalogue_download() {
 #[tokio::test]
 async fn opml_download() {
     let server = MockServer::start().await;
-    Mock::given(path("/public/lists/7.opml"))
+    Mock::given(path("/subs.opml"))
         .respond_with(ResponseTemplate::new(200).set_body_string(
             r#"<opml version="2.0"><body><outline xmlUrl="https://a.example/rss"/></body></opml>"#,
         ))
@@ -235,7 +235,7 @@ async fn opml_download() {
         .mount(&server)
         .await;
     let f = fetcher();
-    let text = opml::fetch_opml(&f, &format!("{}/public/lists/7", server.uri()))
+    let text = opml::fetch_opml(&f, &format!("{}/subs.opml", server.uri()))
         .await
         .unwrap();
     assert_eq!(opml::parse(&text).unwrap().feed_count(), 1);

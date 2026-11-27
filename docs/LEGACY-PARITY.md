@@ -8,11 +8,12 @@ Every user-facing feature of the legacy frontend (`main`, tag `legacy-v0`) and i
 - **Batch B8 (accounts and admin)** moved the accounts/auth rows and most admin rows, including the Phase 6 user management, to present; the whole-database backup is excluded by the owner decision (`pg_dump` plus the per-user export).
 - **Since this inventory:** the grid redesign (`f22183e`) added the view strip with per-view counts, the live/offline mark and the sidebar side toggle, so those three rows are now present. Batch B1 (keyboard and commands) moved 56 rows to present and updated the counts below. Batch B2 (timeline and views) moved 32 more to present (timeline, the commands that waited for its features, History, undo). Batch B4 (media) moved 44 rows to present (the player, transcripts, video, the lightbox, and their keys). Batch B3 (reader) moved 35 more (the reader's extras, quick look, the selection toolbar, the link warning, and their keys); the website view (`w`) is partial: it opens the browser, because both CSPs frame only video players.
 - **Batch B13 (misc and the sweep)** moved 68 rows to present: legacy URL redirects, the crash screen, first-run hints, Settings › About, resizable panes, the reconnecting banner, error toasts, the entry right-click menu, lists in the feed menu, inline rename, re-fetch with a result, per-folder order and Pictures layout (migration 0015), compact notifications, card details, the reader's picture grid and the feed health list. Rows left are listed with their reasons in the rows themselves.
+- **Owner decision 2026-11-27: lists and smart folders removed** ([ADR 0017](ADR/0017-remove-lists-and-smart-folders.md)). Their 42 rows (lists and public lists, smart folders, the sidebar sections, menus and palette items, following a shared list, the `/list/` and `/smart/` routes, `collections_changed`) moved to **excluded**, and the counts below were recounted. Rows that only mention lists or smart folders next to a feature that stays keep their status.
 - **Statuses:**
   - **present**: the rebuild does it.
   - **partial**: the rebuild does part of it (the row says what's missing).
   - **missing**: not in the rebuild and no document drops it.
-  - **excluded**: a blueprint or ADR line drops it (cited in the row). The drop list is `docs/REBUILD-BLUEPRINT.md:108-111`, repeated in `ADR 0014:53-54`; `ADR 0015:39-40` drops webhooks, integration actions, the "when starred" trigger and inboxes.
+  - **excluded**: a blueprint or ADR line drops it (cited in the row). The drop list is `docs/REBUILD-BLUEPRINT.md:108-111`, repeated in `ADR 0014:53-54`; `ADR 0015:39-40` drops webhooks, integration actions, the "when starred" trigger and inboxes; ADR 0017 drops lists and smart folders.
   - **later (5)** or **later (6)**: blueprint §9 Phase 5 (AI, scheduled tasks, MCP, TTS; `REBUILD-BLUEPRINT.md:192-193`) or Phase 6 (push, offline cache, admin tools; `:194`).
   - **later (unscheduled)**: drag-and-drop, which `docs/FEATURES.md:29` marks "later" with no phase.
 - **"Server on rebuild"** names the `/api/v1` endpoint that already supports a missing or partial row, says "no endpoint" when new API is needed, or says "n/a" / "client-only" when no server work is needed.
@@ -24,36 +25,36 @@ Every user-facing feature of the legacy frontend (`main`, tag `legacy-v0`) and i
 
 | Status | Rows |
 |---|---|
-| present | 621 |
-| partial | 17 |
+| present | 580 |
+| partial | 16 |
 | missing | 6 |
-| excluded | 33 |
+| excluded | 75 |
 | later (Phase 5) | 94 |
 | later (Phase 6) | 2 |
 | later (unscheduled: drag-and-drop) | 4 |
 | **total** | **777** |
 
-Leaving out excluded and later rows, the Phase 2-4 surface (plus the Phase 6 rows B8 and B11 ported) is 644 rows: 621 present (96%), 17 partial (3%) and 6 missing (1%).
+Leaving out excluded and later rows, the Phase 2-4 surface (plus the Phase 6 rows B8 and B11 ported) is 602 rows: 580 present (96%), 16 partial (3%) and 6 missing (1%).
 
 | Area | present | partial | missing | excluded | later |
 |---|---|---|---|---|---|
 | accounts/auth | 14 | – | – | – | – |
-| sidebar/library (incl. feed manager, menus, edit dialogs) | 89 | 1 | 1 | 1 | 6 (5: 2, unsched: 4) |
-| subscribing & discovery | 35 | – | – | 1 | – |
+| sidebar/library (incl. feed manager, menus, edit dialogs) | 86 | 1 | 1 | 4 | 6 (5: 2, unsched: 4) |
+| subscribing & discovery | 33 | – | – | 3 | – |
 | timeline/views | 62 | – | 1 | – | – |
 | reader | 40 | 2 | – | – | – |
 | media/player | 41 | 2 | – | – | – |
 | search | 4 | – | 1 | – | – |
-| rules/smart folders/collections | 72 | – | – | 9 | 2 (5) |
+| rules/smart folders/collections | 41 | – | – | 40 | 2 (5) |
 | highlights/annotations | 7 | – | – | – | – |
 | AI | – | – | 1 | 1 | 80 (5) |
-| notifications/push/offline (incl. live updates) | 25 | 4 | – | 7 | 2 (5) |
+| notifications/push/offline (incl. live updates) | 25 | 3 | – | 8 | 2 (5) |
 | settings/appearance | 32 | – | – | – | – |
-| keyboard/commands/palette | 103 | 3 | – | 4 | 6 (5) |
+| keyboard/commands/palette | 100 | 3 | – | 7 | 6 (5) |
 | desktop shell | 31 | 1 | – | 2 | 1 (5) |
 | integrations | – | – | – | 6 | – |
 | admin | 17 | 3 | 2 | 1 | 2 (6) |
-| misc (app shell, routing, onboarding, about, toasts) | 49 | 1 | – | 1 | 1 (5) |
+| misc (app shell, routing, onboarding, about, toasts) | 47 | 1 | – | 3 | 1 (5) |
 
 **Server side of the 421 missing or partial rows (approximate, from the "Server on rebuild" column):**
 - **About 104 need new API.** They are listed below.
@@ -71,7 +72,8 @@ Port everything due in Phases 2-4 and Phase 6 now, in the grid redesign; AI (Pha
 | AI podcast transcription | With **Phase 5** AI |
 | Discovery tools: RSSHub route browser, page-to-feed scraping, OPML from a URL, add-feed and OPML import previews | **Port** |
 | Server fetch settings in the UI (refresh, RSSHub and fallbacks, user agent, proxy, retention, image cache) | **Port** to Settings → Server, stored in the database; environment variables become the defaults |
-| Custom public-list addresses | **Port** |
+| Custom public-list addresses | **Port** (superseded: lists were removed, see below) |
+| Lists (including public lists) and smart folders | **Drop**: removed everywhere ([ADR 0017](ADR/0017-remove-lists-and-smart-folders.md)); rules stay |
 | UI preferences | **Sync to the account**; theme override, phone layout side and custom CSS stay per device |
 | Whole-database backup download | **Drop**: `pg_dump` for servers, plus the per-user export (Phase 6) |
 
@@ -233,7 +235,7 @@ Rows: present 14
 
 ### sidebar/library
 
-Rows: excluded 1, later-5 2, later-unscheduled 4, missing 1, partial 1, present 89
+Rows: excluded 4, later-5 2, later-unscheduled 4, missing 1, partial 1, present 86
 
 #### Tree, folders, feeds
 
@@ -247,8 +249,8 @@ Rows: excluded 1, later-5 2, later-unscheduled 4, missing 1, partial 1, present 
 | Starred / Read later collections | sidebar.rs:92-93; state.rs:940-941 | **present** | Sidebar.tsx:199-200; state.ts:59-62 |  |
 | History collection (entries you read) | sidebar.rs:94; state.rs:942; timeline.rs:913 | **present** | `/history` (Sidebar.tsx nav row; layout/state.ts `history` scope), read entries most recently read first | `GET /api/v1/entries?history=true` |
 | Everything (all views) with total unread count | sidebar.rs:95-96; state.rs:943 | **present** | "All" `/` with tree total (Sidebar.tsx:198; tree.ts:50) |  |
-| Lists in sidebar with unread counts; list timeline uses the list's view | state.rs:650-681, 825-828 | **present** | Sidebar.tsx:241-263; state.ts:116 |  |
-| Smart folders in sidebar with unread counts | state.rs:650-681 | **present** | Sidebar.tsx:214-240 (adds "N+" for inexact counts) |  |
+| Lists in sidebar with unread counts; list timeline uses the list's view | state.rs:650-681, 825-828 | **excluded** | owner decision 2026-11-27: lists and smart folders removed (ADR 0017) | — |
+| Smart folders in sidebar with unread counts | state.rs:650-681 | **excluded** | owner decision 2026-11-27: lists and smart folders removed (ADR 0017) | — |
 | Inboxes (email) in sidebar / as a source | state.rs:32, 41, 674-677, 1130 | **excluded** | Blueprint §4 "Drop: email newsletters (IMAP, inbox webhooks)"; ADR 0015:39-40 "inboxes" |  |
 | New folder (creates "New folder" and starts inline rename) | sidebar.rs:36-51, 102-104 | **present** | Different UX: NewFolderDialog with name + parent (Sidebar.tsx:264-273; LibraryDialogs.tsx:162-202) |  |
 | Expand all / collapse all folders toggle (icon names next action; Shift+E / Shift+C) | sidebar.rs:105-122; state.rs:788-813 | **present** | features/library/Sidebar.tsx (Subscriptions header toggle names the next action) and the options menu (menus.ts `sidebarOptionsMenu`); `Shift+E`/`Shift+C` keys belong to the keyboard batch | n/a |
@@ -321,7 +323,7 @@ Rows: excluded 1, later-5 2, later-unscheduled 4, missing 1, partial 1, present 
 | Feed menu: Open feed in browser | overlays.rs:141 | **present** | features/library/menus.ts (through `safeUrl`; not for `rsshub://`) |  |
 | Feed menu: Copy feed URL (toast) | overlays.rs:142 | **present** | features/library/menus.ts `copyText` (the toast waits for the clipboard) | n/a |
 | Feed menu: Copy feed ID (toast) | overlays.rs:143 | **present** | features/library/menus.ts | n/a |
-| Feed menu: New list with this feed… (creates the list, then opens its editor) | overlays.rs:151-165 | **present** | features/library/menus.ts `newListWith`: creates the list with the feed, then opens its editor | `POST /api/v1/lists` |
+| Feed menu: New list with this feed… (creates the list, then opens its editor) | overlays.rs:151-165 | **excluded** | owner decision 2026-11-27: lists and smart folders removed (ADR 0017) | — |
 | Feed menu: Unsubscribe | overlays.rs:167 | **present** | features/library/menus.ts, with Undo |  |
 | Entry right-click menu (Open, Quick look, Play/Pause episode, View images, Star, Read later, Mark read/unread, Save to…, AI Summarize/Translate/custom AI shortcuts, Mark above/below as read, Open in browser, Copy link, Copy title, Go to feed, Delete entry) | overlays.rs:180-273 | **present** | features/timeline/entryMenu.ts (B13): Open, Quick look, Play/Pause, View images, Star, Read later, Mark read/unread, Mark above/below as read, Open the original, Copy link, Copy title, Go to the feed. AI items wait for Phase 5; Save to and Delete entry went with inboxes (ADR 0015:39-40) | mark-above/below via `POST /api/v1/entries/state` |
 | Go to feed from an entry | overlays.rs:248-250 | **present** | The reader's breadcrumb links the feed and its folders (reader/Article.tsx) | n/a |
@@ -350,7 +352,7 @@ Rows: excluded 1, later-5 2, later-unscheduled 4, missing 1, partial 1, present 
 
 ### subscribing & discovery
 
-Rows: excluded 1, present 35
+Rows: excluded 3, present 33
 
 #### Add feed, discover, OPML
 
@@ -376,8 +378,8 @@ Rows: excluded 1, present 35
 | Route parameter form: required / optional fields, option lists, defaults, descriptions, example, live `rsshub://` preview | discover.rs:35-64, 180-223 | **present** | `Discover.tsx` `RouteForm` + `fillRoute` (`features/discover/logic.ts`) | `RsshubRoute.params` |
 | Route docs link + maintainers, "Preview and follow" | discover.rs:224-235 | **present** | `RouteForm` (docs link per category, maintainers; Preview and follow opens the add-feed preview) |  |
 | "Browse RSSHub routes…" button in Settings > Feeds | settings.rs:794 | **present** | Settings › Library › Discover (`features/settings/LibrarySettings.tsx`), with "Page to feed…" |  |
-| Follow a list by pasting its address: import all its feeds | discover.rs:240-276, 290-301 | **present** | Discover › Follow a list → the OPML import preview of the list (`features/discover/OpmlImport.tsx`); works for any server's list or OPML address | `POST /api/v1/opml/preview` `url` (a list page `/l/{slug}` maps to its OPML) |
-| Follow a list as one feed (its RSS) | discover.rs:277-287, 298-299 | **present** | Discover › Follow a list › Follow as one feed (`listFeedAddress` → the add-feed preview) | `GET /api/v1/public/lists/{slug}/feed.xml` |
+| Follow a list by pasting its address: import all its feeds | discover.rs:240-276, 290-301 | **excluded** | owner decision 2026-11-27: lists and smart folders removed (ADR 0017) | — |
+| Follow a list as one feed (its RSS) | discover.rs:277-287, 298-299 | **excluded** | owner decision 2026-11-27: lists and smart folders removed (ADR 0017) | — |
 | Import an OPML file from a URL | discover.rs:252 (`api::fetch_opml`) | **present** | `OpmlImport.tsx` (address field in Settings › Library; Discover › Follow a list) | `POST /api/v1/opml/preview` `url` (5 MB cap, SSRF guard, rate limited) |
 | Page to feed: CSS selectors (item, title, title attr, link, link attr, description, date, date attr, body HTML, encoding) | scrape.rs:15-35, 80-91 | **present** | Discover › Page to feed (`Discover.tsx` `PageToFeed`) | `lumen_core::scrape` (validated selectors, sanitised bodies, http(s) links, 100 items, 5 MB) |
 | Page to feed: live preview of the items found | scrape.rs:36-45, 92-108 | **present** | `PageToFeed` Preview (first 30 items, count, page title) | `POST /api/v1/scrape/preview` (nothing stored) |
@@ -604,7 +606,7 @@ Rows: missing 1, present 4
 
 ### rules/smart folders/collections
 
-Rows: excluded 9, later-5 2, present 72
+Rows: excluded 40, later-5 2, present 41
 
 #### Rules, smart folders, lists
 
@@ -655,37 +657,37 @@ Rows: excluded 9, later-5 2, present 72
 | Import rules by pasting from the clipboard | rules.rs:292-300, 355 | **present** | features/rules/RulesSettings.tsx "Paste" (B9) | `POST /api/v1/rules/import` |
 | Export all rules (download `lumen-rules.json`) | rules.rs:356 | **present** | features/rules/RulesSettings.tsx "Export all" (B9) | `GET /api/v1/rules/export` |
 | Copy one rule as JSON | rules.rs:301-308, 383 | **present** | features/rules/RuleEditor.tsx "Copy as JSON" (B9) | no endpoint needed |
-| Settings › Collections tab (lists, inboxes, smart folders with an explanation) | collections.rs:140-150 | **present** | Lists and smart folders live in the sidebar instead: features/library/Sidebar.tsx:214-262 | `GET /api/v1/library`, `GET /api/v1/smart-folders` |
-| Collapsible Lists / Inboxes / Smart folders sections, state remembered | collections.rs:74-100 | **present** | Sidebar.tsx `SectionToggle` for Smart folders and Lists, remembered on the account (`closedSidebarSections`, synced) (B13). Inboxes are excluded (ADR 0015) | no endpoint needed |
-| Collection row: icon by view, title, unread count, click opens it | collections.rs:102-130, 157-163 | **present** | Sidebar.tsx:252-262 (lists), :225-238 (smart folders) | — |
-| Smart folder unread count | collections.rs:174 (always 0) | **present** | Sidebar.tsx:227-234, approximate counts marked (`atLeast`) | `GET /api/v1/smart-folders/counts` |
-| Context menu per list / smart folder (right-click or "More actions") | collections.rs:123-126, 178-218 | **present** | features/library/menus.ts `listMenu` (mark read, edit, copy ID, copy link, open page, delete) and `smartFolderMenu` (B5, B9) | — |
-| Copy list ID | collections.rs:187 | **present** | features/library/menus.ts `listMenu` (B9; the palette has it too) | no endpoint needed |
-| Copy public link | collections.rs:189 | **present** | features/library/ListDialog.tsx:141-149 | — |
-| Open public page | collections.rs:190 | **present** | features/library/ListDialog.tsx and menus.ts `listMenu` (B9) | no endpoint needed |
-| Delete list (confirm: feeds stay subscribed); leave it if open | collections.rs:223-242 | **present** | ListDialog.tsx:172-195 | `DELETE /api/v1/lists/{id}` |
-| New / edit list dialog: title, description, layout (view) | collections.rs:323-405 | **present** | ListDialog.tsx:95-114 | `POST /api/v1/lists`, `PATCH /api/v1/lists/{id}` |
-| List image URL | collections.rs:340-345, 405 | **present** | features/library/ListDialog.tsx (https only, preview); shown on the public page, RSS `<image>` and JSON Feed `icon` (B9) | `image_url` on lists (migration 0012) |
-| Make list public (toggle) | collections.rs:407-411 | **present** | ListDialog.tsx:131-134 | `PATCH /api/v1/lists/{id}` (`is_public`) |
-| Custom public address (slug) with live URL preview | collections.rs:412-418 | **present** | features/library/ListDialog.tsx: `/l/<address>` with live preview and a suggestion from the title, checked as you type (features/library/share.ts); a change asks first; the random link keeps working (owner decision: port) (B9) | `PUT /api/v1/lists/{id}/address` (shape, reserved words, unique; migration 0012) |
-| Pick the list's feeds (checkbox per subscription), count in heading | collections.rs:419, 434-447 | **present** | features/library/ListDialog.tsx (count in the heading) (B9) | `POST /api/v1/lists/{id}/feeds`, `DELETE /api/v1/lists/{id}/feeds/{feed_id}` |
-| Filter feeds in the picker | collections.rs:421, 440 | **present** | features/library/ListDialog.tsx (B9) | no endpoint needed |
-| Add a whole folder's feeds to a list | collections.rs:48-70, 422-432 | **present** | features/library/ListDialog.tsx "Add a folder's feeds…" (subfolders included) (B9) | `POST /api/v1/lists/{id}/feeds` takes many ids |
-| Add / remove the feed to a list from the feed's context menu ("Added to “list”") | collections.rs:282-311 | **present** | menus.ts `feedMenu`: a Lists heading with a checkbox per list; "Added to “list”" / "Removed from “list”" toasts (`toggleInList`) (B13) | `POST /api/v1/lists/{id}/feeds`, `DELETE /api/v1/lists/{id}/feeds/{feed_id}` |
-| Open the list after save, "List saved/created" toast | collections.rs:383-391 | **present** | features/library/ListDialog.tsx ("List saved" / "List created") (B9) | — |
-| Public list page (feeds, recent entries) | collections.rs:27-29, 409; crates/api/src/collections.rs:340 | **present** | features/public/PublicList.tsx:14-159, route `/l/:slug` (App.tsx:125); adds paging and "Follow all" | `GET /api/v1/public/lists/{slug}`, `POST …/subscribe` |
-| Public list as RSS | collections.rs:409 | **present** | PublicList.tsx:84-86 | `GET /api/v1/public/lists/{slug}/feed.xml` |
-| Public list as JSON Feed | collections.rs:409; crates/api/src/collections.rs:340 | **present** | features/public/PublicList.tsx "JSON Feed" (B9) | `GET /api/v1/public/lists/{slug}/feed.json` (JSON Feed 1.1); short links `/l/{slug}/feed.json`, `/feed.xml`, `/opml` |
-| Public list as OPML | collections.rs:409 | **present** | PublicList.tsx:87-89 | `GET /api/v1/public/lists/{slug}/opml` |
-| New / edit smart folder: name | collections.rs:594-648 | **present** | features/rules/SmartFolderDialog.tsx:76-79 (adds "Show inside" parent folder, :80-83) | `POST /api/v1/smart-folders`, `PUT /api/v1/smart-folders/{id}` |
-| Smart folder: search words | collections.rs:649-650 | **present** | features/rules/SmartFolderDialog.tsx "Search words" (B9) | `SmartQuery.search` |
-| Smart folder: from the last N days | collections.rs:651-652 | **present** | SmartFolderDialog.tsx:107-110 | — |
-| Smart folder: view | collections.rs:653-656 | **present** | SmartFolderDialog.tsx:90-102 | — |
-| Smart folder: in folder | collections.rs:657-662 | **present** | SmartFolderDialog.tsx:103-106 | — |
-| Smart folder: unread only (default on for new) | collections.rs:608-611, 664-665 | **present** | features/rules/SmartFolderDialog.tsx (on for new ones) (B9) | — |
-| Smart folder: rule conditions ("And matching") | collections.rs:666-667 | **present** | features/rules/SmartFolderDialog.tsx (typed ConditionEditor) (B9) | — |
-| Open smart folder after save | collections.rs:635-638 | **present** | SmartFolderDialog.tsx:63 | — |
-| Delete smart folder | collections.rs:267-280 | **present** | SmartFolderDialog.tsx:118-143 (adds a confirm) | `DELETE /api/v1/smart-folders/{id}` |
+| Settings › Collections tab (lists, inboxes, smart folders with an explanation) | collections.rs:140-150 | **excluded** | owner decision 2026-11-27: lists and smart folders removed (ADR 0017) | — |
+| Collapsible Lists / Inboxes / Smart folders sections, state remembered | collections.rs:74-100 | **excluded** | owner decision 2026-11-27: lists and smart folders removed (ADR 0017) | — |
+| Collection row: icon by view, title, unread count, click opens it | collections.rs:102-130, 157-163 | **excluded** | owner decision 2026-11-27: lists and smart folders removed (ADR 0017) | — |
+| Smart folder unread count | collections.rs:174 (always 0) | **excluded** | owner decision 2026-11-27: lists and smart folders removed (ADR 0017) | — |
+| Context menu per list / smart folder (right-click or "More actions") | collections.rs:123-126, 178-218 | **excluded** | owner decision 2026-11-27: lists and smart folders removed (ADR 0017) | — |
+| Copy list ID | collections.rs:187 | **excluded** | owner decision 2026-11-27: lists and smart folders removed (ADR 0017) | — |
+| Copy public link | collections.rs:189 | **excluded** | owner decision 2026-11-27: lists and smart folders removed (ADR 0017) | — |
+| Open public page | collections.rs:190 | **excluded** | owner decision 2026-11-27: lists and smart folders removed (ADR 0017) | — |
+| Delete list (confirm: feeds stay subscribed); leave it if open | collections.rs:223-242 | **excluded** | owner decision 2026-11-27: lists and smart folders removed (ADR 0017) | — |
+| New / edit list dialog: title, description, layout (view) | collections.rs:323-405 | **excluded** | owner decision 2026-11-27: lists and smart folders removed (ADR 0017) | — |
+| List image URL | collections.rs:340-345, 405 | **excluded** | owner decision 2026-11-27: lists and smart folders removed (ADR 0017) | — |
+| Make list public (toggle) | collections.rs:407-411 | **excluded** | owner decision 2026-11-27: lists and smart folders removed (ADR 0017) | — |
+| Custom public address (slug) with live URL preview | collections.rs:412-418 | **excluded** | owner decision 2026-11-27: lists and smart folders removed (ADR 0017) | — |
+| Pick the list's feeds (checkbox per subscription), count in heading | collections.rs:419, 434-447 | **excluded** | owner decision 2026-11-27: lists and smart folders removed (ADR 0017) | — |
+| Filter feeds in the picker | collections.rs:421, 440 | **excluded** | owner decision 2026-11-27: lists and smart folders removed (ADR 0017) | — |
+| Add a whole folder's feeds to a list | collections.rs:48-70, 422-432 | **excluded** | owner decision 2026-11-27: lists and smart folders removed (ADR 0017) | — |
+| Add / remove the feed to a list from the feed's context menu ("Added to “list”") | collections.rs:282-311 | **excluded** | owner decision 2026-11-27: lists and smart folders removed (ADR 0017) | — |
+| Open the list after save, "List saved/created" toast | collections.rs:383-391 | **excluded** | owner decision 2026-11-27: lists and smart folders removed (ADR 0017) | — |
+| Public list page (feeds, recent entries) | collections.rs:27-29, 409; crates/api/src/collections.rs:340 | **excluded** | owner decision 2026-11-27: lists and smart folders removed (ADR 0017) | — |
+| Public list as RSS | collections.rs:409 | **excluded** | owner decision 2026-11-27: lists and smart folders removed (ADR 0017) | — |
+| Public list as JSON Feed | collections.rs:409; crates/api/src/collections.rs:340 | **excluded** | owner decision 2026-11-27: lists and smart folders removed (ADR 0017) | — |
+| Public list as OPML | collections.rs:409 | **excluded** | owner decision 2026-11-27: lists and smart folders removed (ADR 0017) | — |
+| New / edit smart folder: name | collections.rs:594-648 | **excluded** | owner decision 2026-11-27: lists and smart folders removed (ADR 0017) | — |
+| Smart folder: search words | collections.rs:649-650 | **excluded** | owner decision 2026-11-27: lists and smart folders removed (ADR 0017) | — |
+| Smart folder: from the last N days | collections.rs:651-652 | **excluded** | owner decision 2026-11-27: lists and smart folders removed (ADR 0017) | — |
+| Smart folder: view | collections.rs:653-656 | **excluded** | owner decision 2026-11-27: lists and smart folders removed (ADR 0017) | — |
+| Smart folder: in folder | collections.rs:657-662 | **excluded** | owner decision 2026-11-27: lists and smart folders removed (ADR 0017) | — |
+| Smart folder: unread only (default on for new) | collections.rs:608-611, 664-665 | **excluded** | owner decision 2026-11-27: lists and smart folders removed (ADR 0017) | — |
+| Smart folder: rule conditions ("And matching") | collections.rs:666-667 | **excluded** | owner decision 2026-11-27: lists and smart folders removed (ADR 0017) | — |
+| Open smart folder after save | collections.rs:635-638 | **excluded** | owner decision 2026-11-27: lists and smart folders removed (ADR 0017) | — |
+| Delete smart folder | collections.rs:267-280 | **excluded** | owner decision 2026-11-27: lists and smart folders removed (ADR 0017) | — |
 | Inboxes section, new inbox, open inbox | collections.rs:164-170 | **excluded** | ADR 0015:39-40 drops inboxes; blueprint §4 drops inbox webhooks | — |
 | Inbox dialog: handle, title, layout | collections.rs:459-563 | **excluded** | same | — |
 | Inbox webhook address + copy | collections.rs:23-25, 199-200, 575 | **excluded** | same | — |
@@ -823,7 +825,7 @@ Rows: excluded 1, later-5 80, missing 1
 
 ### notifications/push/offline
 
-Rows: excluded 7, later-5 2, partial 4, present 25
+Rows: excluded 8, later-5 2, partial 3, present 25
 
 #### Notification channels (channels.rs)
 
@@ -873,7 +875,7 @@ Rows: excluded 7, later-5 2, partial 4, present 25
 | `unread_changed` / `tree_changed`: refresh the tree | sse.rs:93-96 | **present** | events.ts:25-30 (`entries_changed`, `entries_bulk_changed`, `library_changed`) | — |
 | `refresh_started` / `refresh_finished`: refresh the tree | sse.rs:97-98 | **present** | covered by `entries_added` / `feed_updated` (events.ts:23-30) | — |
 | `notification` → in-app / system notification | sse.rs:108-115 | **present** | features/auth/AuthGate.tsx `onNotify`: toast, or a system notification in the background (lib/notify.ts); desktop: apps/desktop/src/notify.rs; closed: Web Push (B11) | `notify` |
-| `collections_changed`: reload lists, inboxes and smart folders | sse.rs:107 | **partial** | `library_changed` refetches `library` (lists) and smart-folder counts (events.ts:64-67), but not the smart-folder list (`keys.smartFolders`) or rules, although the server sends `library_changed` on smart-folder edits (apps/server/crates/api/src/smart_folders.rs:247) | `library_changed` |
+| `collections_changed`: reload lists, inboxes and smart folders | sse.rs:107 | **excluded** | owner decision 2026-11-27: lists and smart folders removed (ADR 0017) | — |
 | `inbox_updated`: reload inboxes, new-entries pill | sse.rs:99-106 | **excluded** | inboxes dropped, ADR 0015:39-40 | — |
 | `chat_message` / `chat_sessions_changed`: stream answers, refresh sessions | sse.rs:117-118 | **later (5)** | — | no such event |
 | `ai_changed`: reload AI settings and providers | sse.rs:116 | **later (5)** | — | no such event |
@@ -931,7 +933,7 @@ Rows: present 32
 
 ### keyboard/commands/palette
 
-Rows: excluded 4, later-5 6, partial 3, present 103
+Rows: excluded 7, later-5 6, partial 3, present 100
 
 #### Command registry (one row per legacy command, with its default keys)
 
@@ -1016,9 +1018,9 @@ Rows: excluded 4, later-5 6, partial 3, present 103
 | Settings… `⌘,` | commands.rs:782-784; keys.rs:60-64 | **present** | `app.settings`: `⌘,` and `g p`. |  |
 | Account… (palette) | commands.rs:785-787 | **present** | `app.account`. |  |
 | Sign out (palette) | commands.rs:788-790 | **present** | `app.sign_out`. |  |
-| New list… (palette) | commands.rs:791-793 | **present** | `app.new_list`. |  |
+| New list… (palette) | commands.rs:791-793 | **excluded** | owner decision 2026-11-27: lists and smart folders removed (ADR 0017) | — |
 | New inbox… (palette) | commands.rs:794-796 | **excluded** | Inboxes dropped: ADR 0015:39-40; blueprint §4 |  |
-| New smart folder… (palette) | commands.rs:797-799 | **present** | `app.new_smart`. |  |
+| New smart folder… (palette) | commands.rs:797-799 | **excluded** | owner decision 2026-11-27: lists and smart folders removed (ADR 0017) | — |
 | Feed manager… (palette) | commands.rs:800-802 | **present** | `sub.manager` |  |
 | Discover feeds (RSSHub, lists, page to feed)… (palette) | commands.rs:803-810 | **present** | `app.discover` (no default key, as in legacy) opens the Discover dialog (`features/discover/Discover.tsx`). | `GET /api/v1/rsshub/routes`, `POST /api/v1/scrape/*` |
 | Rules… (palette) | commands.rs:811-813 | **present** | `app.rules` opens Settings › Rules. |  |
@@ -1058,7 +1060,7 @@ Rows: excluded 4, later-5 6, partial 3, present 103
 | Folders as items ("Folder") | palette.rs:396-404 | **present** | Palette.tsx:57-62 |  |
 | Feeds as items (switch to the feed's view, then open the feed) | palette.rs:186-216, 405-424 | **present** | Palette.tsx: each feed once (legacy listed them twice), hinted "Feed · {view}"; the feed opens in its own view. |  |
 | Views as items ("View: Pictures", keys 1–6) | palette.rs:92-104 | **present** | The six "Go to {view}" commands, keys 1–6. |  |
-| Lists: Go to list, Edit list, Copy list ID, Copy list URL, Open list page (public lists) | palette.rs:122-184 | **present** | Palette.tsx: each list, "Edit list", "Copy list ID", and for public lists "Copy list link" and "Open list page". Smart folders are items too. |  |
+| Lists: Go to list, Edit list, Copy list ID, Copy list URL, Open list page (public lists) | palette.rs:122-184 | **excluded** | owner decision 2026-11-27: lists and smart folders removed (ADR 0017) | — |
 | Inboxes: Go to inbox | palette.rs:217-229 | **excluded** | ADR 0015:39-40; blueprint §4 |  |
 | Integrations: "Save to {target}" | palette.rs:105-121 | **excluded** | blueprint §4 Drop ("send to" integrations) |  |
 | Settings index: "Settings: {name}" opens the right tab (about 40 entries) | palette.rs:230-242; settings.rs:20+ | **partial** | Palette.tsx: "Settings: {tab}" for each tab you can see (8). Legacy indexed about 40 single settings. |  |
@@ -1159,7 +1161,7 @@ Rows: excluded 1, later-6 2, missing 2, partial 3, present 17
 
 ### misc
 
-Rows: excluded 1, later-5 1, partial 1, present 49
+Rows: excluded 3, later-5 1, partial 1, present 47
 
 #### Toasts and undo
 
@@ -1188,9 +1190,9 @@ Rows: excluded 1, later-5 1, partial 1, present 49
 | `/starred`, `/later` | router.rs:45-46,82-83 | **present** | App.tsx:135-136 |  |
 | `/history` | router.rs:47,84 | **present** | App.tsx route | `GET /api/v1/entries?history=true` |
 | `/everything` | router.rs:48,85 | **present** | `/` is everything; `/everything` redirects there (legacy.ts) (B13) |  |
-| `/list/{id}` | router.rs:49,86 | **present** | App.tsx:134 |  |
+| `/list/{id}` | router.rs:49,86 | **excluded** | owner decision 2026-11-27: lists and smart folders removed (ADR 0017) | — |
 | `/inbox/{id}` | router.rs:50,87 | **excluded** | ADR 0015:39-40 |  |
-| `/smart/{id}` | router.rs:51,88 | **present** | App.tsx:133 |  |
+| `/smart/{id}` | router.rs:51,88 | **excluded** | owner decision 2026-11-27: lists and smart folders removed (ADR 0017) | — |
 | Search in the address: `…/search/{query}` (searches that list; old `/search/x` links search All) | router.rs:53-55,79,259 | **present** | `?q=` (state.ts); old `…/search/x` links (and `/search/x`, which searches All) redirect to `?q=` (legacy.ts) (B13) | `GET /api/v1/entries?q=` |
 | Open entry in the address: `…/entry/{id}` (opens quick look on wide layouts) | router.rs:56-58,78,130-144 | **present** | `?entry=` (state.ts), also the target of desktop deep links; old `…/entry/42` links redirect to it (legacy.ts) (B13) |  |
 | History behaviour: changing lists pushes, opening entries replaces (Back leaves the list rather than stepping through entries) | router.rs:182-190 | **present** | layout/state.ts `open` / `close` replace the step; lists still push. e2e/4-keyboard.spec.ts checks that Back leaves the list. |  |

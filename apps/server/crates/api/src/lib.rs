@@ -21,17 +21,14 @@ pub mod image_cache;
 pub mod jobs;
 pub mod library;
 pub mod limits;
-pub mod lists;
 pub mod manage;
 pub mod media;
 pub mod meta;
 pub mod playback;
 pub mod preferences;
-pub mod public;
 pub mod push;
 pub mod rules;
 pub mod settings;
-pub mod smart_folders;
 
 use std::{ops::Deref, sync::Arc};
 
@@ -39,7 +36,7 @@ use axum::{
     Router,
     extract::DefaultBodyLimit,
     middleware,
-    routing::{delete, get, patch, post, put},
+    routing::{delete, get, patch, post},
 };
 use lumen_core::{Fetcher, Guard, RsshubSettings};
 use lumen_store::Store;
@@ -253,33 +250,6 @@ pub fn router(state: AppState) -> Router {
             "/subscriptions/{id}/refresh",
             post(library::refresh_subscription),
         )
-        .route("/lists", get(lists::list_lists).post(lists::create_list))
-        .route(
-            "/lists/{id}",
-            get(lists::get_list)
-                .patch(lists::update_list)
-                .delete(lists::delete_list),
-        )
-        .route("/lists/{id}/slug", post(lists::regenerate_slug))
-        .route("/lists/{id}/address", put(lists::set_address))
-        .route("/lists/{id}/feeds", post(lists::add_feeds))
-        .route("/lists/{id}/feeds/order", put(lists::reorder_feeds))
-        .route("/lists/{id}/feeds/{feed_id}", delete(lists::remove_feed))
-        // Public: GET needs no account (auth::is_public); POST does.
-        .route("/public/lists/{slug}", get(public::public_list))
-        .route(
-            "/public/lists/{slug}/feed.xml",
-            get(public::public_list_rss),
-        )
-        .route(
-            "/public/lists/{slug}/feed.json",
-            get(public::public_list_json),
-        )
-        .route("/public/lists/{slug}/opml", get(public::public_list_opml))
-        .route(
-            "/public/lists/{slug}/subscribe",
-            post(public::subscribe_all),
-        )
         .route("/entries", get(entries::list_entries))
         .route("/entries/state", post(entries::set_state))
         .route("/entries/mark-read", post(entries::mark_read))
@@ -314,20 +284,6 @@ pub fn router(state: AppState) -> Router {
                 .delete(rules::delete_rule),
         )
         .route("/rules/{id}/run", post(rules::run_rule))
-        .route(
-            "/smart-folders",
-            get(smart_folders::list_smart_folders).post(smart_folders::create_smart_folder),
-        )
-        .route(
-            "/smart-folders/counts",
-            get(smart_folders::smart_folder_counts),
-        )
-        .route(
-            "/smart-folders/{id}",
-            get(smart_folders::get_smart_folder)
-                .put(smart_folders::update_smart_folder)
-                .delete(smart_folders::delete_smart_folder),
-        )
         .route("/push", get(push::push_info))
         .route("/push/subscriptions", post(push::push_subscribe))
         .route(
@@ -340,8 +296,6 @@ pub fn router(state: AppState) -> Router {
         .fallback(|| async { error::ApiError::not_found() });
     Router::new()
         .nest("/api/v1", api)
-        // Short addresses of a public list's feeds, next to its web page.
-        .route("/l/{slug}/{file}", get(public::short_link))
         .layer(middleware::from_fn_with_state(
             state.clone(),
             auth::require_auth,
@@ -382,12 +336,6 @@ pub fn router(state: AppState) -> Router {
         library::unsubscribe, library::refresh_subscription,
         manage::bulk, manage::stats, manage::refresh, manage::restore_subscriptions,
         manage::restore_folders,
-        lists::list_lists, lists::create_list, lists::get_list, lists::update_list,
-        lists::delete_list, lists::regenerate_slug, lists::set_address, lists::add_feeds,
-        lists::remove_feed, lists::reorder_feeds,
-        public::public_list, public::public_list_rss, public::public_list_json,
-        public::public_list_opml,
-        public::subscribe_all,
         entries::list_entries, entries::get_entry, entries::set_state, entries::mark_read,
         media::full_text, media::transcript, media::image,
         playback::get_playback, playback::put_playback, playback::recent_playback,
@@ -397,9 +345,6 @@ pub fn router(state: AppState) -> Router {
         rules::list_rules, rules::get_rule, rules::create_rule, rules::update_rule,
         rules::delete_rule, rules::test_rule, rules::preview_rule, rules::run_rule,
         rules::import_rules, rules::export_rules,
-        smart_folders::list_smart_folders, smart_folders::get_smart_folder,
-        smart_folders::create_smart_folder, smart_folders::update_smart_folder,
-        smart_folders::delete_smart_folder, smart_folders::smart_folder_counts,
         push::push_info, push::push_subscribe, push::push_unsubscribe,
         push::delete_push_subscription, push::push_test,
         events::events,
@@ -410,12 +355,9 @@ pub fn router(state: AppState) -> Router {
         (name = "account", description = "The signed-in account, its sessions and devices"),
         (name = "admin", description = "Accounts, invites and server settings (admin only)"),
         (name = "library", description = "Folders, subscriptions, discovery and OPML"),
-        (name = "lists", description = "Your lists of feeds and their public links"),
-        (name = "public", description = "Public list pages (no sign-in) and subscribing to a list"),
         (name = "entries", description = "Timeline, reader and entry state"),
         (name = "highlights", description = "Highlighted passages and their notes"),
         (name = "rules", description = "Automatic actions on new entries, and rewrites"),
-        (name = "smart_folders", description = "Saved queries with their own timeline"),
         (name = "push", description = "Web Push: your browsers that receive notifications"),
         (name = "events", description = "Live updates (Server-Sent Events)"),
     )
@@ -467,15 +409,10 @@ mod tests {
             "/api/v1/entries",
             "/api/v1/events",
             "/api/v1/subscriptions/{id}/refresh",
-            "/api/v1/lists/{id}/feeds/order",
-            "/api/v1/public/lists/{slug}/feed.xml",
-            "/api/v1/public/lists/{slug}/feed.json",
-            "/api/v1/lists/{id}/address",
             "/api/v1/rules/preview",
             "/api/v1/rules/import",
             "/api/v1/rules/export",
             "/api/v1/rules/{id}/run",
-            "/api/v1/smart-folders/counts",
             "/api/v1/account/preferences",
             "/api/v1/account/export",
             "/api/v1/admin/settings/fetch",

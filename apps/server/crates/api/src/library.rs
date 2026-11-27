@@ -5,10 +5,8 @@ use axum::{
     extract::{Path, Query, State},
     http::StatusCode,
 };
-use std::collections::HashMap;
-
 use lumen_store::{
-    Folder, FolderSettingsPatch, List, NewSubscription, StoreError, Subscription, SubscriptionPatch,
+    Folder, FolderSettingsPatch, NewSubscription, StoreError, Subscription, SubscriptionPatch,
 };
 use serde::{Deserialize, Deserializer, Serialize};
 use utoipa::{IntoParams, ToSchema};
@@ -23,22 +21,11 @@ use crate::{
     settings::ServerSettings,
 };
 
-/// Folders, subscriptions and lists in one response, for the sidebar.
+/// Folders and subscriptions in one response, for the sidebar.
 #[derive(Debug, Serialize, ToSchema)]
 pub struct Library {
     pub folders: Vec<Folder>,
     pub subscriptions: Vec<Subscription>,
-    pub lists: Vec<LibraryList>,
-}
-
-/// A list with its unread count.
-#[derive(Debug, Serialize, ToSchema)]
-pub struct LibraryList {
-    #[serde(flatten)]
-    pub list: List,
-    /// Unread entries in the list's feeds that you follow (what its timeline
-    /// shows); the sum of those subscriptions' unread counts.
-    pub unread_count: i64,
 }
 
 #[derive(Debug, Deserialize, ToSchema)]
@@ -187,7 +174,7 @@ impl SubscriptionPatchBody {
 
 /// Distinguishes a missing field (`None`) from an explicit `null`
 /// (`Some(None)`).
-pub(crate) fn double_option<'de, T, D>(de: D) -> Result<Option<Option<T>>, D::Error>
+fn double_option<'de, T, D>(de: D) -> Result<Option<Option<T>>, D::Error>
 where
     T: Deserialize<'de>,
     D: Deserializer<'de>,
@@ -257,27 +244,9 @@ pub async fn check_feed_cap(s: &AppState, user_id: i64, adding: i64) -> ApiResul
 #[utoipa::path(get, path = "/api/v1/library", tag = "library",
     responses((status = 200, body = Library)))]
 pub async fn library(State(s): State<AppState>, me: CurrentUser) -> ApiResult<Json<Library>> {
-    let subscriptions = s.store.subscriptions(me.id).await?;
-    // List counts come from the subscription counts already computed, so the
-    // lists cost one cheap query however many there are.
-    let unread: HashMap<i64, i64> = subscriptions
-        .iter()
-        .map(|sub| (sub.feed_id, sub.unread_count))
-        .collect();
-    let lists = s
-        .store
-        .lists(me.id)
-        .await?
-        .into_iter()
-        .map(|list| LibraryList {
-            unread_count: list.feed_ids.iter().filter_map(|id| unread.get(id)).sum(),
-            list,
-        })
-        .collect();
     Ok(Json(Library {
         folders: s.store.folders(me.id).await?,
-        subscriptions,
-        lists,
+        subscriptions: s.store.subscriptions(me.id).await?,
     }))
 }
 

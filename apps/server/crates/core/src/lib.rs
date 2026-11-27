@@ -21,7 +21,6 @@ pub mod sanitize;
 pub mod scrape;
 pub mod sites;
 pub mod source;
-pub mod syndication;
 pub mod transcript;
 pub mod view;
 pub mod webpush;

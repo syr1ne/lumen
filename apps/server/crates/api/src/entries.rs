@@ -17,7 +17,6 @@ use crate::{
     error::{ApiError, ApiResult, ErrorBody},
     events::Event,
     rules::{rewrite_entry, rewrite_summaries},
-    smart_folders,
 };
 
 const DEFAULT_PAGE: i64 = 50;
@@ -41,8 +40,6 @@ pub struct EntryListQuery {
     pub feed_id: Option<i64>,
     /// Only feeds in this folder or its subfolders.
     pub folder_id: Option<i64>,
-    /// Only feeds in this list (one of yours; another's answers 404).
-    pub list_id: Option<i64>,
     /// Only subscriptions with this view (0 to 5).
     pub view: Option<i16>,
     /// Only unread entries. Ignored while searching (`q`): a search covers
@@ -71,11 +68,6 @@ pub struct EntryListQuery {
     /// also matches substrings of the title and summary. Trimmed and cut to
     /// 200 characters; empty means no search.
     pub q: Option<String>,
-    /// A smart folder's timeline. Combines only with `unread`, `order`, `q`
-    /// (on top of the folder's own search words), `cursor` and `limit`. Its pages are filled by checking at most 5,000 entries per
-    /// request, so a page can be shorter than `limit` (even empty) and still
-    /// have a `next_cursor`: keep paging until it is absent.
-    pub smart_folder_id: Option<i64>,
     /// `next_cursor` from the previous page.
     pub cursor: Option<String>,
     /// Page size, 1 to 200 (default 50).
@@ -96,7 +88,7 @@ pub struct StateChange {
     pub read: Option<bool>,
     pub starred: Option<bool>,
     pub read_later: Option<bool>,
-    /// Hide from lists and unread counts (as a rule's "hide" does), or show
+    /// Hide from timelines and unread counts (as a rule's "hide" does), or show
     /// again.
     pub hidden: Option<bool>,
 }
@@ -114,13 +106,12 @@ pub enum MarkReadKind {
     Feed,
     Folder,
     View,
-    List,
 }
 
 #[derive(Debug, Deserialize, ToSchema)]
 pub struct MarkRead {
     pub scope: MarkReadKind,
-    /// The feed id, folder id, view number or list id; not used with `all`.
+    /// The feed id, folder id or view number; not used with `all`.
     pub id: Option<i64>,
     /// Only entries up to this time: pass when the list was loaded, so
     /// entries that arrived since stay unread.
@@ -159,8 +150,7 @@ pub(crate) fn decode_cursor(cursor: &str) -> ApiResult<(DateTime<Utc>, i64)> {
 /// Newest first unless `order=oldest`; with `history`, the entries you have
 /// read, most recently read first.
 #[utoipa::path(get, path = "/api/v1/entries", tag = "entries", params(EntryListQuery),
-    responses((status = 200, body = EntryPage), (status = 404, body = ErrorBody),
-        (status = 422, body = ErrorBody)))]
+    responses((status = 200, body = EntryPage), (status = 422, body = ErrorBody)))]
 pub async fn list_entries(
     State(s): State<AppState>,
     me: CurrentUser,
@@ -168,38 +158,9 @@ pub async fn list_entries(
 ) -> ApiResult<Json<EntryPage>> {
     let limit = q.limit.unwrap_or(DEFAULT_PAGE).clamp(1, MAX_PAGE);
     let search = q.q.as_deref().and_then(search_text);
-    if let Some(id) = q.smart_folder_id {
-        if q.feed_id.is_some()
-            || q.folder_id.is_some()
-            || q.list_id.is_some()
-            || q.view.is_some()
-            || q.starred
-            || q.read_later
-            || q.history
-        {
-            return Err(ApiError::invalid(
-                "a smart folder can only be combined with unread, order and q",
-            ));
-        }
-        let req = smart_folders::PageRequest {
-            unread: q.unread,
-            oldest_first: q.order == Some(EntryOrder::Oldest),
-            before: q.cursor.as_deref().map(decode_cursor).transpose()?,
-            limit: usize::try_from(limit).unwrap_or(1),
-            search,
-        };
-        let mut page = smart_folders::page(&s, me.id, id, req).await?;
-        rewrite_summaries(&s, me.id, &mut page.entries).await?;
-        return Ok(Json(page));
-    }
-    if let Some(list_id) = q.list_id {
-        // Someone else's list is "not found", not an empty timeline.
-        s.store.list(me.id, list_id).await?;
-    }
     let query = EntryQuery {
         feed_id: q.feed_id,
         folder_id: q.folder_id,
-        list_id: q.list_id,
         view_type: q.view,
         // ADR 0013: the list's own toggles don't filter search results.
         unread_only: q.unread && search.is_none(),
@@ -212,12 +173,9 @@ pub async fn list_entries(
         // One extra row tells whether another page exists.
         limit: limit + 1,
         // The All timelines (everything, or one view) leave out feeds hidden
-        // from them; a feed, folder or list shows all of its own.
+        // from them; a feed or folder shows all of its own.
         // History lists everything read, hidden from All or not.
-        skip_hidden_from_all: q.feed_id.is_none()
-            && q.folder_id.is_none()
-            && q.list_id.is_none()
-            && !q.history,
+        skip_hidden_from_all: q.feed_id.is_none() && q.folder_id.is_none() && !q.history,
     };
     let mut entries = s.store.entries(me.id, &query).await?;
     let more = entries.len() as i64 > limit;
@@ -310,12 +268,6 @@ pub async fn mark_read(
                 .filter(|v| (0..=5).contains(v))
                 .ok_or_else(|| ApiError::invalid("view must be 0 to 5"))?,
         ),
-        MarkReadKind::List => {
-            let id = need_id()?;
-            // Someone else's list is "not found", like its timeline.
-            s.store.list(me.id, id).await?;
-            MarkReadScope::List(id)
-        }
     };
     let older_than = match body.older_than {
         Some(id) => Some(s.store.entry_key(me.id, id).await?),

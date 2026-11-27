@@ -1,6 +1,6 @@
-//! Rules (automatic actions) and smart folders, per user.
+//! Rules (automatic actions), per user.
 //!
-//! Conditions, actions and smart folder queries are stored as JSON; their
+//! Conditions and actions are stored as JSON; their
 //! types and validation live in `lumen-core::rules`, so this module checks
 //! only what the data can tell: ownership of the scope's folder or feed,
 //! per-account limits and the version for optimistic concurrency.
@@ -11,8 +11,6 @@ use crate::{Store, StoreError, StoreResult, expect_one};
 
 /// Most rules one account can have.
 pub const MAX_RULES: i64 = 200;
-/// Most smart folders one account can have.
-pub const MAX_SMART_FOLDERS: i64 = 50;
 
 /// A stored rule.
 #[derive(Debug, Clone, sqlx::FromRow)]
@@ -50,30 +48,6 @@ pub struct RuleInput {
     pub version: Option<DateTime<Utc>>,
 }
 
-/// A stored smart folder.
-#[derive(Debug, Clone, sqlx::FromRow)]
-pub struct SmartFolder {
-    pub id: i64,
-    pub name: String,
-    /// The folder it is shown in, in the sidebar; `None` for the top level.
-    pub parent_folder_id: Option<i64>,
-    pub query: serde_json::Value,
-    pub sort_order: f64,
-    pub created_at: DateTime<Utc>,
-    pub updated_at: DateTime<Utc>,
-}
-
-/// A smart folder to create or replace.
-#[derive(Debug, Clone)]
-pub struct SmartFolderInput {
-    pub name: String,
-    pub parent_folder_id: Option<i64>,
-    pub query: serde_json::Value,
-    pub sort_order: Option<f64>,
-    /// As [`RuleInput::version`].
-    pub version: Option<DateTime<Utc>>,
-}
-
 /// What a user's subscription to a feed looks like to a rule: their title,
 /// the feed's addresses, the view and the folder chain.
 #[derive(Debug, Clone, sqlx::FromRow)]
@@ -92,8 +66,6 @@ pub struct RuleSource {
 
 const RULE_COLUMNS: &str = "id, name, enabled, sort_order, trigger, scope_folder_id,
     scope_feed_id, conditions, actions, created_at, updated_at";
-
-const SMART_COLUMNS: &str = "id, name, parent_folder_id, query, sort_order, created_at, updated_at";
 
 /// Subscriptions with their folder chains; `{filter}` is a condition on the
 /// subscription `s` (bound parameters only).
@@ -309,107 +281,6 @@ impl Store {
                 .await?,
         )
     }
-
-    // ── Smart folders ───────────────────────────────────────────────────────
-
-    /// The user's smart folders in sidebar order.
-    pub async fn smart_folders(&self, user_id: i64) -> StoreResult<Vec<SmartFolder>> {
-        Ok(sqlx::query_as(sql!(
-            "SELECT {SMART_COLUMNS} FROM smart_folders WHERE user_id = $1
-             ORDER BY sort_order, id"
-        ))
-        .bind(user_id)
-        .fetch_all(&self.pool)
-        .await?)
-    }
-
-    pub async fn smart_folder(&self, user_id: i64, id: i64) -> StoreResult<SmartFolder> {
-        Ok(sqlx::query_as(sql!(
-            "SELECT {SMART_COLUMNS} FROM smart_folders WHERE user_id = $1 AND id = $2"
-        ))
-        .bind(user_id)
-        .bind(id)
-        .fetch_one(&self.pool)
-        .await?)
-    }
-
-    pub async fn create_smart_folder(
-        &self,
-        user_id: i64,
-        input: &SmartFolderInput,
-    ) -> StoreResult<SmartFolder> {
-        self.check_folder(user_id, input.parent_folder_id).await?;
-        let count: i64 =
-            sqlx::query_scalar("SELECT count(*) FROM smart_folders WHERE user_id = $1")
-                .bind(user_id)
-                .fetch_one(&self.pool)
-                .await?;
-        if count >= MAX_SMART_FOLDERS {
-            return Err(StoreError::Invalid(format!(
-                "an account can have at most {MAX_SMART_FOLDERS} smart folders"
-            )));
-        }
-        Ok(sqlx::query_as(sql!(
-            "INSERT INTO smart_folders (user_id, name, parent_folder_id, query, sort_order)
-             VALUES ($1, $2, $3, $4,
-                     COALESCE($5, (SELECT COALESCE(max(sort_order), 0) + 1 FROM smart_folders
-                                   WHERE user_id = $1)))
-             RETURNING {SMART_COLUMNS}"
-        ))
-        .bind(user_id)
-        .bind(input.name.trim())
-        .bind(input.parent_folder_id)
-        .bind(&input.query)
-        .bind(input.sort_order)
-        .fetch_one(&self.pool)
-        .await?)
-    }
-
-    /// Replaces a smart folder; `version` works as for rules.
-    pub async fn update_smart_folder(
-        &self,
-        user_id: i64,
-        id: i64,
-        input: &SmartFolderInput,
-    ) -> StoreResult<SmartFolder> {
-        self.smart_folder(user_id, id).await?;
-        self.check_folder(user_id, input.parent_folder_id).await?;
-        let updated: Option<SmartFolder> = sqlx::query_as(sql!(
-            "UPDATE smart_folders SET name = $3, parent_folder_id = $4, query = $5,
-                    sort_order = COALESCE($6, sort_order),
-                    updated_at = GREATEST(now(), updated_at + interval '1 microsecond')
-             WHERE user_id = $1 AND id = $2 AND ($7::TIMESTAMPTZ IS NULL OR updated_at = $7)
-             RETURNING {SMART_COLUMNS}"
-        ))
-        .bind(user_id)
-        .bind(id)
-        .bind(input.name.trim())
-        .bind(input.parent_folder_id)
-        .bind(&input.query)
-        .bind(input.sort_order)
-        .bind(input.version)
-        .fetch_optional(&self.pool)
-        .await?;
-        match updated {
-            Some(folder) => Ok(folder),
-            None => {
-                self.smart_folder(user_id, id).await?;
-                Err(StoreError::Stale(
-                    "this smart folder was changed somewhere else since you opened it".into(),
-                ))
-            }
-        }
-    }
-
-    pub async fn delete_smart_folder(&self, user_id: i64, id: i64) -> StoreResult<()> {
-        expect_one(
-            sqlx::query("DELETE FROM smart_folders WHERE user_id = $1 AND id = $2")
-                .bind(user_id)
-                .bind(id)
-                .execute(&self.pool)
-                .await?,
-        )
-    }
 }
 
 #[cfg(test)]
@@ -535,57 +406,5 @@ mod tests {
         let theirs = sources.iter().find(|s| s.user_id == b).unwrap();
         assert!(theirs.folder_ids.is_empty());
         assert_eq!(store.rule_sources(a).await.unwrap().len(), 1);
-    }
-
-    #[sqlx::test(migrator = "crate::MIGRATOR")]
-    async fn smart_folder_crud(pool: sqlx::PgPool) {
-        let store = Store::from_pool(pool);
-        let a = user(&store, "a@example.com").await.id;
-        let b = user(&store, "b@example.com").await.id;
-        let folder = store.create_folder(a, None, "Tech").await.unwrap();
-        let new = SmartFolderInput {
-            name: "Unread Rust".into(),
-            parent_folder_id: Some(folder.id),
-            query: json!({"unread_only": true}),
-            sort_order: None,
-            version: None,
-        };
-        let created = store.create_smart_folder(a, &new).await.unwrap();
-        assert_eq!(created.query["unread_only"], true);
-        assert!(matches!(
-            store.create_smart_folder(b, &new).await,
-            Err(StoreError::Invalid(_))
-        ));
-        assert!(matches!(
-            store.smart_folder(b, created.id).await,
-            Err(StoreError::NotFound)
-        ));
-
-        let mut change = new.clone();
-        change.name = "Renamed".into();
-        change.version = Some(created.updated_at);
-        let updated = store
-            .update_smart_folder(a, created.id, &change)
-            .await
-            .unwrap();
-        assert_eq!(updated.name, "Renamed");
-        assert!(matches!(
-            store.update_smart_folder(a, created.id, &change).await,
-            Err(StoreError::Stale(_))
-        ));
-
-        // Deleting the sidebar folder moves the smart folder to the top.
-        store.delete_folder(a, folder.id).await.unwrap();
-        assert_eq!(
-            store
-                .smart_folder(a, created.id)
-                .await
-                .unwrap()
-                .parent_folder_id,
-            None
-        );
-        assert!(store.delete_smart_folder(b, created.id).await.is_err());
-        store.delete_smart_folder(a, created.id).await.unwrap();
-        assert!(store.smart_folders(a).await.unwrap().is_empty());
     }
 }

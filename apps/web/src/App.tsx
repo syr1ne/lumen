@@ -1,6 +1,6 @@
 import { Navigate, Route, Router, type RouteSectionProps, useLocation, useNavigate } from "@solidjs/router";
 import { QueryCache, QueryClient, QueryClientProvider } from "@tanstack/solid-query";
-import { createEffect, ErrorBoundary, lazy, onCleanup, onMount } from "solid-js";
+import { createEffect, ErrorBoundary, onCleanup, onMount } from "solid-js";
 import { ApiError } from "./api/client";
 import { type DeepLink, desktop, onShellEvent, shellLabels, type UpdateNotice } from "./api/desktop";
 import { keys } from "./api/queries";
@@ -18,9 +18,6 @@ import { ReaderLayout } from "./features/layout/ReaderLayout";
 import { setAddFeedInput, setAddFeedOpen } from "./features/layout/ui";
 import { SettingsPage } from "./features/settings/SettingsPage";
 import { locale, t } from "./i18n";
-
-// Strangers' view of a shared list: not part of the reader's first load.
-const PublicList = lazy(() => import("./features/public/PublicList"));
 
 export function makeQueryClient(): QueryClient {
   const client: QueryClient = new QueryClient({
@@ -66,7 +63,7 @@ const GuardedSignUp = () => (
 );
 
 /** Reader paths: a deep link to an entry opens it over the current one. */
-const READER_PATH = /^\/($|feed\/|folder\/|view\/|smart\/|list\/|starred$|later$|history$|highlights$)/;
+const READER_PATH = /^\/($|feed\/|folder\/|view\/|starred$|later$|history$|highlights$)/;
 
 /**
  * Desktop: `feed:` and `lumen://` links that opened the app. Listened for
@@ -171,7 +168,6 @@ export function App(props: { client?: QueryClient }) {
         <CrashProbe />
         <Router root={Shell}>
           <Route path="/connect" component={ConnectPage} />
-          <Route path="/l/:slug" component={PublicList} />
           <Route path="/login" component={GuardedSignIn} />
           <Route path="/signup" component={GuardedSignUp} />
           <Route path="/" component={Signed}>
@@ -179,8 +175,6 @@ export function App(props: { client?: QueryClient }) {
             <Route path="/feed/:feedId" component={ReaderLayout} />
             <Route path="/folder/:folderId" component={ReaderLayout} />
             <Route path="/view/:view" component={ReaderLayout} />
-            <Route path="/smart/:smartId" component={ReaderLayout} />
-            <Route path="/list/:listId" component={ReaderLayout} />
             <Route path="/starred" component={ReaderLayout} />
             <Route path="/later" component={ReaderLayout} />
             <Route path="/history" component={ReaderLayout} />

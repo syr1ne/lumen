@@ -42,7 +42,6 @@ const folder = (id: number, parent: number | null, over: Partial<Folder> = {}): 
 const lib = (folders: Folder[], subscriptions: Subscription[]): Library => ({
   folders,
   subscriptions,
-  lists: [],
 });
 
 describe("tree options", () => {

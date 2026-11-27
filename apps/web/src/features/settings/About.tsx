@@ -22,13 +22,7 @@ const CREDITS: [name: string, licence: string][] = [
   ["axum, tokio, sqlx, reqwest, ammonia, feed-rs", "MIT, Apache-2.0"],
 ];
 
-const TIPS: Key[] = [
-  "about.tip_palette",
-  "about.tip_keys",
-  "about.tip_rules",
-  "about.tip_select",
-  "about.tip_lists",
-];
+const TIPS: Key[] = ["about.tip_palette", "about.tip_keys", "about.tip_rules", "about.tip_select"];
 
 export default function About() {
   const navigate = useNavigate();

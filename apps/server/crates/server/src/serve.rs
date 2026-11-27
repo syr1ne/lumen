@@ -6,9 +6,8 @@ use std::{future::Future, net::SocketAddr, sync::Arc};
 use axum::{
     Router,
     http::{HeaderName, HeaderValue, header},
-    response::Response,
 };
-use lumen_api::{ApiConfig, AppState, events::Events, public::Cacheable};
+use lumen_api::{ApiConfig, AppState, events::Events};
 use lumen_core::{Fetcher, Guard};
 use lumen_store::{Store, StoreOptions};
 use tokio::sync::{Notify, watch};
@@ -70,22 +69,13 @@ pub fn guard(config: &Config) -> Guard {
     guard
 }
 
-/// The `Cache-Control` for an API response that didn't set one: `no-store`,
-/// except responses marked [`Cacheable`] (the public list pages). Handlers
-/// that set their own (the image proxy, public pages) keep it.
-fn api_cache_control(resp: &Response) -> Option<HeaderValue> {
-    if resp.extensions().get::<Cacheable>().is_some() {
-        None
-    } else {
-        Some(HeaderValue::from_static("no-store"))
-    }
-}
-
 /// The whole HTTP app: `/api/v1` and, when configured, the web client.
 pub fn app(state: AppState, web_dir: Option<&std::path::Path>) -> Router {
+    // API responses are `no-store` unless the handler set its own
+    // `Cache-Control` (the image proxy).
     let api = lumen_api::router(state).layer(SetResponseHeaderLayer::if_not_present(
         header::CACHE_CONTROL,
-        api_cache_control,
+        HeaderValue::from_static("no-store"),
     ));
     let app = match web_dir {
         Some(dir) => {

@@ -292,7 +292,7 @@ impl Config {
         }
         if let Some(u) = &self.rsshub_url {
             // No credentials, query or fragment in the address: it is shown
-            // in OPML exports and public lists (the key has its own setting).
+            // in OPML exports (the key has its own setting).
             lumen_core::rsshub::validate_instance(u)
                 .map_err(|e| ConfigError::Invalid(format!("RSSHUB_URL: {e}")))?;
         }

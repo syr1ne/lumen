@@ -44,7 +44,7 @@
           "account"
         ],
         "summary": "Delete your account and everything in it.",
-        "description": "Needs the current password. Your subscriptions, folders, saved entries,\nrules, lists and settings go; the last admin can't leave until another\naccount is made admin. Signs out everywhere.",
+        "description": "Needs the current password. Your subscriptions, folders, saved entries,\nrules and settings go; the last admin can't leave until another\naccount is made admin. Signs out everywhere.",
         "operationId": "delete_account",
         "requestBody": {
           "content": {
@@ -165,7 +165,7 @@
           "account"
         ],
         "summary": "Download everything in your account as one JSON file.",
-        "description": "Subscriptions (also as OPML), folders, starred and read-later entries,\nrules, smart folders, lists, preferences and highlights. Limited to a few exports an\nhour.",
+        "description": "Subscriptions (also as OPML), folders, starred and read-later entries,\nrules, preferences and highlights. Limited to a few exports an hour.",
         "operationId": "export",
         "responses": {
           "200": {
@@ -1133,16 +1133,6 @@
             }
           },
           {
-            "name": "list_id",
-            "in": "query",
-            "description": "Only feeds in this list (one of yours; another's answers 404).",
-            "required": false,
-            "schema": {
-              "type": "integer",
-              "format": "int64"
-            }
-          },
-          {
             "name": "view",
             "in": "query",
             "description": "Only subscriptions with this view (0 to 5).",
@@ -1210,16 +1200,6 @@
             }
           },
           {
-            "name": "smart_folder_id",
-            "in": "query",
-            "description": "A smart folder's timeline. Combines only with `unread`, `order`, `q`\n(on top of the folder's own search words), `cursor` and `limit`. Its pages are filled by checking at most 5,000 entries per\nrequest, so a page can be shorter than `limit` (even empty) and still\nhave a `next_cursor`: keep paging until it is absent.",
-            "required": false,
-            "schema": {
-              "type": "integer",
-              "format": "int64"
-            }
-          },
-          {
             "name": "cursor",
             "in": "query",
             "description": "`next_cursor` from the previous page.",
@@ -1245,15 +1225,6 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/EntryPage"
-                }
-              }
-            }
-          },
-          "404": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
                 }
               }
             }
@@ -2100,452 +2071,6 @@
         }
       }
     },
-    "/api/v1/lists": {
-      "get": {
-        "tags": [
-          "lists"
-        ],
-        "summary": "Your lists, in order.",
-        "operationId": "list_lists",
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "array",
-                  "items": {
-                    "$ref": "#/components/schemas/List"
-                  }
-                }
-              }
-            }
-          }
-        }
-      },
-      "post": {
-        "tags": [
-          "lists"
-        ],
-        "summary": "Create a list. It starts private, unless `is_public` is set.",
-        "operationId": "create_list",
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/NewListBody"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "201": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/List"
-                }
-              }
-            }
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/api/v1/lists/{id}": {
-      "get": {
-        "tags": [
-          "lists"
-        ],
-        "operationId": "get_list",
-        "parameters": [
-          {
-            "name": "id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "integer",
-              "format": "int64"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/List"
-                }
-              }
-            }
-          },
-          "404": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          }
-        }
-      },
-      "delete": {
-        "tags": [
-          "lists"
-        ],
-        "summary": "Delete a list. Its feeds and your subscriptions stay.",
-        "operationId": "delete_list",
-        "parameters": [
-          {
-            "name": "id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "integer",
-              "format": "int64"
-            }
-          }
-        ],
-        "responses": {
-          "204": {},
-          "404": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          }
-        }
-      },
-      "patch": {
-        "tags": [
-          "lists"
-        ],
-        "summary": "Rename, describe, reorder, picture, or make a list public or private.",
-        "operationId": "update_list",
-        "parameters": [
-          {
-            "name": "id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "integer",
-              "format": "int64"
-            }
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/ListPatchBody"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/List"
-                }
-              }
-            }
-          },
-          "404": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/api/v1/lists/{id}/address": {
-      "put": {
-        "tags": [
-          "lists"
-        ],
-        "summary": "Choose the list's public address (`/l/{slug}`), or remove it with\n`null`. The random link keeps working; a previous chosen address stops\nworking at once. 409 when another list has it.",
-        "operationId": "set_address",
-        "parameters": [
-          {
-            "name": "id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "integer",
-              "format": "int64"
-            }
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/ListAddress"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/List"
-                }
-              }
-            }
-          },
-          "404": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
-          "409": {
-            "description": "Another list has this address",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/api/v1/lists/{id}/feeds": {
-      "post": {
-        "tags": [
-          "lists"
-        ],
-        "summary": "Add feeds to the end of a list. Each must be a feed you follow; feeds\nalready in the list are skipped.",
-        "operationId": "add_feeds",
-        "parameters": [
-          {
-            "name": "id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "integer",
-              "format": "int64"
-            }
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/ListFeeds"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/List"
-                }
-              }
-            }
-          },
-          "404": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
-          "422": {
-            "description": "A feed you don't follow, or the list is full",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/api/v1/lists/{id}/feeds/order": {
-      "put": {
-        "tags": [
-          "lists"
-        ],
-        "summary": "Reorder a list's feeds: the feeds named come first, in that order; the\nrest follow as they were. Ids not in the list are ignored.",
-        "operationId": "reorder_feeds",
-        "parameters": [
-          {
-            "name": "id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "integer",
-              "format": "int64"
-            }
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/ListFeeds"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/List"
-                }
-              }
-            }
-          },
-          "404": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/api/v1/lists/{id}/feeds/{feed_id}": {
-      "delete": {
-        "tags": [
-          "lists"
-        ],
-        "summary": "Take a feed out of a list (your subscription stays).",
-        "operationId": "remove_feed",
-        "parameters": [
-          {
-            "name": "id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "integer",
-              "format": "int64"
-            }
-          },
-          {
-            "name": "feed_id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "integer",
-              "format": "int64"
-            }
-          }
-        ],
-        "responses": {
-          "204": {},
-          "404": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/api/v1/lists/{id}/slug": {
-      "post": {
-        "tags": [
-          "lists"
-        ],
-        "summary": "Give the list a new public link; the old one stops working at once.",
-        "operationId": "regenerate_slug",
-        "parameters": [
-          {
-            "name": "id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "integer",
-              "format": "int64"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/List"
-                }
-              }
-            }
-          },
-          "404": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
     "/api/v1/meta": {
       "get": {
         "tags": [
@@ -2878,285 +2403,6 @@
             }
           },
           "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/api/v1/public/lists/{slug}": {
-      "get": {
-        "tags": [
-          "public"
-        ],
-        "summary": "A public list, its feeds and its newest entries. No sign-in needed; the\nlist must be public.",
-        "operationId": "public_list",
-        "parameters": [
-          {
-            "name": "slug",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "cursor",
-            "in": "query",
-            "description": "`next_cursor` from the previous page.",
-            "required": false,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/PublicListPage"
-                }
-              }
-            }
-          },
-          "404": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
-          "429": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          }
-        },
-        "security": [
-          {}
-        ]
-      }
-    },
-    "/api/v1/public/lists/{slug}/feed.json": {
-      "get": {
-        "tags": [
-          "public"
-        ],
-        "summary": "The list's newest entries as a JSON Feed 1.1, to follow in any reader.",
-        "operationId": "public_list_json",
-        "parameters": [
-          {
-            "name": "slug",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/feed+json": {
-                "schema": {
-                  "type": "object"
-                }
-              }
-            }
-          },
-          "404": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
-          "429": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          }
-        },
-        "security": [
-          {}
-        ]
-      }
-    },
-    "/api/v1/public/lists/{slug}/feed.xml": {
-      "get": {
-        "tags": [
-          "public"
-        ],
-        "summary": "The list's newest entries as an RSS 2.0 feed, to follow in any reader.",
-        "operationId": "public_list_rss",
-        "parameters": [
-          {
-            "name": "slug",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/rss+xml": {
-                "schema": {
-                  "type": "string"
-                }
-              }
-            }
-          },
-          "404": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
-          "429": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          }
-        },
-        "security": [
-          {}
-        ]
-      }
-    },
-    "/api/v1/public/lists/{slug}/opml": {
-      "get": {
-        "tags": [
-          "public"
-        ],
-        "summary": "The list's feeds as OPML, to import into any reader.",
-        "operationId": "public_list_opml",
-        "parameters": [
-          {
-            "name": "slug",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "text/x-opml": {
-                "schema": {
-                  "type": "string"
-                }
-              }
-            }
-          },
-          "404": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
-          "429": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          }
-        },
-        "security": [
-          {}
-        ]
-      }
-    },
-    "/api/v1/public/lists/{slug}/subscribe": {
-      "post": {
-        "tags": [
-          "public"
-        ],
-        "summary": "Follow every feed in someone's public list that you don't follow yet.\nNew subscriptions go to the top level in the list's view; the server's\nper-account feed limit applies (feeds past it are reported as failed).",
-        "operationId": "subscribe_all",
-        "parameters": [
-          {
-            "name": "slug",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ImportReport"
-                }
-              }
-            }
-          },
-          "401": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
-          "404": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
-          "429": {
             "content": {
               "application/json": {
                 "schema": {
@@ -3963,222 +3209,6 @@
             }
           },
           "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/api/v1/smart-folders": {
-      "get": {
-        "tags": [
-          "smart_folders"
-        ],
-        "summary": "Your smart folders in sidebar order.",
-        "operationId": "list_smart_folders",
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "array",
-                  "items": {
-                    "$ref": "#/components/schemas/SmartFolder"
-                  }
-                }
-              }
-            }
-          }
-        }
-      },
-      "post": {
-        "tags": [
-          "smart_folders"
-        ],
-        "operationId": "create_smart_folder",
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/SmartFolderBody"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "201": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/SmartFolder"
-                }
-              }
-            }
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/api/v1/smart-folders/counts": {
-      "get": {
-        "tags": [
-          "smart_folders"
-        ],
-        "summary": "Unread counts of your smart folders. Separate from the library so the\nlibrary stays cheap: fetch this when smart folders are shown, and again\nafter entry events. Folders with conditions check at most the newest\n1,000 unread candidates each (`exact` is false when there were more).",
-        "operationId": "smart_folder_counts",
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "array",
-                  "items": {
-                    "$ref": "#/components/schemas/SmartFolderCount"
-                  }
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/api/v1/smart-folders/{id}": {
-      "get": {
-        "tags": [
-          "smart_folders"
-        ],
-        "operationId": "get_smart_folder",
-        "parameters": [
-          {
-            "name": "id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "integer",
-              "format": "int64"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/SmartFolder"
-                }
-              }
-            }
-          },
-          "404": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          }
-        }
-      },
-      "put": {
-        "tags": [
-          "smart_folders"
-        ],
-        "summary": "Replace a smart folder. Send the `updated_at` you loaded: if it changed\nsince, the answer is 409 (`stale`) and nothing is saved.",
-        "operationId": "update_smart_folder",
-        "parameters": [
-          {
-            "name": "id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "integer",
-              "format": "int64"
-            }
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/SmartFolderBody"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/SmartFolder"
-                }
-              }
-            }
-          },
-          "404": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
-          "409": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          }
-        }
-      },
-      "delete": {
-        "tags": [
-          "smart_folders"
-        ],
-        "operationId": "delete_smart_folder",
-        "parameters": [
-          {
-            "name": "id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "integer",
-              "format": "int64"
-            }
-          }
-        ],
-        "responses": {
-          "204": {},
-          "404": {
             "content": {
               "application/json": {
                 "schema": {
@@ -5072,8 +4102,6 @@
           "subscriptions",
           "saved_entries",
           "rules",
-          "smart_folders",
-          "lists",
           "preferences",
           "highlights"
         ],
@@ -5102,12 +4130,6 @@
             },
             "description": "Highlighted passages with their notes and entries, newest first."
           },
-          "lists": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/ExportList"
-            }
-          },
           "preferences": {
             "$ref": "#/components/schemas/Preferences"
           },
@@ -5123,12 +4145,6 @@
               "$ref": "#/components/schemas/SavedEntry"
             },
             "description": "Starred and read-later entries, most recently saved first."
-          },
-          "smart_folders": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/SmartFolder"
-            }
           },
           "subscriptions": {
             "type": "array",
@@ -5684,28 +4700,6 @@
             "type": "string"
           }
         }
-      },
-      "ExportList": {
-        "allOf": [
-          {
-            "$ref": "#/components/schemas/List"
-          },
-          {
-            "type": "object",
-            "required": [
-              "feed_urls"
-            ],
-            "properties": {
-              "feed_urls": {
-                "type": "array",
-                "items": {
-                  "type": "string"
-                }
-              }
-            }
-          }
-        ],
-        "description": "A list with its feeds' addresses (feed ids mean nothing elsewhere)."
       },
       "FeedCandidate": {
         "type": "object",
@@ -6574,11 +5568,10 @@
       },
       "Library": {
         "type": "object",
-        "description": "Folders, subscriptions and lists in one response, for the sidebar.",
+        "description": "Folders and subscriptions in one response, for the sidebar.",
         "required": [
           "folders",
-          "subscriptions",
-          "lists"
+          "subscriptions"
         ],
         "properties": {
           "folders": {
@@ -6587,189 +5580,11 @@
               "$ref": "#/components/schemas/Folder"
             }
           },
-          "lists": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/LibraryList"
-            }
-          },
           "subscriptions": {
             "type": "array",
             "items": {
               "$ref": "#/components/schemas/Subscription"
             }
-          }
-        }
-      },
-      "LibraryList": {
-        "allOf": [
-          {
-            "$ref": "#/components/schemas/List"
-          },
-          {
-            "type": "object",
-            "required": [
-              "unread_count"
-            ],
-            "properties": {
-              "unread_count": {
-                "type": "integer",
-                "format": "int64",
-                "description": "Unread entries in the list's feeds that you follow (what its timeline\nshows); the sum of those subscriptions' unread counts."
-              }
-            }
-          }
-        ],
-        "description": "A list with its unread count."
-      },
-      "List": {
-        "type": "object",
-        "description": "A list as its owner sees it.",
-        "required": [
-          "id",
-          "title",
-          "description",
-          "view_type",
-          "is_public",
-          "share_slug",
-          "sort_order",
-          "created_at",
-          "updated_at",
-          "feed_ids"
-        ],
-        "properties": {
-          "created_at": {
-            "type": "string",
-            "format": "date-time"
-          },
-          "custom_slug": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "description": "The address the owner chose (`/l/{custom_slug}`), which works next to\nthe random one while the list is public."
-          },
-          "description": {
-            "type": "string"
-          },
-          "feed_ids": {
-            "type": "array",
-            "items": {
-              "type": "integer",
-              "format": "int64"
-            },
-            "description": "The list's feeds (`feeds.id`, a subscription's `feed_id`) in order."
-          },
-          "id": {
-            "type": "integer",
-            "format": "int64"
-          },
-          "image_url": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "description": "A picture for the public page and its feeds (https)."
-          },
-          "is_public": {
-            "type": "boolean",
-            "description": "Whether the public pages (`/api/v1/public/lists/{share_slug}`) answer."
-          },
-          "share_slug": {
-            "type": "string",
-            "description": "The random token in the public link. Regenerating it retires the old\nlink."
-          },
-          "sort_order": {
-            "type": "number",
-            "format": "double"
-          },
-          "title": {
-            "type": "string"
-          },
-          "updated_at": {
-            "type": "string",
-            "format": "date-time"
-          },
-          "view_type": {
-            "type": "integer",
-            "format": "int32",
-            "description": "The view its timeline opens in: 0 articles, 1 social, 2 pictures,\n3 videos, 4 audio, 5 notifications."
-          }
-        }
-      },
-      "ListAddress": {
-        "type": "object",
-        "description": "The address a list's owner chooses for its public page.",
-        "properties": {
-          "slug": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "description": "3 to 40 lower-case letters, digits and single hyphens, not starting\nor ending with one (upper case is lowered); some words are reserved.\n`null` or `\"\"` removes it (the random link keeps working)."
-          }
-        }
-      },
-      "ListFeeds": {
-        "type": "object",
-        "required": [
-          "feed_ids"
-        ],
-        "properties": {
-          "feed_ids": {
-            "type": "array",
-            "items": {
-              "type": "integer",
-              "format": "int64"
-            },
-            "description": "Feed ids (a subscription's `feed_id`)."
-          }
-        }
-      },
-      "ListPatchBody": {
-        "type": "object",
-        "description": "A partial update; a missing field is left as it is.",
-        "properties": {
-          "description": {
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "image_url": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "description": "A picture for the public page (`https`); `null` or `\"\"` removes it."
-          },
-          "is_public": {
-            "type": [
-              "boolean",
-              "null"
-            ],
-            "description": "Turn the public link on or off."
-          },
-          "sort_order": {
-            "type": [
-              "number",
-              "null"
-            ],
-            "format": "double",
-            "description": "Position among your lists."
-          },
-          "title": {
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "view_type": {
-            "type": [
-              "integer",
-              "null"
-            ],
-            "format": "int32"
           }
         }
       },
@@ -6829,7 +5644,7 @@
               "null"
             ],
             "format": "int64",
-            "description": "The feed id, folder id, view number or list id; not used with `all`."
+            "description": "The feed id, folder id or view number; not used with `all`."
           },
           "newer_than": {
             "type": [
@@ -6866,8 +5681,7 @@
           "all",
           "feed",
           "folder",
-          "view",
-          "list"
+          "view"
         ]
       },
       "MarkedRead": {
@@ -6966,38 +5780,6 @@
           },
           "note": {
             "type": "string"
-          }
-        }
-      },
-      "NewListBody": {
-        "type": "object",
-        "required": [
-          "title"
-        ],
-        "properties": {
-          "description": {
-            "type": "string",
-            "description": "At most 2000 characters."
-          },
-          "image_url": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "description": "A picture for the public page and its feeds: an `https` address."
-          },
-          "is_public": {
-            "type": "boolean",
-            "description": "Whether the public link works (default false)."
-          },
-          "title": {
-            "type": "string",
-            "description": "1 to 200 characters."
-          },
-          "view_type": {
-            "type": "integer",
-            "format": "int32",
-            "description": "0 articles, 1 social, 2 pictures, 3 videos, 4 audio, 5 notifications."
           }
         }
       },
@@ -7236,7 +6018,7 @@
               "string",
               "null"
             ],
-            "description": "…or its address, downloaded now (a public Lumen list's page works\ntoo; at most 5 MB, through the SSRF guard)."
+            "description": "…or its address, downloaded now (at most 5 MB, through the SSRF\nguard)."
           }
         }
       },
@@ -7561,127 +6343,6 @@
         "properties": {
           "name": {
             "type": "string"
-          }
-        }
-      },
-      "PublicEntry": {
-        "type": "object",
-        "required": [
-          "feed_title"
-        ],
-        "properties": {
-          "feed_title": {
-            "type": "string"
-          },
-          "published_at": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "format": "date-time"
-          },
-          "summary": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "description": "Plain text."
-          },
-          "title": {
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "url": {
-            "type": [
-              "string",
-              "null"
-            ]
-          }
-        }
-      },
-      "PublicFeed": {
-        "type": "object",
-        "required": [
-          "title"
-        ],
-        "properties": {
-          "feed_url": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "description": "The address to follow it at in any reader; absent for a page-to-feed\nfeed, which only works in Lumen (`site_url` is its page)."
-          },
-          "site_url": {
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "title": {
-            "type": "string",
-            "description": "The feed's own title, else its address."
-          }
-        }
-      },
-      "PublicListPage": {
-        "type": "object",
-        "description": "A public list and a page of its newest entries.",
-        "required": [
-          "title",
-          "description",
-          "view_type",
-          "feeds",
-          "entries"
-        ],
-        "properties": {
-          "address": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "description": "The address its owner chose, if any: the one to link to."
-          },
-          "description": {
-            "type": "string"
-          },
-          "entries": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/PublicEntry"
-            },
-            "description": "Newest first, 50 at a time."
-          },
-          "feeds": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/PublicFeed"
-            },
-            "description": "The list's feeds, in the owner's order."
-          },
-          "image_url": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "description": "The list's picture (`https`), if it has one."
-          },
-          "next_cursor": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "description": "Pass as `cursor` for the next (older) page; absent on the last page."
-          },
-          "title": {
-            "type": "string"
-          },
-          "view_type": {
-            "type": "integer",
-            "format": "int32",
-            "description": "The view the owner reads it in: 0 articles, 1 social, 2 pictures,\n3 videos, 4 audio, 5 notifications."
           }
         }
       },
@@ -8995,158 +7656,6 @@
           }
         }
       },
-      "SmartFolder": {
-        "type": "object",
-        "description": "A smart folder.",
-        "required": [
-          "id",
-          "name",
-          "query",
-          "sort_order",
-          "created_at",
-          "updated_at"
-        ],
-        "properties": {
-          "created_at": {
-            "type": "string",
-            "format": "date-time"
-          },
-          "id": {
-            "type": "integer",
-            "format": "int64"
-          },
-          "name": {
-            "type": "string"
-          },
-          "parent_folder_id": {
-            "type": [
-              "integer",
-              "null"
-            ],
-            "format": "int64",
-            "description": "The folder it sits in, in the sidebar; `null` for the top level."
-          },
-          "query": {
-            "$ref": "#/components/schemas/SmartQuery"
-          },
-          "sort_order": {
-            "type": "number",
-            "format": "double"
-          },
-          "updated_at": {
-            "type": "string",
-            "format": "date-time",
-            "description": "Also the version: send it back as `updated_at` when saving."
-          }
-        }
-      },
-      "SmartFolderBody": {
-        "type": "object",
-        "description": "A smart folder to create, or to replace an existing one with.",
-        "required": [
-          "name"
-        ],
-        "properties": {
-          "name": {
-            "type": "string",
-            "description": "1 to 200 characters."
-          },
-          "parent_folder_id": {
-            "type": [
-              "integer",
-              "null"
-            ],
-            "format": "int64",
-            "description": "Where it appears in the sidebar; leave out for the top level."
-          },
-          "query": {
-            "$ref": "#/components/schemas/SmartQuery"
-          },
-          "sort_order": {
-            "type": [
-              "number",
-              "null"
-            ],
-            "format": "double"
-          },
-          "updated_at": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "format": "date-time",
-            "description": "Updates only: the `updated_at` you loaded (409 if it changed since)."
-          }
-        }
-      },
-      "SmartFolderCount": {
-        "type": "object",
-        "required": [
-          "id",
-          "unread_count",
-          "exact"
-        ],
-        "properties": {
-          "exact": {
-            "type": "boolean",
-            "description": "False when only the newest 1,000 unread candidates were checked: show\nthe count as \"N+\"."
-          },
-          "id": {
-            "type": "integer",
-            "format": "int64"
-          },
-          "unread_count": {
-            "type": "integer",
-            "format": "int64"
-          }
-        }
-      },
-      "SmartQuery": {
-        "type": "object",
-        "description": "A smart folder's saved query: SQL narrows by the simple parts, then the\nrules engine checks `conditions` on each candidate.",
-        "properties": {
-          "conditions": {
-            "$ref": "#/components/schemas/Conditions",
-            "description": "Rule conditions every entry must match."
-          },
-          "folder_id": {
-            "type": [
-              "integer",
-              "null"
-            ],
-            "format": "int64",
-            "description": "Only feeds in this folder or its subfolders."
-          },
-          "max_age_days": {
-            "type": [
-              "integer",
-              "null"
-            ],
-            "format": "int32",
-            "description": "Only entries from the last this many days (1 to 3650).",
-            "minimum": 0
-          },
-          "search": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "description": "Search words, as in the timeline's search box (whole words,\n`\"phrases\"`, `or`, `-excluded`); at most 200 characters."
-          },
-          "unread_only": {
-            "type": "boolean",
-            "description": "Only unread entries."
-          },
-          "view": {
-            "type": [
-              "integer",
-              "null"
-            ],
-            "format": "int32",
-            "description": "Only subscriptions with this view (0 to 5)."
-          }
-        }
-      },
       "StateChange": {
         "type": "object",
         "required": [
@@ -9158,7 +7667,7 @@
               "boolean",
               "null"
             ],
-            "description": "Hide from lists and unread counts (as a rule's \"hide\" does), or show\nagain."
+            "description": "Hide from timelines and unread counts (as a rule's \"hide\" does), or show\nagain."
           },
           "ids": {
             "type": "array",
@@ -9708,14 +8217,6 @@
       "description": "Folders, subscriptions, discovery and OPML"
     },
     {
-      "name": "lists",
-      "description": "Your lists of feeds and their public links"
-    },
-    {
-      "name": "public",
-      "description": "Public list pages (no sign-in) and subscribing to a list"
-    },
-    {
       "name": "entries",
       "description": "Timeline, reader and entry state"
     },
@@ -9726,10 +8227,6 @@
     {
       "name": "rules",
       "description": "Automatic actions on new entries, and rewrites"
-    },
-    {
-      "name": "smart_folders",
-      "description": "Saved queries with their own timeline"
     },
     {
       "name": "push",

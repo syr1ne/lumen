@@ -33,7 +33,6 @@ const library = {
     folder(3, null),
   ],
   subscriptions: [sub(10, 2), sub(11, 3), sub(12, null)],
-  lists: [],
 } as unknown as Library;
 
 describe("folder display settings", () => {

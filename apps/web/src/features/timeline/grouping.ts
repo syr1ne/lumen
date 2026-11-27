@@ -141,17 +141,13 @@ function folderAndBelow(library: Library, id: number): Set<number> {
   return out;
 }
 
-/**
- * How many entries arrived for this list since it loaded (`since`, ms).
- * `null` when the list can't tell (smart folders: their conditions decide),
- * so the pill shows without a number.
- */
+/** How many entries arrived for this list since it loaded (`since`, ms). */
 export function newCount(
   scope: Scope,
   library: Library | undefined,
   arrivals: readonly Arrival[],
   since: number,
-): number | null {
+): number {
   const recent = arrivals.filter((a) => a.at > since);
   if (recent.length === 0) return 0;
   const subs = library?.subscriptions ?? [];
@@ -176,13 +172,6 @@ export function newCount(
       feeds = (f) => set.has(f);
       break;
     }
-    case "list": {
-      const set = new Set(library?.lists.find((l) => l.id === scope.id)?.feed_ids ?? []);
-      feeds = (f) => set.has(f);
-      break;
-    }
-    case "smart":
-      return null;
     default:
       // Starred, read later, history: new entries don't land there.
       return 0;

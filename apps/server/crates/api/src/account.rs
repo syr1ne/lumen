@@ -402,7 +402,7 @@ pub async fn change_email(
 /// Delete your account and everything in it.
 ///
 /// Needs the current password. Your subscriptions, folders, saved entries,
-/// rules, lists and settings go; the last admin can't leave until another
+/// rules and settings go; the last admin can't leave until another
 /// account is made admin. Signs out everywhere.
 #[utoipa::path(post, path = "/api/v1/account/delete", tag = "account",
     request_body = AccountDeletion,
