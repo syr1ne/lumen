@@ -32,7 +32,10 @@ pub mod subscriptions;
 pub mod users;
 
 pub use chrono::{DateTime, Utc};
-pub use entries::{Entry, EntryQuery, EntryStatePatch, EntrySummary, MarkReadScope, NewEntry};
+pub use entries::{
+    Entry, EntryQuery, EntryStatePatch, EntrySummary, MAX_SEARCH_CHARS, MarkReadScope, NewEntry,
+    search_text,
+};
 pub use feeds::{Feed, FetchError, FetchSuccess};
 pub use folders::Folder;
 pub use invites::Invite;

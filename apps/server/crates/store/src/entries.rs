@@ -89,6 +89,10 @@ pub struct EntryQuery {
     pub unread_only: bool,
     pub starred_only: bool,
     pub read_later_only: bool,
+    /// Full-text search within the list above (see [`search_text`] for how
+    /// the input is cleaned). Results keep timeline order, so `before` still
+    /// pages through them.
+    pub search: Option<String>,
     /// Keyset cursor: only entries strictly after this `(sort_at, id)` in
     /// timeline order (that is, older).
     pub before: Option<(DateTime<Utc>, i64)>,
@@ -110,6 +114,138 @@ pub enum MarkReadScope {
     Feed(i64),
     Folder(i64),
     View(i16),
+}
+
+/// Longest search text used, in characters; longer input is cut.
+pub const MAX_SEARCH_CHARS: usize = 200;
+/// Most terms the substring fallback checks.
+const MAX_FALLBACK_TERMS: usize = 10;
+
+/// Cleans user search input: trimmed, cut to [`MAX_SEARCH_CHARS`]; `None`
+/// when nothing is left, which means "no search".
+pub fn search_text(input: &str) -> Option<String> {
+    let trimmed = input.trim();
+    let cut = match trimmed.char_indices().nth(MAX_SEARCH_CHARS) {
+        Some((at, _)) => trimmed[..at].trim_end(),
+        None => trimmed,
+    };
+    (!cut.is_empty()).then(|| cut.to_owned())
+}
+
+/// Chinese, Japanese and Korean scripts, which the `simple` text search
+/// parser can't split into words (a run of CJK text is a single token).
+fn is_cjk(c: char) -> bool {
+    matches!(c,
+        '\u{1100}'..='\u{11FF}'     // Hangul Jamo
+        | '\u{3040}'..='\u{30FF}'   // Hiragana, Katakana
+        | '\u{3130}'..='\u{318F}'   // Hangul compatibility Jamo
+        | '\u{31F0}'..='\u{31FF}'   // Katakana phonetic extensions
+        | '\u{3400}'..='\u{4DBF}'   // CJK Extension A
+        | '\u{4E00}'..='\u{9FFF}'   // CJK Unified Ideographs
+        | '\u{AC00}'..='\u{D7AF}'   // Hangul syllables
+        | '\u{F900}'..='\u{FAFF}'   // CJK compatibility ideographs
+        | '\u{FF66}'..='\u{FF9F}'   // Half-width Katakana
+        | '\u{20000}'..='\u{3134F}' // CJK Extensions B to H
+    )
+}
+
+/// `%term%` for ILIKE, with the pattern characters escaped.
+fn like_pattern(term: &str) -> String {
+    let mut out = String::with_capacity(term.len() + 2);
+    out.push('%');
+    for c in term.chars() {
+        if matches!(c, '%' | '_' | '\\') {
+            out.push('\\');
+        }
+        out.push(c);
+    }
+    out.push('%');
+    out
+}
+
+/// How a search matches, decided from the cleaned text.
+///
+/// * Words: `search_vector @@ websearch_to_tsquery('simple', text)`, so
+///   whole words (any case), `"quoted phrases"`, `or` and `-excluded` work as
+///   on web search engines. No prefixes: "rus" doesn't find "rust".
+/// * Substrings, when the text contains CJK (or has no letters or digits, so
+///   the parser would find no words): every term (split on whitespace,
+///   quotes dropped, `or` ignored) must appear in the title or summary,
+///   case-insensitively, and `-term`s must not. An entry matches if either
+///   way matches. Substring matching is limited to title and summary: those
+///   have trigram indexes, while indexing whole articles would cost several
+///   times their size (see migration 0003).
+#[derive(Debug, PartialEq, Eq)]
+struct SearchPlan {
+    /// Text for `websearch_to_tsquery`, if the word match applies.
+    words: Option<String>,
+    /// ILIKE patterns that must match, and that must not.
+    include: Vec<String>,
+    exclude: Vec<String>,
+}
+
+impl SearchPlan {
+    fn new(text: &str) -> Self {
+        let has_words = text.chars().any(char::is_alphanumeric);
+        let mut plan = SearchPlan {
+            words: has_words.then(|| text.to_owned()),
+            include: Vec::new(),
+            exclude: Vec::new(),
+        };
+        if has_words && !text.chars().any(is_cjk) {
+            return plan;
+        }
+        for raw in text.split_whitespace().take(MAX_FALLBACK_TERMS) {
+            let term: String = raw.chars().filter(|&c| c != '"').collect();
+            if term.eq_ignore_ascii_case("or") {
+                continue;
+            }
+            match term.strip_prefix('-') {
+                Some(rest) if !rest.is_empty() => plan.exclude.push(like_pattern(rest)),
+                _ if !term.is_empty() => plan.include.push(like_pattern(&term)),
+                _ => {}
+            }
+        }
+        plan
+    }
+
+    /// `AND (…)` restricting `e` to matches.
+    fn push(&self, qb: &mut QueryBuilder<Postgres>) {
+        qb.push(" AND (");
+        let mut any = false;
+        if let Some(words) = &self.words {
+            qb.push("e.search_vector @@ websearch_to_tsquery('simple', ")
+                .push_bind(words.clone())
+                .push(")");
+            any = true;
+        }
+        if !self.include.is_empty() {
+            if any {
+                qb.push(" OR ");
+            }
+            qb.push("(TRUE");
+            for pattern in &self.include {
+                qb.push(" AND (e.title ILIKE ")
+                    .push_bind(pattern.clone())
+                    .push(" OR e.summary ILIKE ")
+                    .push_bind(pattern.clone())
+                    .push(")");
+            }
+            for pattern in &self.exclude {
+                qb.push(" AND NOT COALESCE(e.title ILIKE ")
+                    .push_bind(pattern.clone())
+                    .push(" OR e.summary ILIKE ")
+                    .push_bind(pattern.clone())
+                    .push(", FALSE)");
+            }
+            qb.push(")");
+            any = true;
+        }
+        if !any {
+            qb.push("FALSE");
+        }
+        qb.push(")");
+    }
 }
 
 const SUMMARY_COLUMNS: &str = "e.id, e.feed_id, s.id AS subscription_id,
@@ -242,6 +378,9 @@ impl Store {
         }
         if q.read_later_only {
             qb.push(" AND st.read_later_at IS NOT NULL");
+        }
+        if let Some(text) = q.search.as_deref().and_then(search_text) {
+            SearchPlan::new(&text).push(&mut qb);
         }
         if let Some((at, id)) = q.before {
             qb.push(" AND (e.sort_at, e.id) < (")
@@ -639,6 +778,341 @@ mod tests {
         assert_eq!(
             store.mark_read(a, MarkReadScope::All, None).await.unwrap(),
             1
+        );
+    }
+
+    /// An entry with the given fields, `age` minutes old.
+    fn text_item(
+        n: u32,
+        age: i64,
+        title: &str,
+        summary: Option<&str>,
+        content: Option<&str>,
+    ) -> NewEntry {
+        NewEntry {
+            guid: format!("t-{n}"),
+            dedupe_hash: format!("th-{n}"),
+            title: Some(title.to_owned()),
+            summary: summary.map(str::to_owned),
+            content_html: content.map(str::to_owned),
+            published_at: Some(Utc::now() - Duration::minutes(age)),
+            ..Default::default()
+        }
+    }
+
+    /// Titles of `user`'s search results for `text` within `q`.
+    async fn titles(store: &Store, user: i64, text: &str, q: EntryQuery) -> Vec<String> {
+        store
+            .entries(
+                user,
+                &EntryQuery {
+                    search: Some(text.to_owned()),
+                    limit: 100,
+                    ..q
+                },
+            )
+            .await
+            .unwrap()
+            .into_iter()
+            .map(|e| e.title.unwrap_or_default())
+            .collect()
+    }
+
+    #[test]
+    fn search_text_is_trimmed_and_capped() {
+        assert_eq!(search_text(""), None);
+        assert_eq!(search_text(" \t\u{3000}\n"), None);
+        assert_eq!(search_text("  rust  ").as_deref(), Some("rust"));
+        let long = "語".repeat(MAX_SEARCH_CHARS + 50);
+        assert_eq!(
+            search_text(&long).unwrap().chars().count(),
+            MAX_SEARCH_CHARS
+        );
+    }
+
+    #[test]
+    fn search_plan_uses_substrings_only_for_cjk_or_symbols() {
+        let plan = SearchPlan::new("rust \"type system\"");
+        assert_eq!(plan.words.as_deref(), Some("rust \"type system\""));
+        assert!(plan.include.is_empty());
+
+        let plan = SearchPlan::new("東京 or 天気 -大阪 \"rust\"");
+        assert!(plan.words.is_some());
+        assert_eq!(plan.include, ["%東京%", "%天気%", "%rust%"]);
+        assert_eq!(plan.exclude, ["%大阪%"]);
+
+        // No letters or digits: the parser would find no words.
+        let plan = SearchPlan::new("100%_\\");
+        assert!(plan.words.is_some());
+        let plan = SearchPlan::new("%_\\");
+        assert_eq!(plan.words, None);
+        assert_eq!(plan.include, ["%\\%\\_\\\\%"]);
+    }
+
+    #[sqlx::test(migrator = "crate::MIGRATOR")]
+    async fn search_matches_words_and_phrases(pool: sqlx::PgPool) {
+        let store = Store::from_pool(pool);
+        let (u, feed, _) = setup(&store).await;
+        let mut items = vec![
+            text_item(1, 1, "The Rust compiler is fast", None, None),
+            text_item(
+                2,
+                2,
+                "Compiler notes",
+                Some("Written for Rust users."),
+                None,
+            ),
+            text_item(
+                3,
+                3,
+                "Weekly",
+                None,
+                Some("<p>A deep dive into <b>borrowck</b>&nbsp;internals</p>"),
+            ),
+            text_item(4, 4, "Hello", None, None),
+            text_item(5, 5, "Trust issues", None, None),
+        ];
+        items[3].author = Some("Ferris Crab".into());
+        store.insert_entries(feed, &items).await.unwrap();
+        let all = EntryQuery::default;
+
+        // Whole words, any case, in title or summary; "trust" isn't "rust".
+        assert_eq!(
+            titles(&store, u, "RUST", all()).await,
+            ["The Rust compiler is fast", "Compiler notes"]
+        );
+        // A quoted phrase needs the words together and in order.
+        assert_eq!(
+            titles(&store, u, "\"rust compiler\"", all()).await,
+            ["The Rust compiler is fast"]
+        );
+        // Several words must all appear; `-word` excludes.
+        assert_eq!(
+            titles(&store, u, "compiler users", all()).await,
+            ["Compiler notes"]
+        );
+        assert_eq!(
+            titles(&store, u, "rust -fast", all()).await,
+            ["Compiler notes"]
+        );
+        assert_eq!(
+            titles(&store, u, "fast or notes", all()).await,
+            ["The Rust compiler is fast", "Compiler notes"]
+        );
+        // Content text counts, without its tags or entities; so does the author.
+        assert_eq!(titles(&store, u, "borrowck", all()).await, ["Weekly"]);
+        assert_eq!(titles(&store, u, "internals", all()).await, ["Weekly"]);
+        assert!(titles(&store, u, "nbsp", all()).await.is_empty());
+        assert!(titles(&store, u, "p b", all()).await.is_empty());
+        assert_eq!(titles(&store, u, "ferris", all()).await, ["Hello"]);
+        // No prefix matching (websearch syntax has no prefix operator).
+        assert!(titles(&store, u, "rus", all()).await.is_empty());
+        // Operators and stray syntax are just text, never an error.
+        assert_eq!(
+            titles(&store, u, "rust:* & !(fast <-> ''", all()).await,
+            ["The Rust compiler is fast"]
+        );
+        assert!(titles(&store, u, "!(&:* <->", all()).await.is_empty());
+        assert!(titles(&store, u, "%", all()).await.is_empty());
+        // Blank search is no search.
+        assert_eq!(titles(&store, u, "  ", all()).await.len(), 5);
+    }
+
+    #[sqlx::test(migrator = "crate::MIGRATOR")]
+    async fn search_finds_chinese_and_japanese_substrings(pool: sqlx::PgPool) {
+        let store = Store::from_pool(pool);
+        let (u, feed, _) = setup(&store).await;
+        let items = [
+            text_item(1, 1, "今天的天气很好", None, None),
+            text_item(2, 2, "Weekly", Some("東京の天気予報です"), None),
+            text_item(3, 3, "Rust 入門", None, None),
+            text_item(4, 4, "プログラミング言語の比較", None, None),
+            text_item(5, 5, "News", None, Some("<p>机器学习的最新进展</p>")),
+        ];
+        store.insert_entries(feed, &items).await.unwrap();
+        let all = EntryQuery::default;
+
+        // Chinese (two characters, shorter than a trigram) inside a title.
+        assert_eq!(titles(&store, u, "天气", all()).await, ["今天的天气很好"]);
+        // Japanese inside a summary; terms are all required.
+        assert_eq!(titles(&store, u, "天気", all()).await, ["Weekly"]);
+        assert_eq!(titles(&store, u, "東京 天気", all()).await, ["Weekly"]);
+        assert!(titles(&store, u, "大阪 天気", all()).await.is_empty());
+        assert_eq!(
+            titles(&store, u, "言語", all()).await,
+            ["プログラミング言語の比較"]
+        );
+        assert_eq!(
+            titles(&store, u, "プログラミング", all()).await,
+            ["プログラミング言語の比較"]
+        );
+        // Mixed with Latin words; `-term` excludes.
+        assert_eq!(titles(&store, u, "rust 入門", all()).await, ["Rust 入門"]);
+        assert!(titles(&store, u, "天气 -今天", all()).await.is_empty());
+        // Substrings come from title and summary only, not the body (see
+        // migration 0003); a whole token of the body is still found.
+        assert!(titles(&store, u, "学习", all()).await.is_empty());
+        assert_eq!(
+            titles(&store, u, "机器学习的最新进展", all()).await,
+            ["News"]
+        );
+    }
+
+    #[sqlx::test(migrator = "crate::MIGRATOR")]
+    async fn search_follows_the_list(pool: sqlx::PgPool) {
+        let store = Store::from_pool(pool);
+        let (a, feed, _) = setup(&store).await;
+        let b = user(&store, "b@example.com").await.id;
+        let folder = store.create_folder(a, None, "F").await.unwrap();
+        let child = store.create_folder(a, Some(folder.id), "C").await.unwrap();
+        let nested = store
+            .upsert_feed("https://nested.example/feed")
+            .await
+            .unwrap();
+        store
+            .subscribe(
+                a,
+                nested.id,
+                &NewSubscription {
+                    folder_id: Some(child.id),
+                    view_type: 2,
+                    ..Default::default()
+                },
+            )
+            .await
+            .unwrap();
+        // Only b follows this feed.
+        let private = store.upsert_feed("https://b.example/feed").await.unwrap();
+        store
+            .subscribe(b, private.id, &NewSubscription::default())
+            .await
+            .unwrap();
+
+        let top = store
+            .insert_entries(feed, &[text_item(1, 1, "Rust at the top", None, None)])
+            .await
+            .unwrap();
+        store
+            .insert_entries(
+                nested.id,
+                &[text_item(2, 2, "Rust 入門 nested", None, None)],
+            )
+            .await
+            .unwrap();
+        store
+            .insert_entries(
+                private.id,
+                &[text_item(3, 3, "Rust 入門 for b", None, None)],
+            )
+            .await
+            .unwrap();
+
+        let all = EntryQuery::default;
+        assert_eq!(
+            titles(&store, a, "rust", all()).await,
+            ["Rust at the top", "Rust 入門 nested"]
+        );
+        assert_eq!(titles(&store, a, "入門", all()).await, ["Rust 入門 nested"]);
+        // b sees only b's feed, by words and by substring.
+        assert_eq!(titles(&store, b, "rust", all()).await, ["Rust 入門 for b"]);
+        assert_eq!(titles(&store, b, "入門", all()).await, ["Rust 入門 for b"]);
+
+        let by_feed = EntryQuery {
+            feed_id: Some(feed),
+            ..all()
+        };
+        assert_eq!(
+            titles(&store, a, "rust", by_feed).await,
+            ["Rust at the top"]
+        );
+        // a can't reach b's feed by naming it.
+        let foreign = EntryQuery {
+            feed_id: Some(private.id),
+            ..all()
+        };
+        assert!(titles(&store, a, "rust", foreign).await.is_empty());
+        // A folder covers its subfolders.
+        let by_folder = EntryQuery {
+            folder_id: Some(folder.id),
+            ..all()
+        };
+        assert_eq!(
+            titles(&store, a, "rust", by_folder).await,
+            ["Rust 入門 nested"]
+        );
+        let by_view = EntryQuery {
+            view_type: Some(2),
+            ..all()
+        };
+        assert_eq!(
+            titles(&store, a, "rust", by_view).await,
+            ["Rust 入門 nested"]
+        );
+
+        let star = EntryStatePatch {
+            starred: Some(true),
+            ..Default::default()
+        };
+        store.set_entry_state(a, &top, star).await.unwrap();
+        let starred = EntryQuery {
+            starred_only: true,
+            ..all()
+        };
+        assert_eq!(
+            titles(&store, a, "rust", starred).await,
+            ["Rust at the top"]
+        );
+        let later = EntryQuery {
+            read_later_only: true,
+            ..all()
+        };
+        assert!(titles(&store, a, "rust", later).await.is_empty());
+    }
+
+    #[sqlx::test(migrator = "crate::MIGRATOR")]
+    async fn search_pages_with_the_cursor(pool: sqlx::PgPool) {
+        let store = Store::from_pool(pool);
+        let (u, feed, _) = setup(&store).await;
+        let items: Vec<NewEntry> = (0..9)
+            .map(|n| {
+                let title = if n % 2 == 0 {
+                    "Rust news"
+                } else {
+                    "Other news"
+                };
+                text_item(n, i64::from(n), &format!("{title} {n}"), None, None)
+            })
+            .collect();
+        store.insert_entries(feed, &items).await.unwrap();
+
+        let mut seen = Vec::new();
+        let mut before = None;
+        loop {
+            let page = store
+                .entries(
+                    u,
+                    &EntryQuery {
+                        search: Some("rust".into()),
+                        before,
+                        limit: 2,
+                        ..Default::default()
+                    },
+                )
+                .await
+                .unwrap();
+            let Some(last) = page.last() else { break };
+            before = Some((last.sort_at, last.id));
+            seen.extend(page.into_iter().map(|e| e.title.unwrap()));
+        }
+        assert_eq!(
+            seen,
+            [
+                "Rust news 0",
+                "Rust news 2",
+                "Rust news 4",
+                "Rust news 6",
+                "Rust news 8"
+            ]
         );
     }
 }
