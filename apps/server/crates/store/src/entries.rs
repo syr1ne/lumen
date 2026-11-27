@@ -2,7 +2,8 @@
 //! state.
 //!
 //! A user can see an entry when they subscribe to its feed, or when they
-//! starred it or saved it for later (so saved items survive unsubscribing).
+//! starred it, saved it for later or highlighted it (so saved items survive
+//! unsubscribing).
 
 use chrono::{DateTime, Utc};
 use serde::Serialize;
@@ -396,15 +397,22 @@ fn from_visible(qb: &mut QueryBuilder<Postgres>, user_id: i64, subscribed_only: 
         .push_bind(user_id)
         .push(" LEFT JOIN entry_states st ON st.entry_id = e.id AND st.user_id = ")
         .push_bind(user_id)
-        .push(" WHERE (s.id IS NOT NULL OR st.starred_at IS NOT NULL OR st.read_later_at IS NOT NULL)");
+        .push(
+            " WHERE (s.id IS NOT NULL OR st.starred_at IS NOT NULL OR st.read_later_at IS NOT NULL",
+        )
+        .push(" OR EXISTS (SELECT 1 FROM highlights h WHERE h.entry_id = e.id AND h.user_id = ")
+        .push_bind(user_id)
+        .push("))");
 }
 
-/// The entry is one `user_id` can see: a subscribed feed's, or saved.
+/// The entry is one `user_id` can see: a subscribed feed's, or saved, or
+/// highlighted.
 pub(crate) const VISIBLE_TO_USER_1: &str = "(EXISTS (SELECT 1 FROM subscriptions s
                   WHERE s.feed_id = e.feed_id AND s.user_id = $1)
          OR EXISTS (SELECT 1 FROM entry_states x
                     WHERE x.entry_id = e.id AND x.user_id = $1
-                      AND (x.starred_at IS NOT NULL OR x.read_later_at IS NOT NULL)))";
+                      AND (x.starred_at IS NOT NULL OR x.read_later_at IS NOT NULL))
+         OR EXISTS (SELECT 1 FROM highlights h WHERE h.entry_id = e.id AND h.user_id = $1))";
 
 /// `AND s.folder_id IN (folder and descendants, owned by the user)`.
 fn push_folder_filter(qb: &mut QueryBuilder<Postgres>, user_id: i64, folder_id: i64) {
@@ -613,7 +621,9 @@ impl Store {
                             WHERE s.feed_id = e.feed_id AND s.user_id = $1)
                     OR EXISTS (SELECT 1 FROM entry_states x
                                WHERE x.entry_id = e.id AND x.user_id = $1
-                                 AND (x.starred_at IS NOT NULL OR x.read_later_at IS NOT NULL)))
+                                 AND (x.starred_at IS NOT NULL OR x.read_later_at IS NOT NULL))
+                    OR EXISTS (SELECT 1 FROM highlights h
+                               WHERE h.entry_id = e.id AND h.user_id = $1))
              ON CONFLICT (user_id, entry_id) DO UPDATE SET
                 read_at = CASE WHEN $3 THEN (CASE WHEN $4 THEN COALESCE(st.read_at, now()) END)
                                ELSE st.read_at END,

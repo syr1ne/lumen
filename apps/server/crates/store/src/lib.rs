@@ -25,6 +25,7 @@ pub mod entries;
 pub mod export;
 pub mod feeds;
 pub mod folders;
+pub mod highlights;
 pub mod invites;
 pub mod jobs;
 pub mod lists;
@@ -45,6 +46,10 @@ pub use entries::{
 pub use export::SavedEntry;
 pub use feeds::{Feed, FetchError, FetchSuccess};
 pub use folders::{FOLDER_COLORS, Folder, FolderSettingsPatch};
+pub use highlights::{
+    HIGHLIGHT_COLORS, Highlight, HighlightBody, HighlightPatch, HighlightQuery, ListedHighlight,
+    NewHighlight,
+};
 pub use invites::Invite;
 pub use jobs::Job;
 pub use lists::{List, ListPatch, NewList, PublicList, PublicListEntry, PublicListFeed};

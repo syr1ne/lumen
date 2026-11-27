@@ -22,16 +22,16 @@ Every user-facing feature of the legacy frontend (`main`, tag `legacy-v0`) and i
 
 | Status | Rows |
 |---|---|
-| present | 527 |
+| present | 534 |
 | partial | 56 |
-| missing | 48 |
+| missing | 41 |
 | excluded | 28 |
 | later (Phase 5) | 94 |
 | later (Phase 6) | 20 |
 | later (unscheduled: drag-and-drop) | 4 |
 | **total** | **777** |
 
-Leaving out excluded and later rows, the Phase 2-4 surface (plus the Phase 6 admin rows B8 ported) is 631 rows: 527 present (84%), 56 partial (9%) and 48 missing (8%).
+Leaving out excluded and later rows, the Phase 2-4 surface (plus the Phase 6 admin rows B8 ported) is 631 rows: 534 present (85%), 56 partial (9%) and 41 missing (6%).
 
 | Area | present | partial | missing | excluded | later |
 |---|---|---|---|---|---|
@@ -43,7 +43,7 @@ Leaving out excluded and later rows, the Phase 2-4 surface (plus the Phase 6 adm
 | media/player | 38 | 5 | – | – | – |
 | search | 4 | – | 1 | – | – |
 | rules/smart folders/collections | 69 | – | 2 | 9 | 3 (5: 2, 6: 1) |
-| highlights/annotations | – | – | 7 | – | – |
+| highlights/annotations | 7 | – | – | – | – |
 | AI | – | – | 1 | 1 | 80 (5) |
 | notifications/push/offline (incl. live updates) | 8 | 4 | 6 | 2 | 18 (5: 2, 6: 16) |
 | settings/appearance | 30 | 2 | – | – | – |
@@ -77,7 +77,7 @@ Port everything due in Phases 2-4 and Phase 6 now, in the grid redesign; AI (Pha
 
 These are legacy features that are neither kept nor dropped by the blueprint or the ADRs. I counted them as **missing**, but each one needs an owner decision.
 
-1. **Highlights and notes** (7 rows; legacy `highlights.rs`, `reader.rs:613-697`). This was a full feature with server CRUD in legacy. The rebuild has no UI and no endpoint, and the blueprint §4 keep list doesn't mention it.
+1. **Highlights and notes** (7 rows; legacy `highlights.rs`, `reader.rs:613-697`). This was a full feature with server CRUD in legacy. **Decided: port. Done (B10).**
 2. **Notification channels:** ntfy, Gotify, Telegram, email (`channels.rs:281-297`), plus a recent-notifications list. Blueprint §4 keeps only "Web Push (VAPID) … desktop notifications". I counted the webhook channel as excluded under ADR 0015:39-40, which is a judgment call.
 3. **AI transcription of podcasts** (`reader.rs:457-476`). It isn't on the Phase 5 list ("summaries, translation, chat, semantic search … scheduled tasks, MCP, TTS"), so it is unscheduled.
 4. **Discovery tools:**
@@ -106,7 +106,7 @@ These are legacy features that are neither kept nor dropped by the blueprint or 
   - no per-folder sort or pictures-layout overrides (folders have no such settings);
   - Notifications use the plain article row; no picture quick look, audio progress, video hover preview or blurhash;
   - no right-click entry menu.
-- **Reader (batches B7 and B3 closed most of this):** left are the website view inside the reader (needs `frame-src` opened to every site: an owner decision), the Social layout and the Pictures / Social image grids in the reader, and highlights (batch B10).
+- **Reader (batches B7 and B3 closed most of this):** left are the website view inside the reader (needs `frame-src` opened to every site: an owner decision), the Social layout and the Pictures / Social image grids in the reader, and highlights (done, batch B10).
 - **Media (batch B4 closed most of this):** left are the list play cover with artwork, blurhash placeholders (the server never fills `blurhash`), the "+N" image grid, merging media items into an entry's gallery and hiding broken list images.
 - **Settings:** the 24 appearance and reading settings landed with the preferences sync (batch B7). Left: the theme command's system-aware toggle and number keys following the view tab order (both in the keyboard batch's files) and the feed health list.
 - **Keyboard (batch B1 closed most of this):**
@@ -138,7 +138,7 @@ Grouped from the "Server on rebuild" column; none of these exist in `apps/server
 - **Account:** ~~change email, delete own account, create an API token~~ (done, B8); account language is the synced UI language (B7). (The UI-settings resource exists now: `GET/PUT /api/v1/account/preferences`.)
 - **Admin:** ~~fetch, RSSHub and retention settings in the API; RSSHub fallbacks; a retention job; an image disk cache.~~ **Done (B8):** `GET/PUT /api/v1/admin/settings/fetch`, `POST /api/v1/admin/image-cache/clear`.
 - **Content:**
-  - highlights CRUD;
+  - ~~highlights CRUD~~ (done, B10: `/api/v1/entries/{id}/highlights`, `/api/v1/highlights`);
   - a download option on the image proxy;
   - filling the `blurhash` that `parse.rs` declares but never sets;
   - ~~list image and JSON Feed;~~
@@ -166,7 +166,7 @@ Places where the legacy feature was weak and the port can do better. Most items 
 
    The rebuild's `confirmAction` is the right replacement. It should also cover "run on existing" and "discard unsaved rule edits", which the rebuild currently skips. **Done for rules (B9):** run on existing and discarding rule edits ask with `confirmAction`.
 6. **The condition editor needs typed inputs.** Legacy offered dropdowns for view and status, number inputs, and only the operators that apply to each field (`rules.rs:627-662`). The rebuild offers all 7 operators and a text box for every field (`ConditionEditor.tsx:78-90`), so mistakes only show up as a 422 on save. Port the typed inputs. **Done (B9):** per-field operators and inputs (`features/rules/conditions.ts`), and the live preview shows the server's reason (regexes are checked by Rust's engine) next to the row.
-7. **Highlight anchoring is O(H·N·M)** (`highlights.rs:62-124`). If highlights return, build the normalized text buffer once.
+7. **Highlight anchoring is O(H·N·M)** (`highlights.rs:62-124`). If highlights return, build the normalized text buffer once. **Done (B10):** `features/highlights/anchor.ts` indexes the text once per pass, tries the stored offset first and searches with the native `indexOf`; marking is one sweep (500 highlights over a 2,000-paragraph article in the tests).
 8. **The selection toolbar only reacts to `mouseup`** (`reader.rs:866`), so keyboard and touch selections never get it. Copy toasts also claim success without awaiting the clipboard (`util.rs:143-147`). **Fixed (B3):** it follows `selectionchange` (settling after pointer-up), sits after the text so Tab reaches it, goes below the selection on touch screens, and every copy toasts only once the clipboard accepted it.
 9. **The external-link warning has gaps.** It only covers links in the article body (`reader.rs:254-266`), not the title, author or "Original post" links. Its state lives in a `thread_local`. **Fixed (B3):** one check (`features/reader/links.ts`) covers the body, title, author, the toolbar's and quick look's "Open the original" and `v` / `w`; the pending link is a signal.
 10. **The offline queue loses data.** A 401 wipes queued read/star changes (`sw.js:106-108`), and any 4xx during replay drops the change (`sw.js:162`). The worker only serves the cached shell when `navigator.onLine` is false (`sw.js:216`). It should fall back to the cache whenever a fetch fails. Fix all three in Phase 6.
@@ -696,19 +696,19 @@ Rows: excluded 9, later-5 2, later-6 1, missing 2, present 69
 
 ### highlights/annotations
 
-Rows: missing 7
+Rows: present 7
 
 #### Highlights
 
 | Feature | Legacy ref | Status | Rebuild ref / what is missing | Server on rebuild |
 |---|---|---|---|---|
-| Highlight a selected passage (stores text + 32-char prefix/suffix context) | reader.rs:918-937; highlights.rs:167-201 | **missing** | No highlights anywhere (grep highlight/annotat/note) | no endpoint (legacy `GET/POST /api/entries/{id}/highlights`) |
-| Re-mark saved highlights in the article: tolerates whitespace changes, picks the best context match, re-applied after full-text/translation/tab switches | highlights.rs:61-165; reader.rs:221-250 | **missing** | — | no endpoint |
-| Highlights panel under the article | reader.rs:625-697 | **missing** | — | no endpoint |
-| Note on each highlight (saved on change) | reader.rs:629-644,674-675 | **missing** | — | no endpoint (legacy `PATCH /api/highlights/{id}`) |
-| Highlight colours (yellow, green, blue, pink, purple) | reader.rs:613-623,645-659,677-681 | **missing** | — | no endpoint |
-| Delete a highlight | reader.rs:682-688 | **missing** | — | no endpoint (legacy `DELETE /api/highlights/{id}`) |
-| Click a mark to jump to its note; click a quote in the panel to scroll to the mark | reader.rs:267-282,669-673 | **missing** | — | client-only |
+| Highlight a selected passage (stores text + 32-char prefix/suffix context) | reader.rs:918-937; highlights.rs:167-201 | **present** | reader/SelectionBar.tsx Highlight / colour / Note cells and `Shift+H` / `Shift+N` (registry `entry.highlight`, `entry.note`); highlights/Highlights.tsx anchors with highlights/anchor.ts: the passage, 48 characters of context each side, offsets into the collapsed text and which text (feed or full) | `GET/POST /api/v1/entries/{id}/highlights` (migration 0013) |
+| Re-mark saved highlights in the article: tolerates whitespace changes, picks the best context match, re-applied after full-text/translation/tab switches | highlights.rs:61-165; reader.rs:221-250 | **present** | highlights/anchor.ts + Layer.tsx: redone after every render of the text (Article.tsx counts renders); stored offset first, then the best context match among every occurrence, then the context alone for an edited passage; one text index per pass (improvement 7); feed-text highlights are found in the full text, and an entry whose highlights were made on the full text opens it | `GET /api/v1/entries/{id}/highlights` |
+| Highlights panel under the article | reader.rs:625-697 | **present** | highlights/Layer.tsx `Panel`: quotes, notes, colours, delete; passages not in the text on screen are flagged ("Show full text" when made on it); copy or download the entry's highlights as Markdown | `GET /api/v1/entries/{id}/highlights` |
+| Note on each highlight (saved on change) | reader.rs:629-644,674-675 | **present** | highlights/Layer.tsx: the mark's editor and the panel save a moment after typing stops and on leaving the field; other devices update live (`highlights_changed`) | `PATCH /api/v1/highlights/{id}` |
+| Highlight colours (yellow, green, blue, pink, purple) | reader.rs:613-623,645-659,677-681 | **present** | same five; the toolbar's colour row, the editor and the panel; the last colour used is a synced pref (`highlightColor`); styles/highlights.css tokens for both themes | `PATCH /api/v1/highlights/{id}` |
+| Delete a highlight | reader.rs:682-688 | **present** | editor and panel, with an Undo toast and ⌘Z (recreates it) | `DELETE /api/v1/highlights/{id}` |
+| Click a mark to jump to its note; click a quote in the panel to scroll to the mark | reader.rs:267-282,669-673 | **present** | a click on a mark opens its editor (colour, note, delete) beside it; a quote in the panel scrolls to its mark. New: the Highlights view (`/highlights`, sidebar row, `g n`) lists every highlight with search and a feed filter, jumps to the passage, and exports all as Markdown | client-only; `GET /api/v1/highlights` |
 
 ### AI
 

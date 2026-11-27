@@ -72,7 +72,7 @@ export interface paths {
         /**
          * Download everything in your account as one JSON file.
          * @description Subscriptions (also as OPML), folders, starred and read-later entries,
-         *     rules, smart folders, lists and preferences. Limited to a few exports an
+         *     rules, smart folders, lists, preferences and highlights. Limited to a few exports an
          *     hour.
          */
         get: operations["export"];
@@ -550,6 +550,34 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/entries/{id}/highlights": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Your highlights in an entry.
+         * @description In reading order (by where they start).
+         */
+        get: operations["entry_highlights"];
+        put?: never;
+        /**
+         * Highlight a passage of an entry.
+         * @description `prefix` and `suffix` (a little text around the passage) and the offsets
+         *     let clients find it again when the text changes. At most 500 highlights
+         *     in an entry and 50,000 in all. A highlighted entry stays yours to open
+         *     (and is kept by retention) after you unsubscribe from its feed. Your
+         *     other open clients get a `highlights_changed` event.
+         */
+        post: operations["create_highlight"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/entries/{id}/playback": {
         parameters: {
             query?: never;
@@ -688,6 +716,44 @@ export interface paths {
         options?: never;
         head?: never;
         patch?: never;
+        trace?: never;
+    };
+    "/api/v1/highlights": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * All your highlights, newest first, with their entries.
+         * @description Search (`q`) and a feed narrow the list; `cursor` pages through it.
+         */
+        get: operations["list_highlights"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/highlights/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Delete a highlight and its note. */
+        delete: operations["delete_highlight"];
+        options?: never;
+        head?: never;
+        /** Change a highlight's colour or note. */
+        patch: operations["update_highlight"];
         trace?: never;
     };
     "/api/v1/library": {
@@ -1677,6 +1743,8 @@ export interface components {
             folders: components["schemas"]["Folder"][];
             /** @description Always `lumen-export`. */
             format: string;
+            /** @description Highlighted passages with their notes and entries, newest first. */
+            highlights: components["schemas"]["ListedHighlight"][];
             lists: components["schemas"]["ExportList"][];
             preferences: components["schemas"]["Preferences"];
             rules: components["schemas"]["Rule"][];
@@ -1809,6 +1877,11 @@ export interface components {
         } | {
             /** @enum {string} */
             type: "playback_bulk_changed";
+        } | {
+            /** Format: int64 */
+            entry_id: number;
+            /** @enum {string} */
+            type: "highlights_changed";
         } | {
             /** Format: int64 */
             entry_id: number;
@@ -2013,6 +2086,84 @@ export interface components {
         Health: {
             status: string;
         };
+        /** @description One highlight. */
+        Highlight: {
+            /** @description The text it was made on. */
+            body: components["schemas"]["HighlightBody"];
+            /** @description `yellow`, `green`, `blue`, `pink` or `purple`. */
+            color: string;
+            /** Format: date-time */
+            created_at: string;
+            /**
+             * Format: int32
+             * @description Where it ends (exclusive).
+             */
+            end_offset: number;
+            /** Format: int64 */
+            entry_id: number;
+            /** Format: int64 */
+            id: number;
+            /** @description The note; empty when there is none. */
+            note: string;
+            /** @description Up to 64 characters of text just before the passage. */
+            prefix: string;
+            /** @description The passage, whitespace collapsed. */
+            quote: string;
+            /**
+             * Format: int32
+             * @description Where the passage starts in the article's text (whitespace collapsed,
+             *     UTF-16 units).
+             */
+            start_offset: number;
+            /** @description Up to 64 characters of text just after it. */
+            suffix: string;
+            /** Format: date-time */
+            updated_at: string;
+        };
+        /**
+         * @description Which text of the entry a highlight was made on.
+         * @enum {string}
+         */
+        HighlightBody: "feed" | "full";
+        HighlightCreate: {
+            body?: components["schemas"]["HighlightBody"] | null;
+            /** @description `yellow` (default), `green`, `blue`, `pink` or `purple`. */
+            color?: string | null;
+            /**
+             * Format: int32
+             * @description Where it ends (exclusive), after `start_offset`.
+             */
+            end_offset: number;
+            /** @description Up to 10,000 characters (trimmed). */
+            note?: string | null;
+            /** @description Text just before it; only the last 64 characters are kept. */
+            prefix?: string;
+            /** @description The passage, 1 to 5,000 characters (trimmed). */
+            quote: string;
+            /**
+             * Format: int32
+             * @description Where it starts in the article's text (whitespace collapsed, UTF-16
+             *     units).
+             */
+            start_offset: number;
+            /** @description Text just after it; only the first 64 characters are kept. */
+            suffix?: string;
+        };
+        HighlightList: {
+            /** @description In reading order. */
+            items: components["schemas"]["Highlight"][];
+        };
+        HighlightPage: {
+            /** @description Newest first. */
+            items: components["schemas"]["ListedHighlight"][];
+            /** @description Pass as `cursor` for the next (older) page; absent on the last one. */
+            next_cursor?: string | null;
+        };
+        HighlightUpdate: {
+            color?: string | null;
+            /** @description Up to 10,000 characters (trimmed); empty removes the note. */
+            note?: string | null;
+        };
         IdChange: {
             /** Format: int64 */
             new_id: number;
@@ -2147,6 +2298,17 @@ export interface components {
             title?: string | null;
             /** Format: int32 */
             view_type?: number | null;
+        };
+        /** @description A highlight with the entry it belongs to (the Highlights view). */
+        ListedHighlight: components["schemas"]["Highlight"] & {
+            entry_title?: string | null;
+            entry_url?: string | null;
+            /** Format: int64 */
+            feed_id: number;
+            /** @description Your name for the feed (its own title, or its address). */
+            feed_title: string;
+            /** Format: date-time */
+            published_at?: string | null;
         };
         MarkRead: {
             /**
@@ -4402,6 +4564,76 @@ export interface operations {
             };
         };
     };
+    entry_highlights: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HighlightList"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    create_highlight: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["HighlightCreate"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Highlight"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
     get_playback: {
         parameters: {
             query?: never;
@@ -4684,6 +4916,113 @@ export interface operations {
                 };
             };
             503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    list_highlights: {
+        parameters: {
+            query?: {
+                /**
+                 * @description Words that must all appear in the passage, the note or the entry's
+                 *     title (any case). Up to 200 characters.
+                 */
+                q?: string;
+                /** @description Only highlights in this feed's entries. */
+                feed_id?: number;
+                /** @description `next_cursor` from the previous page. */
+                cursor?: string;
+                /** @description Page size, 1 to 500 (default 50). */
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HighlightPage"];
+                };
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    delete_highlight: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    update_highlight: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["HighlightUpdate"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Highlight"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            422: {
                 headers: {
                     [name: string]: unknown;
                 };

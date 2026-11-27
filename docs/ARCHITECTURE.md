@@ -43,8 +43,8 @@ One Cargo workspace, five crates, layered so each knows only the ones below:
   `folder_inherited(folder_id)` walks up the tree to the nearest folder that
   sets each one. Because feeds are shared, the scheduler combines every
   subscriber's wishes (below).
-- A starred or saved entry stays visible after unsubscribing, and its feed
-  survives the hourly sweep of feeds nobody follows.
+- A starred, saved or highlighted entry stays visible after unsubscribing,
+  and its feed survives the hourly sweep of feeds nobody follows.
 - Every store method that acts for a user takes the user id and filters by it
   in SQL. A row that belongs to someone else is "not found".
 
@@ -236,6 +236,26 @@ pause, seek, every 10 s while playing and on page hide (`fetch` keepalive),
 and keeps a device copy (`device.playback`) whose unsent saves go out when
 the network is back (`features/media/playback.ts`).
 
+### Highlights
+
+`highlights` (migration 0013) holds the passages each user marked in an
+entry: the quote, up to 64 characters of context on each side, its offsets
+in the article's text (whitespace collapsed, UTF-16 units, as the web
+client counts) and which text it was made on (`feed` or `full`), plus a
+colour and a note. `GET/POST /api/v1/entries/{id}/highlights` lists and
+adds them, `PATCH/DELETE /api/v1/highlights/{id}` changes or removes one
+and `GET /api/v1/highlights` pages through all of them (newest first; words
+in the passage, note or entry title; per feed). Limits: 5,000 characters a
+passage, 10,000 a note, 500 highlights an entry, 50,000 a user. The server
+stores the anchor and never interprets it; each change sends
+`highlights_changed`. The foreign key to `entries` keeps highlighted
+entries out of retention, and highlights are in the data export. The web
+client finds passages again in `features/highlights/anchor.ts`: it indexes
+the article's text once per pass, tries the stored offset, then every
+occurrence of the quote scored by context, then the context alone (an
+edited passage), and wraps each text-node piece in a `<mark>` so the
+markup stays intact.
+
 ### Live updates
 
 `GET /api/v1/events` is a per-user Server-Sent Events stream. Events name what
@@ -247,6 +267,8 @@ changed, carry no data, and clients refetch:
   preferences were saved, possibly on another device
 - `playback_changed` (with the `entry_id`), `playback_bulk_changed`: where
   the user is in an episode changed, possibly on another device
+- `highlights_changed` (with the `entry_id`): a highlight in that entry was
+  added, changed or deleted
 - `resync`, sent when a client fell behind
 
 The hub is an in-process broadcast channel. Multiple replicas would need
@@ -293,7 +315,7 @@ gzip. It is the only UI: browsers load it from the server
 | Folder | Holds |
 |---|---|
 | `src/api` | `schema.d.ts` (generated from `openapi.json`: `pnpm gen:api`; `scripts/check.sh` checks it), the openapi-fetch client, the transport, query keys, shared queries and mutations (`queries.ts`), live events, the desktop shell's commands and state (`desktop.ts`) |
-| `src/features` | `auth` (sign-in, setup, the desktop connect page), `layout` (the three panes and URL state), `library` (sidebar with context menus and multi-select, feed, folder, list and move dialogs, the lazy-loaded feed manager, undo actions), `timeline`, `reader` (the article view shared by the reader and the lazy quick look; contents, find, selection toolbar, copy / share / print, the external-link question, the lazy code highlighter), `media` (the podcast player with Media Session and synced playback, the lazy full-screen player, lightbox and transcript, video embeds, feed HTML preparation), `rules` (rules, conditions, smart folders), `public` (a shared list's page), `settings` (one file per tab), `commands` (shortcuts, palette, help) |
+| `src/features` | `auth` (sign-in, setup, the desktop connect page), `layout` (the three panes and URL state), `library` (sidebar with context menus and multi-select, feed, folder, list and move dialogs, the lazy-loaded feed manager, undo actions), `timeline`, `reader` (the article view shared by the reader and the lazy quick look; contents, find, selection toolbar, copy / share / print, the external-link question, the lazy code highlighter), `media` (the podcast player with Media Session and synced playback, the lazy full-screen player, lightbox and transcript, video embeds, feed HTML preparation), `rules` (rules, conditions, smart folders), `highlights` (marks in the reader, the lazy highlight layer with its editor and notes panel, the lazy Highlights view, Markdown export), `public` (a shared list's page), `settings` (one file per tab), `commands` (shortcuts, palette, help) |
 | `src/components` | Shared UI: dialog, confirmation, context menu (`Menu.tsx`: right-click, long-press, menu key; roving focus; mirror-safe placement), form status, toasts, icons, spinner |
 | `src/lib` | Preferences (`prefs.ts`) and their storage and account sync (`storage.ts`, `prefsync.ts`), appearance (`appearance.ts`), Spotlight, reorderable cell rows (`cells.ts`), shortcut matching and rebinding rules (conflicts, swap, replace), error text, HTML escaping and safe links |
 | `src/i18n`, `locales/` | `t()` and the English, Simplified Chinese and Japanese strings (`pnpm check:locales` checks the keys match) |

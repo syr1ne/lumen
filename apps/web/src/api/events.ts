@@ -16,7 +16,7 @@ import { isDesktop } from "./transport";
  * refetching the list someone is reading would shift it under them.
  * `details` (open entries) and `library` (counts) refetch at once.
  */
-type Target = "lists" | "details" | "library";
+type Target = "lists" | "details" | "library" | "highlights";
 
 /** Which queries an event makes stale. */
 export function targetsFor(event: LiveEvent): Target[] {
@@ -29,6 +29,8 @@ export function targetsFor(event: LiveEvent): Target[] {
     case "library_changed":
     case "feed_updated":
       return ["library"];
+    case "highlights_changed":
+      return ["highlights"];
     // A rule's "notify me": shown as a toast, nothing to refetch.
     case "notify":
     // Preferences are merged by lib/prefsync.ts, not refetched as queries.
@@ -39,7 +41,7 @@ export function targetsFor(event: LiveEvent): Target[] {
       return [];
     // `resync`, and anything newer than this client: refetch everything.
     default:
-      return ["lists", "details", "library"];
+      return ["lists", "details", "library", "highlights"];
   }
 }
 
@@ -56,6 +58,7 @@ const EVENT_NAMES = [
   "preferences_changed",
   "playback_changed",
   "playback_bulk_changed",
+  "highlights_changed",
   "resync",
 ] as const;
 
@@ -78,6 +81,8 @@ export function connectLiveEvents(
     timer = undefined;
     if (pending.has("lists")) void qc.invalidateQueries({ queryKey: keys.allEntries, refetchType: "none" });
     if (pending.has("details")) void qc.invalidateQueries({ queryKey: keys.allEntryDetails });
+    // An entry's highlights and the Highlights view (features/highlights).
+    if (pending.has("highlights")) void qc.invalidateQueries({ queryKey: ["highlights"] });
     if (pending.has("library")) {
       void qc.invalidateQueries({ queryKey: keys.library });
       void qc.invalidateQueries({ queryKey: keys.smartCounts });
