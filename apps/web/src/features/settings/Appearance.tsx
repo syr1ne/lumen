@@ -296,12 +296,13 @@ export function Appearance() {
         <AccentSetting />
         <Choice<number>
           label={t("appearance.ui_size")}
-          value={UI_SCALES.find((s) => Math.abs(s - uiScale()) < 0.01) ?? 0.9}
+          value={
+            UI_SCALES.reduce((a, b) =>
+              Math.abs(b.value - uiScale()) < Math.abs(a.value - uiScale()) ? b : a,
+            ).value
+          }
           onChange={setUiScale}
-          options={UI_SCALES.map((s) => ({
-            value: s,
-            label: t(`appearance.size_${Math.round(s * 100)}` as Key),
-          }))}
+          options={UI_SCALES.map((s) => ({ value: s.value, label: t(s.key) }))}
         />
         <FontSetting
           label={t("appearance.ui_font")}

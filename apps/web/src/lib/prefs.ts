@@ -114,9 +114,14 @@ export const [showShorts, setShowShorts] = pref("showShorts", false, isBool);
 // Look
 /** Accent: "" for Lumen's own, a preset name (ACCENTS) or `#rrggbb`. */
 export const [accent, setAccent] = pref("accent", "", isString);
-/** Interface size (page zoom). */
-export const UI_SCALES = [0.9, 1, 1.1, 1.2] as const;
-/** Smaller (90%) by default. */
+/** Interface size (page zoom): Smaller, Default, Larger, Largest. */
+export const UI_SCALES = [
+  { value: 0.8, key: "appearance.size_smaller" },
+  { value: 0.9, key: "appearance.size_default" },
+  { value: 1, key: "appearance.size_larger" },
+  { value: 1.1, key: "appearance.size_largest" },
+] as const;
+/** Default: 90%. A size saved before the options moved (up to 120%) shows as the nearest. */
 export const [uiScale, setUiScale] = pref("uiScale", 0.9, inRange(0.8, 1.3));
 /** Fonts: "" for the default, `sans`, `serif`, `mono` or a font's name. */
 export const [uiFont, setUiFont] = pref("uiFont", "", isString);
