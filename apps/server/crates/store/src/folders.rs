@@ -28,7 +28,18 @@ pub struct Folder {
     /// Leave the feeds inside out of the All timelines; `None` follows the
     /// parent.
     pub hide_from_all: Option<bool>,
+    /// The order of the entries inside: one of [`ENTRY_ORDERS`]; `None`
+    /// follows the parent, then the account.
+    pub entry_order: Option<String>,
+    /// The Pictures layout inside: one of [`PICTURES_LAYOUTS`]; `None`
+    /// follows the parent, then the account.
+    pub pictures_layout: Option<String>,
 }
+
+/// A folder's entry orders.
+pub const ENTRY_ORDERS: [&str; 2] = ["newest", "oldest"];
+/// A folder's Pictures layouts.
+pub const PICTURES_LAYOUTS: [&str; 2] = ["masonry", "grid"];
 
 /// The colours a folder can be marked with (the client maps them to its
 /// theme).
@@ -46,6 +57,8 @@ pub struct FolderSettingsPatch {
     pub refresh_interval_secs: Option<Option<i32>>,
     pub full_text: Option<Option<bool>>,
     pub hide_from_all: Option<Option<bool>>,
+    pub entry_order: Option<Option<String>>,
+    pub pictures_layout: Option<Option<String>>,
 }
 
 impl FolderSettingsPatch {
@@ -56,6 +69,8 @@ impl FolderSettingsPatch {
             && self.refresh_interval_secs.is_none()
             && self.full_text.is_none()
             && self.hide_from_all.is_none()
+            && self.entry_order.is_none()
+            && self.pictures_layout.is_none()
     }
 }
 
@@ -66,7 +81,7 @@ pub const MAX_FOLDER_DEPTH: i64 = 64;
 pub const MAX_FOLDERS: i64 = 2000;
 
 const FOLDER_COLUMNS: &str = "id, parent_id, name, sort_order, created_at, icon, color, \
-     default_view, refresh_interval_secs, full_text, hide_from_all";
+     default_view, refresh_interval_secs, full_text, hide_from_all, entry_order, pictures_layout";
 
 impl Store {
     pub async fn create_folder(
@@ -268,6 +283,20 @@ impl Store {
                 "the refresh interval must be 1 minute to 7 days".into(),
             ));
         }
+        if let Some(Some(order)) = &patch.entry_order
+            && !ENTRY_ORDERS.contains(&order.as_str())
+        {
+            return Err(StoreError::Invalid(
+                "the entry order must be newest or oldest".into(),
+            ));
+        }
+        if let Some(Some(layout)) = &patch.pictures_layout
+            && !PICTURES_LAYOUTS.contains(&layout.as_str())
+        {
+            return Err(StoreError::Invalid(
+                "the pictures layout must be masonry or grid".into(),
+            ));
+        }
         let folder: Folder = sqlx::query_as(sql!(
             "UPDATE folders SET
                 icon = CASE WHEN $3 THEN $4 ELSE icon END,
@@ -275,7 +304,9 @@ impl Store {
                 default_view = CASE WHEN $7 THEN $8 ELSE default_view END,
                 refresh_interval_secs = CASE WHEN $9 THEN $10 ELSE refresh_interval_secs END,
                 full_text = CASE WHEN $11 THEN $12 ELSE full_text END,
-                hide_from_all = CASE WHEN $13 THEN $14 ELSE hide_from_all END
+                hide_from_all = CASE WHEN $13 THEN $14 ELSE hide_from_all END,
+                entry_order = CASE WHEN $15 THEN $16 ELSE entry_order END,
+                pictures_layout = CASE WHEN $17 THEN $18 ELSE pictures_layout END
              WHERE user_id = $1 AND id = $2
              RETURNING {FOLDER_COLUMNS}"
         ))
@@ -293,6 +324,10 @@ impl Store {
         .bind(patch.full_text.flatten())
         .bind(patch.hide_from_all.is_some())
         .bind(patch.hide_from_all.flatten())
+        .bind(patch.entry_order.is_some())
+        .bind(patch.entry_order.clone().flatten())
+        .bind(patch.pictures_layout.is_some())
+        .bind(patch.pictures_layout.clone().flatten())
         .fetch_one(&self.pool)
         .await?;
         if patch.refresh_interval_secs.is_some() {

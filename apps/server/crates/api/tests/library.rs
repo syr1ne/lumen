@@ -358,6 +358,38 @@ async fn folder_settings_delete_and_restore(pool: sqlx::PgPool) {
         )
         .await;
     assert_eq!(r.status, StatusCode::UNPROCESSABLE_ENTITY);
+    // How its timeline looks: set, refused when unknown, cleared.
+    let r = c
+        .send(
+            "PATCH",
+            &format!("/api/v1/folders/{top}"),
+            &me,
+            Some(json!({"entry_order": "oldest", "pictures_layout": "grid"})),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::OK, "{:?}", r.body);
+    assert_eq!(r.body["entry_order"], "oldest");
+    assert_eq!(r.body["pictures_layout"], "grid");
+    assert_eq!(r.body["color"], "blue");
+    for bad in [
+        json!({"entry_order": "random"}),
+        json!({"pictures_layout": "list"}),
+    ] {
+        let r = c
+            .send("PATCH", &format!("/api/v1/folders/{top}"), &me, Some(bad))
+            .await;
+        assert_eq!(r.status, StatusCode::UNPROCESSABLE_ENTITY);
+    }
+    let r = c
+        .send(
+            "PATCH",
+            &format!("/api/v1/folders/{top}"),
+            &me,
+            Some(json!({"entry_order": null})),
+        )
+        .await;
+    assert_eq!(r.body["entry_order"], Value::Null);
+    assert_eq!(r.body["pictures_layout"], "grid");
     let r = c
         .send(
             "PATCH",
@@ -509,4 +541,46 @@ async fn folder_delete_keeping_feeds_can_be_undone(pool: sqlx::PgPool) {
     assert_eq!(r.status, StatusCode::CREATED, "{:?}", r.body);
     let new_top = r.body["folders"][0]["new_id"].clone();
     assert_eq!(subs(&c.library(&me).await)[0]["folder_id"], new_top);
+}
+
+#[sqlx::test(migrator = "lumen_store::MIGRATOR")]
+async fn refetch_queues_a_reported_job_and_is_rate_limited(pool: sqlx::PgPool) {
+    let c = Client::new(pool);
+    let (me, other) = c.two_users().await;
+    let sub = c
+        .follow(&me, "https://example.com/feed.xml", json!({}))
+        .await;
+    let id = sub["id"].as_i64().unwrap();
+    let feed = sub["feed_id"].as_i64().unwrap();
+    // Drop the first-fetch job subscribing queued.
+    c.store
+        .claim_jobs("test", 100, std::time::Duration::from_secs(600))
+        .await
+        .unwrap();
+
+    let path = format!("/api/v1/subscriptions/{id}/refresh?force=true");
+    let r = c.send("POST", &path, &me, None).await;
+    assert_eq!(r.status, StatusCode::ACCEPTED, "{:?}", r.body);
+    let jobs = c
+        .store
+        .claim_jobs("test", 100, std::time::Duration::from_secs(600))
+        .await
+        .unwrap();
+    assert_eq!(jobs.len(), 1);
+    assert_eq!(jobs[0].payload["feed_id"], feed);
+    assert_eq!(jobs[0].payload["force"], true);
+    assert!(jobs[0].payload["report_to"].as_i64().is_some());
+
+    // Someone else's subscription isn't there.
+    let r = c.send("POST", &path, &other, None).await;
+    assert_eq!(r.status, StatusCode::NOT_FOUND);
+
+    // Fetched a moment ago: not again yet.
+    c.store
+        .record_not_modified(feed, chrono::Utc::now() + chrono::Duration::hours(1))
+        .await
+        .unwrap();
+    let r = c.send("POST", &path, &me, None).await;
+    assert_eq!(r.status, StatusCode::TOO_MANY_REQUESTS);
+    assert_eq!(r.body["error"], "rate_limited");
 }

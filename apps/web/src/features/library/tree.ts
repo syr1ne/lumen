@@ -160,7 +160,15 @@ export function folderChoices(
 }
 
 /** The nearest folder's value of an inherited setting (itself, then its parents). */
-export function inherited<K extends "refresh_interval_secs" | "full_text" | "hide_from_all" | "default_view">(
+export function inherited<
+  K extends
+    | "refresh_interval_secs"
+    | "full_text"
+    | "hide_from_all"
+    | "default_view"
+    | "entry_order"
+    | "pictures_layout",
+>(
   library: Pick<Library, "folders">,
   folderId: number | null | undefined,
   key: K,
@@ -171,6 +179,25 @@ export function inherited<K extends "refresh_interval_secs" | "full_text" | "hid
     const value = at[key];
     if (value != null) return value as NonNullable<Folder[K]>;
     at = at.parent_id == null ? undefined : byId.get(at.parent_id);
+  }
+  return undefined;
+}
+
+/**
+ * A folder's display setting (entry order, Pictures layout) for a list: the
+ * folder's own or its nearest ancestor's, or a feed's folder's. Undefined
+ * when nothing overrides the account's preference.
+ */
+export function scopeFolderSetting<K extends "entry_order" | "pictures_layout">(
+  library: Pick<Library, "folders" | "subscriptions"> | undefined,
+  scope: { kind: string; feedId?: number; folderId?: number },
+  key: K,
+): NonNullable<Folder[K]> | undefined {
+  if (!library) return undefined;
+  if (scope.kind === "folder") return inherited(library, scope.folderId, key);
+  if (scope.kind === "feed") {
+    const sub = library.subscriptions.find((s) => s.feed_id === scope.feedId);
+    return inherited(library, sub?.folder_id, key);
   }
   return undefined;
 }

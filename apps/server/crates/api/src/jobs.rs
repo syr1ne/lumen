@@ -33,6 +33,12 @@ pub async fn enqueue_full_text_job(store: &Store, entry_id: i64) -> StoreResult<
 #[derive(Debug, Clone, Copy, Serialize, Deserialize)]
 pub struct RefreshFeed {
     pub feed_id: i64,
+    /// Ignore HTTP caches (no ETag / Last-Modified): a "re-fetch".
+    #[serde(default)]
+    pub force: bool,
+    /// The user to tell how it went ([`crate::events::Event::FeedRefreshed`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub report_to: Option<i64>,
 }
 
 /// The dedupe key of a feed's refresh job: one queued refresh per feed.
@@ -43,10 +49,37 @@ pub fn refresh_key(feed_id: i64) -> String {
 /// Queues a refresh of `feed_id` now. Returns `None` when one is already
 /// queued.
 pub async fn enqueue_refresh_job(store: &Store, feed_id: i64) -> StoreResult<Option<i64>> {
-    let payload = serde_json::to_value(RefreshFeed { feed_id }).expect("serialisable");
+    let payload = serde_json::to_value(RefreshFeed {
+        feed_id,
+        force: false,
+        report_to: None,
+    })
+    .expect("serialisable");
     store
         .enqueue_job(REFRESH_FEED, &payload, Some(&refresh_key(feed_id)), None)
         .await
+}
+
+/// Queues a re-fetch of `feed_id` that ignores HTTP caches and tells
+/// `user` the result, and wakes the worker. One per feed at a time (its own
+/// dedupe key, so a queued scheduled refresh doesn't swallow it).
+pub async fn enqueue_refetch(s: &AppState, feed_id: i64, user: i64) -> ApiResult<()> {
+    let payload = serde_json::to_value(RefreshFeed {
+        feed_id,
+        force: true,
+        report_to: Some(user),
+    })
+    .expect("serialisable");
+    s.store
+        .enqueue_job(
+            REFRESH_FEED,
+            &payload,
+            Some(&format!("{}:force", refresh_key(feed_id))),
+            None,
+        )
+        .await?;
+    s.job_wakeup.notify_one();
+    Ok(())
 }
 
 /// Queues a refresh of `feed_id` now (no-op when one is already queued) and

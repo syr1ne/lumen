@@ -727,3 +727,80 @@ async fn page_to_feed_feeds_are_scraped(pool: sqlx::PgPool) {
     let outcome = s.refresher.refresh(orphan.id).await.unwrap();
     assert_eq!(outcome, Outcome::Failed { error_count: 1 });
 }
+
+#[sqlx::test(migrator = "lumen_store::MIGRATOR")]
+async fn refetch_ignores_caches_and_reports(pool: sqlx::PgPool) {
+    let s = setup(pool).await;
+    let server = MockServer::start().await;
+    // A conditional request would get 304; a re-fetch must not send one.
+    Mock::given(method("GET"))
+        .and(path("/feed.xml"))
+        .and(header("if-none-match", "\"v1\""))
+        .respond_with(ResponseTemplate::new(304))
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/feed.xml"))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .insert_header("content-type", "application/rss+xml")
+                .insert_header("etag", "\"v1\"")
+                .set_body_string(RSS),
+        )
+        .mount(&server)
+        .await;
+    let feed = s
+        .store
+        .upsert_feed(&format!("{}/feed.xml", server.uri()))
+        .await
+        .unwrap();
+    s.store
+        .subscribe(s.user, feed.id, &NewSubscription::default())
+        .await
+        .unwrap();
+    assert_eq!(
+        s.refresher.refresh(feed.id).await.unwrap(),
+        Outcome::Updated { new_entries: 2 }
+    );
+    assert_eq!(
+        s.refresher.refresh(feed.id).await.unwrap(),
+        Outcome::NotModified
+    );
+
+    let mut events = Box::pin(s.events.stream(s.user));
+    // Fetched whole again: nothing new, and the user hears so.
+    assert_eq!(
+        s.refresher.refetch_for(feed.id, s.user).await.unwrap(),
+        Outcome::Updated { new_entries: 0 }
+    );
+    assert_eq!(
+        events.next().await,
+        Some(Event::FeedRefreshed {
+            feed_id: feed.id,
+            new_entries: Some(0),
+            error: None
+        })
+    );
+
+    // A failing re-fetch says why.
+    let gone = s
+        .store
+        .upsert_feed(&format!("{}/missing.xml", server.uri()))
+        .await
+        .unwrap();
+    assert!(matches!(
+        s.refresher.refetch_for(gone.id, s.user).await.unwrap(),
+        Outcome::Failed { .. }
+    ));
+    match events.next().await {
+        Some(Event::FeedRefreshed {
+            feed_id,
+            new_entries: None,
+            error: Some(error),
+        }) => {
+            assert_eq!(feed_id, gone.id);
+            assert!(error.contains("404"), "{error}");
+        }
+        other => panic!("unexpected {other:?}"),
+    }
+}

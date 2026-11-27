@@ -104,6 +104,10 @@ pub struct FolderSnapshot {
     pub refresh_interval_secs: Option<i32>,
     pub full_text: Option<bool>,
     pub hide_from_all: Option<bool>,
+    #[serde(default)]
+    pub entry_order: Option<String>,
+    #[serde(default)]
+    pub pictures_layout: Option<String>,
 }
 
 /// Puts a subscription back into a restored folder.
@@ -471,6 +475,8 @@ pub async fn restore_folders(
             refresh_interval_secs: Some(snap.refresh_interval_secs),
             full_text: Some(snap.full_text),
             hide_from_all: Some(snap.hide_from_all),
+            entry_order: Some(snap.entry_order.clone()),
+            pictures_layout: Some(snap.pictures_layout.clone()),
         };
         s.store
             .update_folder_settings(me.id, folder.id, &settings)
@@ -579,6 +585,8 @@ mod tests {
             refresh_interval_secs: None,
             full_text: None,
             hide_from_all: None,
+            entry_order: None,
+            pictures_layout: None,
         }
     }
 

@@ -38,23 +38,20 @@ import {
   markReadOnRender,
   markReadOnScroll,
   picturesImageOnly,
-  picturesMasonry,
-  setPicturesMasonry,
   setShowShorts,
-  setSortOrder,
   setUnreadOnly,
   showShorts,
-  sortOrder,
   unreadOnly,
   welcomeDone,
 } from "../../lib/prefs";
 import type { TimelineHandle } from "../commands/commands";
-import { isCollection, type ReaderState, scopeTitle, scopeView, VIEW } from "../layout/state";
+import { effectiveOrder, isCollection, type ReaderState, scopeTitle, scopeView, VIEW } from "../layout/state";
 import { arrivals, searchOpen, setSearchOpen } from "../layout/ui";
 import { refreshScope } from "../library/actions";
 import { isShort } from "../media/media";
 import { markAll, markRelative } from "./actions";
 import { PictureTile, Row, SocialCard, VideoTile } from "./Cards";
+import { effectiveMasonry, setMasonryOn, toggleMasonry, toggleOrder } from "./display";
 import { type EntryMenuContext, entryMenu } from "./entryMenu";
 import { entriesToMark, newCount, type Placed, type TimelineItem, timelineItems } from "./grouping";
 
@@ -144,9 +141,13 @@ export function Timeline(props: {
     onCleanup(() => observer.disconnect());
   });
   const lanes = createMemo(() => columnsFor(layout(), width()));
-  const masonry = () => layout() === "pictures" && picturesMasonry();
+  // The folder's own layout and order win over the account's (Edit folder).
+  const masonryNow = () => effectiveMasonry(scope(), library.data);
+  createEffect(() => setMasonryOn(masonryNow()));
+  const oldest = () => effectiveOrder(scope(), library.data) === "oldest";
+  const masonry = () => layout() === "pictures" && masonryNow();
   /** Tiles all the same size (no measuring): videos, and pictures in the square grid. */
-  const fixedGrid = () => layout() === "videos" || (layout() === "pictures" && !picturesMasonry());
+  const fixedGrid = () => layout() === "videos" || (layout() === "pictures" && !masonryNow());
   const rowHeight = () => {
     const column = width() / lanes();
     switch (layout()) {
@@ -177,7 +178,7 @@ export function Timeline(props: {
   // Grid tiles are sized from the pane: re-measure when it changes (the
   // virtualizer caches sizes per count and lanes, not per estimate).
   createEffect(
-    on([lanes, layout, width, picturesMasonry, picturesImageOnly, grouped], () => virtual.measure(), {
+    on([lanes, layout, width, masonryNow, picturesImageOnly, grouped], () => virtual.measure(), {
       defer: true,
     }),
   );
@@ -354,10 +355,10 @@ export function Timeline(props: {
           <button
             type="button"
             class="icon-button"
-            aria-pressed={picturesMasonry()}
+            aria-pressed={masonryNow()}
             aria-label={t("timeline.masonry")}
             title={t("timeline.masonry")}
-            onClick={() => setPicturesMasonry(!picturesMasonry())}
+            onClick={() => toggleMasonry(scope(), library.data)}
           >
             <Icon name="masonry" />
           </button>
@@ -366,12 +367,12 @@ export function Timeline(props: {
           <button
             type="button"
             class="icon-button"
-            aria-pressed={sortOrder() === "oldest"}
+            aria-pressed={oldest()}
             aria-label={t("timeline.oldest_first")}
-            title={sortOrder() === "oldest" ? t("timeline.sorted_oldest") : t("timeline.sorted_newest")}
-            onClick={() => setSortOrder(sortOrder() === "oldest" ? "newest" : "oldest")}
+            title={oldest() ? t("timeline.sorted_oldest") : t("timeline.sorted_newest")}
+            onClick={() => toggleOrder(scope(), library.data)}
           >
-            <Icon name={sortOrder() === "oldest" ? "sort-up" : "sort-down"} />
+            <Icon name={oldest() ? "sort-up" : "sort-down"} />
           </button>
           <button
             type="button"

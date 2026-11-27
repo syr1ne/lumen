@@ -149,6 +149,42 @@ impl Refresher {
     }
 
     pub async fn refresh(&self, feed_id: i64) -> Result<Outcome, StoreError> {
+        self.refresh_with(feed_id, false).await
+    }
+
+    /// A re-fetch someone asked for: ignores HTTP caches, then tells `user`
+    /// how it went ([`Event::FeedRefreshed`]).
+    pub async fn refetch_for(&self, feed_id: i64, user: i64) -> Result<Outcome, StoreError> {
+        let outcome = self.refresh_with(feed_id, true).await?;
+        let (new_entries, error) = match &outcome {
+            Outcome::Updated { new_entries } => (Some(*new_entries), None),
+            Outcome::NotModified => (Some(0), None),
+            Outcome::Failed { .. } => (
+                None,
+                Some(
+                    self.store
+                        .feed(feed_id)
+                        .await?
+                        .last_error
+                        .unwrap_or_else(|| "the fetch failed".into()),
+                ),
+            ),
+            Outcome::Gone => (None, Some("the feed no longer exists".into())),
+        };
+        self.events.send(
+            user,
+            Event::FeedRefreshed {
+                feed_id,
+                new_entries,
+                error,
+            },
+        );
+        Ok(outcome)
+    }
+
+    /// Fetches, parses and stores one feed. `force` ignores the validators
+    /// (ETag, Last-Modified) so the server sends the whole feed again.
+    pub async fn refresh_with(&self, feed_id: i64, force: bool) -> Result<Outcome, StoreError> {
         let feed = match self.store.feed(feed_id).await {
             Ok(feed) => feed,
             Err(StoreError::NotFound) => return Ok(Outcome::Gone),
@@ -184,9 +220,13 @@ impl Refresher {
             },
             None => vec![feed.url.clone()],
         };
-        let validators = Validators {
-            etag: feed.etag.clone(),
-            last_modified: feed.last_modified.clone(),
+        let validators = if force {
+            Validators::default()
+        } else {
+            Validators {
+                etag: feed.etag.clone(),
+                last_modified: feed.last_modified.clone(),
+            }
         };
         let _permit = self.hosts.acquire(&urls[0]).await;
 

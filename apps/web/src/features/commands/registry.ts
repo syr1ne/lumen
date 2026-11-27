@@ -234,6 +234,7 @@ export const COMMANDS = [
   { id: "sub.expand_all", label: "command.expand_all", category: "subscriptions", keys: ["shift+e"] },
   { id: "sub.manager", label: "command.feed_manager", category: "subscriptions", keys: [] },
   { id: "sub.move", label: "command.move_to_folder", category: "subscriptions", keys: [] },
+  { id: "sub.refetch", label: "command.refetch", category: "subscriptions", keys: [] },
   // No default key: browsers keep Mod+Shift+R for a hard reload. The
   // desktop app's File menu gives it Mod+Shift+R.
   { id: "app.refresh_all", label: "command.refresh_all", category: "subscriptions", keys: [] },

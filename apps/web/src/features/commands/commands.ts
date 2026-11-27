@@ -20,21 +20,17 @@ import {
   groupByDate,
   layout,
   picturesImageOnly,
-  picturesMasonry,
   setGroupByDate,
   setLayout,
   setPicturesImageOnly,
-  setPicturesMasonry,
   setShowShorts,
   setSidebarHidden,
   setSidebarSide,
-  setSortOrder,
   setTheme,
   setUnreadOnly,
   showShorts,
   sidebarHidden,
   sidebarSide,
-  sortOrder,
   toggleTheme,
   unreadOnly,
 } from "../../lib/prefs";
@@ -60,7 +56,7 @@ import {
   setSmartDialog,
 } from "../layout/ui";
 import { visibleViews } from "../layout/views";
-import { refreshFeeds, refreshScope } from "../library/actions";
+import { refetchSubscription, refreshFeeds, refreshScope } from "../library/actions";
 import { collapseAll, collapsed, expandAll, selectedIds, toggleFolder } from "../library/sidebarState";
 import { buildTree } from "../library/tree";
 import { rateLabel } from "../media/PlayerBar";
@@ -81,6 +77,7 @@ import {
 import { copyEntry, openGallery, shareEntry } from "../reader/actions";
 import { openExternal } from "../reader/links";
 import { pointedEntry, quickLook, setQuickLook } from "../reader/peek";
+import { toggleMasonry, toggleOrder } from "../timeline/display";
 import { runProvided } from "./handlers";
 import { scopeRow, stepRow, stepView, type TreeKey, visibleRows } from "./nav";
 import { COMMANDS, type CommandDef, type CommandId, type Pane } from "./registry";
@@ -403,9 +400,9 @@ export function useCommands(state: ReaderState, timeline: () => TimelineHandle |
     "timeline.unread": () => setUnreadOnly(!unreadOnly()),
     "timeline.search": () => setSearchOpen(true),
     "timeline.shorts": () => setShowShorts(!showShorts()),
-    "timeline.sort": () => setSortOrder(sortOrder() === "oldest" ? "newest" : "oldest"),
+    "timeline.sort": () => toggleOrder(state.scope(), library()),
     "timeline.group_date": () => setGroupByDate(!groupByDate()),
-    "timeline.masonry": () => setPicturesMasonry(!picturesMasonry()),
+    "timeline.masonry": () => toggleMasonry(state.scope(), library()),
     "timeline.images_only": () => setPicturesImageOnly(!picturesImageOnly()),
     "app.undo": () => undoLast(),
     "sub.edit": () => {
@@ -428,6 +425,11 @@ export function useCommands(state: ReaderState, timeline: () => TimelineHandle |
     "sub.collapse_all": () => collapseAll(library()?.folders.map((f) => f.id) ?? []),
     "sub.expand_all": () => expandAll(),
     "sub.manager": () => setFeedManagerOpen(true),
+    "sub.refetch": () => {
+      const row = needRow();
+      const sub = row?.kind === "feed" ? currentSub() : undefined;
+      if (sub) void refetchSubscription(sub);
+    },
     "sub.move": () => {
       // The sidebar's selection, else the feed or folder at the cursor / on screen.
       const subs = selectedIds("s");

@@ -81,12 +81,12 @@ impl Worker {
     async fn run_job(&self, job: Job) {
         let result = match job.kind.as_str() {
             REFRESH_FEED => match serde_json::from_value::<RefreshFeed>(job.payload.clone()) {
-                Ok(p) => self
-                    .refresher
-                    .refresh(p.feed_id)
-                    .await
-                    .map(|outcome| tracing::debug!(feed_id = p.feed_id, ?outcome, "refreshed"))
-                    .map_err(|e| e.to_string()),
+                Ok(p) => match p.report_to {
+                    Some(user) => self.refresher.refetch_for(p.feed_id, user).await,
+                    None => self.refresher.refresh_with(p.feed_id, p.force).await,
+                }
+                .map(|outcome| tracing::debug!(feed_id = p.feed_id, ?outcome, "refreshed"))
+                .map_err(|e| e.to_string()),
                 Err(e) => Err(format!("bad payload: {e}")),
             },
             FULL_TEXT => match serde_json::from_value::<FullText>(job.payload.clone()) {

@@ -9,7 +9,7 @@ import { Icon } from "../../components/Icon";
 import { Spot } from "../../components/Spot";
 import { dateTime, relativeTime, t } from "../../i18n";
 import { textParagraph } from "../../lib/html";
-import { autoplayVideo, expandSocial, picturesImageOnly, picturesMasonry } from "../../lib/prefs";
+import { autoplayVideo, expandSocial, picturesImageOnly } from "../../lib/prefs";
 import { currentRules, highlightDom } from "../../lib/spotlight";
 import { Favicon } from "../library/Sidebar";
 import { feedHtmlClick, prepareHtml } from "../media/article";
@@ -27,6 +27,7 @@ import {
 } from "../media/media";
 import { ensurePlayback, playbackOf } from "../media/playback";
 import { episode, playFromList, playing } from "../media/player";
+import { masonryOn } from "./display";
 import { EntryActions } from "./EntryActions";
 
 export interface CardProps {
@@ -369,7 +370,7 @@ export function PictureTile(props: CardProps) {
   // square until then.
   const [loaded, setLoaded] = createSignal<string>();
   const ratio = () => {
-    if (!picturesMasonry()) return undefined;
+    if (!masonryOn()) return undefined;
     const first = media()[0];
     return first?.width && first.height ? `${first.width} / ${first.height}` : (loaded() ?? "1 / 1");
   };
@@ -378,7 +379,7 @@ export function PictureTile(props: CardProps) {
     if (!openStream(props.entry, "pictures")) props.onOpen();
   };
   return (
-    <div class="tile-wrap" data-masonry={picturesMasonry() ? "" : undefined}>
+    <div class="tile-wrap" data-masonry={masonryOn() ? "" : undefined}>
       <button
         type="button"
         class="tile picture"

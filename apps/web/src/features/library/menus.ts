@@ -34,6 +34,7 @@ import {
   bulk,
   copyText,
   deleteFolderWithUndo,
+  refetchSubscription,
   refreshFeeds,
   refreshSubscription,
   unsubscribeWithUndo,
@@ -153,6 +154,7 @@ export function feedMenu(ctx: MenuContext, sub: Subscription): MenuSpec {
       run: () => void markAllRead(ctx.qc, { scope: "feed", id: sub.feed_id }),
     },
     { label: t("feed.refresh"), icon: "refresh", run: () => void refreshSubscription(sub.id) },
+    { label: t("refetch.menu"), run: () => void refetchSubscription(sub) },
     {
       label: t("feed.edit_menu"),
       icon: "edit",

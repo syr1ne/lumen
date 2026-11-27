@@ -6,9 +6,10 @@ import { useLocation, useNavigate, useParams, useSearchParams } from "@solidjs/r
 import { createMemo } from "solid-js";
 import type { Library, SmartFolder } from "../../api/client";
 import type { MarkReadScope, TimelineFilter } from "../../api/queries";
+import { useLibrary } from "../../api/queries";
 import { t } from "../../i18n";
-import { sortOrder, unreadOnly } from "../../lib/prefs";
-import { folderSubtree } from "../library/tree";
+import { type SortOrder, sortOrder, unreadOnly } from "../../lib/prefs";
+import { folderSubtree, scopeFolderSetting } from "../library/tree";
 
 export type Scope =
   | { kind: "all" }
@@ -152,6 +153,12 @@ export function scopeView(s: Scope, library: Library | undefined, smart?: SmartF
   return VIEW.articles;
 }
 
+/** The entry order a list uses: its folder's (Edit folder), else the account's. */
+export function effectiveOrder(s: Scope, library: Library | undefined): SortOrder {
+  const folder = scopeFolderSetting(library, s, "entry_order");
+  return folder === "oldest" || folder === "newest" ? folder : sortOrder();
+}
+
 export function useReaderState() {
   const params = useParams<{
     feedId?: string;
@@ -163,6 +170,7 @@ export function useReaderState() {
   const location = useLocation();
   const navigate = useNavigate();
   const [search, setSearch] = useSearchParams<{ entry?: string; q?: string }>();
+  const library = useLibrary();
 
   const scope = createMemo<Scope>(() => {
     if (params.feedId) return { kind: "feed", feedId: Number(params.feedId) };
@@ -188,7 +196,7 @@ export function useReaderState() {
       // Search results keep newest first (legacy hid the sort while searching).
       return q
         ? { ...scopeFilter(s, false, false), q }
-        : scopeFilter(s, unreadOnly(), sortOrder() === "oldest");
+        : scopeFilter(s, unreadOnly(), effectiveOrder(s, library.data) === "oldest");
     },
     undefined,
     { equals: (a, b) => JSON.stringify(a) === JSON.stringify(b) },

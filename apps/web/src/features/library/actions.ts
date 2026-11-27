@@ -5,6 +5,7 @@
 
 import type { QueryClient } from "@tanstack/solid-query";
 import { api, type Folder, type Library, type Schemas, type Subscription, unwrap } from "../../api/client";
+import { type FeedRefreshed, onFeedRefreshed } from "../../api/events";
 import { keys, refreshReading } from "../../api/queries";
 import { toast, toastError } from "../../components/Toasts";
 import { t } from "../../i18n";
@@ -124,6 +125,8 @@ export function folderSnapshots(library: Library, id: number): Schemas["FolderSn
       refresh_interval_secs: f.refresh_interval_secs ?? null,
       full_text: f.full_text ?? null,
       hide_from_all: f.hide_from_all ?? null,
+      entry_order: f.entry_order ?? null,
+      pictures_layout: f.pictures_layout ?? null,
     }));
 }
 
@@ -225,6 +228,51 @@ export async function refreshSubscription(id: number): Promise<void> {
     toastError(err);
   }
 }
+
+/** Feeds whose re-fetch result we're waiting for, and when each gives up. */
+const refetching = new Map<number, ReturnType<typeof setTimeout>>();
+
+/** What a finished re-fetch says (legacy state.rs:1803-1823). */
+export function refetchMessage(e: Pick<FeedRefreshed, "new_entries" | "error">): string {
+  if (e.error) return t("refetch.failed", { error: e.error });
+  const n = e.new_entries ?? 0;
+  if (n === 0) return t("refetch.up_to_date");
+  return n === 1 ? t("refetch.new_one") : t("refetch.new_many", { n });
+}
+
+/**
+ * Fetches a feed again ignoring HTTP caches, and toasts the result when
+ * the server reports it ("3 new entries", "up to date", or the error).
+ */
+export async function refetchSubscription(
+  sub: Pick<Subscription, "id" | "feed_id" | "title">,
+): Promise<void> {
+  try {
+    await unwrap(
+      api.POST("/api/v1/subscriptions/{id}/refresh", {
+        params: { path: { id: sub.id }, query: { force: true } },
+      }),
+    );
+  } catch (err) {
+    toastError(err);
+    return;
+  }
+  toast({ title: t("refetch.started", { name: sub.title }) });
+  clearTimeout(refetching.get(sub.feed_id));
+  // No answer within two minutes (no live stream): stop waiting.
+  refetching.set(
+    sub.feed_id,
+    setTimeout(() => refetching.delete(sub.feed_id), 120_000),
+  );
+}
+
+onFeedRefreshed((e) => {
+  const timer = refetching.get(e.feed_id);
+  if (timer === undefined) return;
+  clearTimeout(timer);
+  refetching.delete(e.feed_id);
+  toast({ title: refetchMessage(e), error: !!e.error });
+});
 
 /** Copies text and says so (only once the clipboard took it). */
 export async function copyText(text: string, done: string): Promise<void> {
