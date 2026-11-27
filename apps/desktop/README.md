@@ -24,16 +24,38 @@ mode.
   (`lumen://event`). It recounts unread entries after each burst, so the
   tray tooltip and the Dock or taskbar badge stay right with the window
   closed.
-- **Tray:** open and quit, in the app's language (the page sends the labels).
-  Closing the window keeps Lumen in the tray; this can be turned off in
-  Settings › Desktop app.
+- **Notifications:** a rule's "notify me" (`notify` event) shows a system
+  notification while the window is hidden or in the background (at most
+  four a minute); clicking it opens the entry. Off switch in Settings ›
+  Desktop app, next to the one for the Dock or taskbar badge.
+- **App menu** (`src/menu.rs`): the macOS menu bar, a window menu on
+  Windows and Linux (without the editing items, which the web view
+  handles). Most items emit `lumen://command` with a command id from the
+  web command registry and the page runs it; Reload, Always on Top, Check
+  for Updates…, the website and Quit are the shell's. Its texts come from
+  the page (`set_menu_labels`, the locales' `shell.*` keys).
+- **Tray:** the unread count, open, "Refresh all feeds" (`POST
+  /api/v1/refresh` with the shell's own connection, so it works with the
+  window closed) and quit, in the app's language (the page sends the
+  labels). Closing the window keeps Lumen in the tray; this can be turned
+  off in Settings › Desktop app.
+- **Saving files:** OPML exports (`export_opml`) and files the page makes
+  (the account's data, rules, quote cards: `save_export`, raw bytes) go to
+  Downloads under a cleaned-up name, never over an existing file or
+  through a symlink, and only as json, opml, xml, png, txt, csv or md.
 - **Deep links:** `feed:` and `lumen://subscribe?url=…` open the add-feed
   dialog, and `lumen://entry/<id>` opens an entry. One instance runs at a
   time.
-- **Start at login:** off by default; a toggle in Settings.
+- **Start at login:** off by default; a toggle in Settings. A login launch
+  passes `--hidden` and stays in the tray.
 - **Window size and position** are remembered.
 - **Auto-update:** signed, through GitHub Releases. Only builds that have
   the updater's public key compiled in (`LUMEN_UPDATER_PUBKEY`) contain it.
+  They check 20 seconds after start when the last check is a day old, then
+  daily (`src/updates.rs`); a new version shows a "Restart to update"
+  toast, and nothing installs without that click.
+- **CSP:** like the web app's, media may load over plain `http:` (podcast
+  enclosures on old hosts); pictures stay `https:`.
 - **Capabilities:** `capabilities/default.json` grants the window only
   `core:event:allow-listen`/`allow-unlisten` and the shell's own commands;
   a test checks the exact list. The CSP allows no
