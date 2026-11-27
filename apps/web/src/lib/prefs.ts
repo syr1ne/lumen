@@ -116,7 +116,8 @@ export const [showShorts, setShowShorts] = pref("showShorts", false, isBool);
 export const [accent, setAccent] = pref("accent", "", isString);
 /** Interface size (page zoom). */
 export const UI_SCALES = [0.9, 1, 1.1, 1.2] as const;
-export const [uiScale, setUiScale] = pref("uiScale", 1, inRange(0.8, 1.3));
+/** Smaller (90%) by default. */
+export const [uiScale, setUiScale] = pref("uiScale", 0.9, inRange(0.8, 1.3));
 /** Fonts: "" for the default, `sans`, `serif`, `mono` or a font's name. */
 export const [uiFont, setUiFont] = pref("uiFont", "", isString);
 export const [dateFormat, setDateFormat] = pref<DateFormat>("dateFormat", "", oneOf("", "ymd", "dmy", "mdy"));

@@ -28,8 +28,8 @@
   --mono: "Geist Mono", ui-monospace, "SF Mono", Menlo, Consolas, monospace;
   --reading: "Iowan Old Style", Charter, ui-serif, Georgia, "Hiragino Mincho ProN", "Songti SC", serif;
   /* Grid cells: the hit target of every button. */
-  --cell: 48px;
-  --cell-tall: 56px;
+  --cell: 44px;
+  --cell-tall: 52px;
   --strip: 44px;
   --ease: cubic-bezier(0.2, 0.7, 0.2, 1);
   --fast: 160ms;
@@ -40,8 +40,8 @@
 
 @media (pointer: coarse) {
   :root {
-    --cell: 52px;
-    --cell-tall: 60px;
+    --cell: 48px;
+    --cell-tall: 56px;
   }
 }
 

@@ -296,7 +296,7 @@ export function Appearance() {
         <AccentSetting />
         <Choice<number>
           label={t("appearance.ui_size")}
-          value={UI_SCALES.find((s) => Math.abs(s - uiScale()) < 0.01) ?? 1}
+          value={UI_SCALES.find((s) => Math.abs(s - uiScale()) < 0.01) ?? 0.9}
           onChange={setUiScale}
           options={UI_SCALES.map((s) => ({
             value: s,
