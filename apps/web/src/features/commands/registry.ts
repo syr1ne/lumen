@@ -179,6 +179,25 @@ export const COMMANDS = [
   { id: "entry.later", label: "command.toggle_later", category: "entry", keys: ["b"] },
   { id: "entry.browser", label: "command.open_original", category: "entry", keys: ["v"] },
   { id: "entry.full_text", label: "command.full_text", category: "entry", keys: ["f"] },
+  // Reader extras (batch B3). The website view (`w`) opens the page in the
+  // browser: the CSPs' frame-src allows only video players.
+  { id: "entry.website", label: "command.website", category: "entry", keys: ["w"] },
+  { id: "entry.copy_link", label: "command.copy_link", category: "entry", keys: ["c", "mod+shift+c"] },
+  { id: "entry.copy_title", label: "command.copy_title", category: "entry", keys: ["mod+shift+b"] },
+  { id: "entry.copy_title_link", label: "command.copy_title_link", category: "entry", keys: [] },
+  { id: "entry.copy_markdown", label: "command.copy_markdown", category: "entry", keys: [] },
+  { id: "entry.share", label: "command.share", category: "entry", keys: ["mod+alt+s"] },
+  { id: "entry.print", label: "command.print", category: "entry", keys: ["mod+p"] },
+  { id: "reader.find", label: "command.find", category: "entry", keys: ["mod+f"], pane: "reader" },
+  { id: "entry.toc", label: "command.toc", category: "entry", keys: [] },
+  { id: "entry.gallery", label: "command.gallery", category: "entry", keys: ["i"] },
+  {
+    id: "entry.quick_look",
+    label: "command.quick_look",
+    category: "entry",
+    keys: ["p"],
+    dialog: "dialog.quick-look",
+  },
   { id: "entry.read_above", label: "command.mark_above_read", category: "entry", keys: [] },
   { id: "entry.read_below", label: "command.mark_below_read", category: "entry", keys: [] },
   // Timeline
@@ -237,6 +256,7 @@ export const COMMANDS = [
   { id: "app.settings", label: "command.settings", category: "app", keys: ["mod+,", "g p"], anywhere: true },
   { id: "app.account", label: "command.account", category: "app", keys: [] },
   { id: "app.rules", label: "command.rules", category: "app", keys: [] },
+  { id: "app.toolbar", label: "command.customize_toolbar", category: "app", keys: [] },
   { id: "app.data", label: "command.opml", category: "app", keys: [] },
   { id: "app.new_list", label: "command.new_list", category: "app", keys: [] },
   { id: "app.new_smart", label: "command.new_smart_folder", category: "app", keys: [] },

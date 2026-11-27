@@ -4,12 +4,12 @@
 import { For, Show } from "solid-js";
 import { Icon, type IconName } from "../../components/Icon";
 import { t } from "../../i18n";
-import { type CellChoice, moveCell, orderCells, toggleCell } from "../../lib/cells";
+import { type CellChoice, isHiddenCell, moveCell, orderCells, toggleCell } from "../../lib/cells";
 import { readerTools, setReaderTools, setViewTabs, viewTabs } from "../../lib/prefs";
 import { VIEW_ICONS } from "../layout/Chrome";
 import { VIEW, VIEW_KEYS } from "../layout/state";
 import { ALL_VIEWS } from "../layout/views";
-import { READER_TOOLS } from "../reader/tools";
+import { HIDDEN_TOOLS, READER_TOOLS } from "../reader/tools";
 
 interface Item<T> {
   id: T;
@@ -24,6 +24,8 @@ function OrderList<T>(props: {
   choice: CellChoice<T>;
   onChange: (c: CellChoice<T>) => void;
   fixed?: T;
+  /** Items hidden until people show them. */
+  defaultHidden?: readonly T[];
 }) {
   const ordered = () =>
     orderCells(
@@ -33,13 +35,13 @@ function OrderList<T>(props: {
     );
   const item = (id: T) => props.items.find((i) => i.id === id);
   const move = (i: number, delta: number) =>
-    props.onChange({ order: moveCell(ordered(), i, delta, props.fixed), hidden: props.choice.hidden });
+    props.onChange({ ...props.choice, order: moveCell(ordered(), i, delta, props.fixed) });
   return (
     <ol class="order-list" aria-label={props.label}>
       <For each={ordered()}>
         {(id, i) => {
           const it = () => item(id);
-          const hidden = () => props.choice.hidden.includes(id) && id !== props.fixed;
+          const hidden = () => isHiddenCell(props.choice, id, props.defaultHidden) && id !== props.fixed;
           const first = () => i() === (props.fixed === undefined ? 0 : 1);
           return (
             <li data-hidden={hidden() ? "" : undefined}>
@@ -80,7 +82,7 @@ function OrderList<T>(props: {
                   class="toggle"
                   aria-pressed={!hidden()}
                   aria-label={t("appearance.show_item", { name: it()?.label ?? "" })}
-                  onClick={() => props.onChange(toggleCell(props.choice, id, hidden()))}
+                  onClick={() => props.onChange(toggleCell(props.choice, id, hidden(), props.defaultHidden))}
                 >
                   {hidden() ? t("appearance.hidden") : t("appearance.shown")}
                 </button>
@@ -104,6 +106,7 @@ export function ReaderToolbarSettings() {
         items={items()}
         choice={readerTools()}
         onChange={setReaderTools}
+        defaultHidden={HIDDEN_TOOLS}
       />
     </section>
   );

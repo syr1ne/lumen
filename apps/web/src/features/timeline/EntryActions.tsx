@@ -1,6 +1,6 @@
 // Star, read later and read / unread for one entry, on list rows (shown on
-// hover or keyboard focus), tiles (the same, over the picture) and Social
-// cards (always shown, with "open the original").
+// hover or keyboard focus, with quick look), tiles (the same, over the
+// picture) and Social cards (always shown, with "open the original").
 
 import { useQueryClient } from "@tanstack/solid-query";
 import { Show } from "solid-js";
@@ -10,6 +10,7 @@ import { Icon } from "../../components/Icon";
 import { toastError } from "../../components/Toasts";
 import { t } from "../../i18n";
 import { safeUrl } from "../../lib/html";
+import { setQuickLook } from "../reader/peek";
 
 export function EntryActions(props: {
   entry: EntrySummary;
@@ -51,6 +52,17 @@ export function EntryActions(props: {
       >
         <Icon name={props.entry.read_at ? "check" : "circle"} size={16} />
       </button>
+      <Show when={props.variant === "hover"}>
+        <button
+          type="button"
+          class="entry-action"
+          aria-label={t("command.quick_look")}
+          title={t("reader.quick_look_key")}
+          onClick={() => setQuickLook(props.entry.id)}
+        >
+          <Icon name="eye" size={16} />
+        </button>
+      </Show>
       <Show when={original()}>
         {(href) => (
           <a

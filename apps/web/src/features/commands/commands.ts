@@ -74,6 +74,9 @@ import {
   toggleMute,
   toggle as togglePlayer,
 } from "../media/player";
+import { copyEntry, openGallery, shareEntry } from "../reader/actions";
+import { openExternal } from "../reader/links";
+import { pointedEntry, quickLook, setQuickLook } from "../reader/peek";
 import { runProvided } from "./handlers";
 import { folderAndBelow, scopeRow, stepRow, stepView, type TreeKey, visibleRows } from "./nav";
 import { COMMANDS, type CommandDef, type CommandId, type Pane } from "./registry";
@@ -172,6 +175,10 @@ export function useCommands(state: ReaderState, timeline: () => TimelineHandle |
   const markSide = (above: boolean) => {
     const e = needEntry();
     if (e) void timeline()?.markRelative(e.id, above);
+  };
+  const withEntry = (work: (e: EntrySummary) => Promise<void>) => {
+    const e = needEntry();
+    if (e) void work(e).catch(toastError);
   };
   const toggle = (flag: EntryFlag) => {
     const e = needEntry();
@@ -351,7 +358,33 @@ export function useCommands(state: ReaderState, timeline: () => TimelineHandle |
     "entry.star": () => toggle("starred"),
     "entry.read": () => toggle("read"),
     "entry.later": () => toggle("read_later"),
-    "entry.browser": () => openUrl(needEntry()?.url),
+    "entry.browser": () => openExternal(needEntry()?.url),
+    "entry.website": () => openExternal(needEntry()?.url),
+    "entry.copy_link": () => withEntry((e) => copyEntry(e, "link")),
+    "entry.copy_title": () => withEntry((e) => copyEntry(e, "title")),
+    "entry.copy_title_link": () => withEntry((e) => copyEntry(e, "title_link")),
+    "entry.copy_markdown": () => withEntry((e) => copyEntry(e, "markdown")),
+    "entry.share": () => withEntry(shareEntry),
+    "entry.print": () => {
+      if (needEntry()) runProvided("entry.print");
+    },
+    "reader.find": () => {
+      if (needEntry()) runProvided("reader.find");
+    },
+    "entry.toc": () => {
+      if (needEntry()) runProvided("entry.toc");
+    },
+    "entry.gallery": () => {
+      const e = needEntry();
+      // The open article's pictures; an entry still loading has only its media.
+      if (e && !(qc.getQueryData(keys.entry(e.id)) && runProvided("entry.gallery")))
+        openGallery(undefined, e);
+    },
+    "entry.quick_look": () => {
+      if (quickLook() !== undefined) return setQuickLook(undefined);
+      const id = pointedEntry() ?? needEntry()?.id;
+      if (id !== undefined) setQuickLook(id);
+    },
     "entry.read_above": () => markSide(true),
     "entry.read_below": () => markSide(false),
     "entry.full_text": () => {
@@ -435,6 +468,11 @@ export function useCommands(state: ReaderState, timeline: () => TimelineHandle |
     "app.settings": () => navigate("/settings"),
     "app.account": () => navigate("/settings/account"),
     "app.rules": () => navigate("/settings/rules"),
+    "app.toolbar": () => {
+      navigate("/settings/appearance");
+      // The editor is further down the page.
+      setTimeout(() => document.getElementById("toolbar-h")?.scrollIntoView({ block: "start" }), 50);
+    },
     "app.data": () => navigate("/settings/library"),
     "app.new_list": () => setListDialog("new"),
     "app.new_smart": () => setSmartDialog("new"),

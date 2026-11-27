@@ -56,8 +56,11 @@ test("audio: play button, transcript and the player bar", async ({ page }) => {
   await page.goto("/view/4");
   await page.getByText("Episode one", { exact: true }).click();
   const reader = page.getByRole("region", { name: "Reader" });
+  // Show notes first; the transcript has its own tab (legacy reader.rs:570-575).
+  await reader.getByRole("tab", { name: "Transcript" }).click();
   const transcript = reader.getByRole("region", { name: "Transcript" });
-  await expect(transcript.getByText("Welcome to the show.")).toBeVisible();
+  // The server fetches the transcript from the feed's host on first request.
+  await expect(transcript.getByText("Welcome to the show.")).toBeVisible({ timeout: 15_000 });
   await expect(transcript.getByText("Ana:")).toBeVisible();
   await reader.getByRole("button", { name: "Play episode" }).click();
   const player = page.getByRole("region", { name: "Podcast player" });
