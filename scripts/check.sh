@@ -24,7 +24,8 @@ trap cleanup EXIT
 step() { printf '\n\033[1m▶ %s\033[0m\n' "$*"; }
 free_port() { python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1",0)); print(s.getsockname()[1])'; }
 
-# A throwaway Postgres; prints its URL.
+# A throwaway Postgres; its URL goes to PG_URL. Called directly (not in
+# `$(…)`), so its cleanup reaches the EXIT trap and the container is removed.
 start_postgres() {
   local port name
   port=$(free_port)
@@ -37,7 +38,7 @@ start_postgres() {
     sleep 1
   done
   sleep 1
-  echo "postgres://lumen:lumen@127.0.0.1:$port/lumen"
+  PG_URL="postgres://lumen:lumen@127.0.0.1:$port/lumen"
 }
 
 check_server() {
@@ -47,7 +48,10 @@ check_server() {
   cargo clippy --workspace --all-targets --locked -- -D warnings
   step "server: tests"
   local url=${DATABASE_URL:-}
-  [ -z "$url" ] && url=$(start_postgres)
+  if [ -z "$url" ]; then
+    start_postgres
+    url=$PG_URL
+  fi
   DATABASE_URL=$url cargo test --workspace --locked --no-fail-fast
   step "server: openapi.json is current"
   cargo run --locked -q -p lumen-server -- openapi | diff -u openapi.json -
@@ -93,7 +97,8 @@ check_e2e() {
   pnpm build
   pnpm exec playwright install chromium
   local url port log
-  url=$(start_postgres)
+  start_postgres
+  url=$PG_URL
   port=$(free_port)
   log=$(mktemp)
   DATABASE_URL=$url LUMEN_LISTEN=127.0.0.1:$port LUMEN_WEB_DIR="$ROOT/apps/web/dist" \
