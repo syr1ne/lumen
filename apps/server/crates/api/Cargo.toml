@@ -12,7 +12,7 @@ publish = false
 workspace = true
 
 [dependencies]
-lumen-core.workspace = true
+lumen-core = { workspace = true, features = ["openapi"] }
 lumen-store = { workspace = true, features = ["openapi"] }
 argon2.workspace = true
 axum.workspace = true

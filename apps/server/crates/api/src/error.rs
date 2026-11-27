@@ -98,6 +98,7 @@ impl From<StoreError> for ApiError {
                 format!("{what} already exists"),
             ),
             StoreError::Invalid(message) => Self::invalid(message),
+            StoreError::Stale(message) => Self::new(StatusCode::CONFLICT, "stale", message),
             other => Self::internal(other),
         }
     }

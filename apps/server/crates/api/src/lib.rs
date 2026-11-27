@@ -20,7 +20,9 @@ pub mod lists;
 pub mod media;
 pub mod meta;
 pub mod public;
+pub mod rules;
 pub mod settings;
+pub mod smart_folders;
 
 use std::{ops::Deref, sync::Arc};
 
@@ -73,6 +75,9 @@ pub struct Inner {
     pub limits: limits::RateLimits,
     /// Woken when a job is queued, so the worker doesn't wait for its poll.
     pub job_wakeup: Arc<Notify>,
+    /// Compiled rules per user; the refresh worker shares it
+    /// (`AppState::rules.clone()`).
+    pub rules: rules::RuleCache,
 }
 
 impl Deref for AppState {
@@ -100,6 +105,7 @@ impl AppState {
             events,
             limits: limits::RateLimits::default(),
             job_wakeup,
+            rules: rules::RuleCache::default(),
         }))
     }
 
@@ -201,6 +207,29 @@ pub fn router(state: AppState) -> Router {
         .route("/entries/{id}/fulltext", post(media::full_text))
         .route("/entries/{id}/transcript", get(media::transcript))
         .route("/proxy/image", get(media::image))
+        .route("/rules", get(rules::list_rules).post(rules::create_rule))
+        .route("/rules/test", post(rules::test_rule))
+        .route(
+            "/rules/{id}",
+            get(rules::get_rule)
+                .put(rules::update_rule)
+                .delete(rules::delete_rule),
+        )
+        .route("/rules/{id}/run", post(rules::run_rule))
+        .route(
+            "/smart-folders",
+            get(smart_folders::list_smart_folders).post(smart_folders::create_smart_folder),
+        )
+        .route(
+            "/smart-folders/counts",
+            get(smart_folders::smart_folder_counts),
+        )
+        .route(
+            "/smart-folders/{id}",
+            get(smart_folders::get_smart_folder)
+                .put(smart_folders::update_smart_folder)
+                .delete(smart_folders::delete_smart_folder),
+        )
         .route("/events", get(events::events))
         .fallback(|| async { error::ApiError::not_found() });
     Router::new()
@@ -243,6 +272,11 @@ pub fn router(state: AppState) -> Router {
         public::subscribe_all,
         entries::list_entries, entries::get_entry, entries::set_state, entries::mark_read,
         media::full_text, media::transcript, media::image,
+        rules::list_rules, rules::get_rule, rules::create_rule, rules::update_rule,
+        rules::delete_rule, rules::test_rule, rules::run_rule,
+        smart_folders::list_smart_folders, smart_folders::get_smart_folder,
+        smart_folders::create_smart_folder, smart_folders::update_smart_folder,
+        smart_folders::delete_smart_folder, smart_folders::smart_folder_counts,
         events::events,
     ),
     tags(
@@ -254,6 +288,8 @@ pub fn router(state: AppState) -> Router {
         (name = "lists", description = "Your lists of feeds and their public links"),
         (name = "public", description = "Public list pages (no sign-in) and subscribing to a list"),
         (name = "entries", description = "Timeline, reader and entry state"),
+        (name = "rules", description = "Automatic actions on new entries, and rewrites"),
+        (name = "smart_folders", description = "Saved queries with their own timeline"),
         (name = "events", description = "Live updates (Server-Sent Events)"),
     )
 )]
@@ -306,6 +342,8 @@ mod tests {
             "/api/v1/subscriptions/{id}/refresh",
             "/api/v1/lists/{id}/feeds/order",
             "/api/v1/public/lists/{slug}/feed.xml",
+            "/api/v1/rules/{id}/run",
+            "/api/v1/smart-folders/counts",
         ] {
             assert!(paths.iter().any(|p| *p == expected), "{expected} missing");
         }

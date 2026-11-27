@@ -14,6 +14,8 @@ use crate::{
     auth::CurrentUser,
     error::{ApiError, ApiResult, ErrorBody},
     events::Event,
+    rules::{rewrite_entry, rewrite_summaries},
+    smart_folders,
 };
 
 const DEFAULT_PAGE: i64 = 50;
@@ -48,6 +50,11 @@ pub struct EntryListQuery {
     /// also matches substrings of the title and summary. Trimmed and cut to
     /// 200 characters; empty means no search.
     pub q: Option<String>,
+    /// A smart folder's timeline. Combines only with `unread`, `cursor` and
+    /// `limit`. Its pages are filled by checking at most 5,000 entries per
+    /// request, so a page can be shorter than `limit` (even empty) and still
+    /// have a `next_cursor`: keep paging until it is absent.
+    pub smart_folder_id: Option<i64>,
     /// `next_cursor` from the previous page.
     pub cursor: Option<String>,
     /// Page size, 1 to 200 (default 50).
@@ -67,6 +74,9 @@ pub struct StateChange {
     pub read: Option<bool>,
     pub starred: Option<bool>,
     pub read_later: Option<bool>,
+    /// Hide from lists and unread counts (as a rule's "hide" does), or show
+    /// again.
+    pub hidden: Option<bool>,
 }
 
 #[derive(Debug, Serialize, ToSchema)]
@@ -100,8 +110,8 @@ pub struct MarkedRead {
 }
 
 /// A cursor is `<sort_at in microseconds>_<id>`.
-fn encode_cursor(entry: &EntrySummary) -> String {
-    cursor(entry.sort_at, entry.id)
+pub(crate) fn encode_cursor(sort_at: DateTime<Utc>, id: i64) -> String {
+    cursor(sort_at, id)
 }
 
 pub(crate) fn cursor(sort_at: DateTime<Utc>, id: i64) -> String {
@@ -126,6 +136,25 @@ pub async fn list_entries(
 ) -> ApiResult<Json<EntryPage>> {
     let limit = q.limit.unwrap_or(DEFAULT_PAGE).clamp(1, MAX_PAGE);
     let search = q.q.as_deref().and_then(search_text);
+    if let Some(id) = q.smart_folder_id {
+        if q.feed_id.is_some()
+            || q.folder_id.is_some()
+            || q.list_id.is_some()
+            || q.view.is_some()
+            || q.starred
+            || q.read_later
+            || search.is_some()
+        {
+            return Err(ApiError::invalid(
+                "a smart folder can only be combined with unread",
+            ));
+        }
+        let before = q.cursor.as_deref().map(decode_cursor).transpose()?;
+        let size = usize::try_from(limit).unwrap_or(1);
+        let mut page = smart_folders::page(&s, me.id, id, q.unread, before, size).await?;
+        rewrite_summaries(&s, me.id, &mut page.entries).await?;
+        return Ok(Json(page));
+    }
     if let Some(list_id) = q.list_id {
         // Someone else's list is "not found", not an empty timeline.
         s.store.list(me.id, list_id).await?;
@@ -147,14 +176,18 @@ pub async fn list_entries(
     let mut entries = s.store.entries(me.id, &query).await?;
     let more = entries.len() as i64 > limit;
     entries.truncate(usize::try_from(limit).unwrap_or(usize::MAX));
-    let next_cursor = more.then(|| entries.last().map(encode_cursor)).flatten();
+    let next_cursor = more
+        .then(|| entries.last().map(|e| encode_cursor(e.sort_at, e.id)))
+        .flatten();
+    rewrite_summaries(&s, me.id, &mut entries).await?;
     Ok(Json(EntryPage {
         entries,
         next_cursor,
     }))
 }
 
-/// One entry with its content, for the reader.
+/// One entry with its content, for the reader. Hidden entries open too
+/// (`hidden_at` is set).
 #[utoipa::path(get, path = "/api/v1/entries/{id}", tag = "entries",
     params(("id" = i64, Path)),
     responses((status = 200, body = Entry), (status = 404, body = ErrorBody)))]
@@ -163,7 +196,9 @@ pub async fn get_entry(
     me: CurrentUser,
     Path(id): Path<i64>,
 ) -> ApiResult<Json<Entry>> {
-    Ok(Json(s.store.entry(me.id, id).await?))
+    let mut entry = s.store.entry(me.id, id).await?;
+    rewrite_entry(&s, me.id, &mut entry).await?;
+    Ok(Json(entry))
 }
 
 /// Mark entries read or unread, starred or not, saved for later or not.
@@ -182,7 +217,12 @@ pub async fn set_state(
         starred: body.starred,
         read_later: body.read_later,
     };
-    let ids = s.store.set_entry_state(me.id, &body.ids, patch).await?;
+    let mut ids = s.store.set_entry_state(me.id, &body.ids, patch).await?;
+    if let Some(hidden) = body.hidden {
+        ids.extend(s.store.set_hidden(me.id, &body.ids, hidden).await?);
+        ids.sort_unstable();
+        ids.dedup();
+    }
     if !ids.is_empty() {
         s.events
             .send(me.id, Event::EntriesChanged { ids: ids.clone() });
@@ -246,7 +286,10 @@ mod tests {
             starred_at: None,
             read_later_at: None,
         };
-        assert_eq!(decode_cursor(&encode_cursor(&entry)).unwrap(), (at, 42));
+        assert_eq!(
+            decode_cursor(&encode_cursor(entry.sort_at, entry.id)).unwrap(),
+            (at, 42)
+        );
         for bad in ["", "x_1", "1", "1_x", "99999999999999999999_1"] {
             assert!(decode_cursor(bad).is_err(), "{bad}");
         }
