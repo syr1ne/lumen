@@ -4,7 +4,7 @@
 
 import { useNavigate } from "@solidjs/router";
 import { useQueryClient } from "@tanstack/solid-query";
-import { createSignal } from "solid-js";
+import { createSignal, Show } from "solid-js";
 import { ApiError, api, unwrap } from "../../api/client";
 import { keys } from "../../api/queries";
 import { confirmAction } from "../../components/Confirm";
@@ -14,7 +14,9 @@ import { t } from "../../i18n";
 import { leaveThisDevice } from "../../lib/notify";
 import { saveBlob } from "../../lib/save";
 import { useUser } from "../auth/AuthGate";
+import { hiddenUnlocked } from "../hidden/lock";
 import { FieldCell, FormActions } from "./forms";
+import { HiddenFeedsSettings } from "./HiddenSettings";
 
 /** A wrong current password reads as such, not as "wrong email or password". */
 function passwordError(e: unknown): unknown {
@@ -166,10 +168,15 @@ function Password() {
 function YourData() {
   const status = useFormStatus();
   const [busy, setBusy] = createSignal(false);
+  const [withHidden, setWithHidden] = createSignal(false);
   const download = async () => {
     setBusy(true);
     await status.run(async () => {
-      const { data, error, response } = await api.GET("/api/v1/account/export", { parseAs: "blob" });
+      const includeHidden = hiddenUnlocked() && withHidden();
+      const { data, error, response } = await api.GET("/api/v1/account/export", {
+        params: { query: includeHidden ? { include_hidden: true } : {} },
+        parseAs: "blob",
+      });
       if (!response.ok || !data) {
         const body = (error ?? {}) as { error?: string; message?: string };
         throw new ApiError(response.status, body.error ?? "http", body.message ?? response.statusText);
@@ -185,6 +192,16 @@ function YourData() {
     <section class="settings-section" aria-labelledby="data-h">
       <h2 id="data-h">{t("account.your_data")}</h2>
       <p class="section-hint">{t("account.export_hint")}</p>
+      <Show when={hiddenUnlocked()}>
+        <label class="check section-hint">
+          <input
+            type="checkbox"
+            checked={withHidden()}
+            onChange={(e) => setWithHidden(e.currentTarget.checked)}
+          />
+          <span>{t("hidden.include_in_export")}</span>
+        </label>
+      </Show>
       <FormStatus ok={status.ok()} error={status.error()} />
       <FormActions>
         <button type="button" class="cell" disabled={busy()} onClick={() => void download()}>
@@ -256,6 +273,7 @@ export function Account() {
       <Profile />
       <Email />
       <Password />
+      <HiddenFeedsSettings />
       <YourData />
       <Leave />
     </div>

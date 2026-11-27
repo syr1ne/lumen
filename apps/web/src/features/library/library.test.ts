@@ -7,13 +7,16 @@ import { clearSelection, selection, selectRange, toggleSelected } from "./sideba
 import {
   allUnread,
   buildTree,
+  categoryLibrary,
   folderChoices,
   folderPath,
   folderSubtree,
   groupBySite,
-  hiddenFromAll,
+  hiddenLibrary,
   inherited,
+  isHiddenSub,
   isSiteGroup,
+  visibleLibrary,
 } from "./tree";
 
 const sub = (id: number, over: Partial<Subscription> = {}): Subscription => ({
@@ -29,6 +32,7 @@ const sub = (id: number, over: Partial<Subscription> = {}): Subscription => ({
   error_count: 0,
   paused: false,
   mute_notifications: false,
+  hidden: false,
   ...over,
 });
 const folder = (id: number, parent: number | null, over: Partial<Folder> = {}): Folder => ({
@@ -37,6 +41,8 @@ const folder = (id: number, parent: number | null, over: Partial<Folder> = {}): 
   name: `F${id}`,
   sort_order: id,
   created_at: `2026-11-0${id}T00:00:00Z`,
+  category: 0,
+  hidden: false,
   ...over,
 });
 const lib = (folders: Folder[], subscriptions: Subscription[]): Library => ({
@@ -77,30 +83,75 @@ describe("tree options", () => {
 
 describe("inherited settings", () => {
   const folders = [
-    folder(1, null, { hide_from_all: true, refresh_interval_secs: 3600, default_view: 2 }),
-    folder(2, 1, { hide_from_all: false }),
+    folder(1, null, { refresh_interval_secs: 3600, full_text: true }),
+    folder(2, 1, { full_text: false }),
     folder(3, 2),
   ];
 
   it("takes the nearest folder's value", () => {
     const l = lib(folders, []);
     expect(inherited(l, 3, "refresh_interval_secs")).toBe(3600);
-    expect(inherited(l, 3, "hide_from_all")).toBe(false);
-    expect(inherited(l, 1, "hide_from_all")).toBe(true);
-    expect(inherited(l, 3, "full_text")).toBeUndefined();
-    expect(inherited(l, null, "default_view")).toBeUndefined();
+    expect(inherited(l, 3, "full_text")).toBe(false);
+    expect(inherited(l, 1, "full_text")).toBe(true);
+    expect(inherited(l, 3, "entry_order")).toBeUndefined();
+    expect(inherited(l, null, "refresh_interval_secs")).toBeUndefined();
+  });
+});
+
+describe("category groups and hidden feeds", () => {
+  // Articles: folder 1 (feed 1) and feed 2; Videos: folder 2 › 3 (feed 3),
+  // hidden folder 4 (feed 4), hidden feed 5 at the top.
+  const l = lib(
+    [
+      folder(1, null),
+      folder(2, null, { category: 3 }),
+      folder(3, 2, { category: 3 }),
+      folder(4, null, { category: 3, hidden: true }),
+    ],
+    [
+      sub(1, { folder_id: 1, unread_count: 5 }),
+      sub(2, { unread_count: 1 }),
+      sub(3, { folder_id: 3, view_type: 3, unread_count: 2 }),
+      sub(4, { folder_id: 4, view_type: 3, unread_count: 7 }),
+      sub(5, { view_type: 3, unread_count: 4, hidden: true }),
+      sub(6, { folder_id: 3, view_type: 3, unread_count: 8, hidden: true }),
+    ],
+  );
+
+  it("knows what is hidden: marked, or in a hidden folder", () => {
+    expect(l.subscriptions.map((s) => isHiddenSub(l, s))).toEqual([false, false, false, true, true, true]);
   });
 
-  it("leaves feeds hidden from All out of the All counts", () => {
-    const l = lib(folders, [
-      sub(1, { folder_id: 1, unread_count: 5, view_type: 1 }),
-      sub(2, { folder_id: 3, unread_count: 2 }),
-      sub(3, { unread_count: 1, hide_from_all: true }),
-      sub(4, { folder_id: 1, unread_count: 4, hide_from_all: false }),
-    ]);
-    expect(l.subscriptions.map((s) => hiddenFromAll(l, s))).toEqual([true, false, true, false]);
-    expect(allUnread(l)).toEqual({ total: 6, byView: [6, 0, 0, 0, 0, 0] });
-    expect(buildTree(l).unread).toBe(6);
+  it("the All and category tabs list everything but hidden feeds, one tree per category", () => {
+    const shown = visibleLibrary(l);
+    expect(shown.subscriptions.map((s) => s.id)).toEqual([1, 2, 3]);
+    expect(shown.folders.map((f) => f.id)).toEqual([1, 2, 3]);
+    expect(allUnread(shown)).toEqual({ total: 8, byView: [6, 0, 0, 2, 0, 0] });
+    const articles = buildTree(categoryLibrary(shown, 0));
+    expect(articles.folders.map((n) => n.folder.id)).toEqual([1]);
+    expect(articles.subscriptions.map((s) => s.id)).toEqual([2]);
+    expect(articles.unread).toBe(6);
+    const videos = buildTree(categoryLibrary(shown, 3));
+    expect(videos.folders.map((n) => n.folder.id)).toEqual([2]);
+    expect(videos.folders[0]?.children[0]?.subscriptions.map((s) => s.id)).toEqual([3]);
+    expect(buildTree(categoryLibrary(shown, 2)).folders).toEqual([]);
+  });
+
+  it("the Hidden tab lists hidden feeds with the folders they are in", () => {
+    const hidden = hiddenLibrary(l);
+    expect(hidden.subscriptions.map((s) => s.id)).toEqual([4, 5, 6]);
+    // Folder 4 is hidden; 2 › 3 hold hidden feed 6.
+    expect(hidden.folders.map((f) => f.id)).toEqual([2, 3, 4]);
+    const videos = buildTree(categoryLibrary(hidden, 3));
+    expect(videos.unread).toBe(19);
+    expect(videos.subscriptions.map((s) => s.id)).toEqual([5]);
+    expect(buildTree(categoryLibrary(hidden, 0)).subscriptions).toEqual([]);
+  });
+
+  it("folder pickers offer one category's folders", () => {
+    expect(folderChoices(l, undefined, 3).map((c) => c.id)).toEqual([2, 3, 4]);
+    expect(folderChoices(l, undefined, 0).map((c) => c.id)).toEqual([1]);
+    expect(folderChoices(visibleLibrary(l), undefined, 3).map((c) => c.id)).toEqual([2, 3]);
   });
 });
 
@@ -133,7 +184,6 @@ describe("subscription snapshots", () => {
       paused: true,
       mute_notifications: true,
       full_text: true,
-      hide_from_all: null,
     });
     expect(subscriptionSnapshot(s)).toEqual({
       url: "https://s1.example/feed",
@@ -144,7 +194,7 @@ describe("subscription snapshots", () => {
       refresh_interval_secs: 900,
       paused: true,
       full_text: true,
-      hide_from_all: null,
+      hidden: false,
       mute_notifications: true,
     });
   });

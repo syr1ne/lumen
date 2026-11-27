@@ -4,6 +4,7 @@ import { useLibrary } from "../../api/queries";
 import { dateTime, t } from "../../i18n";
 import { downloadOpml } from "../discover/download";
 import type { ExportLayout, ExportRsshub } from "../discover/exportLink";
+import { hiddenUnlocked } from "../hidden/lock";
 import { type DiscoverTab, setDiscover, setEditing, setFeedManagerOpen } from "../layout/ui";
 import { refetchSubscription } from "../library/actions";
 import { folderChoices } from "../library/tree";
@@ -32,6 +33,7 @@ export function LibrarySettings() {
   const [layout, setLayout] = createSignal<ExportLayout>("folders");
   const [rsshub, setRsshub] = createSignal<ExportRsshub>("url");
   const [folder, setFolder] = createSignal<number>();
+  const [withHidden, setWithHidden] = createSignal(false);
   const openDiscover = (tab: DiscoverTab) => {
     navigate("/");
     setDiscover({ tab });
@@ -169,11 +171,28 @@ export function LibrarySettings() {
             <small class="muted"> · {t("opml.rsshub_urls_hint")}</small>
           </span>
         </label>
+        <Show when={hiddenUnlocked()}>
+          <label class="check">
+            <input
+              type="checkbox"
+              checked={withHidden()}
+              onChange={(e) => setWithHidden(e.currentTarget.checked)}
+            />
+            <span>{t("hidden.include_in_export")}</span>
+          </label>
+        </Show>
         <div class="row">
           <button
             type="button"
             class="button"
-            onClick={() => void downloadOpml({ folder: folder(), layout: layout(), rsshub: rsshub() })}
+            onClick={() =>
+              void downloadOpml({
+                folder: folder(),
+                layout: layout(),
+                rsshub: rsshub(),
+                includeHidden: hiddenUnlocked() && withHidden(),
+              })
+            }
           >
             {t("settings.opml_export")}
           </button>

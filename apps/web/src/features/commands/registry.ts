@@ -168,8 +168,9 @@ export const COMMANDS = [
   { id: "go.later", label: "command.go_later", category: "navigate", keys: ["g l"] },
   { id: "go.history", label: "command.go_history", category: "navigate", keys: ["g h"] },
   { id: "go.highlights", label: "command.go_highlights", category: "navigate", keys: ["g n"] },
-  // The palette goes to a view by name; the number keys follow the view
-  // strip's order (Settings › Appearance), so they match what's on screen.
+  // The palette goes to a category by name; the number keys follow the tab
+  // strip's order (All, the categories as Settings › Appearance has them,
+  // then Hidden while unlocked), so they match what's on screen.
   { id: "view.articles", label: "command.view_articles", category: "navigate", keys: [] },
   { id: "view.social", label: "command.view_social", category: "navigate", keys: [] },
   { id: "view.pictures", label: "command.view_pictures", category: "navigate", keys: [] },
@@ -182,6 +183,8 @@ export const COMMANDS = [
   { id: "view.tab4", label: "command.view_tab4", category: "navigate", keys: ["4"], keyOnly: true },
   { id: "view.tab5", label: "command.view_tab5", category: "navigate", keys: ["5"], keyOnly: true },
   { id: "view.tab6", label: "command.view_tab6", category: "navigate", keys: ["6"], keyOnly: true },
+  { id: "view.tab7", label: "command.view_tab7", category: "navigate", keys: ["7"], keyOnly: true },
+  { id: "view.tab8", label: "command.view_tab8", category: "navigate", keys: ["8"], keyOnly: true },
   // Entry
   { id: "entry.star", label: "command.toggle_star", category: "entry", keys: ["s"] },
   { id: "entry.read", label: "command.toggle_read", category: "entry", keys: ["m"] },

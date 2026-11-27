@@ -10,7 +10,7 @@ import { keys, refreshReading } from "../../api/queries";
 import { toast, toastError } from "../../components/Toasts";
 import { t } from "../../i18n";
 import { offerUndo } from "../../lib/undo";
-import { folderSubtree } from "./tree";
+import { folderSubtree, isHiddenFolder } from "./tree";
 
 export type BulkAction = Schemas["BulkAction"];
 
@@ -52,7 +52,7 @@ export function subscriptionSnapshot(s: Subscription): Schemas["SubscriptionSnap
     refresh_interval_secs: s.refresh_interval_secs ?? null,
     paused: s.paused,
     full_text: s.full_text ?? null,
-    hide_from_all: s.hide_from_all ?? null,
+    hidden: s.hidden,
     mute_notifications: s.mute_notifications,
   };
 }
@@ -122,10 +122,10 @@ export function folderSnapshots(library: Library, id: number): Schemas["FolderSn
       sort_order: f.sort_order,
       icon: f.icon ?? null,
       color: f.color ?? null,
-      default_view: f.default_view ?? null,
+      category: f.category,
       refresh_interval_secs: f.refresh_interval_secs ?? null,
       full_text: f.full_text ?? null,
-      hide_from_all: f.hide_from_all ?? null,
+      hidden: f.hidden,
       entry_order: f.entry_order ?? null,
       pictures_layout: f.pictures_layout ?? null,
     }));
@@ -183,6 +183,76 @@ export async function deleteFolderWithUndo(
         toastError(err);
       }
     })();
+  });
+  return true;
+}
+
+/**
+ * Hides feeds (they vanish everywhere until hidden feeds are unlocked) or
+ * shows them again. A feed hidden by its folder comes out of that folder,
+ * to the top level of its category, so it shows. Returns whether it worked.
+ */
+export async function setSubscriptionsHidden(
+  qc: QueryClient,
+  library: Library | undefined,
+  subs: readonly Subscription[],
+  hidden: boolean,
+): Promise<boolean> {
+  if (subs.length === 0) return false;
+  try {
+    const ids = subs.map((s) => s.id);
+    for (let i = 0; i < ids.length; i += 1000) {
+      await bulk(qc, ids.slice(i, i + 1000), { op: "set_hidden", hidden });
+    }
+    const inHiddenFolder = hidden
+      ? []
+      : subs.filter((s) => library && isHiddenFolder(library, s.folder_id)).map((s) => s.id);
+    if (inHiddenFolder.length > 0) await bulk(qc, inHiddenFolder, { op: "move", folder_id: null });
+    await refreshReading(qc);
+  } catch (err) {
+    toastError(err);
+    return false;
+  }
+  const one = subs.length === 1 ? subs[0]?.title : undefined;
+  toast({
+    title: hidden
+      ? one !== undefined
+        ? t("hidden.feed_hidden", { name: one })
+        : t("hidden.feeds_hidden", { n: subs.length })
+      : one !== undefined
+        ? t("hidden.feed_shown", { name: one })
+        : t("hidden.feeds_shown", { n: subs.length }),
+  });
+  return true;
+}
+
+/**
+ * Hides a folder (and everything inside it), or shows it again; a folder
+ * inside a hidden folder moves to the top level to show.
+ */
+export async function setFolderHidden(
+  qc: QueryClient,
+  library: Library | undefined,
+  folder: Folder,
+  hidden: boolean,
+): Promise<boolean> {
+  const out = !hidden && library !== undefined && isHiddenFolder(library, folder.parent_id);
+  try {
+    await unwrap(
+      api.PATCH("/api/v1/folders/{id}", {
+        params: { path: { id: folder.id } },
+        body: { hidden, ...(out && { parent_id: null }) },
+      }),
+    );
+    await refreshReading(qc);
+  } catch (err) {
+    toastError(err);
+    return false;
+  }
+  toast({
+    title: hidden
+      ? t("hidden.folder_hidden", { name: folder.name })
+      : t("hidden.folder_shown", { name: folder.name }),
   });
   return true;
 }

@@ -25,7 +25,7 @@ import { safeUrl } from "../../lib/html";
 import { autoplayVideo, codeHighlight } from "../../lib/prefs";
 import { currentRules, highlightDom } from "../../lib/spotlight";
 import { type HighlightActions, Highlights } from "../highlights/Highlights";
-import { VIEW } from "../layout/state";
+import { CATEGORY } from "../layout/categories";
 import { feedHtmlClick } from "../media/article";
 import { openLightbox } from "../media/gallery";
 import {
@@ -178,7 +178,8 @@ export function Article(props: ArticleProps) {
   // A Pictures feed's entry: its pictures as a grid on top, its text's hidden.
   const library = useLibrary();
   const picturesEntry = () =>
-    library.data?.subscriptions.find((s) => s.feed_id === props.entry.feed_id)?.view_type === VIEW.pictures;
+    library.data?.subscriptions.find((s) => s.feed_id === props.entry.feed_id)?.view_type ===
+    CATEGORY.pictures;
   const authorUrl = () => safeUrl(props.entry.author_url);
   const date = () => props.entry.published_at ?? props.entry.sort_at;
 

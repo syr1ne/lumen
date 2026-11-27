@@ -1,5 +1,6 @@
-import { useLocation } from "@solidjs/router";
-import { createEffect, createMemo, createSignal, lazy, onCleanup, onMount, Show } from "solid-js";
+import { useLocation, useNavigate } from "@solidjs/router";
+import { createEffect, createMemo, createSignal, lazy, on, onCleanup, onMount, Show } from "solid-js";
+import { useFullLibrary } from "../../api/queries";
 import { MenuHost } from "../../components/Menu";
 import { layout, sidebarHidden, sidebarSide } from "../../lib/prefs";
 import { installShortcuts, type Shortcut } from "../../lib/shortcuts";
@@ -7,19 +8,21 @@ import { shortcutsFor } from "../commands/bindings";
 import { type TimelineHandle, useCommands } from "../commands/commands";
 import { HelpSheet, Palette } from "../commands/Palette";
 import { setCommandRunner } from "../commands/shellCommands";
+import { hiddenStatusKnown, hiddenUnlocked } from "../hidden/lock";
 import { EditFolderDialog, EditSubscriptionDialog, NewFolderDialog } from "../library/LibraryDialogs";
 import { MoveDialog } from "../library/MoveDialog";
 import { Sidebar } from "../library/Sidebar";
-import { LightboxHost, setLightboxList } from "../media/gallery";
+import { closeLightbox, LightboxHost, setLightboxList } from "../media/gallery";
 import { PlayerBar } from "../media/PlayerBar";
 import { ReaderHosts } from "../reader/hosts";
+import { setQuickLook } from "../reader/peek";
 import { Reader } from "../reader/Reader";
 import { Timeline } from "../timeline/Timeline";
-import { BottomBar, BrandCell, ViewStrip } from "./Chrome";
+import { BottomBar, BrandCell, TabStrip } from "./Chrome";
 import { FirstRun } from "./FirstRun";
 import { Reconnecting } from "./Reconnecting";
 import { listWidth, Resizer, setListWidth, setSidebarWidth, sidebarWidth } from "./Resizer";
-import { useReaderState } from "./state";
+import { isHiddenScope, isMediaScope, useReaderState } from "./state";
 import {
   addFeedOpen,
   discover,
@@ -49,6 +52,8 @@ const HighlightsPane = lazy(() => import("../highlights/HighlightsPane"));
 export function ReaderLayout() {
   const state = useReaderState();
   const location = useLocation();
+  const navigate = useNavigate();
+  const library = useFullLibrary();
   const [timeline, setTimeline] = createSignal<TimelineHandle>();
   const commands = useCommands(state, timeline);
   // No list in the Highlights view: list commands (mark all read) do nothing there.
@@ -56,8 +61,31 @@ export function ReaderLayout() {
   createEffect(() => {
     if (onHighlights()) setTimeline(undefined);
   });
-  // The player's title and the lightbox's "Open entry" open it in the reader.
+  // Pictures and Videos take the whole area beside the sidebar: no reader
+  // column; an entry opens over the grid (quick look), which keeps its place.
+  const media = createMemo(() => !onHighlights() && isMediaScope(state.scope(), library.data));
+  createEffect(
+    on([media, () => state.selectedId()], ([isMedia, id]) => {
+      if (!isMedia || id === undefined) return;
+      setQuickLook(id);
+      state.close();
+    }),
+  );
+  // Locked (by hand, idle, another tab, or found so at start): nothing
+  // hidden stays on screen.
+  createEffect(() => {
+    if (!hiddenStatusKnown() || hiddenUnlocked() || !isHiddenScope(state.scope())) return;
+    closeLightbox();
+    setQuickLook(undefined);
+    navigate("/", { replace: true });
+  });
+  // The player's title and the lightbox's "Open entry" open it in the reader
+  // (over the grid in Pictures and Videos).
   const openEntry = (id: number) => {
+    if (media()) {
+      setQuickLook(id);
+      return;
+    }
     state.open(id);
     setPane("reader");
   };
@@ -103,6 +131,7 @@ export function ReaderLayout() {
       data-drawer={drawerOpen() ? "" : undefined}
       data-pane={pane() === "list" ? undefined : pane()}
       data-sidebar-hidden={sidebarHidden() ? "" : undefined}
+      data-media={media() ? "" : undefined}
       style={{
         // Widths people dragged (the CSS has the defaults; ⌘B's hidden sidebar wins).
         ...(sidebarWidth() !== undefined && !sidebarHidden() && { "--sidebar-w": `${sidebarWidth()}px` }),
@@ -114,12 +143,14 @@ export function ReaderLayout() {
       <FirstRun />
       <Reconnecting />
       <BrandCell />
-      <ViewStrip />
-      <Sidebar />
+      <TabStrip state={state} />
+      <Sidebar state={state} />
       <Show when={!sidebarHidden()}>
         <Resizer pane="sidebar" side={sidebarSide()} width={sidebarWidth()} onWidth={setSidebarWidth} />
       </Show>
-      <Resizer pane="list" side={sidebarSide()} width={listWidth()} onWidth={setListWidth} />
+      <Show when={!media()}>
+        <Resizer pane="list" side={sidebarSide()} width={listWidth()} onWidth={setListWidth} />
+      </Show>
       <button
         type="button"
         class="drawer-scrim"
@@ -141,7 +172,7 @@ export function ReaderLayout() {
       <PlayerBar onOpenEntry={openEntry} />
       <BottomBar state={state} commands={commands} />
       <LightboxHost onOpenEntry={openEntry} />
-      <ReaderHosts entries={() => timeline()?.entries() ?? []} onOpen={openEntry} />
+      <ReaderHosts entries={() => timeline()?.entries() ?? []} onOpen={openEntry} media={media()} />
       <Show when={addFeedOpen()}>
         <AddFeed />
       </Show>

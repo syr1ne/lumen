@@ -1,6 +1,8 @@
 // Quick look: an entry in a window over the list, without opening it in the
 // reader (`p` toggles it; ← / → or j / k step through the list; Space scrolls).
-// Loaded the first time it opens.
+// In Pictures and Videos, which have no reader column, it is how an entry
+// opens: the grid stays where it was underneath. Loaded the first time it
+// opens.
 
 import { createQuery, useQueryClient } from "@tanstack/solid-query";
 import { createEffect, createMemo, createSignal, on, Show } from "solid-js";
@@ -24,6 +26,8 @@ export default function QuickLook(props: {
   entries: () => readonly EntrySummary[];
   /** Opens the entry in the reader. */
   onOpen: (id: number) => void;
+  /** Pictures and Videos: no reader to open it in. */
+  media: boolean;
 }) {
   const qc = useQueryClient();
   const id = () => quickLook();
@@ -114,6 +118,16 @@ export default function QuickLook(props: {
                 >
                   <Icon name="star" filled={!!e().starred_at} />
                 </button>
+                <button
+                  type="button"
+                  class="icon-button"
+                  aria-pressed={!!e().read_later_at}
+                  aria-label={e().read_later_at ? t("entry.remove_later") : t("entry.read_later")}
+                  title={e().read_later_at ? t("entry.remove_later") : t("entry.read_later")}
+                  onClick={() => void toggleEntryFlag(qc, e(), "read_later").catch(toastError)}
+                >
+                  <Icon name="bookmark" filled={!!e().read_later_at} />
+                </button>
                 <Show when={safeUrl(e().url)}>
                   {(url) => (
                     <button
@@ -127,16 +141,18 @@ export default function QuickLook(props: {
                     </button>
                   )}
                 </Show>
-                <button
-                  type="button"
-                  class="cell quick-look-open"
-                  onClick={() => {
-                    close();
-                    props.onOpen(e().id);
-                  }}
-                >
-                  {t("reader.open_in_reader")}
-                </button>
+                <Show when={!props.media}>
+                  <button
+                    type="button"
+                    class="cell quick-look-open"
+                    onClick={() => {
+                      close();
+                      props.onOpen(e().id);
+                    }}
+                  >
+                    {t("reader.open_in_reader")}
+                  </button>
+                </Show>
               </>
             )}
           </Show>

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { evictions, isCacheableApi, isServerDown, notificationPath, routeFor } from "./rules";
+import { evictions, isCacheableApi, isServerDown, mayKeep, notificationPath, routeFor } from "./rules";
 
 describe("what the service worker caches", () => {
   it("keeps the reading answers only", () => {
@@ -30,6 +30,14 @@ describe("what the service worker caches", () => {
     expect(routeFor("GET", "/feed/3", "navigate")).toBe("navigate");
     expect(routeFor("GET", "/assets/index-abc.js", "cors")).toBe("asset");
     expect(routeFor("GET", "/sw.js", "same-origin")).toBe("pass");
+  });
+
+  it("never keeps answers that may hold hidden feeds", () => {
+    const url = (path: string) => new URL(path, "https://lumen.example");
+    expect(mayKeep(url("/api/v1/library"), new Headers())).toBe(true);
+    expect(mayKeep(url("/api/v1/library"), new Headers({ "x-lumen-hidden": "unlocked" }))).toBe(false);
+    expect(mayKeep(url("/api/v1/library?include_hidden=true"), new Headers())).toBe(false);
+    expect(mayKeep(url("/api/v1/entries?hidden_feeds=true&view=2"), new Headers())).toBe(false);
   });
 
   it("treats a gateway error as the server being down", () => {

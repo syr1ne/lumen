@@ -4,13 +4,17 @@
 // focus moves in, stays in and goes back when it closes. Loaded on first use
 // (gallery.tsx hosts it).
 
+import { useQueryClient } from "@tanstack/solid-query";
 import { createEffect, createSignal, Match, on, onCleanup, onMount, Show, Switch } from "solid-js";
+import { toggleEntryFlag } from "../../api/queries";
 import { isDesktop } from "../../api/transport";
 import { Icon } from "../../components/Icon";
+import { toastError } from "../../components/Toasts";
 import { t } from "../../i18n";
 import { safeUrl } from "../../lib/html";
 import { autoplayVideo } from "../../lib/prefs";
-import { closeLightbox, copyLink, gallery, type Slide, shareLink, stepLightbox } from "./gallery";
+import { openExternal } from "../reader/links";
+import { closeLightbox, copyLink, gallery, type Slide, shareLink, slideEntry, stepLightbox } from "./gallery";
 import { imageSrc } from "./media";
 import {
   FIT,
@@ -33,6 +37,7 @@ function downloadUrl(original: string): string | undefined {
 }
 
 export default function Lightbox(props: { onOpenEntry: (id: number) => void; onSeen: (id: number) => void }) {
+  const qc = useQueryClient();
   let dialog: HTMLDialogElement | undefined;
   let frame: HTMLDivElement | undefined;
   const [zoom, setZoom] = createSignal<Zoom>(FIT);
@@ -40,6 +45,8 @@ export default function Lightbox(props: { onOpenEntry: (id: number) => void; onS
     const g = gallery();
     return g?.slides[g.index];
   };
+  /** The slide's entry, for its star, read later and original page. */
+  const entry = () => slideEntry(slide()?.entryId);
   const count = () => gallery()?.slides.length ?? 0;
   const index = () => gallery()?.index ?? 0;
   const isImage = () => slide()?.kind === "image";
@@ -205,7 +212,10 @@ export default function Lightbox(props: { onOpenEntry: (id: number) => void; onS
                   {index() + 1} / {count()}
                 </Show>
               </span>
-              <span class="lb-caption">{s().caption ?? ""}</span>
+              <span class="lb-caption">
+                <span class="lb-title">{s().caption ?? ""}</span>
+                <Show when={s().feed}>{(feed) => <span class="lb-feed label">{feed()}</span>}</Show>
+              </span>
               <div class="lb-actions cells">
                 <Show when={isImage()}>
                   <button
@@ -238,6 +248,45 @@ export default function Lightbox(props: { onOpenEntry: (id: number) => void; onS
                     <Icon name="zoom-in" />
                   </button>
                 </Show>
+                <Show when={entry()}>
+                  {(e) => (
+                    <>
+                      <button
+                        type="button"
+                        class="icon-button"
+                        aria-pressed={!!e().starred_at}
+                        aria-label={e().starred_at ? t("entry.unstar") : t("entry.star")}
+                        title={e().starred_at ? t("entry.unstar") : t("entry.star")}
+                        onClick={() => void toggleEntryFlag(qc, e(), "starred").catch(toastError)}
+                      >
+                        <Icon name="star" filled={!!e().starred_at} />
+                      </button>
+                      <button
+                        type="button"
+                        class="icon-button"
+                        aria-pressed={!!e().read_later_at}
+                        aria-label={e().read_later_at ? t("entry.remove_later") : t("entry.read_later")}
+                        title={e().read_later_at ? t("entry.remove_later") : t("entry.read_later")}
+                        onClick={() => void toggleEntryFlag(qc, e(), "read_later").catch(toastError)}
+                      >
+                        <Icon name="bookmark" filled={!!e().read_later_at} />
+                      </button>
+                      <Show when={safeUrl(e().url)}>
+                        {(url) => (
+                          <button
+                            type="button"
+                            class="icon-button"
+                            aria-label={t("entry.open_original")}
+                            title={t("entry.open_original")}
+                            onClick={() => openExternal(url())}
+                          >
+                            <Icon name="external" />
+                          </button>
+                        )}
+                      </Show>
+                    </>
+                  )}
+                </Show>
                 <Show when={s().entryId}>
                   {(id) => (
                     <button
@@ -266,7 +315,7 @@ export default function Lightbox(props: { onOpenEntry: (id: number) => void; onS
                         aria-label={t("lightbox.open_original")}
                         title={t("lightbox.open_original")}
                       >
-                        <Icon name="external" />
+                        <Icon name="image" />
                       </a>
                       <Show when={isImage() && downloadUrl(url())}>
                         {(href) => (

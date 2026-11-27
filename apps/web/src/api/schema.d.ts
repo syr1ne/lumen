@@ -72,11 +72,91 @@ export interface paths {
         /**
          * Download everything in your account as one JSON file.
          * @description Subscriptions (also as OPML), folders, starred and read-later entries,
-         *     rules, preferences and highlights. Limited to a few exports an hour.
+         *     rules, preferences and highlights; hidden feeds and what they hold only
+         *     with `include_hidden`. Limited to a few exports an hour.
          */
         get: operations["export"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/account/hidden": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Whether hidden feeds are unlocked for this session. */
+        get: operations["hidden_status"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/account/hidden/lock": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Lock hidden feeds again for this session. */
+        post: operations["lock_hidden"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/account/hidden/password": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Set, change or remove the separate password for hidden feeds.
+         * @description Needs the password that unlocks them now. Without a separate password
+         *     the account password unlocks hidden feeds. Hidden feeds lock in every
+         *     other session.
+         */
+        put: operations["set_hidden_password"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/account/hidden/unlock": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Unlock hidden feeds for this session.
+         * @description With the separate password for hidden feeds when one is set, else the
+         *     account password. They stay unlocked until `POST
+         *     /api/v1/account/hidden/lock`, sign-out, or ten minutes without a
+         *     request. Wrong passwords count against the sign-in limits.
+         */
+        post: operations["unlock_hidden"];
         delete?: never;
         options?: never;
         head?: never;
@@ -482,8 +562,8 @@ export interface paths {
          * Mark everything in a scope as read, or everything above or below an entry.
          * @description Answers with the ids it changed, so the client can undo exactly those
          *     (`POST /entries/state` with `read: false`). `older_than` / `newer_than`
-         *     name an entry you can see (404 otherwise). `all` and `view` leave out
-         *     feeds hidden from the All timelines, as those timelines do.
+         *     name an entry you can see (404 otherwise). Hidden feeds are left alone
+         *     unless `hidden_feeds` asks for them alone, as the timelines do.
          */
         post: operations["mark_read"];
         delete?: never;
@@ -518,7 +598,8 @@ export interface paths {
         };
         /**
          * One entry with its content, for the reader. Hidden entries open too
-         *     (`hidden_at` is set).
+         *     (`hidden_at` is set); an entry of a hidden feed only while hidden feeds
+         *     are unlocked (404 otherwise).
          */
         get: operations["get_entry"];
         put?: never;
@@ -762,6 +843,11 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
+        /**
+         * Your folders and subscriptions, with unread counts.
+         * @description Hidden feeds and folders are left out unless `include_hidden` is set on
+         *     a session that unlocked them.
+         */
         get: operations["library"];
         put?: never;
         post?: never;
@@ -796,10 +882,10 @@ export interface paths {
         };
         /**
          * Export your subscriptions as OPML.
-         * @description Nested folders by default; `layout` arranges them by view or drops the
+         * @description Nested folders by default; `layout` arranges them by category or drops the
          *     folders, `folder` exports one folder, and `rsshub=route` keeps
          *     `rsshub://` addresses. Page-to-feed feeds only work in Lumen and are left
-         *     out.
+         *     out, and hidden feeds are unless `include_hidden` asks for them.
          */
         get: operations["export_opml"];
         put?: never;
@@ -1285,10 +1371,11 @@ export interface paths {
         put?: never;
         /**
          * Change many subscriptions at once.
-         * @description One action for every id, all or nothing. Moving, changing the view,
-         *     interval, pause, full text and "hide from All" answer with how many
-         *     subscriptions changed; `refresh` with how many feeds were queued;
-         *     `mark_read` with how many entries were marked.
+         * @description One action for every id, all or nothing. Moving, changing the category,
+         *     interval, pause, full text and hiding answer with how many subscriptions
+         *     changed; `refresh` with how many feeds were queued; `mark_read` with how
+         *     many entries were marked. While hidden feeds are locked, a hidden
+         *     subscription's id is a 404 like any unknown one.
          */
         post: operations["bulk"];
         delete?: never;
@@ -1329,7 +1416,7 @@ export interface paths {
         /**
          * How active each of your feeds is (for the feed manager).
          * @description Entries in the last 30 days and the newest entry's time, per
-         *     subscription.
+         *     subscription (hidden ones only while unlocked).
          */
         get: operations["stats"];
         put?: never;
@@ -1475,9 +1562,9 @@ export interface components {
             /** @enum {string} */
             op: "set_full_text";
         } | {
-            hide_from_all?: boolean | null;
+            hidden: boolean;
             /** @enum {string} */
-            op: "set_hide_from_all";
+            op: "set_hidden";
         } | {
             /** @enum {string} */
             op: "mark_read";
@@ -1721,6 +1808,9 @@ export interface components {
             type: "notify";
         } | {
             /** @enum {string} */
+            type: "hidden_changed";
+        } | {
+            /** @enum {string} */
             type: "resync";
         };
         ExportAccount: {
@@ -1818,15 +1908,16 @@ export interface components {
          */
         Field: "entry_title" | "entry_content" | "entry_url" | "entry_author" | "entry_category" | "feed_title" | "feed_url" | "site_url" | "folder" | "view" | "status" | "media_count" | "attachment_duration";
         Folder: {
+            /**
+             * Format: int32
+             * @description The category of every feed inside: 0 articles, 1 social, 2 pictures,
+             *     3 videos, 4 audio, 5 notifications. Subfolders have their parent's.
+             */
+            category: number;
             /** @description One of [`FOLDER_COLORS`]. */
             color?: string | null;
             /** Format: date-time */
             created_at: string;
-            /**
-             * Format: int32
-             * @description The view new subscriptions here get; `None` follows the parent.
-             */
-            default_view?: number | null;
             /**
              * @description The order of the entries inside: one of [`ENTRY_ORDERS`]; `None`
              *     follows the parent, then the account.
@@ -1838,10 +1929,10 @@ export interface components {
              */
             full_text?: boolean | null;
             /**
-             * @description Leave the feeds inside out of the All timelines; `None` follows the
-             *     parent.
+             * @description Hidden: the folder, its subfolders and every feed inside are left
+             *     out of every answer unless the session unlocked hidden feeds.
              */
-            hide_from_all?: boolean | null;
+            hidden: boolean;
             /** @description A short emoji or symbol shown instead of the folder icon. */
             icon?: string | null;
             /** Format: int64 */
@@ -1869,13 +1960,14 @@ export interface components {
          *     its parent), a missing field keeps it.
          */
         FolderPatch: {
-            /** @description red, orange, yellow, green, teal, blue, purple or grey. */
-            color?: string | null;
             /**
              * Format: int32
-             * @description The view new subscriptions in this folder get (0 to 5).
+             * @description A top-level folder's category (0 to 5): its subfolders and every
+             *     feed inside change with it. A subfolder has its parent's.
              */
-            default_view?: number | null;
+            category?: number | null;
+            /** @description red, orange, yellow, green, teal, blue, purple or grey. */
+            color?: string | null;
             /**
              * @description The order of the entries inside: `newest` or `oldest` (null follows
              *     the parent folder, then the account).
@@ -1883,8 +1975,11 @@ export interface components {
             entry_order?: string | null;
             /** @description Fetch the full article for new entries of the feeds inside. */
             full_text?: boolean | null;
-            /** @description Leave the feeds inside out of the All timelines. */
-            hide_from_all?: boolean | null;
+            /**
+             * @description Hide the folder, its subfolders and every feed inside (shown again
+             *     only while hidden feeds are unlocked).
+             */
+            hidden?: boolean | null;
             /** @description A short emoji shown instead of the folder icon (1 to 16 characters). */
             icon?: string | null;
             name?: string | null;
@@ -1910,12 +2005,16 @@ export interface components {
          *     top level).
          */
         FolderSnapshot: {
+            /**
+             * Format: int32
+             * @description The category (a subfolder restored inside an existing folder takes
+             *     that folder's).
+             */
+            category?: number;
             color?: string | null;
-            /** Format: int32 */
-            default_view?: number | null;
             entry_order?: string | null;
             full_text?: boolean | null;
-            hide_from_all?: boolean | null;
+            hidden?: boolean;
             icon?: string | null;
             /** Format: int64 */
             id: number;
@@ -1930,6 +2029,42 @@ export interface components {
         };
         Health: {
             status: string;
+        };
+        HiddenPasswordChange: {
+            /**
+             * @description The password that unlocks hidden feeds now (the separate one, else
+             *     the account password).
+             */
+            current: string;
+            /**
+             * @description The new separate password (at least 10 characters); `null` removes
+             *     it, so the account password unlocks hidden feeds again.
+             */
+            new?: string | null;
+        };
+        /** @description Whether this session sees hidden feeds. */
+        HiddenStatus: {
+            /**
+             * Format: date-time
+             * @description When they lock by themselves unless the session is used before.
+             */
+            expires_at?: string | null;
+            /**
+             * Format: int32
+             * @description How long they stay unlocked without a request, in seconds.
+             */
+            idle_secs: number;
+            /**
+             * @description Hidden feeds have a password of their own (otherwise the account
+             *     password unlocks them).
+             */
+            separate_password: boolean;
+            /** @description Hidden feeds are unlocked for this session. */
+            unlocked: boolean;
+        };
+        HiddenUnlock: {
+            /** @description The separate password for hidden feeds, else the account password. */
+            password: string;
         };
         /** @description One highlight. */
         Highlight: {
@@ -2083,6 +2218,11 @@ export interface components {
         };
         MarkRead: {
             /**
+             * @description Hidden feeds' entries only (the Hidden tab; needs hidden feeds
+             *     unlocked). Without it they are left alone.
+             */
+            hidden_feeds?: boolean;
+            /**
              * Format: int64
              * @description The feed id, folder id or view number; not used with `all`.
              */
@@ -2137,6 +2277,13 @@ export interface components {
             setup_required: boolean;
         };
         NewFolder: {
+            /**
+             * Format: int32
+             * @description The category of the feeds it will hold (0 to 5). A subfolder has
+             *     its parent's (leave it out, or it must match); a top-level folder
+             *     without one holds Articles.
+             */
+            category?: number | null;
             name: string;
             /** Format: int64 */
             parent_id?: number | null;
@@ -2152,11 +2299,8 @@ export interface components {
         NewSubscriptionBody: {
             /** Format: int64 */
             folder_id?: number | null;
-            /**
-             * @description Leave the feed out of the All timelines (it still shows when you
-             *     open it). Absent: follow the folder.
-             */
-            hide_from_all?: boolean | null;
+            /** @description Hide the feed (shown again only while hidden feeds are unlocked). */
+            hidden?: boolean;
             title?: string | null;
             /**
              * @description The feed: an `http(s)://` URL, an `rsshub://route`, or a profile
@@ -2166,8 +2310,9 @@ export interface components {
             url: string;
             /**
              * Format: int32
-             * @description 0 articles, 1 social, 2 pictures, 3 videos, 4 audio, 5 notifications.
-             *     Absent: the folder's default view, else articles.
+             * @description The category: 0 articles, 1 social, 2 pictures, 3 videos, 4 audio,
+             *     5 notifications. Absent: the folder's, else articles. A folder
+             *     holds only feeds of its own category (422 otherwise).
              */
             view_type?: number | null;
         };
@@ -2861,15 +3006,15 @@ export interface components {
             config: components["schemas"]["ScrapeConfig"];
             /** Format: int64 */
             folder_id?: number | null;
-            /** @description Leave the feed out of the All timelines. */
-            hide_from_all?: boolean | null;
+            /** @description Hide the feed (shown again only while hidden feeds are unlocked). */
+            hidden?: boolean;
             /** @description Your name for the feed; absent: the page's title. */
             title?: string | null;
             /** @description The page (`http(s)://`). */
             url: string;
             /**
              * Format: int32
-             * @description 0 to 5; absent: the folder's default view, else articles.
+             * @description The category, 0 to 5; absent: the folder's, else articles.
              */
             view_type?: number | null;
         };
@@ -2968,8 +3113,11 @@ export interface components {
              *     the folder.
              */
             full_text?: boolean | null;
-            /** @description Leave the feed out of the All timelines; `None` follows the folder. */
-            hide_from_all?: boolean | null;
+            /**
+             * @description Hidden (its own setting; a hidden folder hides it too): left out of
+             *     every answer unless the session unlocked hidden feeds.
+             */
+            hidden: boolean;
             /** Format: int64 */
             id: number;
             image?: string | null;
@@ -3016,8 +3164,11 @@ export interface components {
             folder_id?: number | null;
             /** @description Fetch the full article for new entries; `null` follows the folder. */
             full_text?: boolean | null;
-            /** @description Leave the feed out of the All timelines; `null` follows the folder. */
-            hide_from_all?: boolean | null;
+            /**
+             * @description Hide the feed, or show it again (a feed in a hidden folder stays
+             *     hidden).
+             */
+            hidden?: boolean | null;
             /**
              * @description Keep rules' "notify me" silent for this feed (no live notification,
              *     no push).
@@ -3055,7 +3206,7 @@ export interface components {
              */
             folder_id?: number | null;
             full_text?: boolean | null;
-            hide_from_all?: boolean | null;
+            hidden?: boolean;
             mute_notifications?: boolean;
             paused?: boolean;
             /** Format: int32 */
@@ -3267,7 +3418,13 @@ export interface operations {
     };
     export: {
         parameters: {
-            query?: never;
+            query?: {
+                /**
+                 * @description Include hidden feeds and folders, and what they hold. Needs hidden
+                 *     feeds unlocked (403 `hidden_locked` otherwise).
+                 */
+                include_hidden?: boolean;
+            };
             header?: never;
             path?: never;
             cookie?: never;
@@ -3281,6 +3438,136 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["DataExport"];
+                };
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    hidden_status: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HiddenStatus"];
+                };
+            };
+        };
+    };
+    lock_hidden: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    set_hidden_password: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["HiddenPasswordChange"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HiddenStatus"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    unlock_hidden: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["HiddenUnlock"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HiddenStatus"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
                 };
             };
             429: {
@@ -4066,8 +4353,14 @@ export interface operations {
                 feed_id?: number;
                 /** @description Only feeds in this folder or its subfolders. */
                 folder_id?: number;
-                /** @description Only subscriptions with this view (0 to 5). */
+                /** @description Only subscriptions of this category (`view_type`, 0 to 5). */
                 view?: number;
+                /**
+                 * @description Only hidden feeds' entries (the Hidden tab). Needs hidden feeds
+                 *     unlocked (403 `hidden_locked` otherwise). Without it, hidden feeds'
+                 *     entries are always left out, unlocked or not.
+                 */
+                hidden_feeds?: boolean;
                 /**
                  * @description Only unread entries. Ignored while searching (`q`): a search covers
                  *     the whole list on screen, read or not.
@@ -4733,7 +5026,14 @@ export interface operations {
     };
     library: {
         parameters: {
-            query?: never;
+            query?: {
+                /**
+                 * @description Include hidden feeds and folders (each says `hidden`; a hidden
+                 *     folder hides everything inside it). Needs hidden feeds unlocked
+                 *     (403 `hidden_locked` otherwise); without it they are left out.
+                 */
+                include_hidden?: boolean;
+            };
             header?: never;
             path?: never;
             cookie?: never;
@@ -4746,6 +5046,14 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Library"];
+                };
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
                 };
             };
         };
@@ -4776,6 +5084,11 @@ export interface operations {
                 folder?: number;
                 layout?: "folders" | "views" | "flat";
                 rsshub?: "url" | "route";
+                /**
+                 * @description Include hidden feeds and folders; needs hidden feeds unlocked (403
+                 *     `hidden_locked` otherwise).
+                 */
+                include_hidden?: boolean;
             };
             header?: never;
             path?: never;
@@ -4789,6 +5102,14 @@ export interface operations {
                 };
                 content: {
                     "text/x-opml": string;
+                };
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
                 };
             };
             404: {

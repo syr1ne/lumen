@@ -17,7 +17,7 @@ import {
   untrack,
 } from "solid-js";
 import type { EntrySummary } from "../../api/client";
-import { fetchEntries, fetchEntry, keys, setEntryState, useLibrary } from "../../api/queries";
+import { fetchEntries, fetchEntry, keys, setEntryState, useFullLibrary, useLibrary } from "../../api/queries";
 import { Icon } from "../../components/Icon";
 import { menuTrigger } from "../../components/Menu";
 import { Spinner } from "../../components/Spinner";
@@ -38,10 +38,21 @@ import {
   welcomeDone,
 } from "../../lib/prefs";
 import type { TimelineHandle } from "../commands/commands";
-import { effectiveOrder, isCollection, type ReaderState, scopeTitle, scopeView, VIEW } from "../layout/state";
+import { CATEGORY } from "../layout/categories";
+import {
+  effectiveOrder,
+  isCollection,
+  isHiddenScope,
+  isMediaScope,
+  type ReaderState,
+  scopeTitle,
+  scopeView,
+} from "../layout/state";
 import { arrivals, searchOpen, setSearchOpen } from "../layout/ui";
 import { refreshScope } from "../library/actions";
+import { hiddenLibrary } from "../library/tree";
 import { isShort } from "../media/media";
+import { setQuickLook } from "../reader/peek";
 import { markAll, markRelative } from "./actions";
 import { PictureTile, Row, SocialCard, VideoTile } from "./Cards";
 import { effectiveMasonry, setMasonryOn, toggleMasonry, toggleOrder } from "./display";
@@ -55,15 +66,15 @@ type Layout = "list" | "audio" | "social" | "pictures" | "videos" | "notificatio
 
 function layoutFor(view: number): Layout {
   switch (view) {
-    case VIEW.social:
+    case CATEGORY.social:
       return "social";
-    case VIEW.pictures:
+    case CATEGORY.pictures:
       return "pictures";
-    case VIEW.videos:
+    case CATEGORY.videos:
       return "videos";
-    case VIEW.audio:
+    case CATEGORY.audio:
       return "audio";
-    case VIEW.notifications:
+    case CATEGORY.notifications:
       return "notifications";
     default:
       return "list";
@@ -88,7 +99,15 @@ export function Timeline(props: {
 }) {
   const qc = useQueryClient();
   const navigate = useNavigate();
-  const library = useLibrary();
+  const visible = useLibrary();
+  const full = useFullLibrary();
+  /** The feeds this list can show: the hidden ones in the Hidden tab, else the rest. */
+  const library = {
+    get data() {
+      const hidden = isHiddenScope(props.state.scope());
+      return hidden ? (full.data ? hiddenLibrary(full.data) : undefined) : visible.data;
+    },
+  };
   const query = createInfiniteQuery(() => ({
     queryKey: keys.entries(props.state.filter()),
     queryFn: ({ pageParam }) => fetchEntries(props.state.filter(), pageParam),
@@ -97,6 +116,9 @@ export function Timeline(props: {
   }));
   const scope = () => props.state.scope();
   const layout = createMemo(() => layoutFor(scopeView(scope(), library.data)));
+  /** Pictures and Videos fill the area beside the sidebar: entries open over the grid. */
+  const media = createMemo(() => isMediaScope(scope(), library.data));
+  const openEntry = (id: number) => (media() ? setQuickLook(id) : props.state.open(id));
   const all = createMemo(() => query.data?.pages.flatMap((p) => p.entries) ?? []);
   // Shorts stay out of the Videos view unless asked for.
   const entries = createMemo(() =>
@@ -306,15 +328,16 @@ export function Timeline(props: {
   // The entries' right-click menu.
   const menuContext = (): EntryMenuContext => ({
     qc,
-    open: (id) => props.state.open(id),
-    goToFeed: (e) => navigate(`/feed/${e.feed_id}?entry=${e.id}`),
+    open: openEntry,
+    goToFeed: (e) => navigate(`${isHiddenScope(scope()) ? "/hidden" : ""}/feed/${e.feed_id}?entry=${e.id}`),
     audio: layout() === "audio",
     markRelative: collection()
       ? undefined
       : (id, above) => void markRelative(context(), id, above).catch(toastError),
   });
   // A new account's empty list holds the welcome hints until they're dismissed.
-  const firstRun = () => !welcomeDone() && library.data?.subscriptions.length === 0;
+  const firstRun = () =>
+    !welcomeDone() && !isHiddenScope(scope()) && visible.data?.subscriptions.length === 0;
 
   return (
     <section class="timeline" aria-label={t("timeline.label")}>
@@ -429,7 +452,9 @@ export function Timeline(props: {
         </Show>
         <Show when={query.isSuccess && entries().length === 0 && !firstRun()}>
           <div class="pane-center muted">
-            <p>{emptyText(props.state, library.data?.subscriptions.length === 0)}</p>
+            <p>
+              {emptyText(props.state, !isHiddenScope(scope()) && visible.data?.subscriptions.length === 0)}
+            </p>
             <Show when={props.state.query() && scope().kind !== "all"}>
               <button
                 type="button"
@@ -490,7 +515,7 @@ export function Timeline(props: {
                               layout={layout()}
                               entry={e()}
                               selected={props.state.selectedId() === e().id}
-                              onOpen={() => props.state.open(e().id)}
+                              onOpen={() => openEntry(e().id)}
                             />
                           </div>
                         )}

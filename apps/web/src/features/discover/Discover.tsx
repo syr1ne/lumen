@@ -14,10 +14,10 @@ import { type Key, relativeTime, t } from "../../i18n";
 import { errorText } from "../../lib/errors";
 import { safeUrl } from "../../lib/html";
 import { discoverLang, setDiscoverLang } from "../../lib/prefs";
-import { VIEW_KEYS } from "../layout/state";
+import { hiddenUnlocked } from "../hidden/lock";
 import { type DiscoverTab, discover, setAddFeedInput, setAddFeedOpen, setDiscover } from "../layout/ui";
-import { FolderSelect } from "../library/LibraryDialogs";
 import { hostOf } from "./AddFeed";
+import { createFollowState, FollowFields } from "./FollowFields";
 import { fillRoute, type Route, routeDocsUrl } from "./logic";
 
 const TABS: { id: DiscoverTab; label: Key }[] = [
@@ -327,8 +327,7 @@ function PageToFeed() {
   const [error, setError] = createSignal<string>();
   const [busy, setBusy] = createSignal(false);
   const [name, setName] = createSignal("");
-  const [folder, setFolder] = createSignal<number | null>(null);
-  const [view, setView] = createSignal(0);
+  const follow_ = createFollowState(null, () => undefined);
   const edit = (key: keyof ScrapeConfig, v: string) => {
     setConfig({ ...config(), [key]: v });
     setPreview(undefined);
@@ -356,19 +355,18 @@ function PageToFeed() {
     run(async () => {
       const sub = await unwrap(
         api.POST("/api/v1/scrape/subscribe", {
-          body: {
-            url: url().trim(),
-            config: config(),
-            folder_id: folder(),
-            view_type: view(),
-            title: name().trim() || null,
-          },
+          body: { url: url().trim(), config: config(), title: name().trim() || null, ...follow_.body() },
         }),
       );
       await qc.invalidateQueries({ queryKey: keys.library });
       setDiscover(undefined);
-      navigate(`/feed/${sub.feed_id}`);
-      toast({ title: t("feed.following", { name: sub.title }) });
+      if (!sub.hidden) navigate(`/feed/${sub.feed_id}`);
+      else if (hiddenUnlocked()) navigate(`/hidden/feed/${sub.feed_id}`);
+      toast({
+        title: sub.hidden
+          ? t("hidden.following", { name: sub.title })
+          : t("feed.following", { name: sub.title }),
+      });
     });
   const placeholder = (p: string) => (p.startsWith("scrape.") ? t(p as Key) : p);
   return (
@@ -460,22 +458,7 @@ function PageToFeed() {
                 onInput={(e) => setName(e.currentTarget.value)}
               />
             </label>
-            <label>
-              {t("folder.label")}
-              <FolderSelect name="folder" value={folder()} onChange={setFolder} />
-            </label>
-            <label>
-              {t("view.label")}
-              <select onChange={(e) => setView(Number(e.currentTarget.value))}>
-                <For each={VIEW_KEYS}>
-                  {(key, i) => (
-                    <option value={i()} selected={i() === view()}>
-                      {t(key)}
-                    </option>
-                  )}
-                </For>
-              </select>
-            </label>
+            <FollowFields state={follow_} />
             <button type="submit" class="button primary" disabled={busy()}>
               {t("scrape.follow")}
             </button>

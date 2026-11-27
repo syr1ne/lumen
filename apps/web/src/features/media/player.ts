@@ -27,6 +27,8 @@ import { fetchPlayback, isNearEnd, playbackOf, resumeAt, SaveThrottle, savePlayb
 
 interface Episode {
   entryId: number;
+  /** The entry's feed (a hidden feed's episode stops when hidden feeds lock). */
+  feedId?: number | undefined;
   title: string;
   feedTitle: string;
   src: string;
@@ -227,6 +229,7 @@ export function playEntry(
   play(
     {
       entryId: entry.id,
+      feedId: entry.feed_id,
       title: entry.title || t("entry.untitled"),
       feedTitle: entry.feed_title,
       src: audioFile.url,

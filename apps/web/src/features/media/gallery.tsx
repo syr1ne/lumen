@@ -20,8 +20,10 @@ export interface Slide {
   preview?: string | undefined;
   /** Alt text, a caption or the entry's title. */
   caption?: string | undefined;
-  /** The entry the slide belongs to ("Open entry", marking read). */
+  /** The entry the slide belongs to ("Open entry", marking read, star, read later). */
   entryId?: number | undefined;
+  /** The entry's feed, shown with the caption. */
+  feed?: string | undefined;
 }
 
 interface Gallery {
@@ -64,6 +66,7 @@ export function pictureSlides(entries: readonly EntrySummary[]): Slide[] {
       preview: m.preview_url ?? undefined,
       caption: e.title ?? undefined,
       entryId: e.id,
+      feed: e.feed_title,
     })),
   );
 }
@@ -74,10 +77,11 @@ function videoSlides(entries: readonly EntrySummary[], autoplay: boolean): Slide
     const v = videoOf(e, autoplay);
     if (!v) return [];
     const caption = e.title ?? undefined;
+    const feed = e.feed_title;
     return [
       "embed" in v
-        ? { kind: "embed" as const, src: v.embed, preview: v.poster, caption, entryId: e.id }
-        : { kind: "video" as const, src: v.src, preview: v.poster, caption, entryId: e.id },
+        ? { kind: "embed" as const, src: v.embed, preview: v.poster, caption, entryId: e.id, feed }
+        : { kind: "video" as const, src: v.src, preview: v.poster, caption, entryId: e.id, feed },
     ];
   });
 }
@@ -86,6 +90,11 @@ function videoSlides(entries: readonly EntrySummary[], autoplay: boolean): Slide
 let listEntries: () => readonly EntrySummary[] = () => [];
 export function setLightboxList(fn: () => readonly EntrySummary[]): void {
   listEntries = fn;
+}
+
+/** A slide's entry as the list on screen has it (its star and read-later state follow changes). */
+export function slideEntry(id: number | undefined): EntrySummary | undefined {
+  return id === undefined ? undefined : listEntries().find((e) => e.id === id);
 }
 
 /**

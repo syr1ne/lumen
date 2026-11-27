@@ -39,6 +39,8 @@ export function targetsFor(event: LiveEvent): Target[] {
     // Playback is merged by features/media/playback.ts.
     case "playback_changed":
     case "playback_bulk_changed":
+    // Hidden feeds were (un)locked: features/hidden/state.ts follows it.
+    case "hidden_changed":
       return [];
     // `resync`, and anything newer than this client: refetch everything.
     default:
@@ -71,6 +73,7 @@ const EVENT_NAMES = [
   "playback_changed",
   "playback_bulk_changed",
   "highlights_changed",
+  "hidden_changed",
   "resync",
 ] as const;
 
@@ -85,6 +88,8 @@ export function connectLiveEvents(
     onPreferences?: (version?: number) => void;
     /** Playback changed on another device: one entry's, or many (no id). */
     onPlayback?: (entryId?: number) => void;
+    /** Hidden feeds were unlocked or locked, maybe in another tab. */
+    onHidden?: () => void;
   } = {},
 ): () => void {
   const pending = new Set<Target>();
@@ -106,9 +111,11 @@ export function connectLiveEvents(
     if (event.type === "preferences_changed") hooks.onPreferences?.(event.version);
     if (event.type === "playback_changed") hooks.onPlayback?.(event.entry_id);
     if (event.type === "playback_bulk_changed") hooks.onPlayback?.();
+    if (event.type === "hidden_changed") hooks.onHidden?.();
     if (event.type === "resync") {
       hooks.onPreferences?.();
       hooks.onPlayback?.();
+      hooks.onHidden?.();
     }
     timer ??= setTimeout(flush, 300);
   };

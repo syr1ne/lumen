@@ -1,0 +1,121 @@
+/* ── Categories, hidden feeds, Pictures and Videos full width (ADR 0018) ──
+   The sidebar's category groups look like its section headers (mono,
+   uppercase, a hairline above) and open and close like folders. The tab
+   strip ends with Hidden and its lock while unlocked, or a lock cell. In
+   Pictures and Videos the grid takes the timeline's and the reader's
+   columns. Logical properties only: the layout mirrors with the sidebar. */
+
+.category-groups {
+  margin-top: 0;
+}
+.category-group > .tree {
+  padding-inline-start: 0;
+}
+.category-head {
+  justify-content: flex-start;
+  gap: 0;
+  padding-inline: 0 6px;
+}
+.category-head > .twisty {
+  height: 36px;
+}
+.group-link {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 36px;
+  padding-inline: 2px 12px;
+  color: inherit;
+  font: inherit;
+  letter-spacing: inherit;
+  text-decoration: none;
+  text-transform: inherit;
+  transition: color var(--fast) var(--ease);
+}
+.group-link:hover,
+.group-link:focus-visible,
+.group-link.active {
+  color: var(--fg);
+}
+.group-label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.group-link .count {
+  margin-inline-start: auto;
+}
+
+/* The strip's lock: a square cell at its end. */
+.view-strip .lock-cell {
+  flex: none;
+  justify-content: center;
+  width: var(--strip);
+  padding: 0;
+  color: var(--muted);
+}
+.view-strip .lock-cell:hover {
+  color: var(--fg);
+}
+
+/* Pictures and Videos: no reader column, the grid fills the area. */
+.reader-layout[data-media] > .reader {
+  display: none;
+}
+@media (min-width: 701px) {
+  .reader-layout[data-layout="three"][data-media] {
+    grid-template-areas:
+      "banner banner banner"
+      "brand strip strip"
+      "sidebar timeline timeline"
+      "player player player"
+      "bar bar bar";
+  }
+  .reader-layout[data-layout="three"][data-media][data-side="right"] {
+    grid-template-areas:
+      "banner banner banner"
+      "strip strip brand"
+      "timeline timeline sidebar"
+      "player player player"
+      "bar bar bar";
+  }
+}
+@media (min-width: 1101px) {
+  .reader-layout[data-layout="auto"][data-media] {
+    grid-template-areas:
+      "banner banner banner"
+      "brand strip strip"
+      "sidebar timeline timeline"
+      "player player player"
+      "bar bar bar";
+  }
+  .reader-layout[data-layout="auto"][data-media][data-side="right"] {
+    grid-template-areas:
+      "banner banner banner"
+      "strip strip brand"
+      "timeline timeline sidebar"
+      "player player player"
+      "bar bar bar";
+  }
+}
+
+/* The lightbox's caption: the entry's title, its feed under it. */
+.lb-caption {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 3px;
+}
+.lb-title,
+.lb-feed {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.lb-feed {
+  color: rgb(255 255 255 / 0.62);
+  font-size: 10px;
+}

@@ -5,10 +5,8 @@ import { For, Show } from "solid-js";
 import { Icon, type IconName } from "../../components/Icon";
 import { t } from "../../i18n";
 import { type CellChoice, isHiddenCell, moveCell, orderCells, toggleCell } from "../../lib/cells";
-import { readerTools, setReaderTools, setViewTabs, viewTabs } from "../../lib/prefs";
-import { VIEW_ICONS } from "../layout/Chrome";
-import { VIEW, VIEW_KEYS } from "../layout/state";
-import { ALL_VIEWS } from "../layout/views";
+import { categoryTabs, readerTools, setCategoryTabs, setReaderTools } from "../../lib/prefs";
+import { ALL_CATEGORIES, CATEGORY_ICONS, CATEGORY_KEYS } from "../layout/categories";
 import { HIDDEN_TOOLS, READER_TOOLS } from "../reader/tools";
 
 interface Item<T> {
@@ -112,23 +110,23 @@ export function ReaderToolbarSettings() {
   );
 }
 
-export function ViewTabSettings() {
+/** The tab strip's categories: order, and which show (a hidden one is hidden everywhere). */
+export function CategoryTabSettings() {
   const items = () =>
-    ALL_VIEWS.map((v) => ({
-      id: v,
-      label: t(VIEW_KEYS[v] ?? "view.articles"),
-      icon: VIEW_ICONS[v] ?? "article",
+    ALL_CATEGORIES.map((c) => ({
+      id: c,
+      label: t(CATEGORY_KEYS[c] ?? "category.articles"),
+      icon: CATEGORY_ICONS[c] ?? "article",
     }));
   return (
-    <section class="settings-section" aria-labelledby="views-h">
-      <h2 id="views-h">{t("appearance.view_tabs")}</h2>
-      <p class="setting-hint section-hint">{t("appearance.view_tabs_hint")}</p>
+    <section class="settings-section" aria-labelledby="categories-h">
+      <h2 id="categories-h">{t("appearance.category_tabs")}</h2>
+      <p class="setting-hint section-hint">{t("appearance.category_tabs_hint")}</p>
       <OrderList
-        label={t("appearance.view_tabs")}
+        label={t("appearance.category_tabs")}
         items={items()}
-        choice={viewTabs()}
-        onChange={setViewTabs}
-        fixed={VIEW.articles}
+        choice={categoryTabs()}
+        onChange={setCategoryTabs}
       />
     </section>
   );

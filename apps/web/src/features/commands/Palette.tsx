@@ -7,7 +7,8 @@ import { Icon, type IconName } from "../../components/Icon";
 import { type Key, t, tIn } from "../../i18n";
 import { chordsOf, displayChord, displayKeys } from "../../lib/shortcuts";
 import { useUser } from "../auth/AuthGate";
-import { type ReaderState, scopeTitle, VIEW_KEYS } from "../layout/state";
+import { CATEGORY_ICONS as CATEGORY_GLYPHS, CATEGORY_KEYS } from "../layout/categories";
+import { type ReaderState, scopeTitle } from "../layout/state";
 import { helpOpen, paletteOpen, setHelpOpen, setPaletteOpen, setSearchOpen } from "../layout/ui";
 import { TABS } from "../settings/SettingsPage";
 import { isCustom, keysOf } from "./bindings";
@@ -56,7 +57,6 @@ const CATEGORY_ICONS: Record<Category, IconName> = {
   layout: "panel-left",
   app: "settings",
 };
-const VIEW_ICONS: IconName[] = ["article", "social", "image", "video", "audio", "bell"];
 const VIEW_COMMANDS = [
   "view.articles",
   "view.social",
@@ -87,7 +87,7 @@ export function Palette(props: { commands: () => Command[]; state: ReaderState }
       .filter((c) => !c.keyOnly)
       .map((c) => {
         const first = keysOf(c)[0];
-        const view = VIEW_ICONS[VIEW_COMMANDS.indexOf(c.id)];
+        const view = CATEGORY_GLYPHS[VIEW_COMMANDS.indexOf(c.id)];
         return {
           id: c.id,
           label: t(c.label),
@@ -108,13 +108,13 @@ export function Palette(props: { commands: () => Command[]; state: ReaderState }
     }));
     // Each feed once (legacy listed every feed twice).
     const feeds: Item[] = (lib?.subscriptions ?? []).map((s) => {
-      const view = VIEW_KEYS[s.view_type] ?? "view.articles";
+      const category = CATEGORY_KEYS[s.view_type] ?? "category.articles";
       return {
         id: `feed-${s.id}`,
         label: s.title,
-        hint: t("palette.feed_in", { view: t(view) }),
-        en: `${s.title} ${tIn("en", "palette.feed_in", { view: tIn("en", view) })}`,
-        icon: VIEW_ICONS[s.view_type] ?? "rss",
+        hint: t("palette.feed_in", { category: t(category) }),
+        en: `${s.title} ${tIn("en", "palette.feed_in", { category: tIn("en", category) })}`,
+        icon: CATEGORY_GLYPHS[s.view_type] ?? "rss",
         run: () => navigate(`/feed/${s.feed_id}`),
       };
     });

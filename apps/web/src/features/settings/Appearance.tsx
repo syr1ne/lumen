@@ -78,7 +78,7 @@ import {
 import { syncError, syncStatus } from "../../lib/prefsync";
 import { clearDevice } from "../../lib/storage";
 import { TimelineSettings } from "../timeline/TimelineSettings";
-import { ReaderToolbarSettings, ViewTabSettings } from "./CellSettings";
+import { CategoryTabSettings, ReaderToolbarSettings } from "./CellSettings";
 import { Choice, RadioCell, Setting, SwitchRow } from "./controls";
 import { SpotlightSettings } from "./SpotlightSettings";
 
@@ -464,7 +464,7 @@ export function Appearance() {
       <ReaderSettings />
       <PlaybackSettings />
       <ReaderToolbarSettings />
-      <ViewTabSettings />
+      <CategoryTabSettings />
       <SpotlightSettings />
       <CustomCssSettings />
 

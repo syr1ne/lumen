@@ -1,6 +1,7 @@
 // The feed manager: every subscription in one table, with activity, filters,
-// sorting and bulk changes (move, view, refresh interval, refresh, pause,
-// unsubscribe). Loaded on first use (it's rarely open).
+// sorting and bulk changes (move, category, refresh interval, refresh, pause,
+// unsubscribe). Loaded on first use (it's rarely open). Hidden feeds aren't
+// listed: they are managed from the Hidden tab.
 
 import { useNavigate } from "@solidjs/router";
 import { createQuery, useQueryClient } from "@tanstack/solid-query";
@@ -11,7 +12,7 @@ import { confirmAction } from "../../components/Confirm";
 import { Dialog } from "../../components/Dialog";
 import { toast, toastError } from "../../components/Toasts";
 import { relativeTime, t } from "../../i18n";
-import { VIEW_KEYS } from "../layout/state";
+import { CATEGORY_KEYS } from "../layout/categories";
 import { feedManagerOpen, setDrawerOpen, setFeedManagerOpen } from "../layout/ui";
 import { type BulkAction, bulk, INTERVALS, intervalLabel, statsKey, unsubscribeWithUndo } from "./actions";
 import { filterRows, type ManagerSort, type ManagerStatus, managerRows, perWeekLabel } from "./manager";
@@ -29,7 +30,7 @@ const STATUSES: { id: ManagerStatus; key: Parameters<typeof t>[0] }[] = [
 const COLUMNS: { id: ManagerSort; key: Parameters<typeof t>[0] }[] = [
   { id: "name", key: "manager.col_feed" },
   { id: "folder", key: "manager.col_folder" },
-  { id: "view", key: "manager.col_view" },
+  { id: "view", key: "manager.col_category" },
   { id: "added", key: "manager.col_added" },
   { id: "per_week", key: "manager.col_per_week" },
   { id: "latest", key: "manager.col_latest" },
@@ -52,6 +53,14 @@ export default function FeedManager() {
   const [busy, setBusy] = createSignal(false);
   const all = createMemo(() => (library.data ? managerRows(library.data, stats.data) : []));
   const shown = createMemo(() => filterRows(all(), query(), status(), sort().by, sort().asc));
+  /** The one category of the selected feeds, if there is one: folders of it can take them. */
+  const moveCategory = createMemo(() => {
+    const cats = new Set(
+      (library.data?.subscriptions ?? []).filter((s) => selected().has(s.id)).map((s) => s.view_type),
+    );
+    const [only] = cats;
+    return cats.size === 1 ? only : undefined;
+  });
   const close = () => {
     setFeedManagerOpen(false);
     setSelected(new Set<number>());
@@ -166,14 +175,18 @@ export default function FeedManager() {
             }
           >
             <option value="top">{t("folder.none")}</option>
-            <For each={folderChoices(library.data)}>{(o) => <option value={o.id}>{o.label}</option>}</For>
+            <Show when={moveCategory() !== undefined}>
+              <For each={folderChoices(library.data, undefined, moveCategory())}>
+                {(o) => <option value={o.id}>{o.label}</option>}
+              </For>
+            </Show>
           </ActionSelect>
           <ActionSelect
-            label={t("view.label")}
-            placeholder={t("manager.view_placeholder")}
-            onPick={(v) => void run({ op: "set_view", view_type: Number(v) }, t("manager.view_changed"))}
+            label={t("category.label")}
+            placeholder={t("manager.category_placeholder")}
+            onPick={(v) => void run({ op: "set_view", view_type: Number(v) }, t("manager.category_changed"))}
           >
-            <For each={VIEW_KEYS}>{(key, i) => <option value={i()}>{t(key)}</option>}</For>
+            <For each={CATEGORY_KEYS}>{(key, i) => <option value={i()}>{t(key)}</option>}</For>
           </ActionSelect>
           <ActionSelect
             label={t("interval.label")}
@@ -306,8 +319,8 @@ export default function FeedManager() {
                       </div>
                     </td>
                     <td data-label={t("manager.col_folder")}>{r.folder || "—"}</td>
-                    <td data-label={t("manager.col_view")}>
-                      {t(VIEW_KEYS[r.sub.view_type] ?? "view.articles")}
+                    <td data-label={t("manager.col_category")}>
+                      {t(CATEGORY_KEYS[r.sub.view_type] ?? "category.articles")}
                     </td>
                     <td data-label={t("manager.col_added")}>{relativeTime(r.sub.created_at)}</td>
                     <td data-label={t("manager.col_per_week")} class="num">

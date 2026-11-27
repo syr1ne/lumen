@@ -10,7 +10,7 @@ import type { Condition, Library } from "../../api/client";
 import { useLibrary } from "../../api/queries";
 import { Icon } from "../../components/Icon";
 import { t } from "../../i18n";
-import { VIEW_KEYS } from "../layout/state";
+import { CATEGORY_KEYS } from "../layout/categories";
 import {
   blankCondition,
   FIELDS,
@@ -95,7 +95,7 @@ function ValueInput(props: {
           <For each={VIEW_VALUES}>
             {(v, i) => (
               <option value={v} selected={v === c().value}>
-                {t(VIEW_KEYS[i()] ?? "view.articles")}
+                {t(CATEGORY_KEYS[i()] ?? "category.articles")}
               </option>
             )}
           </For>

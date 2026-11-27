@@ -67,6 +67,7 @@ describe("buildTree", () => {
     error_count: 0,
     paused: false,
     mute_notifications: false,
+    hidden: false,
   });
   const folder = (id: number, parent: number | null) => ({
     id,
@@ -74,6 +75,8 @@ describe("buildTree", () => {
     name: `F${id}`,
     sort_order: id,
     created_at: "",
+    category: 0,
+    hidden: false,
   });
 
   it("nests folders and rolls unread counts up", () => {

@@ -43,15 +43,3 @@ export function scopeRow(scope: Scope): TreeKey | undefined {
   if (scope.kind === "folder") return { kind: "folder", id: scope.folderId };
   return undefined;
 }
-
-/**
- * Tab / Shift+Tab: the next view in the strip's order (people reorder and
- * hide views), wrapping; from a non-view list, the first or last.
- */
-export function stepView(scope: Scope, delta: number, order: readonly number[] = [0, 1, 2, 3, 4, 5]): number {
-  const n = order.length;
-  if (n === 0) return 0;
-  const at = scope.kind === "view" ? order.indexOf(scope.view) : -1;
-  if (at < 0) return (delta > 0 ? order[0] : order[n - 1]) ?? 0;
-  return order[(((at + delta) % n) + n) % n] ?? 0;
-}

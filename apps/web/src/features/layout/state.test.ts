@@ -1,8 +1,9 @@
 import { describe, expect, it } from "vitest";
 import type { Library } from "../../api/client";
-import { folderView, scopeView, VIEW } from "./state";
+import { CATEGORY, stepTab, stripTabs, tabPath } from "./categories";
+import { isMediaScope, parseScope, scopeMarkRead, scopePath, scopeView, tabOf } from "./state";
 
-const sub = (id: number, folder: number | null, view: number) => ({
+const sub = (id: number, folder: number | null, view: number, hidden = false) => ({
   id,
   feed_id: id,
   folder_id: folder,
@@ -14,27 +15,80 @@ const sub = (id: number, folder: number | null, view: number) => ({
   unread_count: 0,
   error_count: 0,
   paused: false,
+  hidden,
+  mute_notifications: false,
 });
-const folder = (id: number, parent: number | null) => ({
+const folder = (id: number, parent: number | null, category: number) => ({
   id,
   name: `D${id}`,
   parent_id: parent,
+  category,
+  hidden: false,
   sort_order: id,
   created_at: "2026-11-27T00:00:00Z",
 });
 
 const library = {
-  folders: [folder(1, null), folder(2, 1), folder(3, null)],
-  subscriptions: [sub(10, 1, VIEW.audio), sub(11, 2, VIEW.audio), sub(12, 3, VIEW.audio), sub(13, 3, 0)],
+  folders: [folder(1, null, CATEGORY.audio), folder(2, 1, CATEGORY.audio), folder(3, null, CATEGORY.videos)],
+  subscriptions: [
+    sub(10, 1, CATEGORY.audio),
+    sub(11, 3, CATEGORY.videos),
+    sub(12, null, CATEGORY.pictures, true),
+  ],
 } as unknown as Library;
 
-describe("folderView", () => {
-  it("is the one view of every feed inside, subfolders included", () => {
-    expect(folderView(library, 1)).toBe(VIEW.audio);
-    expect(scopeView({ kind: "folder", folderId: 2 }, library)).toBe(VIEW.audio);
+describe("scopes and tabs", () => {
+  it("a folder shows as its category", () => {
+    expect(scopeView({ kind: "folder", folderId: 2 }, library)).toBe(CATEGORY.audio);
+    expect(scopeView({ kind: "folder", folderId: 99 }, library)).toBe(CATEGORY.articles);
   });
-  it("is Articles for a mixed or empty folder", () => {
-    expect(folderView(library, 3)).toBe(VIEW.articles);
-    expect(folderView(library, 99)).toBe(VIEW.articles);
+
+  it("choosing a feed or folder moves the tab to its category", () => {
+    expect(tabOf({ kind: "feed", feedId: 11 }, library)).toBe(CATEGORY.videos);
+    expect(tabOf({ kind: "folder", folderId: 2 }, library)).toBe(CATEGORY.audio);
+    expect(tabOf({ kind: "view", view: 4 }, library)).toBe(4);
+    expect(tabOf({ kind: "all" }, library)).toBe("all");
+    // Hidden feeds belong to the Hidden tab, in their own category's layout.
+    expect(tabOf({ kind: "feed", feedId: 12, hidden: true }, library)).toBe("hidden");
+    expect(scopeView({ kind: "feed", feedId: 12, hidden: true }, library)).toBe(CATEGORY.pictures);
+    // Lists outside the tabs keep the tab as it was.
+    expect(tabOf({ kind: "starred" }, library)).toBeUndefined();
+  });
+
+  it("parses hidden paths and builds them back", () => {
+    const cases: [string, Record<string, string>][] = [
+      ["/hidden", {}],
+      ["/hidden/feed/12", { feedId: "12" }],
+      ["/hidden/folder/3", { folderId: "3" }],
+      ["/hidden/view/2", { view: "2" }],
+      ["/feed/11", { feedId: "11" }],
+      ["/view/3", { view: "3" }],
+      ["/", {}],
+    ];
+    for (const [path, params] of cases) expect(scopePath(parseScope(path, params))).toBe(path);
+    expect(scopeMarkRead(parseScope("/hidden/view/2", { view: "2" }))).toEqual({
+      scope: "view",
+      id: 2,
+      hidden_feeds: true,
+    });
+    expect(scopeMarkRead({ kind: "hidden" })).toEqual({ scope: "all", hidden_feeds: true });
+  });
+
+  it("Pictures and Videos lists take the whole area", () => {
+    expect(isMediaScope({ kind: "view", view: CATEGORY.pictures }, library)).toBe(true);
+    expect(isMediaScope({ kind: "folder", folderId: 3 }, library)).toBe(true);
+    expect(isMediaScope({ kind: "feed", feedId: 12, hidden: true }, library)).toBe(true);
+    expect(isMediaScope({ kind: "feed", feedId: 10 }, library)).toBe(false);
+    expect(isMediaScope({ kind: "all" }, library)).toBe(false);
+  });
+
+  it("the strip: All first, Hidden last while unlocked", () => {
+    expect(stripTabs([2, 0], false)).toEqual(["all", 2, 0]);
+    expect(stripTabs([2, 0], true)).toEqual(["all", 2, 0, "hidden"]);
+    expect(stepTab(["all", 2, 0], "all", 1)).toBe(2);
+    expect(stepTab(["all", 2, 0], "all", -1)).toBe(0);
+    expect(stepTab(["all", 2, 0], undefined, 1)).toBe("all");
+    expect(tabPath("hidden")).toBe("/hidden");
+    expect(tabPath(3)).toBe("/view/3");
   });
 });
