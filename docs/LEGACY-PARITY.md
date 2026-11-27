@@ -5,7 +5,7 @@ Every user-facing feature of the legacy frontend (`main`, tag `legacy-v0`) and i
 - **Legacy** = `origin/main`: `crates/web/src/**` (Leptos), `crates/web/sw.js`, `crates/desktop/**` (Tauri desktop + iOS), with `crates/web/src/api.rs` and the legacy server used only to understand behaviour.
 - **Rebuild** = branch `rebuild` at commit `e947e77`: `apps/web/src/**`, `apps/desktop/src/**`, `apps/server/openapi.json`, `apps/web/locales/en.json`.
 - **Batch B8 (accounts and admin)** moved the accounts/auth rows and most admin rows, including the Phase 6 user management, to present; the whole-database backup is excluded by the owner decision (`pg_dump` plus the per-user export).
-- **Since this inventory:** the grid redesign (`f22183e`) added the view strip with per-view counts, the live/offline mark and the sidebar side toggle, so those three rows are now present. Batch B1 (keyboard and commands) moved 56 rows to present and updated the counts below. Batch B2 (timeline and views) moved 32 more to present (timeline, the commands that waited for its features, History, undo). Batch B4 (media) moved 44 rows to present (the player, transcripts, video, the lightbox, and their keys).
+- **Since this inventory:** the grid redesign (`f22183e`) added the view strip with per-view counts, the live/offline mark and the sidebar side toggle, so those three rows are now present. Batch B1 (keyboard and commands) moved 56 rows to present and updated the counts below. Batch B2 (timeline and views) moved 32 more to present (timeline, the commands that waited for its features, History, undo). Batch B4 (media) moved 44 rows to present (the player, transcripts, video, the lightbox, and their keys). Batch B3 (reader) moved 35 more (the reader's extras, quick look, the selection toolbar, the link warning, and their keys); the website view (`w`) is partial: it opens the browser, because both CSPs frame only video players.
 - **Statuses:**
   - **present**: the rebuild does it.
   - **partial**: the rebuild does part of it (the row says what's missing).
@@ -22,24 +22,24 @@ Every user-facing feature of the legacy frontend (`main`, tag `legacy-v0`) and i
 
 | Status | Rows |
 |---|---|
-| present | 453 |
-| partial | 72 |
-| missing | 104 |
+| present | 488 |
+| partial | 66 |
+| missing | 75 |
 | excluded | 28 |
 | later (Phase 5) | 94 |
 | later (Phase 6) | 22 |
 | later (unscheduled: drag-and-drop) | 4 |
 | **total** | **777** |
 
-Leaving out excluded and later rows, the Phase 2-4 surface (plus the Phase 6 admin rows B8 ported) is 629 rows: 453 present (72%), 72 partial (11%) and 104 missing (17%).
+Leaving out excluded and later rows, the Phase 2-4 surface (plus the Phase 6 admin rows B8 ported) is 629 rows: 488 present (78%), 66 partial (10%) and 75 missing (12%).
 
 | Area | present | partial | missing | excluded | later |
 |---|---|---|---|---|---|
 | accounts/auth | 14 | – | – | – | – |
-| sidebar/library (incl. feed manager, menus, edit dialogs) | 76 | 9 | 5 | 1 | 7 (5: 2, 6: 1, unsched: 4) |
+| sidebar/library (incl. feed manager, menus, edit dialogs) | 77 | 9 | 4 | 1 | 7 (5: 2, 6: 1, unsched: 4) |
 | subscribing & discovery | 10 | 8 | 17 | 1 | – |
-| timeline/views | 49 | 10 | 4 | – | – |
-| reader | 13 | 10 | 19 | – | – |
+| timeline/views | 50 | 9 | 4 | – | – |
+| reader | 38 | 4 | – | – | – |
 | media/player | 38 | 5 | – | – | – |
 | search | 4 | – | 1 | – | – |
 | rules/smart folders/collections | 69 | – | 2 | 9 | 3 (5: 2, 6: 1) |
@@ -47,7 +47,7 @@ Leaving out excluded and later rows, the Phase 2-4 surface (plus the Phase 6 adm
 | AI | – | – | 1 | 1 | 80 (5) |
 | notifications/push/offline (incl. live updates) | 7 | 4 | 6 | 2 | 19 (5: 2, 6: 17) |
 | settings/appearance | 30 | 2 | – | – | – |
-| keyboard/commands/palette | 85 | 9 | 12 | 4 | 6 (5) |
+| keyboard/commands/palette | 93 | 10 | 3 | 4 | 6 (5) |
 | desktop shell | 19 | 2 | 10 | 2 | 2 (5: 1, 6: 1) |
 | integrations | – | – | – | 6 | – |
 | admin | 17 | 3 | 2 | 1 | 2 (6) |
@@ -106,17 +106,11 @@ These are legacy features that are neither kept nor dropped by the blueprint or 
   - no per-folder sort or pictures-layout overrides (folders have no such settings);
   - Notifications use the plain article row; no picture quick look, audio progress, video hover preview or blurhash;
   - no right-click entry menu.
-- **Reader:**
-  - no reading typography settings (font, size, line height, width, colour);
-  - no copy link, share, print, find-in-page, table of contents, syntax colouring or external-link warning;
-  - no clickable breadcrumb or author link;
-  - no categories and no attachment list (the attachment data is fetched but never shown);
-  - no selection toolbar (copy, passage link, quote card);
-  - no quick look.
+- **Reader (batches B7 and B3 closed most of this):** left are the website view inside the reader (needs `frame-src` opened to every site: an owner decision), the Social layout and the Pictures / Social image grids in the reader, and highlights (batch B10).
 - **Media (batch B4 closed most of this):** left are the list play cover with artwork, blurhash placeholders (the server never fills `blurhash`), the "+N" image grid, merging media items into an entry's gallery and hiding broken list images.
 - **Settings:** the 24 appearance and reading settings landed with the preferences sync (batch B7). Left: the theme command's system-aware toggle and number keys following the view tab order (both in the keyboard batch's files) and the feed health list.
 - **Keyboard (batch B1 closed most of this):**
-  - the commands still missing wait for their features: copy link / title, share, print, find, website view, quick look, gallery key, feed manager, discover, move to folder, refresh all (no endpoint);
+  - the commands still missing wait for their features: feed manager, discover, move to folder, refresh all (no endpoint); copy link / title, share, print, find, quick look and the gallery key landed with batch B3, and `w` opens the browser;
   - `r` asks the server to fetch only in a feed or folder (no refresh-all endpoint).
 - **Desktop:**
   - no native app menu (Settings `⌘,`, Add Feed `⌘N`, Refresh All, Reload, Always on Top, Help);
@@ -179,8 +173,8 @@ Places where the legacy feature was weak and the port can do better. Most items 
    The rebuild's `confirmAction` is the right replacement. It should also cover "run on existing" and "discard unsaved rule edits", which the rebuild currently skips. **Done for rules (B9):** run on existing and discarding rule edits ask with `confirmAction`.
 6. **The condition editor needs typed inputs.** Legacy offered dropdowns for view and status, number inputs, and only the operators that apply to each field (`rules.rs:627-662`). The rebuild offers all 7 operators and a text box for every field (`ConditionEditor.tsx:78-90`), so mistakes only show up as a 422 on save. Port the typed inputs. **Done (B9):** per-field operators and inputs (`features/rules/conditions.ts`), and the live preview shows the server's reason (regexes are checked by Rust's engine) next to the row.
 7. **Highlight anchoring is O(H·N·M)** (`highlights.rs:62-124`). If highlights return, build the normalized text buffer once.
-8. **The selection toolbar only reacts to `mouseup`** (`reader.rs:866`), so keyboard and touch selections never get it. Copy toasts also claim success without awaiting the clipboard (`util.rs:143-147`).
-9. **The external-link warning has gaps.** It only covers links in the article body (`reader.rs:254-266`), not the title, author or "Original post" links. Its state lives in a `thread_local`.
+8. **The selection toolbar only reacts to `mouseup`** (`reader.rs:866`), so keyboard and touch selections never get it. Copy toasts also claim success without awaiting the clipboard (`util.rs:143-147`). **Fixed (B3):** it follows `selectionchange` (settling after pointer-up), sits after the text so Tab reaches it, goes below the selection on touch screens, and every copy toasts only once the clipboard accepted it.
+9. **The external-link warning has gaps.** It only covers links in the article body (`reader.rs:254-266`), not the title, author or "Original post" links. Its state lives in a `thread_local`. **Fixed (B3):** one check (`features/reader/links.ts`) covers the body, title, author, the toolbar's and quick look's "Open the original" and `v` / `w`; the pending link is a signal.
 10. **The offline queue loses data.** A 401 wipes queued read/star changes (`sw.js:106-108`), and any 4xx during replay drops the change (`sw.js:162`). The worker only serves the cached shell when `navigator.onLine` is false (`sw.js:216`). It should fall back to the cache whenever a fetch fails. Fix all three in Phase 6.
 11. **Scheduled AI tasks store a fixed UTC offset** (`ai_settings.rs:721-724`), so they shift by an hour at DST. Store an IANA time zone. AI provider extra headers are stored in plain text, while MCP headers are encrypted (`ai_settings.rs:374` vs `:670`).
 12. **Old bookmarks break.** Legacy URLs (`/pictures`, `/articles/feed/3/entry/42`, `…/search/x`; `router.rs:4-7`) now redirect to `/`. Add a small redirect for the legacy path forms.
@@ -245,7 +239,7 @@ Rows: present 14
 
 ### sidebar/library
 
-Rows: excluded 1, later-5 2, later-6 1, later-unscheduled 4, missing 5, partial 9, present 76
+Rows: excluded 1, later-5 2, later-6 1, later-unscheduled 4, missing 4, partial 9, present 77
 
 #### Tree, folders, feeds
 
@@ -336,7 +330,7 @@ Rows: excluded 1, later-5 2, later-6 1, later-unscheduled 4, missing 5, partial 
 | Feed menu: New list with this feed… (creates the list, then opens its editor) | overlays.rs:151-165 | **present** | features/library/menus.ts `newListWith`: creates the list with the feed, then opens its editor | `POST /api/v1/lists` |
 | Feed menu: Unsubscribe | overlays.rs:167 | **present** | features/library/menus.ts, with Undo |  |
 | Entry right-click menu (Open, Quick look, Play/Pause episode, View images, Star, Read later, Mark read/unread, Save to…, AI Summarize/Translate/custom AI shortcuts, Mark above/below as read, Open in browser, Copy link, Copy title, Go to feed, Delete entry) | overlays.rs:180-273 | **missing** | No entry context menu. Star/read/later/open live on the reader toolbar (Reader.tsx:103-148). AI items are phase 5, Save to is excluded, Delete entry applied to inbox entries only (excluded). | mark-above/below via `POST /api/v1/entries/state` |
-| Go to feed from an entry | overlays.rs:248-250 | **missing** | The reader's feed name is plain text (Reader.tsx:166). | n/a |
+| Go to feed from an entry | overlays.rs:248-250 | **present** | The reader's breadcrumb links the feed and its folders (reader/Article.tsx) | n/a |
 | Modal shell: title, close button, backdrop click closes | overlays.rs:298-321 | **present** | Dialog.tsx:9-51, native `<dialog>` with focus trap |  |
 | Edit feed: facts header (title, "Powered by RSSHub" chip, "Page to feed" chip, feed URL link, "Checked N ago", "moved from {url}", "Failing since {date}: {error}") | dialogs.rs:117-130 | **partial** | features/library/LibraryDialogs.tsx `FeedFacts`: address, RSSHub chip, "Checked … ago", "Failing since {date}: {error}". No "moved from" or "Page to feed" (no such data) | no previous-url field |
 | Edit feed: custom name (placeholder is the feed's title) | dialogs.rs:132 | **present** | LibraryDialogs.tsx:254-257 |  |
@@ -407,7 +401,7 @@ Rows: excluded 1, missing 17, partial 8, present 10
 
 ### timeline/views
 
-Rows: missing 4, partial 10, present 49
+Rows: missing 4, partial 9, present 50
 
 #### Timeline and views
 
@@ -457,7 +451,7 @@ Rows: missing 4, partial 10, present 49
 | Notification row: compact, feed icon or bell, time on the right | views.rs:140-179 | **partial** | Standard article row | n/a |
 | Picture tile: first image, multi-image count badge, unread dot, caption (title, feed, time) | views.rs:186-246 | **partial** | Image, count badge, unread class (Cards.tsx:140-168); no caption | n/a |
 | Picture click opens the lightbox over the whole list's pictures; each slide marks its entry read | views.rs:206-215; state.rs:897-925 | **present** | `openStream` (media/gallery.tsx) from `PictureTile`; `LightboxHost` marks each slide's entry read |  |
-| Picture tile buttons: star, quick look (P) | views.rs:236-243 | **partial** | Star, read later, read on the tile (EntryActions.tsx); no quick look (reader batch) | `POST /api/v1/entries/state` |
+| Picture tile buttons: star, quick look (P) | views.rs:236-243 | **present** | Star, read later, read and quick look on tiles and rows (EntryActions.tsx); `p` | `POST /api/v1/entries/state` |
 | Blurhash placeholders while images load | views.rs:198-203, 224 | **missing** |  | not in schema (media items are untyped objects) |
 | Video card: poster, play badge, duration badge, unread dot, star flag, title, feed, time | views.rs:253-321 | **partial** | Poster, play badge, title, feed, time (Cards.tsx:171-194); no duration, no star flag | n/a |
 | Video hover preview for direct files (`autoplay_video`, 450 ms delay) | views.rs:296-308 | **missing** |  | n/a |
@@ -484,54 +478,54 @@ Rows: missing 4, partial 10, present 49
 
 ### reader
 
-Rows: missing 19, partial 10, present 13
+Rows: partial 4, present 38
 
 #### Reader
 
 | Feature | Legacy ref | Status | Rebuild ref / what is missing | Server on rebuild |
 |---|---|---|---|---|
-| Quick-look ("peek") reader in a modal, with Close (Esc) | reader.rs:113,301,331-336 | **missing** | No peek/quick-look anywhere | client-only |
+| Quick-look ("peek") reader in a modal, with Close (Esc) | reader.rs:113,301,331-336 | **present** | features/reader/QuickLook.tsx (lazy; hosts.tsx): `p` on the row under the pointer or focus (else the open entry), the eye button on rows and tiles, Esc or `p` closes, ← / → step through the list, "Open in the reader"; marks read with the "mark read on open" setting | client-only |
 | Back-to-list button on phone layout | reader.rs:339-341 | **present** | features/reader/Reader.tsx:93-100 |  |
 | Empty / loading states | reader.rs:303-306,838-846 | **present** | Reader.tsx:84-90,153-162 (empty text, spinner, error). The legacy key-hint line is gone (no behaviour) |  |
 | Star toggle (S) | reader.rs:345-347 | **present** | Reader.tsx:114-123; key `s` commands.ts:50 |  |
 | Read-later toggle (B) | reader.rs:348-350 | **present** | Reader.tsx:124-133; key `b` (registry `entry.later`) |  |
 | Mark read / unread (M) | reader.rs:351-353 | **present** | Reader.tsx:104-113; key `m` commands.ts:49 |  |
-| Full text from the website (F), toggle back, "Full text" badge in the meta line | reader.rs:355-358,424,565; commands.rs:240 | **partial** | Reader.tsx has the toggle, spinner and error; `f` and the palette command run it (registry `entry.full_text`). Missing: the "Full text" badge | `POST /api/v1/entries/{id}/fulltext` exists |
-| View the original website inside the reader (W), iframe with an "Open in browser" fallback note | reader.rs:359-364,412-422 | **missing** | Nothing. Desktop `on_navigation` (apps/desktop/src/main.rs:543-549) and the CSP frame-src allow only embed hosts, so this needs a decision | client-only |
-| Image gallery button (I) / command, "No images in this entry" toast | reader.rs:98-110,365-369 | **partial** | Clicking a body image opens the lightbox (media/article.ts:54-61). No toolbar button, no `i` key, no toast | client-only |
-| Previous / next entry toolbar buttons (← / →) | reader.rs:389-390 | **partial** | Only `j`/`k` keys (commands.ts:46-47). No buttons, no arrow keys | client-only |
-| "Next entry →" button at the end of the article | reader.rs:599-601 | **missing** | — | client-only |
-| Copy link (C) + "Link copied" toast | reader.rs:392-396; util.rs:143-147 | **missing** | Clipboard is used only for list share links (library/ListDialog.tsx:145) | client-only |
-| Share (⌥⌘S): Web Share API, falling back to copy + toast | reader.rs:402-404; media.rs:344-357 | **missing** | — | client-only |
+| Full text from the website (F), toggle back, "Full text" badge in the meta line | reader.rs:355-358,424,565; commands.rs:240 | **present** | Reader.tsx toggle, spinner and error; `f` and the palette (registry `entry.full_text`); the "Full text" badge in the byline (reader/Article.tsx) | `POST /api/v1/entries/{id}/fulltext` exists |
+| View the original website inside the reader (W), iframe with an "Open in browser" fallback note | reader.rs:359-364,412-422 | **partial** | `w` (registry `entry.website`) opens the page in the browser. Framing it would need the web and desktop CSPs' `frame-src` (and the desktop `on_navigation` list) opened to every site, which they deliberately limit to video players, so it is not framed: needs an owner decision | client-only |
+| Image gallery button (I) / command, "No images in this entry" toast | reader.rs:98-110,365-369 | **present** | `i` (registry `entry.gallery`), the toolbar's gallery cell (hidden by default) and the toast; the article's pictures plus media items it doesn't show (reader/actions.ts `entrySlides`) | client-only |
+| Previous / next entry toolbar buttons (← / →) | reader.rs:389-390 | **present** | Toolbar cells (hidden by default; Settings → Appearance → Reader toolbar) and the `←` / `→` keys (`reader.prev` / `reader.next`) | client-only |
+| "Next entry →" button at the end of the article | reader.rs:599-601 | **present** | reader/Article.tsx `article-end` | client-only |
+| Copy link (C) + "Link copied" toast | reader.rs:392-396; util.rs:143-147 | **present** | `c` / `⌘⇧C`; the toolbar's copy cell opens a menu (link, title, title and link, Markdown link); the toast waits for the clipboard (reader/actions.ts, media/share.ts) | client-only |
+| Share (⌥⌘S): Web Share API, falling back to copy + toast | reader.rs:402-404; media.rs:344-357 | **present** | Toolbar cell and `⌥⌘S` (`entry.share`): `navigator.share`, else copy (reader/actions.ts `shareEntry`) | client-only |
 | Open in browser (V); desktop opens the system browser | reader.rs:405-409; util.rs:149-158 | **present** | Reader.tsx:134-147; commands.ts:52-60; apps/desktop/src/main.rs:529-553 |  |
-| Auto-hide the reader toolbar while scrolling down (setting) | reader.rs:122-123,330,504-513 | **missing** | — | client-only |
-| Breadcrumb: folder path › feed, each clickable to open that source | reader.rs:28-44,515-522 | **partial** | Feed title as plain text (Reader.tsx:166). No folder path, not clickable | data in `GET /api/v1/library` (subscription.folder_id, folders) |
-| Link's host name in the source line | reader.rs:523; util.rs:119-129 | **missing** | — | client-only |
-| "via RSSHub" chip | reader.rs:524 | **missing** | — | can be worked out from subscription `url` (`rsshub://`) in `GET /api/v1/library` |
+| Auto-hide the reader toolbar while scrolling down (setting) | reader.rs:122-123,330,504-513 | **present** | Settings → Appearance → Articles (`autoHideReaderToolbar`); Reader.tsx `onScroll` | client-only |
+| Breadcrumb: folder path › feed, each clickable to open that source | reader.rs:28-44,515-522 | **present** | reader/Article.tsx `Breadcrumb` (folder path from the library, feed link; plain text for a feed no longer followed) | data in `GET /api/v1/library` (subscription.folder_id, folders) |
+| Link's host name in the source line | reader.rs:523; util.rs:119-129 | **present** | reader/Article.tsx `Breadcrumb` (reader/extras.ts `hostOf`) | client-only |
+| "via RSSHub" chip | reader.rs:524 | **present** | reader/Article.tsx `Breadcrumb` (subscription `url` starting `rsshub://`) | `GET /api/v1/library` |
 | Title links to the original | reader.rs:552-558 | **present** | Reader.tsx:167-175 (checked with safeUrl) |  |
-| Author linked to author_url; full date | reader.rs:559-566; util.rs:75-84 | **partial** | Reader.tsx:193-201 shows the author as plain text. `author_url` is in the API but unused | `author_url` in EntrySummary |
-| Article `lang` attribute from the entry's language | reader.rs:431,514 | **missing** | — | `language` in `GET /api/v1/entries/{id}` |
-| Categories shown as tags | reader.rs:594-596 | **missing** | — | `categories` in `GET /api/v1/entries/{id}` |
+| Author linked to author_url; full date | reader.rs:559-566; util.rs:75-84 | **present** | reader/Article.tsx byline: `author_url` through `safeUrl` and the link warning. The API can't list an author's other entries, so the link goes to the author's page as legacy did | `author_url` in EntrySummary |
+| Article `lang` attribute from the entry's language | reader.rs:431,514 | **present** | reader/Article.tsx (`lang` when it looks like a language tag) | `language` in `GET /api/v1/entries/{id}` |
+| Categories shown as tags | reader.rs:594-596 | **present** | reader/Article.tsx `article-tags` | `categories` in `GET /api/v1/entries/{id}` |
 | Social layout in the reader (large avatar, author, date, "Original post" link) | reader.rs:530-549 | **partial** | Social posts are read inline as timeline cards (timeline/Cards.tsx:97-137). The reader uses the article layout for every view | client-only |
 | Article images go through the image proxy; original kept for the gallery | reader.rs:171-190 | **present** | media/article.ts:19-36. Better than legacy: rewritten before insertion |  |
 | Lazy, async image loading | reader.rs:179-180 | **present** | article.ts:34-35 |  |
 | Article links open in a new tab with noopener | reader.rs:191-201 | **present** | article.ts:63-67 (also checks scheme with safeUrl) |  |
-| Confirm before opening links to other sites; "Always trust {host}"; trusted-domain list (setting) | reader.rs:254-266; reader_extras.rs:372-460 | **missing** | — | client-only (setting would need storage) |
-| Strip inline styles unless "Render inline styles" is on | reader.rs:147,207-216 | **partial** | The server keeps a safe subset of styles (apps/server/crates/core/src/sanitize.rs:76-77,162) and they always render. No toggle | client-only |
-| Syntax colouring of code blocks (setting) | reader_extras.rs:13-241; reader.rs:203-205 | **missing** | The sanitizer keeps `language-*` classes (sanitize.rs:79-83), but CSS only styles `pre` (styles/app.css:676) | client-only |
-| Table of contents for articles with ≥3 h2/h3 headings | reader_extras.rs:243-306; reader.rs:206,589 | **missing** | — | client-only |
-| Find-in-page bar (⌘F in the desktop app), previous/next match | reader_extras.rs:308-370,389-400 | **missing** | — | client-only |
-| Print / save as PDF (entry.print) | reader_extras.rs:464-473; commands.rs:262-267 | **missing** | — | client-only |
+| Confirm before opening links to other sites; "Always trust {host}"; trusted-domain list (setting) | reader.rs:254-266; reader_extras.rs:372-460 | **present** | reader/links.ts and the lazy LinkWarning.tsx; Settings → Appearance → Articles (`externalLinkWarning`, `trustedDomains`, synced). Better than legacy: it also covers the title, author, toolbar "Open the original", quick look and `v` / `w`, and its state is a signal rather than a thread-local | client-only |
+| Strip inline styles unless "Render inline styles" is on | reader.rs:147,207-216 | **present** | Settings → Appearance → Articles, "Keep the feed's own styles" (`renderInlineStyles`, on by default as legacy); media/article.ts `prepareHtml` drops `style` when off | client-only |
+| Syntax colouring of code blocks (setting) | reader_extras.rs:13-241; reader.rs:203-205 | **present** | reader/highlight.ts (legacy's language-agnostic colouring as DOM spans, loaded with the first article that has `<pre>`), styles/reader.css tokens for both themes; setting `codeHighlight` | client-only |
+| Table of contents for articles with ≥3 h2/h3 headings | reader_extras.rs:243-306; reader.rs:206,589 | **present** | reader/Article.tsx `Toc`: a bar that stays at the top naming the current section, opening into the headings; the toolbar cell and the palette (`entry.toc`) toggle it | client-only |
+| Find-in-page bar (⌘F in the desktop app), previous/next match | reader_extras.rs:308-370,389-400 | **present** | reader/FindBar.tsx: `⌘F` while the reader has the keyboard (`reader.find`), toolbar cell, palette; match count, Enter / Shift+Enter, Esc; matches painted with the CSS Custom Highlight API (no DOM changes) | client-only |
+| Print / save as PDF (entry.print) | reader_extras.rs:464-473; commands.rs:262-267 | **present** | `⌘P` (`entry.print`), toolbar cell; styles/reader.css print stylesheet keeps only the article | client-only |
 | Scroll back to the top when another entry opens | reader.rs:159-163 | **present** | Reader.tsx:73 |  |
-| Selection toolbar: copy the selected text | reader.rs:861-907 | **missing** | No selection toolbar | client-only |
-| Selection toolbar: copy a link to the passage (`#:~:text=`) | reader.rs:950-962 | **missing** | — | client-only |
-| Selection toolbar: quote card (themed PNG, downloaded) | reader.rs:908-917; reader_extras.rs:475-554 | **missing** | — | client-only |
+| Selection toolbar: copy the selected text | reader.rs:861-907 | **present** | reader/SelectionBar.tsx (lazy, loaded by the first selection): follows `selectionchange`, so keyboard and touch selections get it too; placed below the selection on touch screens; toasts after the clipboard accepts | client-only |
+| Selection toolbar: copy a link to the passage (`#:~:text=`) | reader.rs:950-962 | **present** | reader/SelectionBar.tsx; extras.ts `passageLink` (`start,end` for long passages) | client-only |
+| Selection toolbar: quote card (themed PNG, downloaded) | reader.rs:908-917; reader_extras.rs:475-554 | **present** | reader/quoteCard.ts (lazy; theme colours from the CSS tokens); also "Quote" copies a Markdown quote with its source | client-only |
 | Video at the top of the article (embed iframe or `<video>`), skipped when the body already embeds a video | reader.rs:440-443,526,767-786 | **present** | Reader.tsx `EntryMedia` (skipped when `bodyHasVideo`; autoplay setting) |  |
 | Pictures entries: gallery grid at the top, body images hidden | reader.rs:444-455,527 | **partial** | Picture tiles open the lightbox directly (Cards.tsx:140-151). The reader has no gallery grid | client-only |
 | Social entries: grid of the images the post body doesn't already show | reader.rs:446-451,591 | **partial** | Timeline SocialCard shows the grid only when inline_html has no `<img>` at all (Cards.tsx:123-133). The reader shows none | client-only |
 | Podcast episode card: artwork with play cover, title, feed, date, duration, "Played" badge; Play / Pause / Resume / "Resume from m:ss" | reader.rs:788-836 | **present** | Reader.tsx `EpisodeCard` (artwork, duration, Played, Play / Pause / Resume / "Resume from m:ss"); title, feed and date are the article's own |  |
-| Podcast tabs: "Show notes" / "Transcript" | reader.rs:125,570-575,583-592 | **partial** | The transcript is always rendered under the article (Reader.tsx:224-226). No tabs | `GET /api/v1/entries/{id}/transcript` exists |
-| Attachments list (name, MIME type, size, duration; play audio in the player, play video in the lightbox, download) | media.rs:428-506; reader.rs:593 | **missing** | Entry.attachments is fetched but never shown | `attachments` in `GET /api/v1/entries/{id}` |
+| Podcast tabs: "Show notes" / "Transcript" | reader.rs:125,570-575,583-592 | **present** | reader/Article.tsx tabs when an episode has a transcript | `GET /api/v1/entries/{id}/transcript` exists |
+| Attachments list (name, MIME type, size, duration; play audio in the player, play video in the lightbox, download) | media.rs:428-506; reader.rs:593 | **present** | reader/Article.tsx `Attachments` (transcripts left out) | `attachments` in `GET /api/v1/entries/{id}` |
 
 ### media/player
 
@@ -596,7 +590,7 @@ Rows: partial 5, present 38
 | Low-resolution preview first, then full size; blurhash placeholder; space reserved for the aspect ratio | media.rs:168-178,262-275; media.rs(lib):240-382 | **partial** | The preview (`preview_url`) shows first. No blurhash, no reserved aspect ratio | the server media item has a `blurhash` field but never fills it (apps/server/crates/core/src/parse.rs:106,120) |
 | Load error with Retry (falls back to the preview) | media.rs:276-281 | **present** | Lightbox.tsx `ImageSlide` |  |
 | Video and embed slides in the lightbox | media.rs:285-298 | **present** | Lightbox.tsx; gallery.tsx `videoSlides` |  |
-| Entry gallery = article images + media items; skips tracking pixels (<48 px); de-duplicates | reader.rs:46-96 | **partial** | article.ts `articleSlides` skips pixels and repeats; media items aren't merged in | client-only |
+| Entry gallery = article images + media items; skips tracking pixels (<48 px); de-duplicates | reader.rs:46-96 | **partial** | The `i` gallery merges them (reader/actions.ts `entrySlides`); clicking an article image still opens the article's pictures only (article.ts `articleSlides`) | client-only |
 | Multi-image grid (≤4 tiles, "+N" on the last, aspect ratio) | media.rs:379-412 | **partial** | SocialCard grid of ≤4 with no "+N" (Cards.tsx); PictureTile count badge | client-only |
 | Broken images hide themselves | media.rs:361-377 | **partial** | Video posters and player / episode artwork hide; list thumbnails and social images don't | client-only |
 
@@ -943,7 +937,7 @@ Rows: partial 2, present 30
 
 ### keyboard/commands/palette
 
-Rows: excluded 4, later-5 6, missing 12, partial 9, present 85
+Rows: excluded 4, later-5 6, missing 3, partial 10, present 93
 
 #### Command registry (one row per legacy command, with its default keys)
 
@@ -954,7 +948,7 @@ Rows: excluded 4, later-5 6, missing 12, partial 9, present 85
 | First entry `g g` | commands.rs:87-88; keys.rs:145 | **present** | `entry.first` (features/commands/registry.ts; features/commands/commands.ts). |  |
 | Last loaded entry `Shift+G` | commands.rs:89-101; keys.rs:246 | **present** | `entry.last` (features/commands/registry.ts; features/commands/commands.ts). |  |
 | Open entry `l` / `Enter` (selects the next one if nothing is selected) | commands.rs:102-109, 863-873; keys.rs:235 | **present** | `entry.open`: `l` and `Enter` in the list pane open the selected entry (the first when none) and give the reader the keyboard. Read later is `b` again. |  |
-| Next / previous entry in reader `→` / `←` (reader focused or quick look) | commands.rs:110-125; keys.rs:201-204 | **present** | `reader.next` / `reader.prev` while the reader has the keyboard (features/commands/registry.ts). Quick look has no keys until it exists. |  |
+| Next / previous entry in reader `→` / `←` (reader focused or quick look) | commands.rs:110-125; keys.rs:201-204 | **present** | `reader.next` / `reader.prev` while the reader has the keyboard (features/commands/registry.ts); quick look steps with ← / → itself (reader/QuickLook.tsx). |  |
 | Scroll article down `j` / `Space`; at the bottom, go to the next entry | commands.rs:126-133, 968-986; keys.rs:188-192 | **present** | `reader.down` in the reader pane: scrolls 80%, and at the end opens the next entry (features/commands/commands.ts). |  |
 | Scroll article up `k` | commands.rs:134-141; keys.rs:193 | **present** | `reader.up` in the reader pane. |  |
 | Next / previous subscription `Shift+J` / `Shift+K` (also opens it) | commands.rs:142-157, 999-1025; keys.rs:244-245 | **present** | `sub.next` / `sub.prev`: the visible sidebar rows (folders and feeds, skipping collapsed folders; commands/nav.ts), opening each. |  |
@@ -969,14 +963,14 @@ Rows: excluded 4, later-5 6, missing 12, partial 9, present 85
 | Toggle read `m` | commands.rs:195-197 | **present** | commands.ts:49 |  |
 | Read later `b` | commands.rs:198-200 | **present** | `entry.later`, key `b` (features/commands/registry.ts). |  |
 | Open original in browser `v` | commands.rs:201-212 | **present** | commands.ts:52-60, with a `safeUrl` guard. |  |
-| Copy link `c` / `Shift+⌘C` (toast "Link copied") | commands.rs:213-225; keys.rs:113,253 | **missing** | No entry copy-link. Only lists have one (ListDialog.tsx:145). | n/a (client) |
-| Copy title `Shift+⌘B` | commands.rs:226-238; keys.rs:114 | **missing** |  | n/a |
+| Copy link `c` / `Shift+⌘C` (toast "Link copied") | commands.rs:213-225; keys.rs:113,253 | **present** | `entry.copy_link` (`c`, `mod+shift+c`); also `entry.copy_title_link` and `entry.copy_markdown` in the palette | n/a (client) |
+| Copy title `Shift+⌘B` | commands.rs:226-238; keys.rs:114 | **present** | `entry.copy_title` (`mod+shift+b`) | n/a |
 | Full text (readability) `f`, toast "Fetching full text…" | commands.rs:239-246, 907-937; keys.rs:254 | **present** | `entry.full_text` (`f`, palette): runs the reader's own toggle (`provideCommand` in Reader.tsx), which shows its spinner instead of a toast. |  |
-| View website in the reader `w` (iframe; Esc leaves it) | commands.rs:247-259; keys.rs:73-74,255 | **missing** |  | n/a (client iframe) |
-| Share `Alt+⌘S` (Web Share API, falls back to copying the link) | commands.rs:260, 939-955; keys.rs:115 | **missing** |  | n/a |
-| Print or save as PDF `⌘P` | commands.rs:261-268 | **missing** | No command and no `@media print` stylesheet in apps/web/src/styles. | n/a |
-| Find in page (palette) | commands.rs:269-271 | **missing** | No find bar. | n/a |
-| Customise the reader toolbar… (palette) | commands.rs:272-279 | **missing** | The reader toolbar is fixed (Reader.tsx:92-151). | n/a |
+| View website in the reader `w` (iframe; Esc leaves it) | commands.rs:247-259; keys.rs:73-74,255 | **partial** | `entry.website` (`w`) opens the page in the browser: the CSPs' `frame-src` allow only video players (see the reader row) | n/a (client iframe) |
+| Share `Alt+⌘S` (Web Share API, falls back to copying the link) | commands.rs:260, 939-955; keys.rs:115 | **present** | `entry.share` (`mod+alt+s`) | n/a |
+| Print or save as PDF `⌘P` | commands.rs:261-268 | **present** | `entry.print` (`mod+p`); print stylesheet in styles/reader.css | n/a |
+| Find in page (palette) | commands.rs:269-271 | **present** | `reader.find` (palette, and `mod+f` while the reader has the keyboard; other panes keep the browser's own find) | n/a |
+| Customise the reader toolbar… (palette) | commands.rs:272-279 | **present** | `app.toolbar` opens Settings → Appearance at the toolbar editor (B7) | n/a |
 | AI chat `⌘I` | commands.rs:280-282; keys.rs:108 | **later (5)** | Phase 5 (AI). | no endpoint |
 | Summarize this timeline with AI (palette) | commands.rs:283-297 | **later (5)** | Phase 5 | no endpoint |
 | Translate with AI `Shift+T` | commands.rs:298-305; keys.rs:256 | **later (5)** | Phase 5 | no endpoint |
@@ -1001,9 +995,9 @@ Rows: excluded 4, later-5 6, missing 12, partial 9, present 85
 | Collapse all folders `Shift+C` | commands.rs:490-497; keys.rs:248 | **present** | `sub.collapse_all` (Sidebar.tsx `setAllCollapsed`). |  |
 | Expand all folders `Shift+E` | commands.rs:498-505 | **present** | `sub.expand_all`, now mapped (legacy advertised it without wiring it). |  |
 | Go to Articles / Social / Pictures / Videos / Audio / Notifications (6 palette commands; toast when the view is hidden) | commands.rs:507-549, 875-883 | **present** | Six palette commands with keys `1`–`6` (features/commands/registry.ts). The rebuild has no hidden views, so no toast. |  |
-| Quick look `p` (reader in a window over the list) | commands.rs:551-560; keys.rs:266; main.rs:204-217 | **missing** | No overlay reader. The "wide" layout swaps the timeline for the reader instead (app.css:290-312). | n/a |
+| Quick look `p` (reader in a window over the list) | commands.rs:551-560; keys.rs:266; main.rs:204-217 | **present** | `entry.quick_look` (`p`, toggles; the dialog lets `p` through to close it) | n/a |
 | Save to… `Shift+S` (integrations menu) | commands.rs:561-566; keys.rs:265 | **excluded** | "send to" integrations dropped: REBUILD-BLUEPRINT.md §4 Drop; ADR 0014:53-54 |  |
-| Image gallery `i` (toast when an entry has no images) | commands.rs:567-594; keys.rs:264 | **partial** | The lightbox opens by clicking images (Cards.tsx:128,149; article.ts:60). No key. |  |
+| Image gallery `i` (toast when an entry has no images) | commands.rs:567-594; keys.rs:264 | **present** | `entry.gallery` (`i`): the open article's pictures, or an entry's media while it loads; "No images in this entry" | |
 | Play / pause `Space` (else plays the selected entry's audio) | commands.rs:595-602, 885-894; keys.rs:195 | **present** | `player.toggle` (registry.ts), `Space` in the list (in the reader it scrolls, as legacy) |  |
 | Player: back 10 seconds `Shift+←` | commands.rs:603-610; keys.rs:165-176 | **present** | `player.back` (the amount is a setting, 10 s by default) |  |
 | Player: forward 30 seconds `Shift+→` | commands.rs:611-618 | **present** | `player.forward` |  |
@@ -1049,7 +1043,7 @@ Rows: excluded 4, later-5 6, missing 12, partial 9, present 85
 | Platform-aware modifier (⌘ on Apple, Ctrl elsewhere) in matching and display | keys.rs:16 (meta OR ctrl); commands.rs key strings use a literal ⌘ | **present** | shortcuts.ts:11-47. Better than legacy, which showed ⌘ on every platform. |  |
 | Sidebar keyboard navigation while it has focus: `j`/`k`/`↑`/`↓` move the cursor, `←`/`→` collapse/expand a folder, `l`/`Enter` open and move focus to the list | keys.rs:206-231, 288-302 | **present** | `tree.*` commands in the sidebar pane (features/commands/registry.ts): the cursor is the focused sidebar link; `j`/`k`/`↑`/`↓` move it, `←`/`→` collapse or expand, `l`/`Enter` open and give the list the keyboard. |  |
 | `h` moves focus left (reader → list → sidebar), for phones and keyboards | keys.rs:236-243 | **present** | `focus.left` (features/commands/registry.ts). |  |
-| Quick-look keys: list navigation keeps working, `Space` scrolls quick look, `←`/`→` change entry | keys.rs:19-21,196-202 | **missing** | No quick look. | n/a |
+| Quick-look keys: list navigation keeps working, `Space` scrolls quick look, `←`/`→` change entry | keys.rs:19-21,196-202 | **partial** | `←` / `→` change the entry and `Space` scrolls (the window has the focus); `j` / `k` don't reach the list while it's open, since open dialogs take the keyboard | n/a |
 | Lightbox keys: Esc closes; `←`/`k`/`h` previous; `→`/`j`/`l`/`Space` next; `+`/`=` zoom in, `-`/`_` zoom out, `0` reset | keys.rs:25-37 | **present** | Lightbox.tsx `onKey` (the dialog owns its keys) |  |
 | Expanded player: Esc collapses it | keys.rs:38-41 | **present** | ExpandedPlayer.tsx (a modal `<dialog>`) |  |
 | Shortcut help sheet: grouped by category (Navigate, Entry, Timeline, Subscriptions, Media, Layout, App), every alternative key, sequences as separate keys, overrides shown | settings.rs:942-962 (via overlays.rs:323-330); commands.rs:16-48 | **present** | Palette.tsx `HelpSheet`: grouped by category, every key of each command (custom ones included, marked Custom), sequences as separate keys, the platform's modifier. |  |

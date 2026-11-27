@@ -163,6 +163,22 @@ export const [readerColor, setReaderColor] = pref<ReaderColor>(
   oneOf("default", "high_contrast", "soft", "warm"),
 );
 
+// Reader (features/reader)
+/** Ask before opening links to other sites from articles (legacy default: off). */
+export const [linkWarning, setLinkWarning] = pref("externalLinkWarning", false, isBool);
+/** Sites the link warning never asks about (host names; subdomains included). */
+export const [trustedDomains, setTrustedDomains] = pref<string[]>(
+  "trustedDomains",
+  [],
+  (v): v is string[] => Array.isArray(v) && v.every(isString),
+);
+/** Colour code blocks in articles. */
+export const [codeHighlight, setCodeHighlight] = pref("codeHighlight", true, isBool);
+/** Keep the feed's own (sanitised) inline styles in articles. */
+export const [inlineStyles, setInlineStyles] = pref("renderInlineStyles", true, isBool);
+/** Hide the reader's toolbar while scrolling down an article. */
+export const [autoHideToolbar, setAutoHideToolbar] = pref("autoHideReaderToolbar", false, isBool);
+
 // Rows of cells
 const noChoice = { order: [], hidden: [] };
 /** Reader toolbar cells: order and hidden ones (features/reader/tools.ts). */

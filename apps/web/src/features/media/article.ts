@@ -3,6 +3,7 @@
 // and clicks on links open outside Lumen.
 
 import { safeUrl } from "../../lib/html";
+import { openExternal } from "../reader/links";
 import { openLightbox, type Slide } from "./gallery";
 import { imageSrc } from "./media";
 
@@ -14,9 +15,9 @@ const IFRAME_SANDBOX = "allow-scripts allow-same-origin allow-popups allow-prese
  * the server when people ask for it (the original address stays in
  * `data-src` for the lightbox), lazily and without a referrer. Parsing
  * happens in an inert template, so nothing loads from the original
- * addresses first.
+ * addresses first. `inlineStyles: false` drops the feed's own styles.
  */
-export function prepareHtml(html: string): string {
+export function prepareHtml(html: string, opts: { inlineStyles?: boolean } = {}): string {
   if (!html || typeof document === "undefined") return html;
   const tpl = document.createElement("template");
   tpl.innerHTML = html;
@@ -38,6 +39,9 @@ export function prepareHtml(html: string): string {
   for (const source of root.querySelectorAll("picture source")) {
     const set = source.getAttribute("srcset")?.trim().split(/\s+/)[0];
     if (set && imageSrc(set) !== set) source.remove();
+  }
+  if (opts.inlineStyles === false) {
+    for (const el of root.querySelectorAll("[style]")) el.removeAttribute("style");
   }
   for (const frame of root.querySelectorAll("iframe")) {
     frame.setAttribute("sandbox", IFRAME_SANDBOX);
@@ -77,7 +81,8 @@ export function articleSlides(block: HTMLElement, clicked?: HTMLImageElement): S
 /**
  * Clicks inside feed HTML: an image opens the lightbox with all of the
  * block's pictures; a link opens in a new tab (the desktop shell sends it to
- * the system browser). Unsafe links do nothing.
+ * the system browser), asking first when the link warning is on. Unsafe
+ * links do nothing.
  */
 export function feedHtmlClick(e: MouseEvent) {
   const target = e.target as HTMLElement;
@@ -95,6 +100,13 @@ export function feedHtmlClick(e: MouseEvent) {
   const a = target.closest("a");
   if (!a) return;
   e.preventDefault();
-  const href = safeUrl(a.hasAttribute("href") ? a.href : undefined);
-  if (href) window.open(href, "_blank", "noopener,noreferrer");
+  // Links inside the article (`#notes`) scroll there instead.
+  const raw = a.getAttribute("href") ?? "";
+  if (raw.startsWith("#") && raw.length > 1) {
+    block
+      .querySelector(`[id="${CSS.escape(raw.slice(1))}"], [name="${CSS.escape(raw.slice(1))}"]`)
+      ?.scrollIntoView();
+    return;
+  }
+  openExternal(safeUrl(a.hasAttribute("href") ? a.href : undefined));
 }

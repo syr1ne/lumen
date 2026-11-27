@@ -266,7 +266,7 @@ gzip. It is the only UI: browsers load it from the server
 | Folder | Holds |
 |---|---|
 | `src/api` | `schema.d.ts` (generated from `openapi.json`: `pnpm gen:api`; `scripts/check.sh` checks it), the openapi-fetch client, the transport, query keys, shared queries and mutations (`queries.ts`), live events, the desktop shell's commands and state (`desktop.ts`) |
-| `src/features` | `auth` (sign-in, setup, the desktop connect page), `layout` (the three panes and URL state), `library` (sidebar with context menus and multi-select, feed, folder, list and move dialogs, the lazy-loaded feed manager, undo actions), `timeline`, `reader`, `media` (the podcast player with Media Session and synced playback, the lazy full-screen player, lightbox and transcript, video embeds, feed HTML preparation), `rules` (rules, conditions, smart folders), `public` (a shared list's page), `settings` (one file per tab), `commands` (shortcuts, palette, help) |
+| `src/features` | `auth` (sign-in, setup, the desktop connect page), `layout` (the three panes and URL state), `library` (sidebar with context menus and multi-select, feed, folder, list and move dialogs, the lazy-loaded feed manager, undo actions), `timeline`, `reader` (the article view shared by the reader and the lazy quick look; contents, find, selection toolbar, copy / share / print, the external-link question, the lazy code highlighter), `media` (the podcast player with Media Session and synced playback, the lazy full-screen player, lightbox and transcript, video embeds, feed HTML preparation), `rules` (rules, conditions, smart folders), `public` (a shared list's page), `settings` (one file per tab), `commands` (shortcuts, palette, help) |
 | `src/components` | Shared UI: dialog, confirmation, context menu (`Menu.tsx`: right-click, long-press, menu key; roving focus; mirror-safe placement), form status, toasts, icons, spinner |
 | `src/lib` | Preferences (`prefs.ts`) and their storage and account sync (`storage.ts`, `prefsync.ts`), appearance (`appearance.ts`), Spotlight, reorderable cell rows (`cells.ts`), shortcut matching and rebinding rules (conflicts, swap, replace), error text, HTML escaping and safe links |
 | `src/i18n`, `locales/` | `t()` and the English, Simplified Chinese and Japanese strings (`pnpm check:locales` checks the keys match) |
@@ -323,7 +323,13 @@ gzip. It is the only UI: browsers load it from the server
   history step, so Back leaves the list.
 - **Safety.** Feed HTML arrives sanitised from the server and the CSP
   allows only same-origin scripts. Article links open in a new tab with
-  `noopener`.
+  `noopener`; with the link warning on, links from an article (its text,
+  title, author, the original page) ask first unless the site is trusted
+  (`features/reader/links.ts`). The reader never frames arbitrary pages:
+  both CSPs allow only video players in `frame-src`, so "view website"
+  (`w`) opens the page in the browser. Find in the article paints matches
+  with the CSS Custom Highlight API and code colours are DOM spans with
+  classes, so neither changes the CSP or runs feed code.
 - **Tests.** Vitest covers the logic (cache patching, events, transport,
   shortcuts, tree). Playwright drives a real server end to end
   (`e2e/README.md`).

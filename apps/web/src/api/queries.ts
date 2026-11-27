@@ -255,3 +255,10 @@ export async function refreshReading(qc: QueryClient): Promise<void> {
     qc.invalidateQueries({ queryKey: keys.library }),
   ]);
 }
+
+/** An episode's transcript (the server fetches and parses it once). */
+export const transcriptQuery = (entryId: number) => ({
+  queryKey: keys.transcript(entryId),
+  queryFn: () => unwrap(api.GET("/api/v1/entries/{id}/transcript", { params: { path: { id: entryId } } })),
+  staleTime: Number.POSITIVE_INFINITY,
+});

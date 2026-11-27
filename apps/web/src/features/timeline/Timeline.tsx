@@ -436,7 +436,11 @@ export function Timeline(props: {
                         }
                       >
                         {(e) => (
-                          <div onPointerEnter={(ev) => hoverStart(ev, e())} onPointerLeave={hoverEnd}>
+                          <div
+                            data-entry-id={e().id}
+                            onPointerEnter={(ev) => hoverStart(ev, e())}
+                            onPointerLeave={hoverEnd}
+                          >
                             <Card
                               layout={layout()}
                               entry={e()}

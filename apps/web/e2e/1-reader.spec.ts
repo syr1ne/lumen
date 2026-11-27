@@ -47,18 +47,25 @@ test.describe("signed in", () => {
       else await page.reload();
       await expect(list.getByText("Second story", { exact: true })).toBeVisible({ timeout: 2000 });
     }).toPass({ timeout: 20_000 });
-    await expect(page.getByRole("link", { name: /E2E Gazette/ })).toContainText("2");
+    await expect(
+      page.getByRole("navigation", { name: "Library" }).getByRole("link", { name: /E2E Gazette/ }),
+    ).toContainText("2");
 
     await list.getByText("First story", { exact: true }).click();
     const reader = page.getByRole("region", { name: "Reader" });
     await expect(reader.getByRole("heading", { name: "First story" })).toBeVisible();
     await expect(reader.getByText("Hello from the first story.")).toBeVisible();
     // Opening it marked it read.
-    await expect(page.getByRole("link", { name: /E2E Gazette/ })).toContainText("1");
+    await expect(
+      page.getByRole("navigation", { name: "Library" }).getByRole("link", { name: /E2E Gazette/ }),
+    ).toContainText("1");
   });
 
   test("keyboard: next entry, star, go to starred", async ({ page }) => {
-    await page.getByRole("link", { name: /E2E Gazette/ }).click();
+    await page
+      .getByRole("navigation", { name: "Library" })
+      .getByRole("link", { name: /E2E Gazette/ })
+      .click();
     const list = page.getByRole("region", { name: "Entries" });
     await expect(list.getByText("Second story", { exact: true })).toBeVisible();
     await page.keyboard.press("j");

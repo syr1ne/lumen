@@ -15,6 +15,7 @@ import { MoveDialog } from "../library/MoveDialog";
 import { Sidebar } from "../library/Sidebar";
 import { LightboxHost, setLightboxList } from "../media/gallery";
 import { PlayerBar } from "../media/PlayerBar";
+import { ReaderHosts } from "../reader/hosts";
 import { Reader } from "../reader/Reader";
 import { Timeline } from "../timeline/Timeline";
 import { BottomBar, BrandCell, ViewStrip } from "./Chrome";
@@ -87,10 +88,18 @@ export function ReaderLayout() {
         onClick={() => setDrawerOpen(false)}
       />
       <Timeline state={state} onLoaded={setTimeline} />
-      <Reader state={state} />
+      <Reader
+        state={state}
+        step={(delta) =>
+          commands()
+            .find((c) => c.id === (delta > 0 ? "reader.next" : "reader.prev"))
+            ?.run()
+        }
+      />
       <PlayerBar onOpenEntry={openEntry} />
       <BottomBar state={state} commands={commands} />
       <LightboxHost onOpenEntry={openEntry} />
+      <ReaderHosts entries={() => timeline()?.entries() ?? []} onOpen={openEntry} />
       <Show when={smartDialog() !== undefined}>
         <SmartFolderDialog />
       </Show>
