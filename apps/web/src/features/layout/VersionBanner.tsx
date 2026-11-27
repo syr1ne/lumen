@@ -1,6 +1,5 @@
-import { createQuery } from "@tanstack/solid-query";
 import { Show } from "solid-js";
-import { fetchMeta, keys } from "../../api/queries";
+import { useMeta } from "../../api/queries";
 import { t } from "../../i18n";
 
 /** -1, 0 or 1, comparing dotted numeric versions ("0.10.0" > "0.9.3"). */
@@ -16,7 +15,7 @@ export function compareVersions(a: string, b: string): number {
 
 /** Warns when the server says this client is too old for it. */
 export function VersionBanner() {
-  const meta = createQuery(() => ({ queryKey: keys.meta, queryFn: fetchMeta, staleTime: 300_000 }));
+  const meta = useMeta();
   const outdated = () =>
     meta.data !== undefined && compareVersions(__APP_VERSION__, meta.data.min_client_version) < 0;
   return (

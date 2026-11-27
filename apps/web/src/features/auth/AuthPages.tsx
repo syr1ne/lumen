@@ -1,8 +1,9 @@
 import { A, useNavigate } from "@solidjs/router";
-import { createQuery, useQueryClient } from "@tanstack/solid-query";
+import { useQueryClient } from "@tanstack/solid-query";
 import { createSignal, type JSX, Match, Show, Switch } from "solid-js";
 import { api, unwrap } from "../../api/client";
-import { fetchMeta, keys } from "../../api/queries";
+import { keys, useMeta } from "../../api/queries";
+import { FormStatus } from "../../components/FormStatus";
 import { t } from "../../i18n";
 import { errorText } from "../../lib/errors";
 import { ServerLine } from "./ConnectPage";
@@ -31,7 +32,7 @@ function useSignedIn() {
 
 export function SignIn() {
   const done = useSignedIn();
-  const meta = createQuery(() => ({ queryKey: keys.meta, queryFn: fetchMeta }));
+  const meta = useMeta();
   const [error, setError] = createSignal<string>();
   const [busy, setBusy] = createSignal(false);
   const submit = async (e: SubmitEvent) => {
@@ -65,11 +66,7 @@ export function SignIn() {
           {t("auth.password")}
           <input name="password" type="password" autocomplete="current-password" required />
         </label>
-        <Show when={error()}>
-          <p class="form-error" role="alert">
-            {error()}
-          </p>
-        </Show>
+        <FormStatus error={error()} />
         <button class="button primary" type="submit" disabled={busy()}>
           {t("auth.sign_in")}
         </button>
@@ -86,7 +83,7 @@ export function SignIn() {
 
 export function SignUp() {
   const done = useSignedIn();
-  const meta = createQuery(() => ({ queryKey: keys.meta, queryFn: fetchMeta }));
+  const meta = useMeta();
   const [error, setError] = createSignal<string>();
   const [busy, setBusy] = createSignal(false);
   const setup = () => meta.data?.setup_required === true;
@@ -166,11 +163,7 @@ export function SignUp() {
                 <input name="invite" autocomplete="off" required />
               </label>
             </Show>
-            <Show when={error()}>
-              <p class="form-error" role="alert">
-                {error()}
-              </p>
-            </Show>
+            <FormStatus error={error()} />
             <button class="button primary" type="submit" disabled={busy()}>
               {setup() ? t("auth.create_admin") : t("auth.sign_up")}
             </button>

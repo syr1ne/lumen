@@ -34,7 +34,9 @@ test("a rule hides matching entries, and the reader can show one again", async (
   await page.goto("/settings/rules");
   await page.getByRole("button", { name: "New rule" }).click();
   await page.getByLabel("Name").fill("Hide second stories");
-  await page.getByLabel("Value").fill("Second");
+  // Typed key by key: the field must keep focus between keystrokes.
+  await page.getByLabel("Value").pressSequentially("Second");
+  await expect(page.getByLabel("Value")).toHaveValue("Second");
   await page.getByLabel("Hide from my lists").check();
   await page.getByRole("button", { name: "Save" }).click();
   await page.getByRole("button", { name: "Edit" }).first().click();
@@ -57,8 +59,11 @@ test("a rule hides matching entries, and the reader can show one again", async (
 
   await page.goto("/settings/rules");
   await page.getByRole("button", { name: "Edit" }).first().click();
-  page.once("dialog", (d) => void d.accept());
   await page.getByRole("button", { name: "Delete" }).click();
+  // The app asks in its own dialog (the macOS web view has no confirm()).
+  const ask = page.getByRole("dialog", { name: "Are you sure?" });
+  await expect(ask.getByText("Delete the rule Hide second stories?")).toBeVisible();
+  await ask.getByRole("button", { name: "Delete" }).click();
   await expect(page.getByText("Hide second stories")).toBeHidden();
 });
 

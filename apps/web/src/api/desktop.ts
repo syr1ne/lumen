@@ -2,7 +2,9 @@
 // meaningful when `isDesktop()`; the Tauri JS API is imported lazily so
 // browsers never load it.
 
-import { shellInvoke } from "./transport";
+import { createQuery } from "@tanstack/solid-query";
+import { keys } from "./queries";
+import { isDesktop, shellInvoke } from "./transport";
 
 export interface DesktopState {
   version: string;
@@ -42,4 +44,19 @@ export const desktop = {
 export async function onShellEvent<T>(name: string, handler: (payload: T) => void): Promise<() => void> {
   const { listen } = await import("@tauri-apps/api/event");
   return listen<T>(name, (e) => handler(e.payload));
+}
+
+/** The shell's state (desktop only). */
+export function useDesktopState() {
+  return createQuery(() => ({
+    queryKey: keys.desktop,
+    queryFn: desktop.state,
+    enabled: isDesktop(),
+    staleTime: Number.POSITIVE_INFINITY,
+  }));
+}
+
+/** The shell rejects with a plain (English) message; shown inside a translated sentence. */
+export function shellMessage(e: unknown): string {
+  return e instanceof Error ? e.message : String(e);
 }

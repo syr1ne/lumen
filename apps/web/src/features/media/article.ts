@@ -1,0 +1,68 @@
+// Feed HTML on its way into the page (the reader's article, social cards):
+// images are routed before the browser sees them, frames are sandboxed,
+// and clicks on links open outside Lumen.
+
+import { safeUrl } from "../../lib/html";
+import { openLightbox } from "./Lightbox";
+import { imageSrc } from "./media";
+
+/** Matches the server's sanitiser (lumen-core `IFRAME_SANDBOX`), for HTML stored before it. */
+const IFRAME_SANDBOX = "allow-scripts allow-same-origin allow-popups allow-presentation";
+
+/**
+ * Rewrites sanitised feed HTML before it is inserted: images load through
+ * the server when people ask for it (the original address stays in
+ * `data-src` for the lightbox), lazily and without a referrer. Parsing
+ * happens in an inert template, so nothing loads from the original
+ * addresses first.
+ */
+export function prepareHtml(html: string): string {
+  if (!html || typeof document === "undefined") return html;
+  const tpl = document.createElement("template");
+  tpl.innerHTML = html;
+  const root = tpl.content;
+  for (const img of root.querySelectorAll("img")) {
+    const original = img.getAttribute("src");
+    if (original) {
+      const src = imageSrc(original);
+      if (src !== original) {
+        img.dataset.src = original;
+        img.removeAttribute("srcset");
+        img.setAttribute("src", src);
+      }
+    }
+    img.setAttribute("loading", "lazy");
+    img.setAttribute("referrerpolicy", "no-referrer");
+  }
+  // `<picture>` sources would load directly; the `<img>` inside is enough.
+  for (const source of root.querySelectorAll("picture source")) {
+    const set = source.getAttribute("srcset")?.trim().split(/\s+/)[0];
+    if (set && imageSrc(set) !== set) source.remove();
+  }
+  for (const frame of root.querySelectorAll("iframe")) {
+    frame.setAttribute("sandbox", IFRAME_SANDBOX);
+    frame.setAttribute("referrerpolicy", "strict-origin-when-cross-origin");
+  }
+  return tpl.innerHTML;
+}
+
+/**
+ * Clicks inside feed HTML: an image opens the lightbox with all of the
+ * block's images; a link opens in a new tab (the desktop shell sends it to
+ * the system browser). Unsafe links do nothing.
+ */
+export function feedHtmlClick(e: MouseEvent) {
+  const target = e.target as HTMLElement;
+  const block = e.currentTarget as HTMLElement;
+  const img = target.closest("img");
+  if (img && !target.closest("a")) {
+    const all = [...block.querySelectorAll("img")].map((i) => i.dataset.src ?? i.src);
+    openLightbox(all, all.indexOf(img.dataset.src ?? img.src));
+    return;
+  }
+  const a = target.closest("a");
+  if (!a) return;
+  e.preventDefault();
+  const href = safeUrl(a.hasAttribute("href") ? a.href : undefined);
+  if (href) window.open(href, "_blank", "noopener,noreferrer");
+}

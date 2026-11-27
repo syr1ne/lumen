@@ -1,21 +1,10 @@
 import { Navigate, useNavigate } from "@solidjs/router";
-import { createQuery, useQueryClient } from "@tanstack/solid-query";
+import { useQueryClient } from "@tanstack/solid-query";
 import { createSignal, type JSX, Match, Show, Switch } from "solid-js";
-import { desktop } from "../../api/desktop";
+import { desktop, shellMessage, useDesktopState } from "../../api/desktop";
 import { isDesktop } from "../../api/transport";
+import { FormStatus } from "../../components/FormStatus";
 import { t } from "../../i18n";
-
-export const desktopKey = ["desktop"] as const;
-
-/** The shell's state (desktop only). */
-export function useDesktopState() {
-  return createQuery(() => ({
-    queryKey: desktopKey,
-    queryFn: desktop.state,
-    enabled: isDesktop(),
-    staleTime: Number.POSITIVE_INFINITY,
-  }));
-}
 
 /**
  * In the desktop app, pages that talk to the server need one chosen first;
@@ -71,7 +60,7 @@ export function ConnectPage() {
       navigate("/", { replace: true });
     } catch (err) {
       // The shell explains in English (e.g. "use https:// for a server on the internet").
-      setError(t("connect.failed", { detail: err instanceof Error ? err.message : String(err) }));
+      setError(t("connect.failed", { detail: shellMessage(err) }));
     } finally {
       setBusy(false);
     }
@@ -97,11 +86,7 @@ export function ConnectPage() {
                 autofocus
               />
             </label>
-            <Show when={error()}>
-              <p class="form-error" role="alert">
-                {error()}
-              </p>
-            </Show>
+            <FormStatus error={error()} />
             <button class="button primary" type="submit" disabled={busy()}>
               {t("connect.button")}
             </button>

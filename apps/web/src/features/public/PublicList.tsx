@@ -9,11 +9,12 @@ import { fetchSession, keys } from "../../api/queries";
 import { Spinner } from "../../components/Spinner";
 import { relativeTime, t } from "../../i18n";
 import { errorText } from "../../lib/errors";
+import { safeUrl } from "../../lib/html";
 
 export function PublicList() {
   const params = useParams<{ slug: string }>();
   const query = createInfiniteQuery(() => ({
-    queryKey: ["public-list", params.slug],
+    queryKey: keys.publicList(params.slug),
     queryFn: ({ pageParam }) =>
       unwrap(
         api.GET("/api/v1/public/lists/{slug}", {
@@ -97,10 +98,12 @@ export function PublicList() {
                   <For each={list().feeds}>
                     {(f) => (
                       <li>
-                        <Show when={f.site_url} fallback={<span>{f.title}</span>}>
-                          <a href={f.site_url ?? ""} target="_blank" rel="noopener noreferrer">
-                            {f.title}
-                          </a>
+                        <Show when={safeUrl(f.site_url)} fallback={<span>{f.title}</span>}>
+                          {(url) => (
+                            <a href={url()} target="_blank" rel="noopener noreferrer">
+                              {f.title}
+                            </a>
+                          )}
                         </Show>
                         <small class="muted"> · {f.feed_url}</small>
                       </li>
@@ -114,10 +117,15 @@ export function PublicList() {
                   <For each={entries()}>
                     {(e) => (
                       <li>
-                        <Show when={e.url} fallback={<strong>{e.title || t("entry.untitled")}</strong>}>
-                          <a href={e.url ?? ""} target="_blank" rel="noopener noreferrer">
-                            <strong>{e.title || t("entry.untitled")}</strong>
-                          </a>
+                        <Show
+                          when={safeUrl(e.url)}
+                          fallback={<strong>{e.title || t("entry.untitled")}</strong>}
+                        >
+                          {(url) => (
+                            <a href={url()} target="_blank" rel="noopener noreferrer">
+                              <strong>{e.title || t("entry.untitled")}</strong>
+                            </a>
+                          )}
                         </Show>
                         <small class="muted">
                           {e.feed_title}

@@ -1,58 +1,20 @@
 import { createQuery, useQueryClient } from "@tanstack/solid-query";
-import { createEffect, createSignal, on, Show } from "solid-js";
+import { createEffect, createMemo, createSignal, on, Show } from "solid-js";
 import { api, type Entry, unwrap } from "../../api/client";
 import { fetchEntry, keys, setEntryState, toggleEntryFlag } from "../../api/queries";
+import { FormStatus } from "../../components/FormStatus";
 import { Icon } from "../../components/Icon";
 import { Spinner } from "../../components/Spinner";
+import { toastError } from "../../components/Toasts";
 import { dateTime, t } from "../../i18n";
 import { errorText } from "../../lib/errors";
-import { textParagraph } from "../../lib/html";
+import { safeUrl, textParagraph } from "../../lib/html";
 import { markReadOnOpen } from "../../lib/prefs";
 import type { ReaderState } from "../layout/state";
-import { openLightbox } from "../media/Lightbox";
+import { feedHtmlClick, prepareHtml } from "../media/article";
 import { audioOf, hasTranscript, imageSrc, videoOf } from "../media/media";
 import { episode, play, playing } from "../media/player";
 import { TranscriptView } from "../media/Transcript";
-
-/**
- * Clicks inside the article: an image opens the lightbox with all of the
- * article's images; a link opens in a new tab (the desktop shell sends it
- * to the system browser).
- */
-function articleClick(e: MouseEvent) {
-  const target = e.target as HTMLElement;
-  const img = target.closest("img");
-  if (img && !target.closest("a")) {
-    const body = img.closest(".article-body");
-    const all = [...(body?.querySelectorAll("img") ?? [])].map((i) => i.dataset.src ?? i.src);
-    openLightbox(all, all.indexOf(img.dataset.src ?? img.src));
-    return;
-  }
-  const a = target.closest("a");
-  if (!a?.href || a.href.startsWith("javascript:")) return;
-  e.preventDefault();
-  window.open(a.href, "_blank", "noopener,noreferrer");
-}
-
-/**
- * Article images load through the server when people ask for it (and for
- * `http:` images on `https:`); the original address stays in `data-src`
- * for the lightbox.
- */
-function routeImages(body: HTMLElement) {
-  for (const img of body.querySelectorAll("img")) {
-    const original = img.getAttribute("src");
-    if (!original) continue;
-    const src = imageSrc(original);
-    if (src !== original) {
-      img.dataset.src = original;
-      img.removeAttribute("srcset");
-      img.src = src;
-    }
-    img.loading = "lazy";
-    img.referrerPolicy = "no-referrer";
-  }
-}
 
 export function Reader(props: { state: ReaderState }) {
   const qc = useQueryClient();
@@ -62,7 +24,6 @@ export function Reader(props: { state: ReaderState }) {
     enabled: props.state.selectedId() !== undefined,
   }));
   let scroller: HTMLDivElement | undefined;
-  let body: HTMLDivElement | undefined;
   // Full text: shown instead of the feed's text once fetched; per opening.
   const [showFull, setShowFull] = createSignal(false);
   const [fullBusy, setFullBusy] = createSignal(false);
@@ -76,13 +37,16 @@ export function Reader(props: { state: ReaderState }) {
       },
     ),
   );
-  // Route images after each render of the article (entry, or full text).
-  createEffect(
-    on(
-      () => [query.data?.id, query.data?.content_html, query.data?.content_full, showFull()],
-      () => queueMicrotask(() => body && routeImages(body)),
-    ),
-  );
+  // The article's HTML as a string, so the body is only replaced when the
+  // text itself changes (not when the entry is starred or refetched):
+  // embedded videos keep playing and selections survive.
+  const html = createMemo(() => {
+    const e = query.data;
+    if (!e) return "";
+    return prepareHtml(
+      (showFull() ? e.content_full : null) ?? e.content_html ?? (e.summary ? textParagraph(e.summary) : ""),
+    );
+  });
   const loadFull = async (id: number) => {
     if (query.data?.content_full) {
       setShowFull(true);
@@ -143,7 +107,7 @@ export function Reader(props: { state: ReaderState }) {
                   aria-pressed={!!e().read_at}
                   aria-label={e().read_at ? t("entry.mark_unread") : t("entry.mark_read")}
                   title={e().read_at ? t("entry.mark_unread") : t("entry.mark_read")}
-                  onClick={() => void toggleEntryFlag(qc, e(), "read").catch((err) => alert(errorText(err)))}
+                  onClick={() => void toggleEntryFlag(qc, e(), "read").catch(toastError)}
                 >
                   <Icon name={e().read_at ? "circle" : "check"} />
                 </button>
@@ -153,9 +117,7 @@ export function Reader(props: { state: ReaderState }) {
                   aria-pressed={!!e().starred_at}
                   aria-label={e().starred_at ? t("entry.unstar") : t("entry.star")}
                   title={e().starred_at ? t("entry.unstar") : t("entry.star")}
-                  onClick={() =>
-                    void toggleEntryFlag(qc, e(), "starred").catch((err) => alert(errorText(err)))
-                  }
+                  onClick={() => void toggleEntryFlag(qc, e(), "starred").catch(toastError)}
                 >
                   <Icon name="star" filled={!!e().starred_at} />
                 </button>
@@ -165,23 +127,23 @@ export function Reader(props: { state: ReaderState }) {
                   aria-pressed={!!e().read_later_at}
                   aria-label={e().read_later_at ? t("entry.remove_later") : t("entry.read_later")}
                   title={e().read_later_at ? t("entry.remove_later") : t("entry.read_later")}
-                  onClick={() =>
-                    void toggleEntryFlag(qc, e(), "read_later").catch((err) => alert(errorText(err)))
-                  }
+                  onClick={() => void toggleEntryFlag(qc, e(), "read_later").catch(toastError)}
                 >
                   <Icon name="bookmark" filled={!!e().read_later_at} />
                 </button>
-                <Show when={e().url}>
-                  <a
-                    class="icon-button"
-                    href={e().url ?? ""}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    aria-label={t("entry.open_original")}
-                    title={t("entry.open_original")}
-                  >
-                    <Icon name="external" />
-                  </a>
+                <Show when={safeUrl(e().url)}>
+                  {(url) => (
+                    <a
+                      class="icon-button"
+                      href={url()}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      aria-label={t("entry.open_original")}
+                      title={t("entry.open_original")}
+                    >
+                      <Icon name="external" />
+                    </a>
+                  )}
                 </Show>
               </div>
             )}
@@ -203,10 +165,12 @@ export function Reader(props: { state: ReaderState }) {
               <article class="article">
                 <p class="article-feed">{e().feed_title}</p>
                 <h1 class="article-title">
-                  <Show when={e().url} fallback={e().title || t("entry.untitled")}>
-                    <a href={e().url ?? ""} target="_blank" rel="noopener noreferrer">
-                      {e().title || t("entry.untitled")}
-                    </a>
+                  <Show when={safeUrl(e().url)} fallback={e().title || t("entry.untitled")}>
+                    {(url) => (
+                      <a href={url()} target="_blank" rel="noopener noreferrer">
+                        {e().title || t("entry.untitled")}
+                      </a>
+                    )}
                   </Show>
                 </h1>
                 <Show when={e().hidden_at}>
@@ -218,7 +182,7 @@ export function Reader(props: { state: ReaderState }) {
                       onClick={() =>
                         void setEntryState(qc, [e().id], { hidden: false })
                           .then(() => qc.invalidateQueries({ queryKey: keys.entry(e().id) }))
-                          .catch((err) => alert(errorText(err)))
+                          .catch(toastError)
                       }
                     >
                       {t("reader.unhide")}
@@ -252,24 +216,11 @@ export function Reader(props: { state: ReaderState }) {
                     </Show>
                   </div>
                 </Show>
-                <Show when={fullError()}>
-                  <p class="form-error" role="alert">
-                    {fullError()}
-                  </p>
-                </Show>
+                <FormStatus error={fullError()} />
                 {/* Feed HTML is sanitised on the server before storage, and the CSP blocks scripts. */}
                 {/* biome-ignore lint/a11y/noStaticElementInteractions: delegates clicks on the article's own links (keyboard activation fires click too). */}
                 {/* biome-ignore lint/a11y/useKeyWithClickEvents: as above. */}
-                <div
-                  class="article-body"
-                  onClick={articleClick}
-                  ref={body}
-                  innerHTML={
-                    (showFull() ? e().content_full : null) ??
-                    e().content_html ??
-                    (e().summary ? textParagraph(e().summary ?? "") : "")
-                  }
-                />
+                <div class="article-body" onClick={feedHtmlClick} innerHTML={html()} />
                 <Show when={hasTranscript(e())}>
                   <TranscriptView entryId={e().id} onPlay={() => playEntry(e())} />
                 </Show>
@@ -304,6 +255,7 @@ function EntryMedia(props: { entry: Entry }) {
                 title={props.entry.title ?? ""}
                 allow="autoplay; encrypted-media; picture-in-picture; fullscreen"
                 referrerpolicy="strict-origin-when-cross-origin"
+                sandbox="allow-scripts allow-same-origin allow-popups allow-presentation"
                 allowfullscreen
               />
             </div>

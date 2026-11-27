@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
-import { escapeHtml, textParagraph } from "../../lib/html";
+import { escapeHtml, safeUrl, textParagraph } from "../../lib/html";
+import { setProxyImages } from "../../lib/prefs";
+import { prepareHtml } from "./article";
 import { audioOf, clock, hasTranscript, imageSrc, isShort, thumbnailOf, videoOf, youtubeId } from "./media";
 
 describe("youtubeId", () => {
@@ -61,5 +63,46 @@ describe("media helpers", () => {
       "&#60;img src=x onerror=&#34;a()&#34;&#62;&#38;&#39;",
     );
     expect(textParagraph("a < b")).toBe("<p>a &#60; b</p>");
+  });
+});
+
+describe("safeUrl", () => {
+  it("keeps web and mail links only", () => {
+    expect(safeUrl("https://example.com/a?b=1")).toBe("https://example.com/a?b=1");
+    expect(safeUrl("mailto:me@example.com")).toBe("mailto:me@example.com");
+    expect(safeUrl("javascript:alert(1)")).toBeUndefined();
+    expect(safeUrl(" JavaScript:alert(1)")).toBeUndefined();
+    expect(safeUrl("data:text/html,<script>")).toBeUndefined();
+    expect(safeUrl("/relative")).toBeUndefined();
+    expect(safeUrl(null)).toBeUndefined();
+  });
+});
+
+describe("prepareHtml", () => {
+  it("routes images before they load and sandboxes frames", () => {
+    setProxyImages(true);
+    try {
+      const out = prepareHtml(
+        '<picture><source srcset="https://img.example/a.webp"><img src="https://img.example/a.jpg" srcset="https://img.example/a2.jpg 2x"></picture>' +
+          '<iframe src="https://www.youtube.com/embed/x" sandbox="allow-top-navigation"></iframe>',
+      );
+      const doc = new DOMParser().parseFromString(out, "text/html");
+      const img = doc.querySelector("img");
+      expect(img?.getAttribute("src")).toBe(
+        `/api/v1/proxy/image?url=${encodeURIComponent("https://img.example/a.jpg")}`,
+      );
+      expect(img?.dataset.src).toBe("https://img.example/a.jpg");
+      expect(img?.hasAttribute("srcset")).toBe(false);
+      expect(img?.getAttribute("referrerpolicy")).toBe("no-referrer");
+      expect(doc.querySelector("source")).toBeNull();
+      expect(doc.querySelector("iframe")?.getAttribute("sandbox")).not.toContain("top-navigation");
+    } finally {
+      setProxyImages(false);
+    }
+  });
+  it("leaves images alone without the proxy", () => {
+    const out = prepareHtml('<img src="https://img.example/a.jpg">');
+    expect(out).toContain('src="https://img.example/a.jpg"');
+    expect(out).toContain('loading="lazy"');
   });
 });

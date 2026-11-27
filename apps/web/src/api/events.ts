@@ -28,11 +28,12 @@ export function targetsFor(event: LiveEvent): Target[] {
     case "library_changed":
     case "feed_updated":
       return ["library"];
-    case "resync":
-      return ["lists", "details", "library"];
-    // A rule's notification; showing it is a later web change.
+    // A rule's "notify me": shown as a toast, nothing to refetch.
     case "notify":
       return [];
+    // `resync`, and anything newer than this client: refetch everything.
+    default:
+      return ["lists", "details", "library"];
   }
 }
 
@@ -42,6 +43,7 @@ const EVENT_NAMES = [
   "entries_bulk_changed",
   "library_changed",
   "feed_updated",
+  "notify",
   "resync",
 ] as const;
 
@@ -49,7 +51,6 @@ const EVENT_NAMES = [
 export function connectLiveEvents(
   qc: QueryClient,
   hooks: {
-    onStatus?: (connected: boolean) => void;
     onNewEntries?: () => void;
     onNotify?: (event: Extract<LiveEvent, { type: "notify" }>) => void;
   } = {},
@@ -82,7 +83,6 @@ export function connectLiveEvents(
       // The token stopped working (revoked elsewhere): back to sign-in.
       onShellEvent("lumen://signed-out", () => void qc.invalidateQueries({ queryKey: keys.session })),
     ];
-    hooks.onStatus?.(true);
     return () => {
       stopTimer();
       for (const s of stops) void s.then((stop) => stop());
@@ -91,24 +91,41 @@ export function connectLiveEvents(
   if (typeof EventSource === "undefined") return () => {};
   const handle = (raw: MessageEvent<string>) => {
     try {
-      dispatch(JSON.parse(raw.data) as LiveEvent);
+      const data = JSON.parse(raw.data) as Partial<LiveEvent>;
+      // The event's name is its type when the data leaves it out.
+      dispatch({ ...data, type: data.type ?? raw.type } as LiveEvent);
     } catch {
       // Not JSON: ignore.
     }
   };
-  // EventSource reconnects by itself; after a reconnect we may have missed
-  // events, so treat it like a resync.
-  const source = new EventSource("/api/v1/events", { withCredentials: true });
+  let source: EventSource | undefined;
+  let retry: ReturnType<typeof setTimeout> | undefined;
+  let delay = 1_000;
   let opened = false;
-  source.onopen = () => {
-    if (opened) handle(new MessageEvent("resync", { data: '{"type":"resync"}' }));
-    opened = true;
-    hooks.onStatus?.(true);
+  const open = () => {
+    const es = new EventSource("/api/v1/events", { withCredentials: true });
+    source = es;
+    // After a reconnect we may have missed events: resync.
+    es.onopen = () => {
+      if (opened) dispatch({ type: "resync" } as LiveEvent);
+      opened = true;
+      delay = 1_000;
+    };
+    // EventSource retries network errors by itself, but gives up for good on
+    // an HTTP error (401, a proxy's 502). Then check the session (a 401
+    // sends people to sign in) and try again later, backing off.
+    es.onerror = () => {
+      if (es.readyState !== EventSource.CLOSED) return;
+      void qc.invalidateQueries({ queryKey: keys.session });
+      retry = setTimeout(open, delay);
+      delay = Math.min(delay * 2, 60_000);
+    };
+    for (const name of EVENT_NAMES) es.addEventListener(name, handle);
   };
-  source.onerror = () => hooks.onStatus?.(false);
-  for (const name of EVENT_NAMES) source.addEventListener(name, handle);
+  open();
   return () => {
     stopTimer();
-    source.close();
+    clearTimeout(retry);
+    source?.close();
   };
 }

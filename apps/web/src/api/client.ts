@@ -7,25 +7,21 @@ import { defaultTransport, type Transport } from "./transport";
 
 export type Schemas = components["schemas"];
 export type User = Schemas["User"];
-export type Meta = Schemas["Meta"];
 export type Folder = Schemas["Folder"];
 export type Subscription = Schemas["Subscription"];
 export type Library = Schemas["Library"];
 export type EntrySummary = Schemas["EntrySummary"];
 export type Entry = Schemas["Entry"];
 export type EntryPage = Schemas["EntryPage"];
-export type SessionView = Schemas["SessionView"];
 export type ServerSettings = Schemas["ServerSettings"];
 export type Invite = Schemas["Invite"];
 export type LiveEvent = Schemas["Event"];
 export type Rule = Schemas["Rule"];
-export type RuleBody = Schemas["RuleBody"];
 export type Conditions = Schemas["Conditions"];
 export type Condition = Schemas["Condition"];
 export type Action = Schemas["Action"];
 export type RuleScope = Schemas["RuleScope"];
 export type SmartFolder = Schemas["SmartFolder"];
-export type SmartQuery = Schemas["SmartQuery"];
 export type List = Schemas["List"];
 
 /** An error answer from the server (`{ error, message }`), or a network failure (status 0). */

@@ -5,8 +5,9 @@ import { useNavigate } from "@solidjs/router";
 import { useQueryClient } from "@tanstack/solid-query";
 import type { Entry, EntrySummary } from "../../api/client";
 import { type EntryFlag, keys, markRead, refreshReading, toggleEntryFlag } from "../../api/queries";
+import { toastError } from "../../components/Toasts";
 import { type Key, t } from "../../i18n";
-import { errorText } from "../../lib/errors";
+import { safeUrl } from "../../lib/html";
 import { setTheme, setUnreadOnly, theme, unreadOnly } from "../../lib/prefs";
 import { type ReaderState, scopeMarkRead } from "../layout/state";
 import { setAddFeedOpen, setHelpOpen, setNewFolderOpen, setPaletteOpen, setSearchOpen } from "../layout/ui";
@@ -38,7 +39,7 @@ export function useCommands(state: ReaderState, loaded: () => EntrySummary[]): (
   };
   const toggle = (flag: EntryFlag) => {
     const e = current();
-    if (e) void toggleEntryFlag(qc, e, flag).catch((err) => alert(errorText(err)));
+    if (e) void toggleEntryFlag(qc, e, flag).catch(toastError);
   };
 
   const list: Command[] = [
@@ -53,7 +54,7 @@ export function useCommands(state: ReaderState, loaded: () => EntrySummary[]): (
       label: "command.open_original",
       keys: "v",
       run: () => {
-        const url = current()?.url;
+        const url = safeUrl(current()?.url);
         if (url) window.open(url, "_blank", "noopener,noreferrer");
       },
     },
@@ -63,7 +64,7 @@ export function useCommands(state: ReaderState, loaded: () => EntrySummary[]): (
       keys: "shift+a",
       run: () => {
         const target = scopeMarkRead(state.scope());
-        if (target) void markRead(qc, target, new Date().toISOString()).catch((err) => alert(errorText(err)));
+        if (target) void markRead(qc, target, new Date().toISOString()).catch(toastError);
       },
     },
     { id: "unread", label: "command.toggle_unread_only", keys: "u", run: () => setUnreadOnly(!unreadOnly()) },

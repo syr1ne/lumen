@@ -3,6 +3,7 @@
 
 import { createSignal, For, Show } from "solid-js";
 import { t } from "../i18n";
+import { errorText } from "../lib/errors";
 import { Icon } from "./Icon";
 
 export interface Toast {
@@ -19,6 +20,11 @@ export function toast(t: Omit<Toast, "id">): void {
   const id = next++;
   setToasts((all) => [...all.slice(-4), { ...t, id }]);
   setTimeout(() => dismiss(id), 8000);
+}
+
+/** Shows why an action failed (instead of `alert()`, which the macOS app lacks). */
+export function toastError(err: unknown): void {
+  toast({ title: errorText(err) });
 }
 
 function dismiss(id: number) {

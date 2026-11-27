@@ -1,10 +1,11 @@
 import { A, useLocation } from "@solidjs/router";
 import { createMemo, createSignal, For, type JSX, Show } from "solid-js";
 import type { Subscription } from "../../api/client";
+import { useLibrary, useSmartCounts, useSmartFolders } from "../../api/queries";
 import { Icon, type IconName } from "../../components/Icon";
 import { t } from "../../i18n";
 import { readPref, writePref } from "../../lib/storage";
-import { useLibrary, useSmartCounts, useSmartFolders, VIEW_KEYS } from "../layout/state";
+import { VIEW_KEYS } from "../layout/state";
 import {
   setAddFeedOpen,
   setDrawerOpen,

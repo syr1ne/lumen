@@ -1,7 +1,7 @@
 // Server state, only through TanStack Query. Query keys live here so
 // invalidation (live events, mutations) stays in one place.
 
-import type { InfiniteData, QueryClient } from "@tanstack/solid-query";
+import { createQuery, type InfiniteData, type QueryClient } from "@tanstack/solid-query";
 import { api, type Entry, type EntryPage, type EntrySummary, type Library, unwrap } from "./client";
 
 /** What the timeline shows. All fields optional; empty means everything. */
@@ -32,19 +32,34 @@ export const keys = {
   smartFolders: ["smart-folders"] as const,
   smartCounts: ["smart-folders", "counts"] as const,
   invites: ["admin", "invites"] as const,
+  transcript: (entryId: number) => ["transcript", entryId] as const,
+  publicList: (slug: string) => ["public-list", slug] as const,
+  /** The desktop shell's own state (not the server's). */
+  desktop: ["desktop"] as const,
 };
 
 const PAGE_SIZE = 50;
 
-export const fetchMeta = () => unwrap(api.GET("/api/v1/meta"));
+const fetchMeta = () => unwrap(api.GET("/api/v1/meta"));
 
-export const fetchSmartFolders = () => unwrap(api.GET("/api/v1/smart-folders"));
-export const fetchSmartCounts = () => unwrap(api.GET("/api/v1/smart-folders/counts"));
+const fetchSmartFolders = () => unwrap(api.GET("/api/v1/smart-folders"));
+const fetchSmartCounts = () => unwrap(api.GET("/api/v1/smart-folders/counts"));
 export const fetchRules = () => unwrap(api.GET("/api/v1/rules"));
 
 export const fetchSession = () => unwrap(api.GET("/api/v1/auth/session"));
 
-export const fetchLibrary = () => unwrap(api.GET("/api/v1/library"));
+const fetchLibrary = () => unwrap(api.GET("/api/v1/library"));
+
+// Shared queries: one definition, so every user gets the same options.
+
+/** The server's public description; it rarely changes. */
+export const useMeta = () =>
+  createQuery(() => ({ queryKey: keys.meta, queryFn: fetchMeta, staleTime: 300_000 }));
+export const useLibrary = () => createQuery(() => ({ queryKey: keys.library, queryFn: fetchLibrary }));
+export const useSmartFolders = () =>
+  createQuery(() => ({ queryKey: keys.smartFolders, queryFn: fetchSmartFolders }));
+export const useSmartCounts = () =>
+  createQuery(() => ({ queryKey: keys.smartCounts, queryFn: fetchSmartCounts }));
 
 export function fetchEntries(f: TimelineFilter, cursor: string | undefined): Promise<EntryPage> {
   return unwrap(

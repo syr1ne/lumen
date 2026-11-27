@@ -1,10 +1,10 @@
 import { useNavigate } from "@solidjs/router";
 import { createMemo, createSignal, For, Show } from "solid-js";
+import { useLibrary } from "../../api/queries";
 import { Dialog } from "../../components/Dialog";
 import { Icon } from "../../components/Icon";
 import { t } from "../../i18n";
 import { displayKeys } from "../../lib/shortcuts";
-import { useLibrary } from "../layout/state";
 import { helpOpen, paletteOpen, setHelpOpen, setPaletteOpen } from "../layout/ui";
 import { type Command, commandLabel } from "./commands";
 

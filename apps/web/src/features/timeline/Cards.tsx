@@ -2,13 +2,14 @@
 // Audio), a card (Social), a tile (Pictures, Videos).
 
 import { useQueryClient } from "@tanstack/solid-query";
-import { Show } from "solid-js";
+import { createMemo, Show } from "solid-js";
 import type { EntrySummary } from "../../api/client";
 import { setEntryState } from "../../api/queries";
 import { Icon } from "../../components/Icon";
 import { relativeTime, t } from "../../i18n";
 import { textParagraph } from "../../lib/html";
 import { markReadOnOpen } from "../../lib/prefs";
+import { feedHtmlClick, prepareHtml } from "../media/article";
 import { openLightbox } from "../media/Lightbox";
 import { audioOf, clock, imageSrc, imagesOf, isShort, thumbnailOf } from "../media/media";
 import { episode, play, playing } from "../media/player";
@@ -96,6 +97,9 @@ export function Row(props: CardProps & { audio?: boolean }) {
 export function SocialCard(props: CardProps) {
   const images = () => imagesOf(props.entry).map((m) => m.url);
   const initial = () => (props.entry.author || props.entry.feed_title || "?").slice(0, 1).toUpperCase();
+  const html = createMemo(() =>
+    prepareHtml(props.entry.inline_html ?? (props.entry.summary ? textParagraph(props.entry.summary) : "")),
+  );
   return (
     <article
       class="social-card"
@@ -113,12 +117,9 @@ export function SocialCard(props: CardProps) {
           <Meta entry={props.entry} />
         </button>
         {/* Sanitised on the server; scripts are blocked by the CSP too. */}
-        <div
-          class="social-text"
-          innerHTML={
-            props.entry.inline_html ?? (props.entry.summary ? textParagraph(props.entry.summary) : "")
-          }
-        />
+        {/* biome-ignore lint/a11y/noStaticElementInteractions: delegates clicks on the post's own links (keyboard activation fires click too). */}
+        {/* biome-ignore lint/a11y/useKeyWithClickEvents: as above. */}
+        <div class="social-text" onClick={feedHtmlClick} innerHTML={html()} />
         <Show when={images().length > 0 && !props.entry.inline_html?.includes("<img")}>
           <div class="social-media" data-count={Math.min(images().length, 4)}>
             {images()

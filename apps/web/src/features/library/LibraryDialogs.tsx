@@ -1,12 +1,15 @@
 import { useNavigate } from "@solidjs/router";
 import { useQueryClient } from "@tanstack/solid-query";
-import { createMemo, createSignal, For, type JSX, Show } from "solid-js";
+import { createMemo, createSignal, For, Show } from "solid-js";
 import { api, type Schemas, unwrap } from "../../api/client";
-import { keys, markRead, refreshReading } from "../../api/queries";
+import { keys, markRead, refreshReading, useLibrary } from "../../api/queries";
+import { confirmAction } from "../../components/Confirm";
 import { Dialog } from "../../components/Dialog";
+import { FormStatus } from "../../components/FormStatus";
 import { t } from "../../i18n";
 import { errorText } from "../../lib/errors";
-import { useLibrary, VIEW_KEYS } from "../layout/state";
+import { safeUrl } from "../../lib/html";
+import { VIEW_KEYS } from "../layout/state";
 import {
   addFeedInput,
   addFeedOpen,
@@ -17,20 +20,20 @@ import {
   setEditing,
   setNewFolderOpen,
 } from "../layout/ui";
-import { buildTree, flattenFolders } from "./tree";
+import { folderChoices } from "./tree";
 
 export function FolderSelect(props: { name: string; value?: number | null | undefined; exclude?: number }) {
   const library = useLibrary();
-  const options = createMemo(() => (library.data ? flattenFolders(buildTree(library.data)) : []));
+  const options = createMemo(() => folderChoices(library.data));
   return (
     <select name={props.name}>
       <option value="" selected={props.value == null}>
         {t("folder.none")}
       </option>
-      <For each={options().filter((o) => o.folder.id !== props.exclude)}>
+      <For each={options().filter((o) => o.id !== props.exclude)}>
         {(o) => (
-          <option value={o.folder.id} selected={o.folder.id === props.value}>
-            {`${"  ".repeat(o.depth)}${o.folder.name}`}
+          <option value={o.id} selected={o.id === props.value}>
+            {o.label}
           </option>
         )}
       </For>
@@ -41,16 +44,6 @@ export function FolderSelect(props: { name: string; value?: number | null | unde
 function folderValue(form: FormData, name: string): number | null {
   const raw = String(form.get(name) ?? "");
   return raw ? Number(raw) : null;
-}
-
-function ErrorLine(props: { error: string | undefined }): JSX.Element {
-  return (
-    <Show when={props.error}>
-      <p class="form-error" role="alert">
-        {props.error}
-      </p>
-    </Show>
-  );
 }
 
 export function AddFeedDialog() {
@@ -161,7 +154,7 @@ export function AddFeedDialog() {
           </button>
         </form>
       </Show>
-      <ErrorLine error={error()} />
+      <FormStatus error={error()} />
     </Dialog>
   );
 }
@@ -199,7 +192,7 @@ export function NewFolderDialog() {
           {t("folder.parent")}
           <FolderSelect name="parent" />
         </label>
-        <ErrorLine error={error()} />
+        <FormStatus error={error()} />
         <button class="button primary" type="submit">
           {t("action.create")}
         </button>
@@ -279,14 +272,18 @@ export function EditSubscriptionDialog() {
                 </select>
               </label>
               <p class="muted small">
-                <a href={s().url} target="_blank" rel="noopener noreferrer">
-                  {s().url}
-                </a>
+                <Show when={safeUrl(s().url)} fallback={s().url}>
+                  {(url) => (
+                    <a href={url()} target="_blank" rel="noopener noreferrer">
+                      {s().url}
+                    </a>
+                  )}
+                </Show>
               </p>
               <Show when={s().last_error}>
                 <p class="form-error">{t("feed.error", { error: s().last_error ?? "" })}</p>
               </Show>
-              <ErrorLine error={error()} />
+              <FormStatus error={error()} />
               <div class="row">
                 <button class="button primary" type="submit">
                   {t("action.save")}
@@ -319,7 +316,13 @@ export function EditSubscriptionDialog() {
                   class="button danger"
                   type="button"
                   onClick={async () => {
-                    if (!confirm(t("feed.unsubscribe_confirm", { name: s().title }))) return;
+                    if (
+                      !(await confirmAction(
+                        t("feed.unsubscribe_confirm", { name: s().title }),
+                        t("feed.unsubscribe"),
+                      ))
+                    )
+                      return;
                     const ok = await act(() =>
                       unwrap(api.DELETE("/api/v1/subscriptions/{id}", { params: { path: { id: s().id } } })),
                     );
@@ -385,7 +388,7 @@ export function EditFolderDialog() {
               {t("folder.parent")}
               <FolderSelect name="parent" value={f().parent_id} exclude={f().id} />
             </label>
-            <ErrorLine error={error()} />
+            <FormStatus error={error()} />
             <div class="row">
               <button class="button primary" type="submit">
                 {t("action.save")}
@@ -394,7 +397,10 @@ export function EditFolderDialog() {
                 class="button danger"
                 type="button"
                 onClick={async () => {
-                  if (!confirm(t("folder.delete_confirm", { name: f().name }))) return;
+                  if (
+                    !(await confirmAction(t("folder.delete_confirm", { name: f().name }), t("folder.delete")))
+                  )
+                    return;
                   try {
                     await unwrap(api.DELETE("/api/v1/folders/{id}", { params: { path: { id: f().id } } }));
                     await qc.invalidateQueries({ queryKey: keys.library });

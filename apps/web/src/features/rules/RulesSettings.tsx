@@ -1,7 +1,7 @@
 // Settings › Rules: what happens to new entries automatically.
 
 import { createQuery, useQueryClient } from "@tanstack/solid-query";
-import { createSignal, For, Match, Show, Switch } from "solid-js";
+import { createSignal, For, Index, Match, Show, Switch } from "solid-js";
 import {
   type Action,
   ApiError,
@@ -11,11 +11,12 @@ import {
   type RuleScope,
   unwrap,
 } from "../../api/client";
-import { fetchRules, keys, refreshReading } from "../../api/queries";
+import { fetchRules, keys, refreshReading, useLibrary } from "../../api/queries";
+import { confirmAction } from "../../components/Confirm";
+import { FormStatus } from "../../components/FormStatus";
 import { t } from "../../i18n";
 import { errorText } from "../../lib/errors";
-import { useLibrary } from "../layout/state";
-import { buildTree, flattenFolders } from "../library/tree";
+import { folderChoices } from "../library/tree";
 import { ConditionEditor, cleanConditions, groupsOf } from "./ConditionEditor";
 
 type Simple = "mark_read" | "star" | "read_later" | "hide" | "notify";
@@ -78,10 +79,8 @@ function ScopePicker(props: { scope: RuleScope; onChange: (s: RuleScope) => void
       >
         <option value="all">{t("rules.scope_all")}</option>
         <optgroup label={t("nav.folder")}>
-          <For each={library.data ? flattenFolders(buildTree(library.data)) : []}>
-            {(f) => (
-              <option value={`folder:${f.folder.id}`}>{`${"  ".repeat(f.depth)}${f.folder.name}`}</option>
-            )}
+          <For each={folderChoices(library.data)}>
+            {(f) => <option value={`folder:${f.id}`}>{f.label}</option>}
           </For>
         </optgroup>
         <optgroup label={t("nav.feed")}>
@@ -179,15 +178,15 @@ function RuleEditor(props: { rule?: Rule; onDone: () => void }) {
       </fieldset>
       <fieldset class="stack">
         <legend>{t("rules.rewrites")}</legend>
-        <For each={draft().rewrites}>
+        <Index each={draft().rewrites}>
           {(r, i) => {
             const set = (p: Partial<Rewrite>) =>
-              patch({ rewrites: draft().rewrites.map((x, j) => (j === i() ? { ...x, ...p } : x)) });
+              patch({ rewrites: draft().rewrites.map((x, j) => (j === i ? { ...x, ...p } : x)) });
             return (
               <div class="condition-row">
                 <select
                   aria-label={t("rules.rewrite_target")}
-                  value={r.target ?? "all"}
+                  value={r().target ?? "all"}
                   onChange={(e) => set({ target: e.currentTarget.value as NonNullable<Rewrite["target"]> })}
                 >
                   <option value="all">{t("rules.target_all")}</option>
@@ -197,19 +196,19 @@ function RuleEditor(props: { rule?: Rule; onDone: () => void }) {
                 <input
                   aria-label={t("rules.rewrite_from")}
                   placeholder={t("rules.rewrite_from")}
-                  value={r.from}
+                  value={r().from}
                   onInput={(e) => set({ from: e.currentTarget.value })}
                 />
                 <input
                   aria-label={t("rules.rewrite_to")}
                   placeholder={t("rules.rewrite_to")}
-                  value={r.to ?? ""}
+                  value={r().to ?? ""}
                   onInput={(e) => set({ to: e.currentTarget.value })}
                 />
                 <label class="check small">
                   <input
                     type="checkbox"
-                    checked={r.regex ?? false}
+                    checked={r().regex ?? false}
                     onChange={(e) => set({ regex: e.currentTarget.checked })}
                   />
                   {t("rules.op.regex")}
@@ -217,7 +216,7 @@ function RuleEditor(props: { rule?: Rule; onDone: () => void }) {
               </div>
             );
           }}
-        </For>
+        </Index>
         <button
           type="button"
           class="button small"
@@ -234,16 +233,7 @@ function RuleEditor(props: { rule?: Rule; onDone: () => void }) {
         </button>
         <p class="muted small">{t("rules.rewrites_hint")}</p>
       </fieldset>
-      <Show when={error()}>
-        <p class="form-error" role="alert">
-          {error()}
-        </p>
-      </Show>
-      <Show when={note()}>
-        <p class="form-ok" role="status">
-          {note()}
-        </p>
-      </Show>
+      <FormStatus ok={note()} error={error()} />
       <div class="row">
         <button class="button primary" type="submit">
           {t("action.save")}
@@ -257,10 +247,17 @@ function RuleEditor(props: { rule?: Rule; onDone: () => void }) {
             class="button danger"
             onClick={async () => {
               const id = draft().id;
-              if (id === undefined || !confirm(t("rules.delete_confirm", { name: draft().name }))) return;
-              await unwrap(api.DELETE("/api/v1/rules/{id}", { params: { path: { id } } })).catch((err) =>
-                setError(errorText(err)),
-              );
+              if (id === undefined) return;
+              if (
+                !(await confirmAction(t("rules.delete_confirm", { name: draft().name }), t("action.delete")))
+              )
+                return;
+              try {
+                await unwrap(api.DELETE("/api/v1/rules/{id}", { params: { path: { id } } }));
+              } catch (err) {
+                setError(errorText(err));
+                return;
+              }
               await qc.invalidateQueries({ queryKey: keys.rules });
               props.onDone();
             }}

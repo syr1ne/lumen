@@ -63,3 +63,12 @@ export function flattenFolders(tree: Tree): { folder: Folder; depth: number }[] 
   walk(tree.folders, 0);
   return out;
 }
+
+/** Folders in tree order, indented by depth (no-break spaces survive in `<option>`), for a `<select>`. */
+export function folderChoices(library: Library | undefined): { id: number; label: string }[] {
+  if (!library) return [];
+  return flattenFolders(buildTree(library)).map((o) => ({
+    id: o.folder.id,
+    label: `${"\u00a0\u00a0".repeat(o.depth)}${o.folder.name}`,
+  }));
+}

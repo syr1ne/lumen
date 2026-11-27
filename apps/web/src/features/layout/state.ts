@@ -3,17 +3,9 @@
 // `?entry=`. Keeping it in the URL makes back/forward and links work.
 
 import { useLocation, useNavigate, useParams, useSearchParams } from "@solidjs/router";
-import { createQuery } from "@tanstack/solid-query";
 import { createMemo } from "solid-js";
 import type { Library, SmartFolder } from "../../api/client";
-import {
-  fetchLibrary,
-  fetchSmartCounts,
-  fetchSmartFolders,
-  keys,
-  type MarkReadScope,
-  type TimelineFilter,
-} from "../../api/queries";
+import type { MarkReadScope, TimelineFilter } from "../../api/queries";
 import { t } from "../../i18n";
 import { unreadOnly } from "../../lib/prefs";
 
@@ -123,18 +115,6 @@ export function scopeView(s: Scope, library: Library | undefined): number {
   if (s.kind === "feed") return library?.subscriptions.find((x) => x.feed_id === s.feedId)?.view_type ?? 0;
   if (s.kind === "list") return library?.lists.find((x) => x.id === s.id)?.view_type ?? 0;
   return VIEW.articles;
-}
-
-export function useSmartFolders() {
-  return createQuery(() => ({ queryKey: keys.smartFolders, queryFn: fetchSmartFolders }));
-}
-
-export function useSmartCounts() {
-  return createQuery(() => ({ queryKey: keys.smartCounts, queryFn: fetchSmartCounts }));
-}
-
-export function useLibrary() {
-  return createQuery(() => ({ queryKey: keys.library, queryFn: fetchLibrary }));
 }
 
 export function useReaderState() {

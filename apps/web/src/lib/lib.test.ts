@@ -2,8 +2,8 @@ import { describe, expect, it } from "vitest";
 import type { Library } from "../api/client";
 import { fuzzyScore } from "../features/commands/Palette";
 import { compareVersions } from "../features/layout/VersionBanner";
-import { buildTree, flattenFolders } from "../features/library/tree";
-import { keyName, ShortcutMatcher } from "./shortcuts";
+import { buildTree, flattenFolders, folderChoices } from "../features/library/tree";
+import { installShortcuts, keyName, ShortcutMatcher } from "./shortcuts";
 
 const key = (k: string, mods: Partial<KeyboardEvent> = {}) =>
   keyName({ key: k, metaKey: false, ctrlKey: false, altKey: false, shiftKey: false, ...mods });
@@ -30,6 +30,26 @@ describe("shortcuts", () => {
     m.press("g", 30);
     expect(m.press("a", 2000)).toBeUndefined();
     expect(ran).toEqual(["j", "gs"]);
+  });
+
+  it("stays out of the way of open dialogs and text fields", () => {
+    const ran: string[] = [];
+    const stop = installShortcuts(() => [{ keys: "j", run: () => ran.push("j") }]);
+    const press = (target: EventTarget) =>
+      target.dispatchEvent(new KeyboardEvent("keydown", { key: "j", bubbles: true, cancelable: true }));
+    try {
+      press(document.body);
+      const input = document.body.appendChild(document.createElement("input"));
+      press(input);
+      input.remove();
+      const dialog = document.body.appendChild(document.createElement("dialog"));
+      dialog.setAttribute("open", "");
+      press(document.body);
+      dialog.remove();
+      expect(ran).toEqual(["j"]);
+    } finally {
+      stop();
+    }
   });
 });
 
@@ -71,6 +91,7 @@ describe("buildTree", () => {
       [2, 1],
       [3, 0],
     ]);
+    expect(folderChoices(lib).map((c) => c.label)).toEqual(["F1", "\u00a0\u00a0F2", "F3"]);
   });
 });
 

@@ -1,6 +1,7 @@
 import { createQuery } from "@tanstack/solid-query";
-import { createMemo, For, Match, Switch } from "solid-js";
+import { createEffect, createMemo, For, Match, on, Switch } from "solid-js";
 import { api, unwrap } from "../../api/client";
+import { keys } from "../../api/queries";
 import { Spinner } from "../../components/Spinner";
 import { t } from "../../i18n";
 import { errorText } from "../../lib/errors";
@@ -13,7 +14,7 @@ import { episode, seek, time } from "./player";
  */
 export function TranscriptView(props: { entryId: number; onPlay: () => void }) {
   const query = createQuery(() => ({
-    queryKey: ["transcript", props.entryId],
+    queryKey: keys.transcript(props.entryId),
     queryFn: () =>
       unwrap(api.GET("/api/v1/entries/{id}/transcript", { params: { path: { id: props.entryId } } })),
     staleTime: Number.POSITIVE_INFINITY,
@@ -30,6 +31,13 @@ export function TranscriptView(props: { entryId: number; onPlay: () => void }) {
     }
     return found;
   });
+  // Keep the current line in view as it moves.
+  let list: HTMLOListElement | undefined;
+  createEffect(
+    on(current, (i) => {
+      if (i >= 0) list?.children[i]?.scrollIntoView?.({ block: "nearest" });
+    }),
+  );
   return (
     <section class="transcript" aria-label={t("transcript.label")}>
       <h2>{t("transcript.label")}</h2>
@@ -41,13 +49,10 @@ export function TranscriptView(props: { entryId: number; onPlay: () => void }) {
           <p class="muted">{errorText(query.error)}</p>
         </Match>
         <Match when={query.data && query.data.cues.length > 0}>
-          <ol class="cues">
+          <ol class="cues" ref={list}>
             <For each={query.data?.cues}>
               {(cue, i) => (
-                <li
-                  classList={{ current: i() === current() }}
-                  ref={(el) => i() === current() && el.scrollIntoView?.({ block: "nearest" })}
-                >
+                <li classList={{ current: i() === current() }}>
                   <button
                     type="button"
                     class="cue"

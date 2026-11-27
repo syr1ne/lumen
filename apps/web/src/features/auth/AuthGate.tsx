@@ -3,7 +3,7 @@ import { createQuery, useQueryClient } from "@tanstack/solid-query";
 import { createContext, type JSX, Match, onCleanup, onMount, Switch, useContext } from "solid-js";
 import { ApiError, type User } from "../../api/client";
 import { connectLiveEvents } from "../../api/events";
-import { fetchMeta, fetchSession, keys } from "../../api/queries";
+import { fetchSession, keys, useMeta } from "../../api/queries";
 import { Spinner } from "../../components/Spinner";
 import { toast } from "../../components/Toasts";
 import { t } from "../../i18n";
@@ -21,10 +21,14 @@ export function useUser(): () => User {
 /** Shows its children once signed in; otherwise sends people to sign in (or set up). */
 export function AuthGate(props: { children: JSX.Element }) {
   const session = createQuery(() => ({ queryKey: keys.session, queryFn: fetchSession, staleTime: 300_000 }));
-  const meta = createQuery(() => ({ queryKey: keys.meta, queryFn: fetchMeta, staleTime: 300_000 }));
+  const meta = useMeta();
   const unauthorized = () => session.error instanceof ApiError && session.error.status === 401;
   return (
     <Switch>
+      {/* Checked first: a failed refetch keeps the old session data. */}
+      <Match when={unauthorized() && meta.data}>
+        {(m) => <Navigate href={m().setup_required ? "/signup" : "/login"} />}
+      </Match>
       <Match when={session.data}>
         {(s) => (
           <UserContext.Provider value={() => s().user}>
@@ -32,9 +36,6 @@ export function AuthGate(props: { children: JSX.Element }) {
             {props.children}
           </UserContext.Provider>
         )}
-      </Match>
-      <Match when={unauthorized() && meta.data}>
-        {(m) => <Navigate href={m().setup_required ? "/signup" : "/login"} />}
       </Match>
       <Match when={session.error && !unauthorized()}>
         <div class="center-page">

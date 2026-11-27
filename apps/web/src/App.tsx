@@ -1,19 +1,32 @@
-import { Navigate, Route, Router, type RouteSectionProps } from "@solidjs/router";
-import { QueryClient, QueryClientProvider } from "@tanstack/solid-query";
-import { createEffect } from "solid-js";
+import { Navigate, Route, Router, type RouteSectionProps, useLocation, useNavigate } from "@solidjs/router";
+import { QueryCache, QueryClient, QueryClientProvider } from "@tanstack/solid-query";
+import { createEffect, onCleanup, onMount } from "solid-js";
 import { ApiError } from "./api/client";
-import { desktop } from "./api/desktop";
+import { type DeepLink, desktop, onShellEvent } from "./api/desktop";
+import { keys } from "./api/queries";
 import { isDesktop } from "./api/transport";
+import { ConfirmHost } from "./components/Confirm";
+import { Toasts } from "./components/Toasts";
 import { AuthGate } from "./features/auth/AuthGate";
 import { SignIn, SignUp } from "./features/auth/AuthPages";
 import { ConnectPage, NeedsServer } from "./features/auth/ConnectPage";
 import { ReaderLayout } from "./features/layout/ReaderLayout";
+import { setAddFeedInput, setAddFeedOpen } from "./features/layout/ui";
 import { PublicList } from "./features/public/PublicList";
 import { SettingsPage } from "./features/settings/SettingsPage";
 import { locale, t } from "./i18n";
 
 function makeQueryClient(): QueryClient {
-  return new QueryClient({
+  const client: QueryClient = new QueryClient({
+    // A 401 anywhere means the session ended: let the gate find out and
+    // send people to sign in.
+    queryCache: new QueryCache({
+      onError: (error, query) => {
+        if (error instanceof ApiError && error.status === 401 && query.queryKey[0] !== keys.session[0]) {
+          void client.invalidateQueries({ queryKey: keys.session });
+        }
+      },
+    }),
     defaultOptions: {
       queries: {
         // Cached data shows at once; it refreshes in the background.
@@ -24,6 +37,7 @@ function makeQueryClient(): QueryClient {
       },
     },
   });
+  return client;
 }
 
 function Signed(props: RouteSectionProps) {
@@ -45,6 +59,51 @@ const GuardedSignUp = () => (
   </NeedsServer>
 );
 
+/** Reader paths: a deep link to an entry opens it over the current one. */
+const READER_PATH = /^\/($|feed\/|folder\/|view\/|smart\/|list\/|starred$|later$)/;
+
+/**
+ * Desktop: `feed:` and `lumen://` links that opened the app. Listened for
+ * here, at the root, so links that arrive on other pages aren't lost.
+ */
+function DeepLinks() {
+  const navigate = useNavigate();
+  const location = useLocation();
+  const follow = (link: DeepLink) => {
+    const onReader = READER_PATH.test(location.pathname);
+    if (link.kind === "subscribe") {
+      setAddFeedInput(link.url);
+      setAddFeedOpen(true);
+      if (!onReader) navigate("/");
+    } else {
+      navigate(`${onReader ? location.pathname : "/"}?entry=${link.id}`);
+    }
+  };
+  onMount(() => {
+    const stop = onShellEvent<DeepLink>("lumen://deeplink", follow);
+    void desktop
+      .takeDeepLinks()
+      .then((links) => {
+        for (const link of links) follow(link);
+      })
+      .catch(() => {});
+    onCleanup(() => void stop.then((s) => s()));
+  });
+  return null;
+}
+
+/** Around every page: notifications, confirmations and desktop links. */
+function Shell(props: RouteSectionProps) {
+  return (
+    <>
+      {props.children}
+      <Toasts />
+      <ConfirmHost />
+      {isDesktop() && <DeepLinks />}
+    </>
+  );
+}
+
 /** The tray menu speaks the app's language. */
 function TrayLabels() {
   createEffect(() => {
@@ -61,7 +120,7 @@ export function App(props: { client?: QueryClient }) {
   return (
     <QueryClientProvider client={client}>
       {isDesktop() && <TrayLabels />}
-      <Router>
+      <Router root={Shell}>
         <Route path="/connect" component={ConnectPage} />
         <Route path="/l/:slug" component={PublicList} />
         <Route path="/login" component={GuardedSignIn} />

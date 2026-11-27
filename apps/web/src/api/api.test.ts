@@ -95,6 +95,13 @@ describe("live events", () => {
     expect(targetsFor({ type: "library_changed" })).toEqual(["library"]);
     expect(targetsFor({ type: "resync" })).toContain("details");
   });
+  it("refetches everything for events this client doesn't know", () => {
+    expect(targetsFor({ type: "something_new" } as unknown as Parameters<typeof targetsFor>[0])).toEqual([
+      "lists",
+      "details",
+      "library",
+    ]);
+  });
 });
 
 describe("shellTransport", () => {

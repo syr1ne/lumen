@@ -1,6 +1,7 @@
 // Keyboard shortcuts: single keys ("j"), modified keys ("mod+k", "shift+a";
 // mod is ⌘ on Apple platforms and Ctrl elsewhere) and two-key sequences
-// ("g s"). Keys typed into a text field are left alone unless they use mod.
+// ("g s"). Keys typed into a text field are left alone unless they use mod,
+// and nothing runs while a dialog is open (its own keys, like Escape, win).
 
 export interface Shortcut {
   keys: string;
@@ -13,7 +14,7 @@ const isApple = typeof navigator !== "undefined" && /Mac|iPhone|iPad/.test(navig
 export function keyName(
   e: Pick<KeyboardEvent, "key" | "metaKey" | "ctrlKey" | "altKey" | "shiftKey">,
 ): string {
-  const key = e.key.length === 1 ? e.key.toLowerCase() : e.key.toLowerCase();
+  const key = e.key.toLowerCase();
   const mod = isApple ? e.metaKey : e.ctrlKey;
   const parts: string[] = [];
   if (mod) parts.push("mod");
@@ -83,9 +84,9 @@ export class ShortcutMatcher {
 export function installShortcuts(bindings: () => readonly Shortcut[]): () => void {
   const matcher = new ShortcutMatcher(bindings);
   const onKey = (e: KeyboardEvent) => {
-    if (e.isComposing) return;
+    if (e.isComposing || e.defaultPrevented || document.querySelector("dialog[open]")) return;
     const name = keyName(e);
-    if (typing(e.target) && !name.startsWith("mod+") && name !== "escape") return;
+    if (typing(e.target) && !name.startsWith("mod+")) return;
     const hit = matcher.press(name);
     if (hit) {
       e.preventDefault();

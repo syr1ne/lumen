@@ -12,23 +12,17 @@ import {
   onMount,
   Show,
   Switch,
+  untrack,
 } from "solid-js";
 import type { EntrySummary } from "../../api/client";
-import { fetchEntries, keys, markRead, setEntryState } from "../../api/queries";
+import { fetchEntries, keys, markRead, setEntryState, useLibrary, useSmartFolders } from "../../api/queries";
 import { Icon } from "../../components/Icon";
 import { Spinner } from "../../components/Spinner";
+import { toastError } from "../../components/Toasts";
 import { t } from "../../i18n";
 import { errorText } from "../../lib/errors";
 import { setShowShorts, setUnreadOnly, showShorts, unreadOnly } from "../../lib/prefs";
-import {
-  type ReaderState,
-  scopeMarkRead,
-  scopeTitle,
-  scopeView,
-  useLibrary,
-  useSmartFolders,
-  VIEW,
-} from "../layout/state";
+import { type ReaderState, scopeMarkRead, scopeTitle, scopeView, VIEW } from "../layout/state";
 import { newEntries, searchOpen, setDrawerOpen, setNewEntries, setSearchOpen } from "../layout/ui";
 import { isShort } from "../media/media";
 import { PictureTile, Row, SocialCard, VideoTile } from "./Cards";
@@ -111,14 +105,17 @@ export function Timeline(props: { state: ReaderState; onLoaded: (get: LoadedEntr
     estimateSize: () => rowHeight(),
     overscan: 10,
   });
-  // Grid tiles have a fixed size: re-measure when the column count changes.
-  createEffect(on([lanes, layout], () => virtual.measure(), { defer: true }));
+  // Grid tiles are sized from the pane: re-measure when it changes (the
+  // virtualizer caches sizes per count and lanes, not per estimate).
+  createEffect(on([lanes, layout, width], () => virtual.measure(), { defer: true }));
 
-  // Load the next page when the last rows come into view.
+  // Load the next page when the last rows come into view, or when filtering
+  // (hidden Shorts) left nothing to scroll.
   createEffect(() => {
     const items = virtual.getVirtualItems();
     const last = items[items.length - 1];
-    if (last && last.index >= entries().length - 5 && query.hasNextPage && !query.isFetchingNextPage) {
+    const nearEnd = last ? last.index >= entries().length - 5 : entries().length === 0 && all().length > 0;
+    if (nearEnd && query.hasNextPage && !query.isFetchingNextPage) {
       void query.fetchNextPage();
     }
   });
@@ -130,12 +127,17 @@ export function Timeline(props: { state: ReaderState; onLoaded: (get: LoadedEntr
       { defer: true },
     ),
   );
-  // Keep the keyboard selection in view.
-  createEffect(() => {
-    const id = props.state.selectedId();
-    const index = entries().findIndex((e) => e.id === id);
-    if (index >= 0) virtual.scrollToIndex(index, { align: "auto" });
-  });
+  // Keep the keyboard selection in view; only when it changes, so loading
+  // more entries doesn't pull the list back to it.
+  createEffect(
+    on(
+      () => props.state.selectedId(),
+      (id) => {
+        const index = untrack(entries).findIndex((e) => e.id === id);
+        if (index >= 0) virtual.scrollToIndex(index, { align: "auto" });
+      },
+    ),
+  );
 
   const markAllRead = async () => {
     const target = scopeMarkRead(props.state.scope());
@@ -149,7 +151,7 @@ export function Timeline(props: { state: ReaderState; onLoaded: (get: LoadedEntr
           await setEntryState(qc, ids.slice(i, i + 1000), { read: true });
         }
       } catch (err) {
-        alert(errorText(err));
+        toastError(err);
       }
       return;
     }
@@ -158,7 +160,7 @@ export function Timeline(props: { state: ReaderState; onLoaded: (get: LoadedEntr
     try {
       await markRead(qc, target, until);
     } catch (err) {
-      alert(errorText(err));
+      toastError(err);
     }
   };
   const showNew = () => {
@@ -331,8 +333,22 @@ function Card(props: { layout: Layout } & Parameters<typeof Row>[0]): JSX.Elemen
 function SearchBox(props: { state: ReaderState }) {
   let input: HTMLInputElement | undefined;
   let timer: ReturnType<typeof setTimeout> | undefined;
-  onMount(() => input?.focus());
+  onMount(() => {
+    if (input) input.value = props.state.query();
+    input?.focus();
+  });
   onCleanup(() => clearTimeout(timer));
+  // Follow the URL (back/forward), but leave what's being typed alone: the
+  // stored query is trimmed, the input keeps its trailing space.
+  createEffect(
+    on(
+      () => props.state.query(),
+      (q) => {
+        if (input && input.value.trim() !== q) input.value = q;
+      },
+      { defer: true },
+    ),
+  );
   const close = () => {
     props.state.setQuery("");
     setSearchOpen(false);
@@ -345,7 +361,6 @@ function SearchBox(props: { state: ReaderState }) {
         type="search"
         aria-label={t("timeline.search")}
         placeholder={t("timeline.search")}
-        value={props.state.query()}
         maxLength={200}
         onInput={(e) => {
           const value = e.currentTarget.value;
