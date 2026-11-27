@@ -284,8 +284,33 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Find the feeds a web page or site offers. */
+        /**
+         * Find the feeds a web page or site offers.
+         * @description At most 30 lookups, previews and downloads a minute per account.
+         */
         post: operations["discover"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/discover/preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Preview a feed before following it.
+         * @description Fetches the feed now (through the SSRF guard; RSSHub routes try the
+         *     fallback instances) and stores nothing. At most 30 previews and downloads
+         *     a minute per account.
+         */
+        post: operations["preview"];
         delete?: never;
         options?: never;
         head?: never;
@@ -656,7 +681,13 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Export your subscriptions as OPML, with folders. */
+        /**
+         * Export your subscriptions as OPML.
+         * @description Nested folders by default; `layout` arranges them by view or drops the
+         *     folders, `folder` exports one folder, and `rsshub=route` keeps
+         *     `rsshub://` addresses. Page-to-feed feeds only work in Lumen and are left
+         *     out.
+         */
         get: operations["export_opml"];
         put?: never;
         /**
@@ -664,6 +695,49 @@ export interface paths {
          *     importing the same file twice adds nothing.
          */
         post: operations["import_opml"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/opml/import": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Import the chosen feeds of an OPML document.
+         * @description Like `POST /api/v1/opml`, with an include list from
+         *     `POST /api/v1/opml/preview`: only folders that hold a chosen feed are
+         *     created.
+         */
+        post: operations["import_opml_selected"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/opml/preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Preview an OPML import: its folders and feeds, and which you follow.
+         * @description Send the document, or an address to download it from (rate limited with
+         *     the other previews: 30 a minute). Nothing is stored.
+         */
+        post: operations["preview_opml"];
         delete?: never;
         options?: never;
         head?: never;
@@ -787,6 +861,28 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/rsshub/routes": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Search the RSSHub route catalogue.
+         * @description The catalogue comes from the server's RSSHub instance (`/api/namespace`)
+         *     and is cached for six hours. Fill a route's parameters into its `path`
+         *     and follow it as `rsshub://…`.
+         */
+        get: operations["rsshub_routes"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/rules": {
         parameters: {
             query?: never;
@@ -861,6 +957,49 @@ export interface paths {
          *     already apply to everything you are shown.
          */
         post: operations["run_rule"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/scrape/preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Preview page to feed: fetch the page and show what the selectors find.
+         * @description Nothing is stored. At most 30 previews and downloads a minute per account.
+         */
+        post: operations["scrape_preview"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/scrape/subscribe": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Follow a web page as a feed (page to feed).
+         * @description The server fetches the page on the feed's schedule and turns each item
+         *     the selectors find into an entry. Preview with `POST /api/v1/scrape/preview`
+         *     first. The selectors belong to the feed: to change them, follow the page
+         *     again with the new ones.
+         */
+        post: operations["scrape_subscribe"];
         delete?: never;
         options?: never;
         head?: never;
@@ -1141,6 +1280,13 @@ export interface components {
              */
             count: number;
         };
+        /** @description A category and how many matching routes it has. */
+        CategoryCount: {
+            /** @description Routes in it that match the search (before the category filter). */
+            count: number;
+            /** @description The category key (`programming`). */
+            name: string;
+        };
         /** @description One test on one field. */
         Condition: {
             /** @description What to look at. */
@@ -1290,6 +1436,34 @@ export interface components {
         FeedCandidate: {
             title?: string | null;
             /** @description Pass this as `url` to `POST /api/v1/subscriptions`. */
+            url: string;
+        };
+        /** @description What a feed looks like before you follow it. Nothing is stored. */
+        FeedPreview: {
+            description?: string | null;
+            /** @description Entries in the feed document now. */
+            entry_count: number;
+            image?: string | null;
+            /** @description The newest entries, in feed order. */
+            recent: components["schemas"]["PreviewEntry"][];
+            site_url?: string | null;
+            /**
+             * Format: int64
+             * @description Set when you already follow this feed: its id (open `/feed/{id}`).
+             */
+            subscribed_feed_id?: number | null;
+            /**
+             * Format: int32
+             * @description The view that suits the feed (0 to 5, as `view_type`).
+             */
+            suggested_view: number;
+            title?: string | null;
+            /**
+             * Format: double
+             * @description Average posts per week, from the entries' dates.
+             */
+            updates_per_week?: number | null;
+            /** @description The address to follow: pass it as `url` to `POST /api/v1/subscriptions`. */
             url: string;
         };
         /**
@@ -1576,6 +1750,11 @@ export interface components {
         NewSubscriptionBody: {
             /** Format: int64 */
             folder_id?: number | null;
+            /**
+             * @description Leave the feed out of the All timelines (it still shows when you
+             *     open it). Absent: follow the folder.
+             */
+            hide_from_all?: boolean | null;
             title?: string | null;
             /**
              * @description The feed: an `http(s)://` URL, an `rsshub://route`, or a profile
@@ -1596,6 +1775,63 @@ export interface components {
          * @enum {string}
          */
         Op: "contains" | "not_contains" | "eq" | "not_eq" | "gt" | "lt" | "regex";
+        /**
+         * @description What importing a feed would do.
+         * @enum {string}
+         */
+        OpmlFeedStatus: "new" | "subscribed" | "duplicate" | "invalid";
+        OpmlImportRequest: {
+            /**
+             * @description Import only these feeds: `url`s from the preview (the `xmlUrl`s as
+             *     written in the file). Absent: every feed.
+             */
+            include?: string[] | null;
+            /**
+             * @description The OPML document (at most 5 MB); `opml` from the preview for one
+             *     downloaded from an address.
+             */
+            opml: string;
+        };
+        /** @description An OPML document's folders and feeds, checked against your library. */
+        OpmlPreview: {
+            /** @description Every feed, in document order. */
+            feeds: components["schemas"]["OpmlPreviewFeed"][];
+            folders: components["schemas"]["OpmlPreviewFolder"][];
+            /** @description Feeds importing would add. */
+            new_count: number;
+            /** @description The document itself, to send back to `POST /api/v1/opml/import`. */
+            opml: string;
+            title?: string | null;
+        };
+        /** @description A feed in the file. */
+        OpmlPreviewFeed: {
+            /** @description The folder it is in (an index in `folders`); absent: the top level. */
+            folder?: number | null;
+            html_url?: string | null;
+            /** @description Why it can't be followed, for `invalid`. */
+            reason?: string | null;
+            status: components["schemas"]["OpmlFeedStatus"];
+            title?: string | null;
+            /** @description The address as written in the file: pass it in `include`. */
+            url: string;
+        };
+        /** @description A folder in the file. Folders come before their contents. */
+        OpmlPreviewFolder: {
+            /** @description Its index in `folders`. */
+            id: number;
+            name: string;
+            /** @description The folder it is in (an index in `folders`); absent: the top level. */
+            parent?: number | null;
+        };
+        OpmlPreviewRequest: {
+            /** @description The OPML document (at most 5 MB)… */
+            opml?: string | null;
+            /**
+             * @description …or its address, downloaded now (a public Lumen list's page works
+             *     too; at most 5 MB, through the SSRF guard).
+             */
+            url?: string | null;
+        };
         PasswordChange: {
             current: string;
             new: string;
@@ -1636,6 +1872,20 @@ export interface components {
              *     Leave it out to overwrite whatever is stored.
              */
             version?: number | null;
+        };
+        /** @description An entry in a preview. */
+        PreviewEntry: {
+            /** Format: date-time */
+            published_at?: string | null;
+            title?: string | null;
+            url?: string | null;
+        };
+        PreviewRequest: {
+            /**
+             * @description A feed address: a `url` from `POST /api/v1/discover`, an
+             *     `rsshub://` route or a feed URL.
+             */
+            url: string;
         };
         ProfilePatch: {
             name: string;
@@ -1715,6 +1965,60 @@ export interface components {
          * @enum {string}
          */
         RewriteTarget: "all" | "title" | "content";
+        /** @description One allowed value of a route parameter. */
+        RouteOption: {
+            /** @description What to show. */
+            label: string;
+            /** @description What goes in the path. */
+            value: string;
+        };
+        /** @description One parameter of an RSSHub route. */
+        RouteParam: {
+            /** @description The value used when it is left out. */
+            default?: string | null;
+            /** @description What to put there. */
+            description?: string;
+            /** @description The name in the path (`:user` → `user`). */
+            name: string;
+            /** @description Allowed values, when the route lists them. */
+            options?: components["schemas"]["RouteOption"][];
+            /** @description `false` for `:name?`. */
+            required: boolean;
+        };
+        /** @description A page of catalogue search results. */
+        RouteSearch: {
+            /** @description Categories of the matching routes, most common first. */
+            categories: components["schemas"]["CategoryCount"][];
+            /** @description The first `limit` matches. */
+            routes: components["schemas"]["RsshubRoute"][];
+            /** @description How many routes matched. */
+            total: number;
+        };
+        /** @description A route from an instance's catalogue. */
+        RsshubRoute: {
+            /** @description Categories (the namespace's when the route has none). */
+            categories?: string[];
+            /** @description Description, at most 600 characters. */
+            description?: string | null;
+            /** @description An example path. */
+            example?: string | null;
+            /** @description Language of the source (`en`, `zh-CN`). */
+            lang?: string | null;
+            /** @description Route maintainers. */
+            maintainers?: string[];
+            /** @description Route display name. */
+            name: string;
+            /** @description Namespace key (`github`). */
+            namespace: string;
+            /** @description Namespace display name (`GitHub`). */
+            namespace_name: string;
+            /** @description The path's parameters. */
+            params?: components["schemas"]["RouteParam"][];
+            /** @description Route path, e.g. `/github/issue/:user/:repo/:state?`. */
+            path: string;
+            /** @description The source site. */
+            url?: string | null;
+        };
         /** @description A rule. Conditions, actions and scope use the shapes in `RuleBody`. */
         Rule: {
             actions: components["schemas"]["Action"][];
@@ -1817,6 +2121,94 @@ export interface components {
          * @enum {string}
          */
         RuleTrigger: "new_entry";
+        /** @description How to turn a page into entries. Empty fields are unused. */
+        ScrapeConfig: {
+            /**
+             * @description Selector whose HTML becomes the entry's body (sanitised).
+             * @default
+             */
+            content: string;
+            /**
+             * @description Selector for the date.
+             * @default
+             */
+            date: string;
+            /**
+             * @description Read the date from this attribute (e.g. `datetime`).
+             * @default
+             */
+            date_attr: string;
+            /**
+             * @description Selector for a plain-text summary.
+             * @default
+             */
+            description: string;
+            /**
+             * @description Read the summary from this attribute instead of the text.
+             * @default
+             */
+            description_attr: string;
+            /**
+             * @description Character encoding label (`utf-8`, `shift_jis`…); empty: detect.
+             * @default
+             */
+            encoding: string;
+            /**
+             * @description CSS selector matching each item (required).
+             * @default
+             */
+            item: string;
+            /**
+             * @description Selector for the link; empty: the item itself.
+             * @default
+             */
+            link: string;
+            /**
+             * @description The link's attribute; empty: `href`.
+             * @default
+             */
+            link_attr: string;
+            /**
+             * @description Selector inside an item for the title; empty: the item's own text.
+             * @default
+             */
+            title: string;
+            /**
+             * @description Read the title from this attribute instead of the text.
+             * @default
+             */
+            title_attr: string;
+        };
+        /** @description What a page-to-feed configuration finds on the page now. */
+        ScrapePreview: {
+            /** @description The first 30 items. */
+            items: components["schemas"]["PreviewEntry"][];
+            /** @description The page's `<title>`. */
+            title?: string | null;
+            /** @description Items found (at most 100 are read from a page). */
+            total: number;
+        };
+        ScrapeRequest: {
+            config: components["schemas"]["ScrapeConfig"];
+            /** @description The page (`http(s)://`). */
+            url: string;
+        };
+        ScrapeSubscribeBody: {
+            config: components["schemas"]["ScrapeConfig"];
+            /** Format: int64 */
+            folder_id?: number | null;
+            /** @description Leave the feed out of the All timelines. */
+            hide_from_all?: boolean | null;
+            /** @description Your name for the feed; absent: the page's title. */
+            title?: string | null;
+            /** @description The page (`http(s)://`). */
+            url: string;
+            /**
+             * Format: int32
+             * @description 0 to 5; absent: the folder's default view, else articles.
+             */
+            view_type?: number | null;
+        };
         ServerSettings: {
             /**
              * Format: int32
@@ -2730,6 +3122,53 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorBody"];
                 };
             };
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    preview: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PreviewRequest"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FeedPreview"];
+                };
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
         };
     };
     list_entries: {
@@ -3493,7 +3932,12 @@ export interface operations {
     };
     export_opml: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description Export only this folder (with its subfolders). */
+                folder?: number;
+                layout?: "folders" | "views" | "flat";
+                rsshub?: "url" | "route";
+            };
             header?: never;
             path?: never;
             cookie?: never;
@@ -3506,6 +3950,14 @@ export interface operations {
                 };
                 content: {
                     "text/x-opml": string;
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
                 };
             };
         };
@@ -3532,6 +3984,76 @@ export interface operations {
                 };
             };
             422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    import_opml_selected: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["OpmlImportRequest"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ImportReport"];
+                };
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    preview_opml: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["OpmlPreviewRequest"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OpmlPreview"];
+                };
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            429: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -3779,6 +4301,55 @@ export interface operations {
             };
         };
     };
+    rsshub_routes: {
+        parameters: {
+            query?: {
+                /** @description Words that must all appear in the site, route name, path or address. */
+                q?: string;
+                /** @description Only routes in this category. */
+                category?: string;
+                /**
+                 * @description Only routes in this language (`en` also matches `en-US`); `all` or
+                 *     absent: every language.
+                 */
+                lang?: string;
+                /** @description Routes returned (1 to 200, default 50). */
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RouteSearch"];
+                };
+            };
+            /** @description The server has no RSSHub instance */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description The instance's route list couldn't be read */
+            502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
     list_rules: {
         parameters: {
             query?: never;
@@ -3993,6 +4564,94 @@ export interface operations {
                 };
             };
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    scrape_preview: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ScrapeRequest"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ScrapePreview"];
+                };
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    scrape_subscribe: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ScrapeSubscribeBody"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Subscription"];
+                };
+            };
+            /** @description The account reached the server's feed limit */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Already subscribed */
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };

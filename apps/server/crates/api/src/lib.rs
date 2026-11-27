@@ -9,6 +9,7 @@
 pub mod account;
 pub mod admin;
 pub mod auth;
+pub mod discovery;
 pub mod entries;
 pub mod error;
 pub mod events;
@@ -80,6 +81,8 @@ pub struct Inner {
     /// Compiled rules per user; the refresh worker shares it
     /// (`AppState::rules.clone()`).
     pub rules: rules::RuleCache,
+    /// The RSSHub route catalogue, downloaded on first use.
+    pub rsshub_catalogue: discovery::RouteCatalogue,
 }
 
 impl Deref for AppState {
@@ -108,6 +111,7 @@ impl AppState {
             limits: limits::RateLimits::default(),
             job_wakeup,
             rules: rules::RuleCache::default(),
+            rsshub_catalogue: discovery::RouteCatalogue::default(),
         }))
     }
 
@@ -164,11 +168,24 @@ pub fn router(state: AppState) -> Router {
         )
         .route("/library", get(library::library))
         .route("/discover", post(feeds::discover))
+        .route("/discover/preview", post(discovery::preview))
+        .route("/rsshub/routes", get(discovery::rsshub_routes))
+        .route("/scrape/preview", post(discovery::scrape_preview))
+        .route("/scrape/subscribe", post(discovery::scrape_subscribe))
         .route(
             "/opml",
             get(feeds::export_opml)
                 .post(feeds::import_opml)
                 .layer(DefaultBodyLimit::max(feeds::OPML_LIMIT)),
+        )
+        // JSON carrying a whole OPML file: room for escaping.
+        .route(
+            "/opml/preview",
+            post(feeds::preview_opml).layer(DefaultBodyLimit::max(feeds::OPML_JSON_LIMIT)),
+        )
+        .route(
+            "/opml/import",
+            post(feeds::import_opml_selected).layer(DefaultBodyLimit::max(feeds::OPML_JSON_LIMIT)),
         )
         .route("/folders", post(library::create_folder))
         .route("/folders/restore", post(manage::restore_folders))
@@ -277,6 +294,9 @@ pub fn router(state: AppState) -> Router {
         admin::list_invites, admin::create_invite, admin::delete_invite,
         settings::get_settings, settings::put_settings,
         library::library, feeds::discover, feeds::export_opml, feeds::import_opml,
+        feeds::preview_opml, feeds::import_opml_selected,
+        discovery::preview, discovery::rsshub_routes, discovery::scrape_preview,
+        discovery::scrape_subscribe,
         library::create_folder, library::update_folder,
         library::delete_folder, library::subscribe, library::update_subscription,
         library::unsubscribe, library::refresh_subscription,
@@ -365,6 +385,11 @@ mod tests {
             "/api/v1/subscriptions/bulk",
             "/api/v1/folders/restore",
             "/api/v1/refresh",
+            "/api/v1/discover/preview",
+            "/api/v1/rsshub/routes",
+            "/api/v1/scrape/subscribe",
+            "/api/v1/opml/preview",
+            "/api/v1/opml/import",
         ] {
             assert!(paths.iter().any(|p| *p == expected), "{expected} missing");
         }

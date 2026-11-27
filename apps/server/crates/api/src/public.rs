@@ -34,6 +34,7 @@ use utoipa::{IntoParams, ToSchema};
 use crate::{
     AppState,
     auth::CurrentUser,
+    discovery::SCRAPE_SCHEME,
     entries::{decode_cursor, encode_cursor},
     error::{ApiError, ApiResult, ErrorBody},
     events::Event,
@@ -285,6 +286,8 @@ pub async fn public_list_opml(
         root: feeds(&s, &list)
             .await?
             .into_iter()
+            // Page-to-feed feeds only work inside Lumen.
+            .filter(|(_, f)| !f.feed_url.starts_with(SCRAPE_SCHEME))
             .map(|(_, f)| {
                 OpmlNode::Feed(OpmlFeed {
                     xml_url: f.feed_url,

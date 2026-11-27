@@ -117,6 +117,9 @@ pub struct NewSubscriptionBody {
     /// 0 articles, 1 social, 2 pictures, 3 videos, 4 audio, 5 notifications.
     /// Absent: the folder's default view, else articles.
     pub view_type: Option<i16>,
+    /// Leave the feed out of the All timelines (it still shows when you
+    /// open it). Absent: follow the folder.
+    pub hide_from_all: Option<bool>,
 }
 
 /// A partial update. `null` clears `title` (back to the feed's own) or
@@ -354,17 +357,34 @@ pub async fn subscribe(
     let url = feed_address(&s, &body.url)?;
     check_feed_cap(&s, me.id, 1).await?;
     let feed = s.store.upsert_feed(&url).await?;
-    let subscription = s
+    let subscription = follow_feed(
+        &s,
+        me.id,
+        &feed,
+        &NewSubscription {
+            folder_id: body.folder_id,
+            custom_title: body.title.map(|t| t.trim().chars().take(300).collect()),
+            view_type,
+        },
+        body.hide_from_all,
+    )
+    .await?;
+    Ok((StatusCode::CREATED, Json(subscription)))
+}
+
+/// Subscribes the user to a stored feed: "already subscribed" is a 409, a
+/// feed nobody fetched yet is queued for its first fetch, and the user's
+/// other devices hear about it.
+pub(crate) async fn follow_feed(
+    s: &AppState,
+    user_id: i64,
+    feed: &lumen_store::Feed,
+    new: &NewSubscription,
+    hide_from_all: Option<bool>,
+) -> ApiResult<Subscription> {
+    let mut subscription = s
         .store
-        .subscribe(
-            me.id,
-            feed.id,
-            &NewSubscription {
-                folder_id: body.folder_id,
-                custom_title: body.title.map(|t| t.trim().chars().take(300).collect()),
-                view_type,
-            },
-        )
+        .subscribe(user_id, feed.id, new)
         .await
         .map_err(|e| match e {
             StoreError::Conflict(_) => ApiError::new(
@@ -374,11 +394,24 @@ pub async fn subscribe(
             ),
             other => other.into(),
         })?;
-    if feed.last_checked_at.is_none() {
-        jobs::enqueue_refresh(&s, feed.id).await?;
+    if hide_from_all.is_some() {
+        subscription = s
+            .store
+            .update_subscription(
+                user_id,
+                subscription.id,
+                &SubscriptionPatch {
+                    hide_from_all: Some(hide_from_all),
+                    ..Default::default()
+                },
+            )
+            .await?;
     }
-    s.events.send(me.id, Event::LibraryChanged);
-    Ok((StatusCode::CREATED, Json(subscription)))
+    if feed.last_checked_at.is_none() {
+        jobs::enqueue_refresh(s, feed.id).await?;
+    }
+    s.events.send(user_id, Event::LibraryChanged);
+    Ok(subscription)
 }
 
 #[utoipa::path(patch, path = "/api/v1/subscriptions/{id}", tag = "library",

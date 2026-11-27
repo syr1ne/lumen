@@ -123,12 +123,10 @@ pub struct FetchedFeed {
     pub fetched: Fetched,
 }
 
-/// Fetch and parse a feed unconditionally (preview, subscribe). RSSHub
-/// routes try the primary instance, then the fallbacks, and a failure is
-/// explained (X and Instagram need credentials on the instance).
-///
-/// Parsing runs on the calling task; large feeds may want
-/// `spawn_blocking` around the whole call.
+/// Fetch and parse a feed unconditionally (preview). RSSHub routes try the
+/// primary instance, then the fallbacks, and a failure is explained (X and
+/// Instagram need credentials on the instance). Parsing runs on a blocking
+/// thread.
 pub async fn fetch_feed(
     fetcher: &Fetcher,
     input: &str,
@@ -143,7 +141,11 @@ pub async fn fetch_feed(
     for url in candidates {
         match fetcher.fetch(&url, &Validators::default()).await {
             Ok(FetchOutcome::Fetched(fetched)) => {
-                let parsed = parse_feed(&fetched.body, &fetched.final_url)?;
+                // Parsing a large feed is CPU work: off the async threads.
+                let (body, base) = (fetched.body.clone(), fetched.final_url.clone());
+                let parsed = tokio::task::spawn_blocking(move || parse_feed(&body, &base))
+                    .await
+                    .map_err(|e| SourceError::InvalidInput(format!("the parser crashed: {e}")))??;
                 return Ok(FetchedFeed {
                     input: resolved,
                     parsed,

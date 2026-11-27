@@ -674,6 +674,7 @@
           "library"
         ],
         "summary": "Find the feeds a web page or site offers.",
+        "description": "At most 30 lookups, previews and downloads a minute per account.",
         "operationId": "discover",
         "requestBody": {
           "content": {
@@ -699,6 +700,64 @@
             }
           },
           "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/discover/preview": {
+      "post": {
+        "tags": [
+          "library"
+        ],
+        "summary": "Preview a feed before following it.",
+        "description": "Fetches the feed now (through the SSRF guard; RSSHub routes try the\nfallback instances) and stores nothing. At most 30 previews and downloads\na minute per account.",
+        "operationId": "preview",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PreviewRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FeedPreview"
+                }
+              }
+            }
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "429": {
             "content": {
               "application/json": {
                 "schema": {
@@ -1751,14 +1810,63 @@
         "tags": [
           "library"
         ],
-        "summary": "Export your subscriptions as OPML, with folders.",
+        "summary": "Export your subscriptions as OPML.",
+        "description": "Nested folders by default; `layout` arranges them by view or drops the\nfolders, `folder` exports one folder, and `rsshub=route` keeps\n`rsshub://` addresses. Page-to-feed feeds only work in Lumen and are left\nout.",
         "operationId": "export_opml",
+        "parameters": [
+          {
+            "name": "folder",
+            "in": "query",
+            "description": "Export only this folder (with its subfolders).",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "layout",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "description": "How exported OPML is arranged.",
+              "enum": [
+                "folders",
+                "views",
+                "flat"
+              ]
+            }
+          },
+          {
+            "name": "rsshub",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "description": "How `rsshub://` feeds are written.",
+              "enum": [
+                "url",
+                "route"
+              ]
+            }
+          }
+        ],
         "responses": {
           "200": {
             "content": {
               "text/x-opml": {
                 "schema": {
                   "type": "string"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
                 }
               }
             }
@@ -1792,6 +1900,95 @@
             }
           },
           "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/opml/import": {
+      "post": {
+        "tags": [
+          "library"
+        ],
+        "summary": "Import the chosen feeds of an OPML document.",
+        "description": "Like `POST /api/v1/opml`, with an include list from\n`POST /api/v1/opml/preview`: only folders that hold a chosen feed are\ncreated.",
+        "operationId": "import_opml_selected",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/OpmlImportRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ImportReport"
+                }
+              }
+            }
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/opml/preview": {
+      "post": {
+        "tags": [
+          "library"
+        ],
+        "summary": "Preview an OPML import: its folders and feeds, and which you follow.",
+        "description": "Send the document, or an address to download it from (rate limited with\nthe other previews: 30 a minute). Nothing is stored.",
+        "operationId": "preview_opml",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/OpmlPreviewRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OpmlPreview"
+                }
+              }
+            }
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "429": {
             "content": {
               "application/json": {
                 "schema": {
@@ -2118,6 +2315,86 @@
         }
       }
     },
+    "/api/v1/rsshub/routes": {
+      "get": {
+        "tags": [
+          "library"
+        ],
+        "summary": "Search the RSSHub route catalogue.",
+        "description": "The catalogue comes from the server's RSSHub instance (`/api/namespace`)\nand is cached for six hours. Fill a route's parameters into its `path`\nand follow it as `rsshub://…`.",
+        "operationId": "rsshub_routes",
+        "parameters": [
+          {
+            "name": "q",
+            "in": "query",
+            "description": "Words that must all appear in the site, route name, path or address.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "category",
+            "in": "query",
+            "description": "Only routes in this category.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "lang",
+            "in": "query",
+            "description": "Only routes in this language (`en` also matches `en-US`); `all` or\nabsent: every language.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "Routes returned (1 to 200, default 50).",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 0
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RouteSearch"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "The server has no RSSHub instance",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "The instance's route list couldn't be read",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/rules": {
       "get": {
         "tags": [
@@ -2389,6 +2666,115 @@
             }
           },
           "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/scrape/preview": {
+      "post": {
+        "tags": [
+          "library"
+        ],
+        "summary": "Preview page to feed: fetch the page and show what the selectors find.",
+        "description": "Nothing is stored. At most 30 previews and downloads a minute per account.",
+        "operationId": "scrape_preview",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ScrapeRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ScrapePreview"
+                }
+              }
+            }
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/scrape/subscribe": {
+      "post": {
+        "tags": [
+          "library"
+        ],
+        "summary": "Follow a web page as a feed (page to feed).",
+        "description": "The server fetches the page on the feed's schedule and turns each item\nthe selectors find into an entry. Preview with `POST /api/v1/scrape/preview`\nfirst. The selectors belong to the feed: to change them, follow the page\nagain with the new ones.",
+        "operationId": "scrape_subscribe",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ScrapeSubscribeBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Subscription"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The account reached the server's feed limit",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Already subscribed",
             "content": {
               "application/json": {
                 "schema": {
@@ -3262,6 +3648,25 @@
           }
         }
       },
+      "CategoryCount": {
+        "type": "object",
+        "description": "A category and how many matching routes it has.",
+        "required": [
+          "name",
+          "count"
+        ],
+        "properties": {
+          "count": {
+            "type": "integer",
+            "description": "Routes in it that match the search (before the category filter).",
+            "minimum": 0
+          },
+          "name": {
+            "type": "string",
+            "description": "The category key (`programming`)."
+          }
+        }
+      },
       "Condition": {
         "type": "object",
         "description": "One test on one field.",
@@ -3747,6 +4152,79 @@
           "url": {
             "type": "string",
             "description": "Pass this as `url` to `POST /api/v1/subscriptions`."
+          }
+        }
+      },
+      "FeedPreview": {
+        "type": "object",
+        "description": "What a feed looks like before you follow it. Nothing is stored.",
+        "required": [
+          "url",
+          "entry_count",
+          "suggested_view",
+          "recent"
+        ],
+        "properties": {
+          "description": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "entry_count": {
+            "type": "integer",
+            "description": "Entries in the feed document now.",
+            "minimum": 0
+          },
+          "image": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "recent": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PreviewEntry"
+            },
+            "description": "The newest entries, in feed order."
+          },
+          "site_url": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "subscribed_feed_id": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Set when you already follow this feed: its id (open `/feed/{id}`)."
+          },
+          "suggested_view": {
+            "type": "integer",
+            "format": "int32",
+            "description": "The view that suits the feed (0 to 5, as `view_type`)."
+          },
+          "title": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "updates_per_week": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double",
+            "description": "Average posts per week, from the entries' dates."
+          },
+          "url": {
+            "type": "string",
+            "description": "The address to follow: pass it as `url` to `POST /api/v1/subscriptions`."
           }
         }
       },
@@ -4463,6 +4941,13 @@
             ],
             "format": "int64"
           },
+          "hide_from_all": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "Leave the feed out of the All timelines (it still shows when you\nopen it). Absent: follow the folder."
+          },
           "title": {
             "type": [
               "string",
@@ -4495,6 +4980,167 @@
           "lt",
           "regex"
         ]
+      },
+      "OpmlFeedStatus": {
+        "type": "string",
+        "description": "What importing a feed would do.",
+        "enum": [
+          "new",
+          "subscribed",
+          "duplicate",
+          "invalid"
+        ]
+      },
+      "OpmlImportRequest": {
+        "type": "object",
+        "required": [
+          "opml"
+        ],
+        "properties": {
+          "include": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "string"
+            },
+            "description": "Import only these feeds: `url`s from the preview (the `xmlUrl`s as\nwritten in the file). Absent: every feed."
+          },
+          "opml": {
+            "type": "string",
+            "description": "The OPML document (at most 5 MB); `opml` from the preview for one\ndownloaded from an address."
+          }
+        }
+      },
+      "OpmlPreview": {
+        "type": "object",
+        "description": "An OPML document's folders and feeds, checked against your library.",
+        "required": [
+          "opml",
+          "folders",
+          "feeds",
+          "new_count"
+        ],
+        "properties": {
+          "feeds": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/OpmlPreviewFeed"
+            },
+            "description": "Every feed, in document order."
+          },
+          "folders": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/OpmlPreviewFolder"
+            }
+          },
+          "new_count": {
+            "type": "integer",
+            "description": "Feeds importing would add.",
+            "minimum": 0
+          },
+          "opml": {
+            "type": "string",
+            "description": "The document itself, to send back to `POST /api/v1/opml/import`."
+          },
+          "title": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      },
+      "OpmlPreviewFeed": {
+        "type": "object",
+        "description": "A feed in the file.",
+        "required": [
+          "url",
+          "status"
+        ],
+        "properties": {
+          "folder": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "description": "The folder it is in (an index in `folders`); absent: the top level.",
+            "minimum": 0
+          },
+          "html_url": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "reason": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Why it can't be followed, for `invalid`."
+          },
+          "status": {
+            "$ref": "#/components/schemas/OpmlFeedStatus"
+          },
+          "title": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "url": {
+            "type": "string",
+            "description": "The address as written in the file: pass it in `include`."
+          }
+        }
+      },
+      "OpmlPreviewFolder": {
+        "type": "object",
+        "description": "A folder in the file. Folders come before their contents.",
+        "required": [
+          "id",
+          "name"
+        ],
+        "properties": {
+          "id": {
+            "type": "integer",
+            "description": "Its index in `folders`.",
+            "minimum": 0
+          },
+          "name": {
+            "type": "string"
+          },
+          "parent": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "description": "The folder it is in (an index in `folders`); absent: the top level.",
+            "minimum": 0
+          }
+        }
+      },
+      "OpmlPreviewRequest": {
+        "type": "object",
+        "properties": {
+          "opml": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The OPML document (at most 5 MB)…"
+          },
+          "url": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "…or its address, downloaded now (a public Lumen list's page works\ntoo; at most 5 MB, through the SSRF guard)."
+          }
+        }
       },
       "PasswordChange": {
         "type": "object",
@@ -4575,6 +5221,43 @@
             ],
             "format": "int64",
             "description": "The version this document was based on (0 if there was none). When\nthe stored version differs, nothing is saved and the answer is 409.\nLeave it out to overwrite whatever is stored."
+          }
+        }
+      },
+      "PreviewEntry": {
+        "type": "object",
+        "description": "An entry in a preview.",
+        "properties": {
+          "published_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "title": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "url": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      },
+      "PreviewRequest": {
+        "type": "object",
+        "required": [
+          "url"
+        ],
+        "properties": {
+          "url": {
+            "type": "string",
+            "description": "A feed address: a `url` from `POST /api/v1/discover`, an\n`rsshub://` route or a feed URL."
           }
         }
       },
@@ -4813,6 +5496,167 @@
           "title",
           "content"
         ]
+      },
+      "RouteOption": {
+        "type": "object",
+        "description": "One allowed value of a route parameter.",
+        "required": [
+          "value",
+          "label"
+        ],
+        "properties": {
+          "label": {
+            "type": "string",
+            "description": "What to show."
+          },
+          "value": {
+            "type": "string",
+            "description": "What goes in the path."
+          }
+        }
+      },
+      "RouteParam": {
+        "type": "object",
+        "description": "One parameter of an RSSHub route.",
+        "required": [
+          "name",
+          "required"
+        ],
+        "properties": {
+          "default": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The value used when it is left out."
+          },
+          "description": {
+            "type": "string",
+            "description": "What to put there."
+          },
+          "name": {
+            "type": "string",
+            "description": "The name in the path (`:user` → `user`)."
+          },
+          "options": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/RouteOption"
+            },
+            "description": "Allowed values, when the route lists them."
+          },
+          "required": {
+            "type": "boolean",
+            "description": "`false` for `:name?`."
+          }
+        }
+      },
+      "RouteSearch": {
+        "type": "object",
+        "description": "A page of catalogue search results.",
+        "required": [
+          "routes",
+          "total",
+          "categories"
+        ],
+        "properties": {
+          "categories": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CategoryCount"
+            },
+            "description": "Categories of the matching routes, most common first."
+          },
+          "routes": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/RsshubRoute"
+            },
+            "description": "The first `limit` matches."
+          },
+          "total": {
+            "type": "integer",
+            "description": "How many routes matched.",
+            "minimum": 0
+          }
+        }
+      },
+      "RsshubRoute": {
+        "type": "object",
+        "description": "A route from an instance's catalogue.",
+        "required": [
+          "namespace",
+          "namespace_name",
+          "path",
+          "name"
+        ],
+        "properties": {
+          "categories": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Categories (the namespace's when the route has none)."
+          },
+          "description": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Description, at most 600 characters."
+          },
+          "example": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "An example path."
+          },
+          "lang": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Language of the source (`en`, `zh-CN`)."
+          },
+          "maintainers": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Route maintainers."
+          },
+          "name": {
+            "type": "string",
+            "description": "Route display name."
+          },
+          "namespace": {
+            "type": "string",
+            "description": "Namespace key (`github`)."
+          },
+          "namespace_name": {
+            "type": "string",
+            "description": "Namespace display name (`GitHub`)."
+          },
+          "params": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/RouteParam"
+            },
+            "description": "The path's parameters."
+          },
+          "path": {
+            "type": "string",
+            "description": "Route path, e.g. `/github/issue/:user/:repo/:state?`."
+          },
+          "url": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The source site."
+          }
+        }
       },
       "Rule": {
         "type": "object",
@@ -5064,6 +5908,157 @@
         "enum": [
           "new_entry"
         ]
+      },
+      "ScrapeConfig": {
+        "type": "object",
+        "description": "How to turn a page into entries. Empty fields are unused.",
+        "properties": {
+          "content": {
+            "type": "string",
+            "description": "Selector whose HTML becomes the entry's body (sanitised).",
+            "default": ""
+          },
+          "date": {
+            "type": "string",
+            "description": "Selector for the date.",
+            "default": ""
+          },
+          "date_attr": {
+            "type": "string",
+            "description": "Read the date from this attribute (e.g. `datetime`).",
+            "default": ""
+          },
+          "description": {
+            "type": "string",
+            "description": "Selector for a plain-text summary.",
+            "default": ""
+          },
+          "description_attr": {
+            "type": "string",
+            "description": "Read the summary from this attribute instead of the text.",
+            "default": ""
+          },
+          "encoding": {
+            "type": "string",
+            "description": "Character encoding label (`utf-8`, `shift_jis`…); empty: detect.",
+            "default": ""
+          },
+          "item": {
+            "type": "string",
+            "description": "CSS selector matching each item (required).",
+            "default": ""
+          },
+          "link": {
+            "type": "string",
+            "description": "Selector for the link; empty: the item itself.",
+            "default": ""
+          },
+          "link_attr": {
+            "type": "string",
+            "description": "The link's attribute; empty: `href`.",
+            "default": ""
+          },
+          "title": {
+            "type": "string",
+            "description": "Selector inside an item for the title; empty: the item's own text.",
+            "default": ""
+          },
+          "title_attr": {
+            "type": "string",
+            "description": "Read the title from this attribute instead of the text.",
+            "default": ""
+          }
+        }
+      },
+      "ScrapePreview": {
+        "type": "object",
+        "description": "What a page-to-feed configuration finds on the page now.",
+        "required": [
+          "total",
+          "items"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PreviewEntry"
+            },
+            "description": "The first 30 items."
+          },
+          "title": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The page's `<title>`."
+          },
+          "total": {
+            "type": "integer",
+            "description": "Items found (at most 100 are read from a page).",
+            "minimum": 0
+          }
+        }
+      },
+      "ScrapeRequest": {
+        "type": "object",
+        "required": [
+          "url",
+          "config"
+        ],
+        "properties": {
+          "config": {
+            "$ref": "#/components/schemas/ScrapeConfig"
+          },
+          "url": {
+            "type": "string",
+            "description": "The page (`http(s)://`)."
+          }
+        }
+      },
+      "ScrapeSubscribeBody": {
+        "type": "object",
+        "required": [
+          "url",
+          "config"
+        ],
+        "properties": {
+          "config": {
+            "$ref": "#/components/schemas/ScrapeConfig"
+          },
+          "folder_id": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "hide_from_all": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "Leave the feed out of the All timelines."
+          },
+          "title": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Your name for the feed; absent: the page's title."
+          },
+          "url": {
+            "type": "string",
+            "description": "The page (`http(s)://`)."
+          },
+          "view_type": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "0 to 5; absent: the folder's default view, else articles."
+          }
+        }
       },
       "ServerSettings": {
         "type": "object",

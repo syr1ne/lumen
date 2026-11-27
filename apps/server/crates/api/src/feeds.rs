@@ -1,24 +1,27 @@
 //! Finding feeds and moving libraries in and out: discovery, the feed
 //! address rules, and OPML import / export.
 
+use std::collections::HashSet;
+
 use axum::{
     Json,
-    extract::State,
+    extract::{Query, State},
     http::{HeaderValue, StatusCode, header},
     response::{IntoResponse, Response},
 };
 use lumen_core::{
-    SourceError, ViewType, discover_input,
-    opml::{self, OpmlDoc, OpmlFeed, OpmlNode},
+    RsshubSettings, SourceError, ViewType, discover_input,
+    opml::{self, OpmlDoc, OpmlFeed, OpmlLayout, OpmlNode},
     resolve_input, rsshub,
 };
 use lumen_store::{Folder, NewSubscription, StoreError, Subscription};
 use serde::{Deserialize, Serialize};
-use utoipa::ToSchema;
+use utoipa::{IntoParams, ToSchema};
 
 use crate::{
     AppState,
     auth::CurrentUser,
+    discovery::SCRAPE_SCHEME,
     error::{ApiError, ApiResult, ErrorBody},
     events::Event,
     jobs,
@@ -27,6 +30,8 @@ use crate::{
 
 /// Largest OPML upload accepted.
 pub const OPML_LIMIT: usize = 5 * 1024 * 1024;
+/// Largest JSON request carrying an OPML document (escaping can grow it).
+pub const OPML_JSON_LIMIT: usize = 2 * OPML_LIMIT;
 
 #[derive(Debug, Deserialize, ToSchema)]
 pub struct DiscoverRequest {
@@ -56,7 +61,7 @@ pub struct ImportReport {
     pub failed: Vec<ImportFailure>,
 }
 
-fn source_error(e: SourceError) -> ApiError {
+pub(crate) fn source_error(e: SourceError) -> ApiError {
     match e {
         SourceError::Fetch(e) => ApiError::new(
             StatusCode::UNPROCESSABLE_ENTITY,
@@ -72,42 +77,49 @@ fn source_error(e: SourceError) -> ApiError {
     }
 }
 
+/// The server's RSSHub settings, or `rsshub_disabled` when it has no
+/// instance.
+pub(crate) fn rsshub_settings(s: &AppState) -> ApiResult<RsshubSettings> {
+    if s.config.rsshub.is_none() {
+        return Err(ApiError::new(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "rsshub_disabled",
+            "this server has no RSSHub instance, so rsshub:// feeds can't be followed",
+        ));
+    }
+    Ok(s.rsshub())
+}
+
 /// The address to store for what the user typed: popular-site profiles map
 /// to their feed, `rsshub://` routes stay routes (only when the server has an
 /// RSSHub instance), anything else must be an `http(s)` URL.
 pub fn feed_address(s: &AppState, input: &str) -> ApiResult<String> {
     let resolved = resolve_input(input, &s.rsshub()).map_err(source_error)?;
     if resolved.route.is_some() {
-        if s.config.rsshub.is_none() {
-            return Err(ApiError::new(
-                StatusCode::UNPROCESSABLE_ENTITY,
-                "rsshub_disabled",
-                "this server has no RSSHub instance, so rsshub:// feeds can't be followed",
-            ));
-        }
+        rsshub_settings(s)?;
         return Ok(resolved.stored_url());
     }
     normalize_feed_url(&resolved.stored_url())
 }
 
 /// Find the feeds a web page or site offers.
+///
+/// At most 30 lookups, previews and downloads a minute per account.
 #[utoipa::path(post, path = "/api/v1/discover", tag = "library", request_body = DiscoverRequest,
-    responses((status = 200, body = Vec<FeedCandidate>), (status = 422, body = ErrorBody)))]
+    responses((status = 200, body = Vec<FeedCandidate>), (status = 422, body = ErrorBody),
+        (status = 429, body = ErrorBody)))]
 pub async fn discover(
     State(s): State<AppState>,
-    _: CurrentUser,
+    me: CurrentUser,
     Json(body): Json<DiscoverRequest>,
 ) -> ApiResult<Json<Vec<FeedCandidate>>> {
     let input = body.input.trim();
     if input.is_empty() || input.len() > 2048 {
         return Err(ApiError::invalid("enter a web address"));
     }
-    if rsshub::parse_shorthand(input).is_some() && s.config.rsshub.is_none() {
-        return Err(ApiError::new(
-            StatusCode::UNPROCESSABLE_ENTITY,
-            "rsshub_disabled",
-            "this server has no RSSHub instance",
-        ));
+    s.limits.take_fetch(me.id)?;
+    if rsshub::parse_shorthand(input).is_some() {
+        rsshub_settings(&s)?;
     }
     let candidates = discover_input(&s.fetcher, input, &s.rsshub())
         .await
@@ -133,18 +145,58 @@ pub async fn import_opml(
     me: CurrentUser,
     body: String,
 ) -> ApiResult<Json<ImportReport>> {
-    let doc =
-        opml::parse(&body).map_err(|e| ApiError::invalid(format!("not a valid OPML file: {e}")))?;
+    Ok(Json(import_doc(&s, me.id, parse_opml(&body)?).await?))
+}
+
+fn parse_opml(text: &str) -> ApiResult<OpmlDoc> {
+    if text.len() > OPML_LIMIT {
+        return Err(ApiError::invalid("that OPML file is larger than 5 MB"));
+    }
+    opml::parse(text).map_err(|e| ApiError::invalid(format!("not a valid OPML file: {e}")))
+}
+
+#[derive(Debug, Deserialize, ToSchema)]
+pub struct OpmlImportRequest {
+    /// The OPML document (at most 5 MB); `opml` from the preview for one
+    /// downloaded from an address.
+    pub opml: String,
+    /// Import only these feeds: `url`s from the preview (the `xmlUrl`s as
+    /// written in the file). Absent: every feed.
+    pub include: Option<Vec<String>>,
+}
+
+/// Import the chosen feeds of an OPML document.
+///
+/// Like `POST /api/v1/opml`, with an include list from
+/// `POST /api/v1/opml/preview`: only folders that hold a chosen feed are
+/// created.
+#[utoipa::path(post, path = "/api/v1/opml/import", tag = "library",
+    request_body = OpmlImportRequest,
+    responses((status = 200, body = ImportReport), (status = 422, body = ErrorBody)))]
+pub async fn import_opml_selected(
+    State(s): State<AppState>,
+    me: CurrentUser,
+    Json(body): Json<OpmlImportRequest>,
+) -> ApiResult<Json<ImportReport>> {
+    let mut doc = parse_opml(&body.opml)?;
+    if let Some(include) = body.include {
+        let include: HashSet<String> = include.into_iter().collect();
+        doc.root = opml::retain_feeds(doc.root, &|u| include.contains(u));
+    }
+    Ok(Json(import_doc(&s, me.id, doc).await?))
+}
+
+async fn import_doc(s: &AppState, user_id: i64, doc: OpmlDoc) -> ApiResult<ImportReport> {
     let mut report = ImportReport::default();
     let mut stack: Vec<(Vec<OpmlNode>, Option<i64>)> = vec![(doc.root, None)];
     while let Some((nodes, parent)) = stack.pop() {
         for node in nodes {
             match node {
                 OpmlNode::Folder { name, children } => {
-                    let folder = s.store.ensure_folder(me.id, parent, &name).await?;
+                    let folder = s.store.ensure_folder(user_id, parent, &name).await?;
                     stack.push((children, Some(folder.id)));
                 }
-                OpmlNode::Feed(feed) => match import_feed(&s, me.id, parent, &feed).await {
+                OpmlNode::Feed(feed) => match import_feed(s, user_id, parent, &feed).await {
                     Ok(true) => report.added += 1,
                     Ok(false) => report.existing += 1,
                     Err(e) => report.failed.push(ImportFailure {
@@ -155,8 +207,162 @@ pub async fn import_opml(
             }
         }
     }
-    s.events.send(me.id, Event::LibraryChanged);
-    Ok(Json(report))
+    s.events.send(user_id, Event::LibraryChanged);
+    Ok(report)
+}
+
+#[derive(Debug, Deserialize, ToSchema)]
+pub struct OpmlPreviewRequest {
+    /// The OPML document (at most 5 MB)…
+    pub opml: Option<String>,
+    /// …or its address, downloaded now (a public Lumen list's page works
+    /// too; at most 5 MB, through the SSRF guard).
+    pub url: Option<String>,
+}
+
+/// What importing a feed would do.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum OpmlFeedStatus {
+    /// Not followed yet: importing adds it.
+    New,
+    /// You already follow it.
+    Subscribed,
+    /// The same feed appears earlier in the file.
+    Duplicate,
+    /// It can't be followed (`reason` says why).
+    Invalid,
+}
+
+/// A folder in the file. Folders come before their contents.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct OpmlPreviewFolder {
+    /// Its index in `folders`.
+    pub id: usize,
+    pub name: String,
+    /// The folder it is in (an index in `folders`); absent: the top level.
+    pub parent: Option<usize>,
+}
+
+/// A feed in the file.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct OpmlPreviewFeed {
+    /// The address as written in the file: pass it in `include`.
+    pub url: String,
+    pub title: Option<String>,
+    pub html_url: Option<String>,
+    /// The folder it is in (an index in `folders`); absent: the top level.
+    pub folder: Option<usize>,
+    pub status: OpmlFeedStatus,
+    /// Why it can't be followed, for `invalid`.
+    pub reason: Option<String>,
+}
+
+/// An OPML document's folders and feeds, checked against your library.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct OpmlPreview {
+    pub title: Option<String>,
+    /// The document itself, to send back to `POST /api/v1/opml/import`.
+    pub opml: String,
+    pub folders: Vec<OpmlPreviewFolder>,
+    /// Every feed, in document order.
+    pub feeds: Vec<OpmlPreviewFeed>,
+    /// Feeds importing would add.
+    pub new_count: usize,
+}
+
+/// Preview an OPML import: its folders and feeds, and which you follow.
+///
+/// Send the document, or an address to download it from (rate limited with
+/// the other previews: 30 a minute). Nothing is stored.
+#[utoipa::path(post, path = "/api/v1/opml/preview", tag = "library",
+    request_body = OpmlPreviewRequest,
+    responses((status = 200, body = OpmlPreview), (status = 422, body = ErrorBody),
+        (status = 429, body = ErrorBody)))]
+pub async fn preview_opml(
+    State(s): State<AppState>,
+    me: CurrentUser,
+    Json(body): Json<OpmlPreviewRequest>,
+) -> ApiResult<Json<OpmlPreview>> {
+    let text = match (body.opml, body.url) {
+        (Some(text), _) => text,
+        (None, Some(url)) => {
+            if url.trim().is_empty() || url.len() > 2048 {
+                return Err(ApiError::invalid("enter the OPML file's address"));
+            }
+            s.limits.take_fetch(me.id)?;
+            opml::fetch_opml(&s.fetcher, &url).await.map_err(|e| {
+                ApiError::new(
+                    StatusCode::UNPROCESSABLE_ENTITY,
+                    "fetch_failed",
+                    e.to_string(),
+                )
+            })?
+        }
+        (None, None) => return Err(ApiError::invalid("send an OPML file or its address")),
+    };
+    let doc = parse_opml(&text)?;
+    let followed: HashSet<String> = s
+        .store
+        .subscriptions(me.id)
+        .await?
+        .into_iter()
+        .map(|sub| sub.url)
+        .collect();
+    let mut preview = OpmlPreview {
+        title: doc.title.clone(),
+        opml: String::new(),
+        folders: vec![],
+        feeds: vec![],
+        new_count: 0,
+    };
+    let mut seen = HashSet::new();
+    walk_preview(&s, &doc.root, None, &followed, &mut seen, &mut preview);
+    preview.opml = text;
+    Ok(Json(preview))
+}
+
+/// Adds `nodes` to the preview, depth-first in document order.
+fn walk_preview(
+    s: &AppState,
+    nodes: &[OpmlNode],
+    parent: Option<usize>,
+    followed: &HashSet<String>,
+    seen: &mut HashSet<String>,
+    preview: &mut OpmlPreview,
+) {
+    for node in nodes {
+        match node {
+            OpmlNode::Folder { name, children } => {
+                let id = preview.folders.len();
+                preview.folders.push(OpmlPreviewFolder {
+                    id,
+                    name: name.clone(),
+                    parent,
+                });
+                walk_preview(s, children, Some(id), followed, seen, preview);
+            }
+            OpmlNode::Feed(feed) => {
+                let (status, reason) = match feed_address(s, &feed.xml_url) {
+                    Err(e) => (OpmlFeedStatus::Invalid, Some(e.message().to_owned())),
+                    Ok(url) if followed.contains(&url) => (OpmlFeedStatus::Subscribed, None),
+                    Ok(url) if !seen.insert(url.clone()) => (OpmlFeedStatus::Duplicate, None),
+                    Ok(_) => (OpmlFeedStatus::New, None),
+                };
+                if status == OpmlFeedStatus::New {
+                    preview.new_count += 1;
+                }
+                preview.feeds.push(OpmlPreviewFeed {
+                    url: feed.xml_url.clone(),
+                    title: feed.title.clone(),
+                    html_url: feed.html_url.clone(),
+                    folder: parent,
+                    status,
+                    reason,
+                });
+            }
+        }
+    }
 }
 
 /// Subscribes to one OPML feed. `Ok(false)` when already subscribed;
@@ -216,15 +422,94 @@ pub(crate) fn message(e: &ApiError) -> String {
     format!("{} ({})", e.code(), e.status().as_u16())
 }
 
-/// Export your subscriptions as OPML, with folders.
-#[utoipa::path(get, path = "/api/v1/opml", tag = "library",
-    responses((status = 200, content_type = "text/x-opml", body = String)))]
-pub async fn export_opml(State(s): State<AppState>, me: CurrentUser) -> ApiResult<Response> {
+/// How exported OPML is arranged.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum ExportLayout {
+    /// Nested folders, as in Lumen.
+    #[default]
+    Folders,
+    /// One folder per view (Articles, Social, …).
+    Views,
+    /// No folders.
+    Flat,
+}
+
+/// How `rsshub://` feeds are written.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum ExportRsshub {
+    /// Full addresses on this server's instance (without its access key),
+    /// for other readers.
+    #[default]
+    Url,
+    /// `rsshub://route`, for Lumen and readers that know RSSHub.
+    Route,
+}
+
+#[derive(Debug, Default, Deserialize, IntoParams)]
+#[into_params(parameter_in = Query)]
+pub struct OpmlExportQuery {
+    /// Export only this folder (with its subfolders).
+    pub folder: Option<i64>,
+    #[param(inline)]
+    pub layout: Option<ExportLayout>,
+    #[param(inline)]
+    pub rsshub: Option<ExportRsshub>,
+}
+
+/// Export your subscriptions as OPML.
+///
+/// Nested folders by default; `layout` arranges them by view or drops the
+/// folders, `folder` exports one folder, and `rsshub=route` keeps
+/// `rsshub://` addresses. Page-to-feed feeds only work in Lumen and are left
+/// out.
+#[utoipa::path(get, path = "/api/v1/opml", tag = "library", params(OpmlExportQuery),
+    responses((status = 200, content_type = "text/x-opml", body = String),
+        (status = 404, body = ErrorBody)))]
+pub async fn export_opml(
+    State(s): State<AppState>,
+    me: CurrentUser,
+    Query(q): Query<OpmlExportQuery>,
+) -> ApiResult<Response> {
     let folders = s.store.folders(me.id).await?;
-    let subscriptions = s.store.subscriptions(me.id).await?;
+    let subscriptions: Vec<Subscription> = s
+        .store
+        .subscriptions(me.id)
+        .await?
+        .into_iter()
+        .filter(|sub| !sub.url.starts_with(SCRAPE_SCHEME))
+        .collect();
+    let opts = ExportOptions {
+        rsshub: q.rsshub.unwrap_or_default(),
+    };
+    let (title, root) = match q.folder {
+        Some(id) => {
+            let folder = folders
+                .iter()
+                .find(|f| f.id == id)
+                .ok_or_else(ApiError::not_found)?;
+            (
+                folder.name.clone(),
+                vec![OpmlNode::Folder {
+                    name: folder.name.clone(),
+                    children: opml_level(&s, opts, Some(id), &folders, &subscriptions),
+                }],
+            )
+        }
+        None => (
+            "Lumen subscriptions".to_owned(),
+            opml_level(&s, opts, None, &folders, &subscriptions),
+        ),
+    };
     let doc = OpmlDoc {
-        title: Some("Lumen subscriptions".into()),
-        root: opml_level(&s, None, &folders, &subscriptions),
+        title: Some(title),
+        root,
+    };
+    let doc = match q.layout.unwrap_or_default() {
+        ExportLayout::Folders => doc,
+        ExportLayout::Views => doc.arranged(OpmlLayout::Views),
+        ExportLayout::Flat => doc.arranged(OpmlLayout::Flat),
     };
     let mut resp = opml::export(&doc).into_response();
     let headers = resp.headers_mut();
@@ -239,9 +524,15 @@ pub async fn export_opml(State(s): State<AppState>, me: CurrentUser) -> ApiResul
     Ok(resp)
 }
 
+#[derive(Debug, Clone, Copy)]
+struct ExportOptions {
+    rsshub: ExportRsshub,
+}
+
 /// The outlines inside `parent` (folders first, then feeds).
 fn opml_level(
     s: &AppState,
+    opts: ExportOptions,
     parent: Option<i64>,
     folders: &[Folder],
     subscriptions: &[Subscription],
@@ -251,14 +542,14 @@ fn opml_level(
         .filter(|f| f.parent_id == parent)
         .map(|f| OpmlNode::Folder {
             name: f.name.clone(),
-            children: opml_level(s, Some(f.id), folders, subscriptions),
+            children: opml_level(s, opts, Some(f.id), folders, subscriptions),
         })
         .collect();
     nodes.extend(
         subscriptions
             .iter()
             .filter(|sub| sub.folder_id == parent)
-            .map(|sub| OpmlNode::Feed(opml_feed(s, sub))),
+            .map(|sub| OpmlNode::Feed(opml_feed(s, opts, sub))),
     );
     nodes
 }
@@ -272,9 +563,12 @@ pub(crate) fn export_url(s: &AppState, url: &str) -> String {
     }
 }
 
-fn opml_feed(s: &AppState, sub: &Subscription) -> OpmlFeed {
+fn opml_feed(s: &AppState, opts: ExportOptions, sub: &Subscription) -> OpmlFeed {
     OpmlFeed {
-        xml_url: export_url(s, &sub.url),
+        xml_url: match opts.rsshub {
+            ExportRsshub::Url => export_url(s, &sub.url),
+            ExportRsshub::Route => sub.url.clone(),
+        },
         title: Some(sub.title.clone()),
         html_url: sub.site_url.clone(),
         view: Some(ViewType::from_i64(i64::from(sub.view_type))),

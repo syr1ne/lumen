@@ -1,4 +1,5 @@
-//! In-memory rate limits for sign-in, sign-up and the public list pages.
+//! In-memory rate limits for sign-in, sign-up, the public list pages and
+//! the fetches people can start (feed and page previews, OPML downloads).
 //!
 //! Counts live in this process. With several replicas each keeps its own
 //! counts, which loosens the limit by the replica count; that is acceptable
@@ -31,6 +32,11 @@ const SIGNUP_WINDOW: Duration = Duration::from_secs(60 * 60);
 /// Requests to the public list pages allowed per address in the window.
 const PUBLIC_REQUESTS: u32 = 120;
 const PUBLIC_WINDOW: Duration = Duration::from_secs(60);
+/// Fetches a person can start (previews, OPML and page downloads) in the
+/// window: enough to try addresses by hand, not to use the server as a
+/// crawler.
+const FETCHES: u32 = 30;
+const FETCH_WINDOW: Duration = Duration::from_secs(60);
 /// Most keys remembered; past this the oldest are dropped.
 const MAX_TRACKED: usize = 50_000;
 
@@ -112,6 +118,7 @@ pub struct RateLimits {
     login: Counter,
     signup: Counter,
     public: Counter,
+    fetch: Counter,
 }
 
 impl Default for RateLimits {
@@ -120,6 +127,7 @@ impl Default for RateLimits {
             login: Counter::new(LOGIN_WINDOW),
             signup: Counter::new(SIGNUP_WINDOW),
             public: Counter::new(PUBLIC_WINDOW),
+            fetch: Counter::new(FETCH_WINDOW),
         }
     }
 }
@@ -193,6 +201,23 @@ impl RateLimits {
     }
 }
 
+impl RateLimits {
+    /// Counts a fetch the user asked for (a feed or page preview, an OPML
+    /// download).
+    pub fn take_fetch(&self, user_id: i64) -> Result<(), ApiError> {
+        if self
+            .fetch
+            .try_take(&[(key("user", &user_id.to_string()), FETCHES)])
+        {
+            Ok(())
+        } else {
+            Err(ApiError::too_many(
+                "too many previews and downloads; try again in a minute",
+            ))
+        }
+    }
+}
+
 /// The client's address (see [`client_addr`]).
 pub struct ClientAddr(pub String);
 
@@ -233,6 +258,16 @@ mod tests {
         }
         assert!(limits.take_public("1.1.1.1").is_err());
         assert!(limits.take_public("2.2.2.2").is_ok());
+    }
+
+    #[test]
+    fn fetch_limit_per_user() {
+        let limits = RateLimits::default();
+        for _ in 0..FETCHES {
+            limits.take_fetch(1).unwrap();
+        }
+        assert!(limits.take_fetch(1).is_err());
+        assert!(limits.take_fetch(2).is_ok());
     }
 
     #[test]

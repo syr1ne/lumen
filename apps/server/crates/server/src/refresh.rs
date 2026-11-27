@@ -1,5 +1,6 @@
 //! Refreshing one feed: fetch (conditional GET, through the SSRF guard),
-//! parse and sanitise (lumen-core), store new entries, run subscribers'
+//! parse and sanitise (lumen-core; a page-to-feed feed's page is scraped
+//! with its selectors instead), store new entries, run subscribers'
 //! rules on them, schedule the next check, and tell subscribers.
 
 use std::{
@@ -17,6 +18,7 @@ use lumen_api::{
 use lumen_core::{
     FetchError, FetchOutcome, Fetcher, ParsedEntry, RsshubSettings, Validators, fulltext,
     parse_feed, rsshub,
+    scrape::{self, ScrapeConfig},
 };
 use lumen_store::{FetchSuccess, NewEntry, Store, StoreError};
 use sha2::{Digest, Sha256};
@@ -138,7 +140,22 @@ impl Refresher {
             Err(StoreError::NotFound) => return Ok(Outcome::Gone),
             Err(e) => return Err(e),
         };
+        // Page to feed (ADR 0016): the page is fetched, the selectors make
+        // the entries.
+        let scrape = if feed.url.starts_with("scrape://") {
+            match self.scrape_config(feed_id).await? {
+                Ok(found) => Some(found),
+                Err(message) => {
+                    return self
+                        .fail(feed_id, feed.error_count, Failure::Other(message))
+                        .await;
+                }
+            }
+        } else {
+            None
+        };
         let urls = match rsshub::parse_shorthand(&feed.url) {
+            _ if let Some((page, _)) = &scrape => vec![page.clone()],
             Some(route) => match &self.rsshub {
                 Some(settings) => rsshub::candidate_urls(settings, &route),
                 None => {
@@ -167,7 +184,15 @@ impl Refresher {
             } else {
                 Validators::default()
             };
-            match self.fetcher.fetch(url, &v).await {
+            let outcome = match &scrape {
+                Some(_) => {
+                    self.fetcher
+                        .fetch_page(url, &v, scrape::MAX_PAGE_BYTES)
+                        .await
+                }
+                None => self.fetcher.fetch(url, &v).await,
+            };
+            match outcome {
                 Ok(FetchOutcome::NotModified { max_age }) => {
                     let next = self
                         .next_check(feed_id, feed.ttl_minutes.map(i64::from), max_age)
@@ -181,12 +206,18 @@ impl Refresher {
                 Ok(FetchOutcome::Fetched(fetched)) => {
                     let body = fetched.body.clone();
                     let base = fetched.final_url.clone();
-                    let parsed =
-                        tokio::task::spawn_blocking(move || parse_feed(&body, &base)).await;
+                    let content_type = fetched.content_type.clone();
+                    let config = scrape.as_ref().map(|(_, c)| c.clone());
+                    let parsed = tokio::task::spawn_blocking(move || match config {
+                        Some(c) => scrape::scrape(&body, content_type.as_deref(), &base, &c)
+                            .map_err(|e| e.0),
+                        None => parse_feed(&body, &base).map_err(|e| format!("not a feed: {e}")),
+                    })
+                    .await;
                     let parsed = match parsed {
                         Ok(Ok(p)) => p,
                         Ok(Err(e)) => {
-                            last_failure = Some(Failure::Other(format!("not a feed: {e}")));
+                            last_failure = Some(Failure::Other(e));
                             continue;
                         }
                         Err(e) => {
@@ -265,6 +296,28 @@ impl Refresher {
         }
         let failure = last_failure.unwrap_or_else(|| Failure::Other("nothing to fetch".into()));
         self.fail(feed_id, feed.error_count, failure).await
+    }
+
+    /// The page and selectors of a page-to-feed feed; `Err` with the
+    /// message to show when they are missing or no longer valid.
+    async fn scrape_config(
+        &self,
+        feed_id: i64,
+    ) -> Result<Result<(String, ScrapeConfig), String>, StoreError> {
+        let Some((page, config)) = self.store.feed_scrape(feed_id).await? else {
+            return Ok(Err("the page-to-feed settings are missing".into()));
+        };
+        let config: ScrapeConfig = match serde_json::from_value(config) {
+            Ok(c) => c,
+            Err(e) => {
+                return Ok(Err(format!(
+                    "the page-to-feed settings are unreadable: {e}"
+                )));
+            }
+        };
+        Ok(scrape::validate(&config)
+            .map(|()| (page, config))
+            .map_err(|e| e.0))
     }
 
     /// Runs the rules of the feed's subscribers on its new entries: state

@@ -16,9 +16,9 @@ use utoipa::ToSchema;
 use crate::{
     AppState,
     auth::CurrentUser,
+    discovery::restorable_address,
     error::{ApiError, ApiResult, ErrorBody},
     events::Event,
-    feeds::feed_address,
     jobs,
     library::{check_feed_cap, check_view},
 };
@@ -377,7 +377,7 @@ pub async fn restore_subscriptions(
                 "the refresh interval must be 1 minute to 7 days",
             ));
         }
-        urls.push(feed_address(&s, &snap.url)?);
+        urls.push(restorable_address(&s, &snap.url).await?);
     }
     check_feed_cap(&s, me.id, body.subscriptions.len() as i64).await?;
     let mut restored = Vec::new();
