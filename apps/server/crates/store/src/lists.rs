@@ -36,6 +36,11 @@ pub struct List {
     /// The random token in the public link. Regenerating it retires the old
     /// link.
     pub share_slug: String,
+    /// The address the owner chose (`/l/{custom_slug}`), which works next to
+    /// the random one while the list is public.
+    pub custom_slug: Option<String>,
+    /// A picture for the public page and its feeds (https).
+    pub image_url: Option<String>,
     pub sort_order: f64,
     pub created_at: DateTime<Utc>,
     pub updated_at: DateTime<Utc>,
@@ -49,6 +54,8 @@ pub struct NewList {
     pub description: String,
     pub view_type: i16,
     pub is_public: bool,
+    /// Checked by the caller (an https URL).
+    pub image_url: Option<String>,
 }
 
 /// A partial update; `None` leaves a field as it is.
@@ -59,6 +66,8 @@ pub struct ListPatch {
     pub view_type: Option<i16>,
     pub is_public: Option<bool>,
     pub sort_order: Option<f64>,
+    /// `Some(None)` removes the picture.
+    pub image_url: Option<Option<String>>,
 }
 
 /// A public list, looked up by its slug.
@@ -68,6 +77,9 @@ pub struct PublicList {
     pub title: String,
     pub description: String,
     pub view_type: i16,
+    pub image_url: Option<String>,
+    /// The owner's chosen address, if any (the canonical one to link to).
+    pub custom_slug: Option<String>,
     pub updated_at: DateTime<Utc>,
 }
 
@@ -96,7 +108,7 @@ pub struct PublicListEntry {
 }
 
 const LIST_COLUMNS: &str = "l.id, l.title, l.description, l.view_type, l.is_public, l.share_slug,
-    l.sort_order, l.created_at, l.updated_at,
+    l.custom_slug, l.image_url, l.sort_order, l.created_at, l.updated_at,
     ARRAY(SELECT lf.feed_id FROM list_feeds lf WHERE lf.list_id = l.id
           ORDER BY lf.sort_order, lf.feed_id) AS feed_ids";
 
@@ -156,8 +168,8 @@ impl Store {
         }
         let id: i64 = sqlx::query_scalar(
             "INSERT INTO lists (user_id, title, description, view_type, is_public, share_slug,
-                                sort_order)
-             VALUES ($1, $2, $3, $4, $5, $6,
+                                image_url, sort_order)
+             VALUES ($1, $2, $3, $4, $5, $6, $7,
                      (SELECT COALESCE(max(sort_order), 0) + 1 FROM lists WHERE user_id = $1))
              RETURNING id",
         )
@@ -167,6 +179,7 @@ impl Store {
         .bind(new.view_type)
         .bind(new.is_public)
         .bind(share_slug)
+        .bind(&new.image_url)
         .fetch_one(&mut *tx)
         .await?;
         tx.commit().await?;
@@ -212,6 +225,7 @@ impl Store {
                     view_type = COALESCE($5, view_type),
                     is_public = COALESCE($6, is_public),
                     sort_order = COALESCE($7, sort_order),
+                    image_url = CASE WHEN $8 THEN $9 ELSE image_url END,
                     updated_at = now()
                  WHERE user_id = $1 AND id = $2",
             )
@@ -222,6 +236,8 @@ impl Store {
             .bind(patch.view_type)
             .bind(patch.is_public)
             .bind(patch.sort_order)
+            .bind(patch.image_url.is_some())
+            .bind(patch.image_url.clone().flatten())
             .execute(&self.pool)
             .await?,
         )?;
@@ -246,6 +262,51 @@ impl Store {
             .execute(&self.pool)
             .await?,
         )?;
+        self.list(user_id, id).await
+    }
+
+    /// Sets (or with `None` clears) the address the owner chose; the old
+    /// one stops working at once. `slug` must already be checked for shape
+    /// and reserved words. Fails with `Conflict` when another list uses it,
+    /// as its chosen address or as its random one.
+    pub async fn set_list_custom_slug(
+        &self,
+        user_id: i64,
+        id: i64,
+        slug: Option<&str>,
+    ) -> StoreResult<List> {
+        let mut tx = self.pool.begin().await?;
+        // Lock the list (and prove it is the user's).
+        sqlx::query("SELECT id FROM lists WHERE user_id = $1 AND id = $2 FOR UPDATE")
+            .bind(user_id)
+            .bind(id)
+            .fetch_one(&mut *tx)
+            .await?;
+        if let Some(slug) = slug {
+            // An address names one list: not another list's random link
+            // either (the unique index covers chosen addresses).
+            let taken: bool = sqlx::query_scalar(
+                "SELECT EXISTS (SELECT 1 FROM lists WHERE share_slug = $1
+                                 OR (custom_slug = $1 AND id <> $2))",
+            )
+            .bind(slug)
+            .bind(id)
+            .fetch_one(&mut *tx)
+            .await?;
+            if taken {
+                return Err(StoreError::Conflict("lists_custom_slug".into()));
+            }
+        }
+        sqlx::query(
+            "UPDATE lists SET custom_slug = $3, updated_at = now()
+             WHERE user_id = $1 AND id = $2",
+        )
+        .bind(user_id)
+        .bind(id)
+        .bind(slug)
+        .execute(&mut *tx)
+        .await?;
+        tx.commit().await?;
         self.list(user_id, id).await
     }
 
@@ -388,14 +449,20 @@ impl Store {
 
     // ── Public pages: looked up by slug, only while public ────────────────
 
-    /// The public list with this slug; `None` when it doesn't exist or isn't
-    /// public (callers answer both the same way).
-    pub async fn public_list(&self, share_slug: &str) -> StoreResult<Option<PublicList>> {
+    /// The public list at this address (its random slug, or the one its
+    /// owner chose, matched without regard to case); `None` when there is
+    /// none or it isn't public (callers answer both the same way).
+    pub async fn public_list(&self, slug: &str) -> StoreResult<Option<PublicList>> {
         Ok(sqlx::query_as(
-            "SELECT id, title, description, view_type, updated_at FROM lists
-             WHERE share_slug = $1 AND is_public",
+            "SELECT id, title, description, view_type, image_url, custom_slug, updated_at
+             FROM lists
+             WHERE (share_slug = $1 OR custom_slug = lower($1)) AND is_public
+             -- A chosen address wins over a random one (they can't collide,
+             -- but be definite).
+             ORDER BY (custom_slug = lower($1)) DESC NULLS LAST
+             LIMIT 1",
         )
-        .bind(share_slug)
+        .bind(slug)
         .fetch_optional(&self.pool)
         .await?)
     }
@@ -677,5 +744,133 @@ mod tests {
         let mut followed = store.followed_feed_ids(a, &[f1, f2, 999]).await.unwrap();
         followed.sort_unstable();
         assert_eq!(followed, vec![f1, f2]);
+    }
+
+    #[sqlx::test(migrator = "crate::MIGRATOR")]
+    async fn chosen_addresses_are_unique_and_replace_the_old_one(pool: sqlx::PgPool) {
+        let store = Store::from_pool(pool);
+        let a = user(&store, "a@example.com").await.id;
+        let b = user(&store, "b@example.com").await.id;
+        let public = |title: &str| NewList {
+            title: title.into(),
+            is_public: true,
+            ..Default::default()
+        };
+        let one = store
+            .create_list(a, &public("One"), "Aa0Aa0Aa0Aa0Aa0Aa0Aa0A")
+            .await
+            .unwrap();
+        let two = store
+            .create_list(b, &public("Two"), "random-two-slug")
+            .await
+            .unwrap();
+        assert_eq!(one.custom_slug, None);
+
+        let set = store
+            .set_list_custom_slug(a, one.id, Some("my-picks"))
+            .await
+            .unwrap();
+        assert_eq!(set.custom_slug.as_deref(), Some("my-picks"));
+        let found = |slug: &'static str| {
+            let store = store.clone();
+            async move { store.public_list(slug).await.unwrap().map(|l| l.id) }
+        };
+        assert_eq!(found("my-picks").await, Some(one.id));
+        assert_eq!(found("My-Picks").await, Some(one.id), "any case");
+        assert_eq!(
+            found("Aa0Aa0Aa0Aa0Aa0Aa0Aa0A").await,
+            Some(one.id),
+            "random link too"
+        );
+
+        // Taken: by another list's chosen address, or its random one.
+        assert!(matches!(
+            store
+                .set_list_custom_slug(b, two.id, Some("my-picks"))
+                .await,
+            Err(StoreError::Conflict(_))
+        ));
+        assert!(matches!(
+            store
+                .set_list_custom_slug(a, one.id, Some("random-two-slug"))
+                .await,
+            Err(StoreError::Conflict(_))
+        ));
+        // Setting your own address again is fine; someone else's list isn't.
+        store
+            .set_list_custom_slug(a, one.id, Some("my-picks"))
+            .await
+            .unwrap();
+        assert!(matches!(
+            store.set_list_custom_slug(b, one.id, Some("mine")).await,
+            Err(StoreError::NotFound)
+        ));
+        // The database refuses malformed addresses whatever the caller does.
+        for bad in [
+            "Bad",
+            "a b c",
+            "-abc",
+            "abc-",
+            "a--b",
+            "ab",
+            &"x".repeat(41),
+        ] {
+            assert!(
+                store
+                    .set_list_custom_slug(a, one.id, Some(bad))
+                    .await
+                    .is_err(),
+                "{bad}"
+            );
+        }
+
+        // A new address retires the old one; clearing keeps the random link.
+        store
+            .set_list_custom_slug(a, one.id, Some("new-picks"))
+            .await
+            .unwrap();
+        assert_eq!(found("my-picks").await, None);
+        assert_eq!(found("new-picks").await, Some(one.id));
+        let cleared = store.set_list_custom_slug(a, one.id, None).await.unwrap();
+        assert_eq!(cleared.custom_slug, None);
+        assert_eq!(found("new-picks").await, None);
+        assert_eq!(found("Aa0Aa0Aa0Aa0Aa0Aa0Aa0A").await, Some(one.id));
+        // A private list answers at no address.
+        store
+            .set_list_custom_slug(b, two.id, Some("two-picks"))
+            .await
+            .unwrap();
+        let private = ListPatch {
+            is_public: Some(false),
+            ..Default::default()
+        };
+        store.update_list(b, two.id, &private).await.unwrap();
+        assert_eq!(found("two-picks").await, None);
+
+        // The picture: set, left alone, removed.
+        let pic = ListPatch {
+            image_url: Some(Some("https://img.example/p.png".into())),
+            ..Default::default()
+        };
+        let with = store.update_list(a, one.id, &pic).await.unwrap();
+        assert_eq!(with.image_url.as_deref(), Some("https://img.example/p.png"));
+        let rename = ListPatch {
+            title: Some("Renamed".into()),
+            ..Default::default()
+        };
+        let kept = store.update_list(a, one.id, &rename).await.unwrap();
+        assert_eq!(kept.image_url, with.image_url);
+        let unset = ListPatch {
+            image_url: Some(None),
+            ..Default::default()
+        };
+        assert_eq!(
+            store
+                .update_list(a, one.id, &unset)
+                .await
+                .unwrap()
+                .image_url,
+            None
+        );
     }
 }

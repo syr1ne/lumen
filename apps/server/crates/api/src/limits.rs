@@ -35,6 +35,10 @@ const PUBLIC_WINDOW: Duration = Duration::from_secs(60);
 /// the account holds).
 const EXPORTS: u32 = 5;
 const EXPORT_WINDOW: Duration = Duration::from_secs(60 * 60);
+/// Rule previews ("matches N of the last M") allowed per account in the
+/// window: each scans up to 1,000 entries; the editor asks as you type.
+const RULE_PREVIEWS: u32 = 60;
+const RULE_PREVIEW_WINDOW: Duration = Duration::from_secs(60);
 /// Most keys remembered; past this the oldest are dropped.
 const MAX_TRACKED: usize = 50_000;
 
@@ -117,6 +121,7 @@ pub struct RateLimits {
     signup: Counter,
     public: Counter,
     export: Counter,
+    rule_preview: Counter,
 }
 
 impl Default for RateLimits {
@@ -126,6 +131,7 @@ impl Default for RateLimits {
             signup: Counter::new(SIGNUP_WINDOW),
             public: Counter::new(PUBLIC_WINDOW),
             export: Counter::new(EXPORT_WINDOW),
+            rule_preview: Counter::new(RULE_PREVIEW_WINDOW),
         }
     }
 }
@@ -215,6 +221,22 @@ impl RateLimits {
     }
 }
 
+impl RateLimits {
+    /// Counts a rule preview by `user_id`.
+    pub fn take_rule_preview(&self, user_id: i64) -> Result<(), ApiError> {
+        if self
+            .rule_preview
+            .try_take(&[(key("rule_preview", &user_id.to_string()), RULE_PREVIEWS)])
+        {
+            Ok(())
+        } else {
+            Err(ApiError::too_many(
+                "too many rule previews; wait a moment and try again",
+            ))
+        }
+    }
+}
+
 /// The client's address (see [`client_addr`]).
 pub struct ClientAddr(pub String);
 
@@ -265,6 +287,16 @@ mod tests {
         }
         assert!(limits.take_export(1).is_err());
         assert!(limits.take_export(2).is_ok());
+    }
+
+    #[test]
+    fn rule_preview_limit_per_account() {
+        let limits = RateLimits::default();
+        for _ in 0..RULE_PREVIEWS {
+            limits.take_rule_preview(7).unwrap();
+        }
+        assert!(limits.take_rule_preview(7).is_err());
+        assert!(limits.take_rule_preview(8).is_ok());
     }
 
     #[test]

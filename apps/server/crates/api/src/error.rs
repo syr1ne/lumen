@@ -44,6 +44,11 @@ impl ApiError {
         self.code
     }
 
+    /// The message for people (as sent in `ErrorBody::message`).
+    pub fn message(&self) -> &str {
+        &self.message
+    }
+
     pub fn invalid(message: impl Into<String>) -> Self {
         Self::new(StatusCode::UNPROCESSABLE_ENTITY, "invalid", message)
     }

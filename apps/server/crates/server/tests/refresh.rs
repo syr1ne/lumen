@@ -571,3 +571,64 @@ async fn subscriber_settings_shape_schedule_and_full_text(pool: sqlx::PgPool) {
         .unwrap();
     assert!(s.store.due_feed_ids(10).await.unwrap().is_empty());
 }
+
+#[sqlx::test(migrator = "lumen_store::MIGRATOR")]
+async fn a_rule_asks_for_full_text_of_matching_entries(pool: sqlx::PgPool) {
+    let s = setup(pool).await;
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/feed.xml"))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .insert_header("content-type", "application/rss+xml")
+                .set_body_string(RSS),
+        )
+        .mount(&server)
+        .await;
+    let feed = s
+        .store
+        .upsert_feed(&format!("{}/feed.xml", server.uri()))
+        .await
+        .unwrap();
+    s.store
+        .subscribe(s.user, feed.id, &NewSubscription::default())
+        .await
+        .unwrap();
+    // The feed itself doesn't ask for full text; the rule does, for "First".
+    s.store
+        .create_rule(
+            s.user,
+            &RuleInput {
+                name: "first in full".into(),
+                enabled: true,
+                sort_order: None,
+                trigger: "new_entry".into(),
+                scope_folder_id: None,
+                scope_feed_id: None,
+                conditions: json!({"any": [[{"field": "entry_title", "op": "eq", "value": "first"}]]}),
+                actions: json!([{"type": "full_text"}]),
+                version: None,
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        s.refresher.refresh(feed.id).await.unwrap(),
+        Outcome::Updated { new_entries: 2 }
+    );
+    // One job: "First" only (no state changed, nothing hidden).
+    assert_eq!(s.store.job_count().await.unwrap(), 1);
+    let listed = s
+        .store
+        .entries(
+            s.user,
+            &EntryQuery {
+                limit: 10,
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(listed.len(), 2);
+    assert!(listed.iter().all(|e| e.read_at.is_none()));
+}

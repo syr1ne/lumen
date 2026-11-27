@@ -71,8 +71,8 @@ pub struct EntryListQuery {
     /// also matches substrings of the title and summary. Trimmed and cut to
     /// 200 characters; empty means no search.
     pub q: Option<String>,
-    /// A smart folder's timeline. Combines only with `unread`, `order`,
-    /// `cursor` and `limit`. Its pages are filled by checking at most 5,000 entries per
+    /// A smart folder's timeline. Combines only with `unread`, `order`, `q`
+    /// (on top of the folder's own search words), `cursor` and `limit`. Its pages are filled by checking at most 5,000 entries per
     /// request, so a page can be shorter than `limit` (even empty) and still
     /// have a `next_cursor`: keep paging until it is absent.
     pub smart_folder_id: Option<i64>,
@@ -176,16 +176,19 @@ pub async fn list_entries(
             || q.starred
             || q.read_later
             || q.history
-            || search.is_some()
         {
             return Err(ApiError::invalid(
-                "a smart folder can only be combined with unread and order",
+                "a smart folder can only be combined with unread, order and q",
             ));
         }
-        let before = q.cursor.as_deref().map(decode_cursor).transpose()?;
-        let size = usize::try_from(limit).unwrap_or(1);
-        let oldest = q.order == Some(EntryOrder::Oldest);
-        let mut page = smart_folders::page(&s, me.id, id, q.unread, oldest, before, size).await?;
+        let req = smart_folders::PageRequest {
+            unread: q.unread,
+            oldest_first: q.order == Some(EntryOrder::Oldest),
+            before: q.cursor.as_deref().map(decode_cursor).transpose()?,
+            limit: usize::try_from(limit).unwrap_or(1),
+            search,
+        };
+        let mut page = smart_folders::page(&s, me.id, id, req).await?;
         rewrite_summaries(&s, me.id, &mut page.entries).await?;
         return Ok(Json(page));
     }
