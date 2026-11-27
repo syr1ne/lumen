@@ -7,7 +7,7 @@ import type { Condition, Conditions } from "../../api/client";
 import { Icon } from "../../components/Icon";
 import { type Key, t } from "../../i18n";
 
-export const FIELDS: { id: Condition["field"]; label: Key }[] = [
+const FIELDS: { id: Condition["field"]; label: Key }[] = [
   { id: "entry_title", label: "rules.field.entry_title" },
   { id: "entry_content", label: "rules.field.entry_content" },
   { id: "entry_author", label: "rules.field.entry_author" },
@@ -23,7 +23,7 @@ export const FIELDS: { id: Condition["field"]; label: Key }[] = [
   { id: "attachment_duration", label: "rules.field.attachment_duration" },
 ];
 
-export const OPS: { id: Condition["op"]; label: Key }[] = [
+const OPS: { id: Condition["op"]; label: Key }[] = [
   { id: "contains", label: "rules.op.contains" },
   { id: "not_contains", label: "rules.op.not_contains" },
   { id: "eq", label: "rules.op.eq" },

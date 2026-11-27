@@ -39,7 +39,7 @@ export const VIEW_KEYS = [
   "view.notifications",
 ] as const;
 
-export function scopePath(s: Scope): string {
+function scopePath(s: Scope): string {
   switch (s.kind) {
     case "all":
       return "/";
@@ -60,7 +60,7 @@ export function scopePath(s: Scope): string {
   }
 }
 
-export function scopeFilter(s: Scope, unread: boolean): TimelineFilter {
+function scopeFilter(s: Scope, unread: boolean): TimelineFilter {
   switch (s.kind) {
     case "all":
       return { unread };

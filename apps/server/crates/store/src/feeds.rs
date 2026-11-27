@@ -79,15 +79,6 @@ impl Store {
         )
     }
 
-    pub async fn feed_by_url(&self, url: &str) -> StoreResult<Option<Feed>> {
-        Ok(
-            sqlx::query_as(sql!("SELECT {FEED_COLUMNS} FROM feeds WHERE url = $1"))
-                .bind(url)
-                .fetch_optional(&self.pool)
-                .await?,
-        )
-    }
-
     /// Ids of feeds that are due for a check and have at least one subscriber,
     /// most overdue first.
     pub async fn due_feed_ids(&self, limit: i64) -> StoreResult<Vec<i64>> {
@@ -187,16 +178,6 @@ impl Store {
         .bind(limit)
         .fetch_all(&self.pool)
         .await?)
-    }
-
-    /// Makes a feed due now (a user asked for a refresh).
-    pub async fn make_feed_due(&self, id: i64) -> StoreResult<()> {
-        expect_one(
-            sqlx::query("UPDATE feeds SET next_check_at = now() WHERE id = $1")
-                .bind(id)
-                .execute(&self.pool)
-                .await?,
-        )
     }
 
     /// Deletes feeds nobody follows, unless one is in a list or someone

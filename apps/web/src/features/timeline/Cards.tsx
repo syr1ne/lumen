@@ -7,6 +7,7 @@ import type { EntrySummary } from "../../api/client";
 import { setEntryState } from "../../api/queries";
 import { Icon } from "../../components/Icon";
 import { relativeTime, t } from "../../i18n";
+import { textParagraph } from "../../lib/html";
 import { markReadOnOpen } from "../../lib/prefs";
 import { openLightbox } from "../media/Lightbox";
 import { audioOf, clock, imageSrc, imagesOf, isShort, thumbnailOf } from "../media/media";
@@ -114,7 +115,9 @@ export function SocialCard(props: CardProps) {
         {/* Sanitised on the server; scripts are blocked by the CSP too. */}
         <div
           class="social-text"
-          innerHTML={props.entry.inline_html ?? (props.entry.summary ? paragraph(props.entry.summary) : "")}
+          innerHTML={
+            props.entry.inline_html ?? (props.entry.summary ? textParagraph(props.entry.summary) : "")
+          }
         />
         <Show when={images().length > 0 && !props.entry.inline_html?.includes("<img")}>
           <div class="social-media" data-count={Math.min(images().length, 4)}>
@@ -187,8 +190,4 @@ export function VideoTile(props: CardProps) {
       </span>
     </button>
   );
-}
-
-function paragraph(s: string): string {
-  return `<p>${s.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`)}</p>`;
 }

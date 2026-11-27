@@ -19,8 +19,6 @@ import {
 } from "../layout/ui";
 import { buildTree, flattenFolders } from "./tree";
 
-export { VIEW_KEYS } from "../layout/state";
-
 export function FolderSelect(props: { name: string; value?: number | null | undefined; exclude?: number }) {
   const library = useLibrary();
   const options = createMemo(() => (library.data ? flattenFolders(buildTree(library.data)) : []));

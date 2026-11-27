@@ -37,8 +37,7 @@ export function isDesktop(): boolean {
   return shellInvoke() !== undefined;
 }
 
-export const browserTransport: Transport = (request) =>
-  fetch(new Request(request, { credentials: "same-origin" }));
+const browserTransport: Transport = (request) => fetch(new Request(request, { credentials: "same-origin" }));
 
 /** A transport that sends every request through the desktop shell. */
 export function shellTransport(invoke: Invoke): Transport {

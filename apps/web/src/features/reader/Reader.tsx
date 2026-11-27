@@ -1,11 +1,12 @@
 import { createQuery, useQueryClient } from "@tanstack/solid-query";
 import { createEffect, createSignal, on, Show } from "solid-js";
 import { api, type Entry, unwrap } from "../../api/client";
-import { fetchEntry, keys, setEntryState } from "../../api/queries";
+import { fetchEntry, keys, setEntryState, toggleEntryFlag } from "../../api/queries";
 import { Icon } from "../../components/Icon";
 import { Spinner } from "../../components/Spinner";
 import { dateTime, t } from "../../i18n";
 import { errorText } from "../../lib/errors";
+import { textParagraph } from "../../lib/html";
 import { markReadOnOpen } from "../../lib/prefs";
 import type { ReaderState } from "../layout/state";
 import { openLightbox } from "../media/Lightbox";
@@ -51,16 +52,6 @@ function routeImages(body: HTMLElement) {
     img.loading = "lazy";
     img.referrerPolicy = "no-referrer";
   }
-}
-
-export function toggleState(
-  qc: ReturnType<typeof useQueryClient>,
-  entry: Entry,
-  flag: "read" | "starred" | "read_later",
-) {
-  const current =
-    flag === "read" ? entry.read_at : flag === "starred" ? entry.starred_at : entry.read_later_at;
-  return setEntryState(qc, [entry.id], { [flag]: !current }).catch((err) => alert(errorText(err)));
 }
 
 export function Reader(props: { state: ReaderState }) {
@@ -152,7 +143,7 @@ export function Reader(props: { state: ReaderState }) {
                   aria-pressed={!!e().read_at}
                   aria-label={e().read_at ? t("entry.mark_unread") : t("entry.mark_read")}
                   title={e().read_at ? t("entry.mark_unread") : t("entry.mark_read")}
-                  onClick={() => void toggleState(qc, e(), "read")}
+                  onClick={() => void toggleEntryFlag(qc, e(), "read").catch((err) => alert(errorText(err)))}
                 >
                   <Icon name={e().read_at ? "circle" : "check"} />
                 </button>
@@ -162,7 +153,9 @@ export function Reader(props: { state: ReaderState }) {
                   aria-pressed={!!e().starred_at}
                   aria-label={e().starred_at ? t("entry.unstar") : t("entry.star")}
                   title={e().starred_at ? t("entry.unstar") : t("entry.star")}
-                  onClick={() => void toggleState(qc, e(), "starred")}
+                  onClick={() =>
+                    void toggleEntryFlag(qc, e(), "starred").catch((err) => alert(errorText(err)))
+                  }
                 >
                   <Icon name="star" filled={!!e().starred_at} />
                 </button>
@@ -172,7 +165,9 @@ export function Reader(props: { state: ReaderState }) {
                   aria-pressed={!!e().read_later_at}
                   aria-label={e().read_later_at ? t("entry.remove_later") : t("entry.read_later")}
                   title={e().read_later_at ? t("entry.remove_later") : t("entry.read_later")}
-                  onClick={() => void toggleState(qc, e(), "read_later")}
+                  onClick={() =>
+                    void toggleEntryFlag(qc, e(), "read_later").catch((err) => alert(errorText(err)))
+                  }
                 >
                   <Icon name="bookmark" filled={!!e().read_later_at} />
                 </button>
@@ -272,7 +267,7 @@ export function Reader(props: { state: ReaderState }) {
                   innerHTML={
                     (showFull() ? e().content_full : null) ??
                     e().content_html ??
-                    (e().summary ? `<p>${escapeHtml(e().summary ?? "")}</p>` : "")
+                    (e().summary ? textParagraph(e().summary ?? "") : "")
                   }
                 />
                 <Show when={hasTranscript(e())}>
@@ -285,10 +280,6 @@ export function Reader(props: { state: ReaderState }) {
       </Show>
     </section>
   );
-}
-
-function escapeHtml(s: string): string {
-  return s.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
 }
 
 function playEntry(e: Entry) {

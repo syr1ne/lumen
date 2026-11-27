@@ -34,7 +34,6 @@
   "devDependencies": {
     "@biomejs/biome": "2.6.9",
     "@playwright/test": "1.65.1",
-    "@solidjs/testing-library": "0.8.10",
     "@types/node": "^24.19.4",
     "jsdom": "31.0.1",
     "typescript": "7.0.2",

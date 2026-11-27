@@ -34,7 +34,7 @@ export const keys = {
   invites: ["admin", "invites"] as const,
 };
 
-export const PAGE_SIZE = 50;
+const PAGE_SIZE = 50;
 
 export const fetchMeta = () => unwrap(api.GET("/api/v1/meta"));
 
@@ -142,6 +142,14 @@ export function patchEntriesInCache(qc: QueryClient, ids: readonly number[], pat
         : old,
     );
   }
+}
+
+export type EntryFlag = "read" | "starred" | "read_later";
+
+/** Flips one flag of an entry (read, starred, read later). */
+export function toggleEntryFlag(qc: QueryClient, entry: EntrySummary, flag: EntryFlag): Promise<void> {
+  const on = flag === "read" ? entry.read_at : flag === "starred" ? entry.starred_at : entry.read_later_at;
+  return setEntryState(qc, [entry.id], { [flag]: !on });
 }
 
 export async function setEntryState(

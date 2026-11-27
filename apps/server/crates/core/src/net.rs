@@ -166,20 +166,6 @@ impl Guard {
         }
     }
 
-    /// Follow up to `max` redirects, never to a refused address.
-    pub fn redirect_policy(&self, max: usize) -> reqwest::redirect::Policy {
-        let guard = self.clone();
-        reqwest::redirect::Policy::custom(move |attempt| {
-            if attempt.previous().len() >= max {
-                return attempt.error("too many redirects");
-            }
-            match guard.check_url(attempt.url()) {
-                Ok(()) => attempt.follow(),
-                Err(e) => attempt.error(e),
-            }
-        })
-    }
-
     /// The resolver, ready for `ClientBuilder::dns_resolver`.
     pub fn resolver(&self) -> Arc<GuardedResolver> {
         Arc::new(GuardedResolver {
@@ -305,20 +291,6 @@ pub async fn bytes_limited(mut resp: reqwest::Response, max: usize) -> reqwest::
         }
     }
     Ok(out)
-}
-
-/// [`bytes_limited`] as text (invalid UTF-8 replaced).
-pub async fn text_limited(resp: reqwest::Response, max: usize) -> reqwest::Result<String> {
-    Ok(String::from_utf8_lossy(&bytes_limited(resp, max).await?).into_owned())
-}
-
-/// [`bytes_limited`] parsed as JSON.
-pub async fn json_limited<T: serde::de::DeserializeOwned>(
-    resp: reqwest::Response,
-    max: usize,
-) -> Result<T, String> {
-    let bytes = bytes_limited(resp, max).await.map_err(|e| e.to_string())?;
-    serde_json::from_slice(&bytes).map_err(|e| e.to_string())
 }
 
 #[cfg(test)]

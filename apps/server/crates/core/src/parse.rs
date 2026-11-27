@@ -172,15 +172,6 @@ impl Attachment {
             }
         }
     }
-
-    /// Playable in a `<video>` element.
-    pub fn is_video(&self) -> bool {
-        !self.is_transcript()
-            && self
-                .mime
-                .as_deref()
-                .is_some_and(|m| m.starts_with("video/"))
-    }
 }
 
 /// A related link attached to an entry (JSON Feed `_extra.links`): e.g. the

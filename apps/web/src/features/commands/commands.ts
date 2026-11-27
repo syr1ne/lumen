@@ -4,7 +4,7 @@
 import { useNavigate } from "@solidjs/router";
 import { useQueryClient } from "@tanstack/solid-query";
 import type { Entry, EntrySummary } from "../../api/client";
-import { keys, markRead, refreshReading, setEntryState } from "../../api/queries";
+import { type EntryFlag, keys, markRead, refreshReading, toggleEntryFlag } from "../../api/queries";
 import { type Key, t } from "../../i18n";
 import { errorText } from "../../lib/errors";
 import { setTheme, setUnreadOnly, theme, unreadOnly } from "../../lib/prefs";
@@ -36,11 +36,9 @@ export function useCommands(state: ReaderState, loaded: () => EntrySummary[]): (
     const next = list[index < 0 ? 0 : Math.min(list.length - 1, Math.max(0, index + delta))];
     if (next) state.open(next.id);
   };
-  const toggle = (flag: "read" | "starred" | "read_later") => {
+  const toggle = (flag: EntryFlag) => {
     const e = current();
-    if (!e) return;
-    const on = flag === "read" ? e.read_at : flag === "starred" ? e.starred_at : e.read_later_at;
-    void setEntryState(qc, [e.id], { [flag]: !on }).catch((err) => alert(errorText(err)));
+    if (e) void toggleEntryFlag(qc, e, flag).catch((err) => alert(errorText(err)));
   };
 
   const list: Command[] = [

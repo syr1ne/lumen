@@ -12,7 +12,7 @@ import { PublicList } from "./features/public/PublicList";
 import { SettingsPage } from "./features/settings/SettingsPage";
 import { locale, t } from "./i18n";
 
-export function makeQueryClient(): QueryClient {
+function makeQueryClient(): QueryClient {
   return new QueryClient({
     defaultOptions: {
       queries: {

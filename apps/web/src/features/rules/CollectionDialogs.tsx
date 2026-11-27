@@ -153,7 +153,7 @@ export function SmartFolderDialog() {
   );
 }
 
-export function shareUrl(list: List): string {
+function shareUrl(list: List): string {
   return `${location.origin}/l/${list.share_slug}`;
 }
 

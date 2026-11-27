@@ -24,12 +24,12 @@ export interface Attachment {
   rel?: string | null;
 }
 
-export function mediaOf(e: Pick<EntrySummary, "media">): Media[] {
+function mediaOf(e: Pick<EntrySummary, "media">): Media[] {
   const raw = e.media as unknown;
   return Array.isArray(raw) ? (raw.filter((m) => m && typeof m.url === "string") as Media[]) : [];
 }
 
-export function attachmentsOf(e: { attachments: unknown }): Attachment[] {
+function attachmentsOf(e: { attachments: unknown }): Attachment[] {
   return Array.isArray(e.attachments)
     ? (e.attachments.filter((a) => a && typeof a.url === "string") as Attachment[])
     : [];
