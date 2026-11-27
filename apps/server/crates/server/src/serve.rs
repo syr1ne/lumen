@@ -59,11 +59,13 @@ pub async fn migrate(config: &Config) -> Result<(), BoxError> {
     Ok(())
 }
 
-/// Builds the SSRF guard from the configuration.
+/// Builds the SSRF guard from the configuration. The RSSHub instances'
+/// hosts are allowed by `AppState::load_settings` (which knows the admin's
+/// saved instances too).
 pub fn guard(config: &Config) -> Guard {
     let guard = Guard::new(config.private_networks, &config.allowed_private_hosts);
-    if let Some(url) = &config.rsshub_url {
-        guard.set_rsshub_instances([url.as_str()]);
+    if let Some(hub) = config.rsshub() {
+        guard.set_rsshub_instances(hub.instance_urls());
     }
     guard
 }
@@ -130,20 +132,26 @@ pub async fn serve(
             public_url: config.public_url.clone(),
             trust_proxy: config.trust_proxy,
             rsshub: config.rsshub(),
+            defaults: config.server_defaults(),
+            image_cache_dir: Some(config.image_cache_dir()),
         },
         fetcher.clone(),
         guard,
         events.clone(),
         wakeup.clone(),
     );
+    // The admin's saved settings win over the environment's.
+    state
+        .load_settings()
+        .await
+        .map_err(|e| format!("applying the saved server settings: {e:?}"))?;
 
     let worker = Arc::new(Worker {
         store: store.clone(),
         refresher: Arc::new(Refresher {
             store: store.clone(),
             fetcher,
-            rsshub: config.rsshub(),
-            bounds: config.refresh_bounds(),
+            settings: state.live.clone(),
             events,
             hosts: HostLimits::new(config.fetch_per_host),
             rules: state.rules.clone(),
@@ -157,6 +165,7 @@ pub async fn serve(
         ),
     });
     let (stop_tx, stop_rx) = watch::channel(false);
+    let upkeep = tokio::spawn(crate::upkeep::run(state.clone(), stop_rx.clone()));
     let background = tokio::spawn(worker.run(stop_rx));
 
     // At shutdown, end the SSE streams first: open streams would otherwise
@@ -174,7 +183,7 @@ pub async fn serve(
     tracing::info!(
         address = %config.listen,
         web = config.web_dir.is_some(),
-        rsshub = config.rsshub_url.is_some(),
+        rsshub = state.rsshub_enabled(),
         "lumen-server {} is listening",
         env!("CARGO_PKG_VERSION")
     );
@@ -187,6 +196,7 @@ pub async fn serve(
 
     let _ = stop_tx.send(true);
     let _ = background.await;
+    let _ = upkeep.await;
     Ok(())
 }
 

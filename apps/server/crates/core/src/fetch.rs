@@ -6,7 +6,10 @@
 //! resolves names through the guard's resolver. Its HTTP client is never
 //! handed out, because a raw client would skip the IP-literal check.
 
-use std::time::Duration;
+use std::{
+    sync::{Arc, PoisonError, RwLock},
+    time::Duration,
+};
 
 use bytes::{Bytes, BytesMut};
 use reqwest::{Client, StatusCode, header};
@@ -144,10 +147,11 @@ pub struct Fetched {
 
 impl Fetched {}
 
-/// An HTTP client bound to a [`Guard`]. Cheap to clone.
+/// An HTTP client bound to a [`Guard`]. Cheap to clone; clones share the
+/// client, so [`Fetcher::reconfigure`] reaches all of them.
 #[derive(Debug, Clone)]
 pub struct Fetcher {
-    client: Client,
+    client: Arc<RwLock<Client>>,
     guard: Guard,
 }
 
@@ -163,29 +167,52 @@ impl Fetcher {
     /// Build a client from the settings. Redirects are followed by the
     /// fetcher itself (each hop is checked, and permanent moves are noticed).
     pub fn new(settings: &FetchSettings, guard: Guard) -> Result<Self, FetchError> {
-        let mut b = Client::builder()
-            .user_agent(
-                settings
-                    .user_agent
-                    .clone()
-                    .unwrap_or_else(|| DEFAULT_USER_AGENT.to_string()),
-            )
-            .timeout(Duration::from_secs(
-                settings.request_timeout_secs.max(MIN_TIMEOUT_SECS),
-            ))
-            .connect_timeout(Duration::from_secs(10))
-            .pool_idle_timeout(Duration::from_secs(30))
-            .redirect(reqwest::redirect::Policy::none())
-            .dns_resolver(guard.resolver());
-        if let Some(p) = settings.proxy.as_deref().filter(|p| !p.is_empty()) {
-            b = b.proxy(reqwest::Proxy::all(p)?);
-        }
         Ok(Self {
-            client: b.build()?,
+            client: Arc::new(RwLock::new(build_client(settings, &guard)?)),
             guard,
         })
     }
 
+    /// Applies new settings (user agent, timeout, proxy) to this fetcher and
+    /// every clone of it. Requests already sent finish with the old client.
+    pub fn reconfigure(&self, settings: &FetchSettings) -> Result<(), FetchError> {
+        let client = build_client(settings, &self.guard)?;
+        *self.client.write().unwrap_or_else(PoisonError::into_inner) = client;
+        Ok(())
+    }
+
+    fn client(&self) -> Client {
+        self.client
+            .read()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+    }
+}
+
+/// The client behind a [`Fetcher`]: redirects off (the fetcher follows
+/// them itself, checking each hop), names resolved through the guard.
+fn build_client(settings: &FetchSettings, guard: &Guard) -> Result<Client, FetchError> {
+    let mut b = Client::builder()
+        .user_agent(
+            settings
+                .user_agent
+                .clone()
+                .unwrap_or_else(|| DEFAULT_USER_AGENT.to_string()),
+        )
+        .timeout(Duration::from_secs(
+            settings.request_timeout_secs.max(MIN_TIMEOUT_SECS),
+        ))
+        .connect_timeout(Duration::from_secs(10))
+        .pool_idle_timeout(Duration::from_secs(30))
+        .redirect(reqwest::redirect::Policy::none())
+        .dns_resolver(guard.resolver());
+    if let Some(p) = settings.proxy.as_deref().filter(|p| !p.is_empty()) {
+        b = b.proxy(reqwest::Proxy::all(p)?);
+    }
+    Ok(b.build()?)
+}
+
+impl Fetcher {
     /// The guard every request goes through.
     pub fn guard(&self) -> &Guard {
         &self.guard
@@ -250,14 +277,14 @@ impl Fetcher {
                 current.scheme()
             )));
         }
+        let client = self.client();
         let mut all_permanent = true;
         let mut hops = 0;
         let resp = loop {
             self.guard
                 .check_url(&current)
                 .map_err(FetchError::Request)?;
-            let mut req = self
-                .client
+            let mut req = client
                 .get(current.clone())
                 .header(header::ACCEPT, opts.accept);
             if let Some(t) = opts.timeout {

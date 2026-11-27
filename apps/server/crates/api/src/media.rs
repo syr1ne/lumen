@@ -276,23 +276,32 @@ pub async fn image(
             "only http and https images can be loaded",
         ));
     }
-    let img = s
-        .fetcher
-        .get(parsed.as_str(), MAX_IMAGE_BYTES, Some(FETCH_TIMEOUT))
-        .await
-        .map_err(|e| fetch_error(&e))?;
-    let content_type = img
-        .content_type
-        .clone()
-        .filter(|t| allowed_image_type(t))
-        .ok_or_else(|| {
-            ApiError::new(
-                StatusCode::UNSUPPORTED_MEDIA_TYPE,
-                "not_an_image",
-                "that address isn't a supported image",
-            )
-        })?;
-    let mut resp = Body::from(img.body).into_response();
+    let (content_type, body) = match s.image_cache.get(parsed.as_str()).await {
+        Some(hit) => hit,
+        None => {
+            let img = s
+                .fetcher
+                .get(parsed.as_str(), MAX_IMAGE_BYTES, Some(FETCH_TIMEOUT))
+                .await
+                .map_err(|e| fetch_error(&e))?;
+            let content_type = img
+                .content_type
+                .clone()
+                .filter(|t| allowed_image_type(t))
+                .ok_or_else(|| {
+                    ApiError::new(
+                        StatusCode::UNSUPPORTED_MEDIA_TYPE,
+                        "not_an_image",
+                        "that address isn't a supported image",
+                    )
+                })?;
+            s.image_cache
+                .put(parsed.as_str(), &content_type, &img.body)
+                .await;
+            (content_type, img.body)
+        }
+    };
+    let mut resp = Body::from(body).into_response();
     let h = resp.headers_mut();
     h.insert(
         header::CONTENT_TYPE,

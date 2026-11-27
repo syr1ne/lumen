@@ -78,7 +78,7 @@ fn source_error(e: SourceError) -> ApiError {
 pub fn feed_address(s: &AppState, input: &str) -> ApiResult<String> {
     let resolved = resolve_input(input, &s.rsshub()).map_err(source_error)?;
     if resolved.route.is_some() {
-        if s.config.rsshub.is_none() {
+        if !s.rsshub_enabled() {
             return Err(ApiError::new(
                 StatusCode::UNPROCESSABLE_ENTITY,
                 "rsshub_disabled",
@@ -102,7 +102,7 @@ pub async fn discover(
     if input.is_empty() || input.len() > 2048 {
         return Err(ApiError::invalid("enter a web address"));
     }
-    if rsshub::parse_shorthand(input).is_some() && s.config.rsshub.is_none() {
+    if rsshub::parse_shorthand(input).is_some() && !s.rsshub_enabled() {
         return Err(ApiError::new(
             StatusCode::UNPROCESSABLE_ENTITY,
             "rsshub_disabled",
@@ -240,7 +240,7 @@ pub async fn export_opml(State(s): State<AppState>, me: CurrentUser) -> ApiResul
 }
 
 /// The outlines inside `parent` (folders first, then feeds).
-fn opml_level(
+pub(crate) fn opml_level(
     s: &AppState,
     parent: Option<i64>,
     folders: &[Folder],
@@ -266,7 +266,7 @@ fn opml_level(
 /// A feed address as other readers can use it: an `rsshub://` route becomes
 /// the configured instance's URL, never with the access key.
 pub(crate) fn export_url(s: &AppState, url: &str) -> String {
-    match (rsshub::parse_shorthand(url), &s.config.rsshub) {
+    match (rsshub::parse_shorthand(url), &s.live.get().rsshub) {
         (Some(route), Some(settings)) => rsshub::route_url(&settings.url, &route),
         _ => url.to_owned(),
     }

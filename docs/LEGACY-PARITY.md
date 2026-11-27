@@ -4,6 +4,7 @@ Every user-facing feature of the legacy frontend (`main`, tag `legacy-v0`) and i
 
 - **Legacy** = `origin/main`: `crates/web/src/**` (Leptos), `crates/web/sw.js`, `crates/desktop/**` (Tauri desktop + iOS), with `crates/web/src/api.rs` and the legacy server used only to understand behaviour.
 - **Rebuild** = branch `rebuild` at commit `e947e77`: `apps/web/src/**`, `apps/desktop/src/**`, `apps/server/openapi.json`, `apps/web/locales/en.json`.
+- **Batch B8 (accounts and admin)** moved the accounts/auth rows and most admin rows, including the Phase 6 user management, to present; the whole-database backup is excluded by the owner decision (`pg_dump` plus the per-user export).
 - **Since this inventory:** the grid redesign (`f22183e`) added the view strip with per-view counts, the live/offline mark and the sidebar side toggle, so those three rows are now present. Batch B1 (keyboard and commands) moved 56 rows to present and updated the counts below. Batch B2 (timeline and views) moved 32 more to present (timeline, the commands that waited for its features, History, undo). Batch B4 (media) moved 44 rows to present (the player, transcripts, video, the lightbox, and their keys).
 - **Statuses:**
   - **present**: the rebuild does it.
@@ -21,20 +22,20 @@ Every user-facing feature of the legacy frontend (`main`, tag `legacy-v0`) and i
 
 | Status | Rows |
 |---|---|
-| present | 407 |
-| partial | 88 |
-| missing | 128 |
-| excluded | 27 |
+| present | 426 |
+| partial | 81 |
+| missing | 122 |
+| excluded | 28 |
 | later (Phase 5) | 94 |
-| later (Phase 6) | 29 |
+| later (Phase 6) | 22 |
 | later (unscheduled: drag-and-drop) | 4 |
 | **total** | **777** |
 
-Leaving out excluded and later rows, the Phase 2-4 surface is 623 rows: 407 present (65%), 88 partial (14%) and 128 missing (21%).
+Leaving out excluded and later rows, the Phase 2-4 surface (plus the Phase 6 admin rows B8 ported) is 629 rows: 426 present (68%), 81 partial (13%) and 122 missing (19%).
 
 | Area | present | partial | missing | excluded | later |
 |---|---|---|---|---|---|
-| accounts/auth | 9 | 3 | 2 | – | – |
+| accounts/auth | 14 | – | – | – | – |
 | sidebar/library (incl. feed manager, menus, edit dialogs) | 76 | 9 | 5 | 1 | 7 (5: 2, 6: 1, unsched: 4) |
 | subscribing & discovery | 10 | 8 | 17 | 1 | – |
 | timeline/views | 49 | 10 | 4 | – | – |
@@ -49,7 +50,7 @@ Leaving out excluded and later rows, the Phase 2-4 surface is 623 rows: 407 pres
 | keyboard/commands/palette | 85 | 9 | 12 | 4 | 6 (5) |
 | desktop shell | 19 | 2 | 10 | 2 | 2 (5: 1, 6: 1) |
 | integrations | – | – | – | 6 | – |
-| admin | 3 | 7 | 6 | – | 9 (6) |
+| admin | 17 | 3 | 2 | 1 | 2 (6) |
 | misc (app shell, routing, onboarding, about, toasts) | 22 | 10 | 18 | 1 | 1 (5) |
 
 **Server side of the 421 missing or partial rows (approximate, from the "Server on rebuild" column):**
@@ -123,7 +124,7 @@ These are legacy features that are neither kept nor dropped by the blueprint or 
   - **Start-at-login doesn't start hidden** (no `--hidden`);
   - no background update check;
   - no option to turn off the dock badge.
-- **Accounts:** no change-email, no delete-own-account, no API-token creation UI, and session user agents aren't turned into readable names.
+- **Accounts:** ~~no change-email, no delete-own-account, no API-token creation UI, and session user agents aren't turned into readable names.~~ **Done (B8).**
 
 ## 4. New API the missing and partial rows would need
 
@@ -146,8 +147,8 @@ Grouped from the "Server on rebuild" column; none of these exist in `apps/server
   - an OPML import preview with an include list;
   - OPML export parameters: one folder, structure, RSSHub-as-URL;
   - page-to-feed scrape configs.
-- **Account:** change email, delete own account, create an API token, account language. (The UI-settings resource exists now: `GET/PUT /api/v1/account/preferences`.)
-- **Admin:** fetch, RSSHub and retention settings in the API; RSSHub fallbacks; a retention job; an image disk cache.
+- **Account:** ~~change email, delete own account, create an API token~~ (done, B8); account language is the synced UI language (B7). (The UI-settings resource exists now: `GET/PUT /api/v1/account/preferences`.)
+- **Admin:** ~~fetch, RSSHub and retention settings in the API; RSSHub fallbacks; a retention job; an image disk cache.~~ **Done (B8):** `GET/PUT /api/v1/admin/settings/fetch`, `POST /api/v1/admin/image-cache/clear`.
 - **Content:**
   - highlights CRUD;
   - a download option on the image proxy;
@@ -173,7 +174,7 @@ Places where the legacy feature was weak and the port can do better. Most items 
    - mailbox save (`collections.rs:705`).
 5. **`window.confirm` and `window.prompt` are used everywhere**, and they fail in some web views:
    - `rules.rs` (×6) and `collections.rs` (×3);
-   - the admin password prompt shows the new password as plain text (`auth.rs:480`).
+   - the admin password prompt shows the new password as plain text (`auth.rs:480`). **Fixed (B8):** the server makes the password and it is shown once (`features/settings/Users.tsx`).
 
    The rebuild's `confirmAction` is the right replacement. It should also cover "run on existing" and "discard unsaved rule edits", which the rebuild currently skips.
 6. **The condition editor needs typed inputs.** Legacy offered dropdowns for view and status, number inputs, and only the operators that apply to each field (`rules.rs:627-662`). The rebuild offers all 7 operators and a text box for every field (`ConditionEditor.tsx:78-90`), so mistakes only show up as a 422 on save. Port the typed inputs.
@@ -190,7 +191,7 @@ Places where the legacy feature was weak and the port can do better. Most items 
 
     The rebuild's data-driven `ShortcutMatcher` (`shortcuts.ts`) is the right base. Add rebinding there, with swap/replace, and test that every registered key dispatches. **Done (B1):** one registry (`features/commands/registry.ts`), rebinding that never saves a clash, and a test that every binding dispatches.
 14. **Custom CSS was synced to every device** (`appearance.rs:147-167`), so broken CSS broke all of them and "Reset this device" couldn't fix it. If custom CSS is ported, keep it per device or add a safe mode.
-15. **A full-database backup downloaded over HTTP** (`settings.rs:1007-1011`) exported every account's data from the browser. Split it into `pg_dump` for whole-server backups and the per-user export planned for Phase 6.
+15. **A full-database backup downloaded over HTTP** (`settings.rs:1007-1011`) exported every account's data from the browser. Split it into `pg_dump` for whole-server backups and the per-user export planned for Phase 6. **Done (B8):** `GET /api/v1/account/export`; `pg_dump` in `apps/server/README.md`.
 16. **The add-feed and OPML previews were better UX than the rebuild's blind subscribe or import.** Legacy showed entry count, posting rate and recent titles before following, and let you pick a subset of a 500-feed OPML file. A `preview` option on `POST /discover` and `POST /opml` would bring this back cheaply.
 17. **Rebuild regressions found while comparing:**
     - **Mark all as read:** `Shift+A` uses `until = now` and does nothing in lists and smart folders, while the header button uses load time and handles both (`commands.ts:61-69` vs `Timeline.tsx:142-165`). **Fixed (B1):** both run one function.
@@ -199,7 +200,7 @@ Places where the legacy feature was weak and the port can do better. Most items 
     - **Palette and help keys:** `⌘K` and `?` can't close the dialogs they open, because `shortcuts.ts:87` drops every key while a dialog is open. **Fixed (B1):** a dialog's own toggle key gets through.
     - **Podcast position:** it is saved on a `% 5 === 0` check and never on pause or tab close, resume is set before metadata loads, and there is no audio `error` listener (`player.ts:44-76`). **Fixed (B4):** saved to the account on pause, seek, every 10 s and page hide; resume after `loadedmetadata`; error and buffering shown.
     - **Video:** an entry whose body already embeds a video gets a second player (`Reader.tsx:248-273`). **Fixed (B4):** `bodyHasVideo` (media.ts) skips the top player.
-    - **Devices list:** it isn't refreshed after a password change signs the other devices out (`Account.tsx:57-67`).
+    - **Devices list:** it isn't refreshed after a password change signs the other devices out (`Account.tsx:57-67`). **Fixed (B8).**
     - **Smart folders:** edits made on another device don't refresh the smart-folder list, although the server sends `library_changed` (`events.ts:60-67`).
     - **New-entries pill:** it shows for a new entry in any feed, without a count, even though the event carries `feed_id` and `count` (`events.ts:72`). **Fixed (B2):** the pill counts arrivals for the list on screen since it loaded.
     - **Images:** favicons skip the image-proxy preference and have no `onError` fallback (`Sidebar.tsx:92-100`).
@@ -221,7 +222,7 @@ Ordered as requested. "Legacy ref" paths are under `crates/web/src/` (or `crates
 
 ### accounts/auth
 
-Rows: missing 2, partial 3, present 9
+Rows: present 14
 
 #### Accounts
 
@@ -231,16 +232,16 @@ Rows: missing 2, partial 3, present 9
 | Sign in with email + password, clear 401 message | auth.rs:72-91 | **present** | `AuthPages.tsx:33-82`; messages through `lib/errors.ts` |  |
 | Sign up when the admin allows it, with "No account yet? / Have an account?" switch | auth.rs:144-152 | **present** | `AuthPages.tsx:74-78, 171-175`. The rebuild adds an invite code field for invite-only (`:160-165`) |  |
 | New account: optional name, password + confirm, minimum-length hint | auth.rs:60-63, 114-135 | **present** | `AuthPages.tsx:94-97, 132-159` (10-character rule) |  |
-| "Forgot your password? An admin can set a new one" note on sign-in | auth.rs:153-155 | **missing** | No hint on the sign-in page | `POST /api/v1/admin/users/{id}/reset-password` exists (admin UI is phase 6) |
+| "Forgot your password? An admin can set a new one" note on sign-in | auth.rs:153-155 | **present** | `features/auth/AuthPages.tsx` (`auth.forgot_hint` under the form) |  |
 | Sign-in screen in the device language before sign-in | i18n.rs:49-65, 87-91 | **present** | `i18n/index.ts:22-42` (saved locale, else `navigator.languages`) |  |
-| Profile: edit display name | auth.rs:220-238, 293-297 | **present** | `features/settings/Account.tsx:18-44` (`PATCH /api/v1/account`) |  |
-| Change sign-in email (needs current password) | auth.rs:218-226, 298-307 | **partial** | Email is shown read-only (`Account.tsx:31-34`) and cannot be changed | no endpoint (`ProfilePatch` has only `name`) |
-| Sign out from Settings | auth.rs:23-30, 310 | **present** | `Account.tsx:100-112` (also clears the query cache) |  |
-| Change password; other sessions are signed out | auth.rs:239-256, 313-326 | **present** | `Account.tsx:45-99` (`POST /api/v1/account/password`); the rebuild adds a confirm field |  |
-| Sessions list: browser and OS named from the user agent, "This session" badge, last used + created | auth.rs:161-191, 327-348 | **partial** | `features/settings/Devices.tsx:8-58` shows the raw `user_agent` string and last-used time only. No "Chrome on macOS" naming and no created time | `GET /api/v1/account/sessions` already returns `created_at` |
-| Sign out another session or revoke a token | auth.rs:271-278, 340-344 | **present** | `Devices.tsx:35-50` (`DELETE /api/v1/account/sessions/{id}`) |  |
-| Create a named API token for scripts, shown once, with Copy | auth.rs:257-270, 349-363 | **partial** | Device tokens are only created by the desktop connect flow (`features/auth/ConnectPage.tsx`). No UI to create a token | no dedicated endpoint; `POST /api/v1/auth/login` with `device_name` returns a token |
-| Delete my account (password confirmation, deletes everything) | auth.rs:279-289, 365-378 | **missing** | Not in Account.tsx | no endpoint (only admin `DELETE /api/v1/admin/users/{id}`) |
+| Profile: edit display name | auth.rs:220-238, 293-297 | **present** | `features/settings/Account.tsx` `Profile` (`PATCH /api/v1/account`) |  |
+| Change sign-in email (needs current password) | auth.rs:218-226, 298-307 | **present** | `features/settings/Account.tsx` `Email` (wrong password and taken email explained) | `POST /api/v1/account/email` |
+| Sign out from Settings | auth.rs:23-30, 310 | **present** | `Account.tsx` `Leave` (also clears the query cache) |  |
+| Change password; other sessions are signed out | auth.rs:239-256, 313-326 | **present** | `Account.tsx` `Password` (`POST /api/v1/account/password`); the rebuild adds a confirm field and refreshes the device list |  |
+| Sessions list: browser and OS named from the user agent, "This session" badge, last used + created | auth.rs:161-191, 327-348 | **present** | `features/settings/Devices.tsx`, names from `lib/devices.ts` ("Chrome on macOS", "Lumen for Windows"; tested) | `GET /api/v1/account/sessions` |
+| Sign out another session or revoke a token | auth.rs:271-278, 340-344 | **present** | `Devices.tsx` (`DELETE /api/v1/account/sessions/{id}`; revoking a token asks first) |  |
+| Create a named API token for scripts, shown once, with Copy | auth.rs:257-270, 349-363 | **present** | `Devices.tsx` `NewToken` (name + password, shown once with Copy, listed apart under "API tokens"). Full access: the server has no scopes | `POST /api/v1/account/tokens` (session kind `token`, migration 0009) |
+| Delete my account (password confirmation, deletes everything) | auth.rs:279-289, 365-378 | **present** | `Account.tsx` `Leave` (password, then `confirmAction`); the last admin is told to make another admin first | `POST /api/v1/account/delete` |
 
 ### sidebar/library
 
@@ -1136,7 +1137,7 @@ Rows: excluded 6
 
 ### admin
 
-Rows: later-6 9, missing 6, partial 7, present 3
+Rows: excluded 1, later-6 2, missing 2, partial 3, present 17
 
 #### Admin and server settings
 
@@ -1144,29 +1145,29 @@ Rows: later-6 9, missing 6, partial 7, present 3
 |---|---|---|---|---|
 | Users / admin tab visible to admins only | settings.rs:151, 170-171 | **present** | `features/settings/SettingsPage.tsx:24, 38, 66` |  |
 | "Anyone can create an account" toggle | auth.rs:434-453 | **present** | `features/settings/ServerAdmin.tsx:29-86` sets registration to open / invite-only / closed (`PUT /api/v1/admin/settings`), which covers more than the old toggle |  |
-| Users list (name/email, Admin/Disabled/You pills, last sign-in) | auth.rs:454-506 | **later (6)** | docs/FEATURES.md:15 "Admin: list, disable, promote, delete, reset password … ⏳ 6" | `GET /api/v1/admin/users` |
-| Make admin / remove admin | auth.rs:475-478 | **later (6)** | FEATURES.md:15 | `PATCH /api/v1/admin/users/{id}` (`is_admin`) |
-| Set a user's password (admin types it in `window.prompt`) | auth.rs:479-484 | **later (6)** | FEATURES.md:15 | `POST /api/v1/admin/users/{id}/reset-password` (the server generates a random password, shown once) |
-| Disable / enable a user (signs them out) | auth.rs:486-489 | **later (6)** | FEATURES.md:15 | `PATCH /api/v1/admin/users/{id}` (`disabled`) |
-| Delete a user and their library (confirm) | auth.rs:490-499 | **later (6)** | FEATURES.md:15 | `DELETE /api/v1/admin/users/{id}` |
-| Add a user with a starting password and an admin flag | auth.rs:420-433, 507-527 | **partial** | Replaced by invite codes: `ServerAdmin.tsx:87-144` (create with a note, code shown once, used/expired/open state, delete). An account can't be created directly or created as admin | no create-user endpoint; `POST/GET /api/v1/admin/invites`, `DELETE /api/v1/admin/invites/{id}` |
+| Users list (name/email, Admin/Disabled/You pills, last sign-in) | auth.rs:454-506 | **present** | `features/settings/Users.tsx` (Settings → Users): search, counts, feeds held, last active, joined | `GET /api/v1/admin/users?q=` |
+| Make admin / remove admin | auth.rs:475-478 | **present** | `Users.tsx` row menu (removing your own admin asks first; the last admin is refused) | `PATCH /api/v1/admin/users/{id}` (`is_admin`) |
+| Set a user's password (admin types it in `window.prompt`) | auth.rs:479-484 | **present** | `Users.tsx`: `confirmAction`, then the server-made password is shown once with Copy (no `prompt()`) | `POST /api/v1/admin/users/{id}/reset-password` |
+| Disable / enable a user (signs them out) | auth.rs:486-489 | **present** | `Users.tsx` (disabling asks first; you can't disable yourself) | `PATCH /api/v1/admin/users/{id}` (`disabled`) |
+| Delete a user and their library (confirm) | auth.rs:490-499 | **present** | `Users.tsx` (`confirmAction`) | `DELETE /api/v1/admin/users/{id}` |
+| Add a user with a starting password and an admin flag | auth.rs:420-433, 507-527 | **partial** | Replaced by invite codes (a rebuild decision): `ServerAdmin.tsx` `Invites` (create with a note, code shown once, used/expired/open state, delete). An account can't be created directly or created as admin | no create-user endpoint; `POST/GET /api/v1/admin/invites`, `DELETE /api/v1/admin/invites/{id}` |
 | Subscription cap per account (new in the rebuild) | (none) | **present** | `ServerAdmin.tsx:63-78` |  |
-| Refresh interval default / shortest / longest | settings.rs:754-762 | **partial** | Server env vars `REFRESH_MIN_SECS/_DEFAULT_/_MAX_` (`apps/server/README.md:46`); no UI | no endpoint |
-| Feeds fetched at once / per website | settings.rs:763-766 | **partial** | `FETCH_WORKERS`, `FETCH_PER_HOST` (README.md:44-45); no UI | no endpoint |
-| Request timeout | settings.rs:767-768 | **partial** | `FETCH_TIMEOUT_SECS` (README.md:41); no UI | no endpoint |
-| RSSHub instance + access key | settings.rs:772-777 | **partial** | `RSSHUB_URL`, `RSSHUB_KEY` (README.md:39-40); no UI. `GET /api/v1/meta` reports `features: rsshub` | no endpoint |
-| RSSHub fallback instances, tried in order | settings.rs:778-793 | **missing** | One instance only | no endpoint |
-| Outbound user agent | settings.rs:795-797 | **partial** | `FETCH_USER_AGENT` (README.md:42); no UI | no endpoint |
-| Proxy for feed requests | settings.rs:798-800 | **partial** | `FETCH_PROXY` (README.md:43); no UI | no endpoint |
-| Retention: delete read entries older than N days (starred / read later kept) | settings.rs:802-808 | **missing** | No retention setting or job in `apps/server` (only the orphan-feed sweep) | no endpoint |
-| Reset fetch settings / media settings to defaults (per section) | settings.rs:362-376, 810, 923-926 | **missing** | Nothing to reset in the UI while these are env-configured | no endpoint |
-| Image cache size on disk (MB, 0 = off) | settings.rs:916-918 | **missing** | The proxy only sets Cache-Control (`apps/server/crates/api/src/media.rs:249`); no disk cache | no endpoint |
+| Refresh interval default / shortest / longest | settings.rs:754-762 | **present** | `features/settings/ServerFetch.tsx` `Refresh` (minutes; the environment's values shown as defaults). Applies live: the refresher reads `LiveSettings` | `GET/PUT /api/v1/admin/settings/fetch` (`refresh`) |
+| Feeds fetched at once / per website | settings.rs:763-766 | **partial** | Shown read-only in `ServerFetch.tsx` `Outbound`; still `FETCH_WORKERS`, `FETCH_PER_HOST` (the worker's pool is sized at start) | `fetch_workers`, `fetch_per_host` in the fetch settings (read-only) |
+| Request timeout | settings.rs:767-768 | **present** | `ServerFetch.tsx` `Outbound` (5–300 s; the fetcher is rebuilt live) | fetch settings (`outbound.timeout_secs`) |
+| RSSHub instance + access key | settings.rs:772-777 | **present** | `ServerFetch.tsx` `Rsshub`; keys are never shown (an empty field keeps the saved key for the same address). Turning it on or off updates `meta.features` and the SSRF guard's allowance at once | fetch settings (`rsshub`), validated by `rsshub::validate_instance` |
+| RSSHub fallback instances, tried in order | settings.rs:778-793 | **present** | `ServerFetch.tsx` `Rsshub` (up to 10, each with an optional key); also `RSSHUB_FALLBACKS` | fetch settings (`rsshub.fallbacks`) |
+| Outbound user agent | settings.rs:795-797 | **present** | `ServerFetch.tsx` `Outbound` | fetch settings (`outbound.user_agent`) |
+| Proxy for feed requests | settings.rs:798-800 | **partial** | Shown read-only (credentials left out) in `ServerFetch.tsx`; still `FETCH_PROXY`. Not editable from the web page: a proxy resolves names itself, so the SSRF guard can only check IP literals through it | `proxy` in the fetch settings (read-only) |
+| Retention: delete read entries older than N days (starred / read later kept) | settings.rs:802-808 | **present** | `ServerFetch.tsx` `Storage`; hourly job `server/src/upkeep.rs` → `store/src/retention.rs` (read by every subscriber, not starred or saved, not a feed's newest 200, nothing referencing it; batches of 500, 50,000 per run); also `RETENTION_DAYS` | fetch settings (`retention`) |
+| Reset fetch settings / media settings to defaults (per section) | settings.rs:362-376, 810, 923-926 | **present** | "Use the server default" per section in `ServerFetch.tsx` | `PUT /api/v1/admin/settings/fetch` `reset: [...]` |
+| Image cache size on disk (MB, 0 = off) | settings.rs:916-918 | **present** | `ServerFetch.tsx` `ImageCache`; disk cache `api/src/image_cache.rs` used by the image proxy (a week per image, trimmed to 80% when full); also `IMAGE_CACHE_MB`, `IMAGE_CACHE_DIR` | fetch settings (`image_cache`) |
 | Work out image sizes (stop layout jumps) | settings.rs:919 | **missing** | No width/height in the entry schema | no endpoint |
 | Blurred placeholders (blurhash) | settings.rs:920 | **missing** | none | no endpoint |
-| Compact database (vacuum) | settings.rs:968-992 | **later (6)** | Blueprint §9 phase 6 "admin tools" (docs/REBUILD-BLUEPRINT.md:194). Postgres autovacuum makes this mostly moot | no endpoint |
-| Rebuild search index | settings.rs:993 | **later (6)** | Blueprint:194 "admin tools" | no endpoint |
-| Empty the image cache (reports MB freed) | settings.rs:994-1004 | **later (6)** | Blueprint:194 "admin tools"; there is no disk cache yet to empty | no endpoint |
-| Download a full database backup (all accounts; needs secret.key) | settings.rs:1007-1011 | **later (6)** | Admin tool (blueprint §9 phase 6 "admin tools"); per-user "Export your data" is FEATURES.md:19 ⏳6. Blueprint §2 points operators to `pg_dump` for whole-server backups, so a decision may be to drop the HTTP backup |  |
+| Compact database (vacuum) | settings.rs:968-992 | **later (6)** | Blueprint §9 phase 6 "admin tools" (docs/REBUILD-BLUEPRINT.md:194). Postgres autovacuum makes this mostly moot. Not ported in B8 for that reason | no endpoint |
+| Rebuild search index | settings.rs:993 | **later (6)** | Blueprint:194 "admin tools". Not ported in B8: the index is a generated column Postgres keeps current (migration 0003), so there is nothing to rebuild | no endpoint |
+| Empty the image cache (reports MB freed) | settings.rs:994-1004 | **present** | `ServerFetch.tsx` `ImageCache` (`confirmAction`, toast with MB freed) | `POST /api/v1/admin/image-cache/clear` |
+| Download a full database backup (all accounts; needs secret.key) | settings.rs:1007-1011 | **excluded** | Owner decision (2026-11-27, table above): dropped for `pg_dump` (`apps/server/README.md` "Back up") plus the per-user export, `features/settings/Account.tsx` `YourData` | `GET /api/v1/account/export` (per user) |
 
 ### misc
 

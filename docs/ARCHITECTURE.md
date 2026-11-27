@@ -61,8 +61,28 @@ One Cargo workspace, five crates, layered so each knows only the ones below:
   sign-ups per address.
 - Accounts: the first one is the admin. After that, registration is open,
   invite-only (the default) or closed, as the admin sets. The last enabled
-  admin can't be removed. Each account has a subscription cap (2000 by
-  default; admin setting).
+  admin can't be removed, demoted, disabled or delete their own account.
+  Each account has a subscription cap (2000 by default; admin setting).
+- **Account changes** (`/api/v1/account/…`): changing the email, deleting
+  the account and creating an API token ask for the password again (counted
+  against the sign-in limits). API tokens are a third session kind
+  (`token`, migration 0009): named bearer tokens with full access, shown
+  once, revoked in the device list. `GET /account/export` returns one JSON
+  file with everything the account holds (OPML inside), 5 per hour.
+- **Admin** (`/api/v1/admin/…`, `Admin` extractor): the user list (search,
+  counts), make/remove admin, disable (ends the sessions), reset password
+  (server-made, shown once), delete. Admin actions are logged with ids
+  only, never an email, a name or a password.
+- **Fetch settings** (`lumen-api::fetch_settings`, `GET/PUT
+  /admin/settings/fetch`): refresh bounds, user agent and timeout, RSSHub
+  and its fallbacks, retention and the image cache. The environment gives
+  the defaults; a section the admin saves (`server_settings`, key `fetch`)
+  wins until reset. Saving applies at once: `LiveSettings` is shared with
+  the refresher and the background jobs, the `Fetcher` rebuilds its client
+  (clones share it), and the SSRF guard's RSSHub hosts are replaced. Other
+  processes reload the row every minute. RSSHub keys are never sent back;
+  an empty key keeps the saved one only for the same address. The proxy,
+  `FETCH_WORKERS` and `FETCH_PER_HOST` stay environment-only.
 
 ### Background work
 
@@ -92,6 +112,17 @@ reclaimed after ten minutes.
   - **`rsshub://` feeds** use the configured instance; without one, they're
     refused.
 - **Housekeeping** (hourly): removes expired sessions and feeds nobody follows.
+- **Upkeep** (`lumen-server::upkeep`): reloads the admin's fetch settings
+  every minute and, when retention is on, runs it hourly
+  (`lumen-store::retention`): an entry goes only when it is older than the
+  cutoff, every subscriber read it (or a rule hid it), nobody starred it or
+  saved it for later, it isn't among its feed's newest 200 (so it can't come
+  back as new) and no other table has a foreign key pointing at it. It walks
+  one feed at a time in batches of 500, at most 50,000 per run.
+- **Image cache** (`lumen-api::image_cache`): off until the admin sizes it.
+  Proxied images are kept on disk (`IMAGE_CACHE_DIR`) for a week, one file
+  per SHA-256 of the address, written atomically; past its size the oldest
+  go until it is at 80%.
 
 ### Managing the library
 
@@ -207,7 +238,9 @@ doesn't hang.
   served with a strict CSP (`serve.rs`, `WEB_CSP`).
 - **`scripts/check.sh`** runs `cargo deny` (advisories, licenses, sources) when it is installed.
 - **Still to come:** encrypting secrets at rest arrives with the first secrets
-  (AI keys, Phase 5; VAPID, Phase 6).
+  (AI keys, Phase 5; VAPID, Phase 6). RSSHub access keys saved in the admin
+  page are the first stored secret: plain JSON in `server_settings` until
+  then, never returned by the API.
 
 ## Web client (`apps/web`)
 
