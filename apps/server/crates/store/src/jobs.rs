@@ -1,0 +1,199 @@
+//! A Postgres-backed job queue. Workers claim due jobs with
+//! `FOR UPDATE SKIP LOCKED`, so several server processes can share it without
+//! taking the same job twice. A claimed job stays in the table, locked, until
+//! the worker completes or fails it; a lock older than the stale timeout is
+//! treated as a dead worker and the job becomes claimable again.
+
+use std::time::Duration;
+
+use chrono::{DateTime, Utc};
+
+use crate::{Store, StoreResult, expect_one};
+
+#[derive(Debug, Clone, sqlx::FromRow)]
+pub struct Job {
+    pub id: i64,
+    pub kind: String,
+    pub payload: serde_json::Value,
+    pub dedupe_key: Option<String>,
+    /// Attempts so far, including the current one.
+    pub attempts: i32,
+    pub max_attempts: i32,
+    pub created_at: DateTime<Utc>,
+}
+
+impl Store {
+    /// Queues a job. With a `dedupe_key`, a job whose key is already queued
+    /// is not added again; returns `None` in that case.
+    pub async fn enqueue_job(
+        &self,
+        kind: &str,
+        payload: &serde_json::Value,
+        dedupe_key: Option<&str>,
+        run_at: Option<DateTime<Utc>>,
+    ) -> StoreResult<Option<i64>> {
+        Ok(sqlx::query_scalar(
+            "INSERT INTO jobs (kind, payload, dedupe_key, run_at)
+             VALUES ($1, $2, $3, COALESCE($4, now()))
+             ON CONFLICT (dedupe_key) DO NOTHING
+             RETURNING id",
+        )
+        .bind(kind)
+        .bind(payload)
+        .bind(dedupe_key)
+        .bind(run_at)
+        .fetch_optional(&self.pool)
+        .await?)
+    }
+
+    /// Claims up to `limit` due jobs for `worker`. Jobs locked longer than
+    /// `stale_after` are reclaimed.
+    pub async fn claim_jobs(
+        &self,
+        worker: &str,
+        limit: i64,
+        stale_after: Duration,
+    ) -> StoreResult<Vec<Job>> {
+        let stale_secs = stale_after.as_secs_f64();
+        Ok(sqlx::query_as(
+            "UPDATE jobs SET locked_at = now(), locked_by = $1, attempts = attempts + 1
+             WHERE id IN (
+                 SELECT id FROM jobs
+                 WHERE run_at <= now()
+                   AND (locked_at IS NULL OR locked_at < now() - make_interval(secs => $3))
+                 ORDER BY run_at
+                 LIMIT $2
+                 FOR UPDATE SKIP LOCKED)
+             RETURNING id, kind, payload, dedupe_key, attempts, max_attempts, created_at",
+        )
+        .bind(worker)
+        .bind(limit)
+        .bind(stale_secs)
+        .fetch_all(&self.pool)
+        .await?)
+    }
+
+    /// Removes a finished job.
+    pub async fn complete_job(&self, id: i64) -> StoreResult<()> {
+        expect_one(
+            sqlx::query("DELETE FROM jobs WHERE id = $1")
+                .bind(id)
+                .execute(&self.pool)
+                .await?,
+        )
+    }
+
+    /// Records a failure. The job is retried at `retry_at` unless it used all
+    /// its attempts, in which case it is dropped. Returns whether it will be
+    /// retried.
+    pub async fn fail_job(
+        &self,
+        id: i64,
+        error: &str,
+        retry_at: DateTime<Utc>,
+    ) -> StoreResult<bool> {
+        let dropped = sqlx::query("DELETE FROM jobs WHERE id = $1 AND attempts >= max_attempts")
+            .bind(id)
+            .execute(&self.pool)
+            .await?;
+        if dropped.rows_affected() > 0 {
+            return Ok(false);
+        }
+        expect_one(
+            sqlx::query(
+                "UPDATE jobs SET locked_at = NULL, locked_by = NULL, last_error = $2, run_at = $3
+                 WHERE id = $1",
+            )
+            .bind(id)
+            .bind(error)
+            .bind(retry_at)
+            .execute(&self.pool)
+            .await?,
+        )?;
+        Ok(true)
+    }
+
+    /// Jobs waiting or running (health and admin views).
+    pub async fn job_count(&self) -> StoreResult<i64> {
+        Ok(sqlx::query_scalar("SELECT count(*) FROM jobs")
+            .fetch_one(&self.pool)
+            .await?)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use chrono::Duration as ChronoDuration;
+    use serde_json::json;
+
+    use super::*;
+
+    const STALE: Duration = Duration::from_secs(300);
+
+    #[sqlx::test(migrator = "crate::MIGRATOR")]
+    async fn dedupe_claim_complete(pool: sqlx::PgPool) {
+        let store = Store::from_pool(pool);
+        let first = store
+            .enqueue_job("refresh", &json!({"feed": 1}), Some("refresh:1"), None)
+            .await
+            .unwrap();
+        assert!(first.is_some());
+        let dup = store
+            .enqueue_job("refresh", &json!({"feed": 1}), Some("refresh:1"), None)
+            .await
+            .unwrap();
+        assert!(dup.is_none());
+
+        let claimed = store.claim_jobs("w1", 10, STALE).await.unwrap();
+        assert_eq!(claimed.len(), 1);
+        assert_eq!(claimed[0].attempts, 1);
+        // Already locked: a second worker gets nothing.
+        assert!(store.claim_jobs("w2", 10, STALE).await.unwrap().is_empty());
+        store.complete_job(claimed[0].id).await.unwrap();
+        assert_eq!(store.job_count().await.unwrap(), 0);
+    }
+
+    #[sqlx::test(migrator = "crate::MIGRATOR")]
+    async fn retry_then_give_up(pool: sqlx::PgPool) {
+        let store = Store::from_pool(pool);
+        store
+            .enqueue_job("x", &json!({}), None, None)
+            .await
+            .unwrap();
+        sqlx::query("UPDATE jobs SET max_attempts = 2")
+            .execute(store.pool())
+            .await
+            .unwrap();
+        let now = Utc::now();
+        let job = store.claim_jobs("w", 1, STALE).await.unwrap().remove(0);
+        assert!(store.fail_job(job.id, "e1", now).await.unwrap());
+        let job = store.claim_jobs("w", 1, STALE).await.unwrap().remove(0);
+        assert_eq!(job.attempts, 2);
+        assert!(!store.fail_job(job.id, "e2", now).await.unwrap());
+        assert_eq!(store.job_count().await.unwrap(), 0);
+    }
+
+    #[sqlx::test(migrator = "crate::MIGRATOR")]
+    async fn future_jobs_wait_and_stale_locks_are_reclaimed(pool: sqlx::PgPool) {
+        let store = Store::from_pool(pool);
+        let later = Utc::now() + ChronoDuration::hours(1);
+        store
+            .enqueue_job("later", &json!({}), None, Some(later))
+            .await
+            .unwrap();
+        assert!(store.claim_jobs("w", 10, STALE).await.unwrap().is_empty());
+
+        store
+            .enqueue_job("now", &json!({}), None, None)
+            .await
+            .unwrap();
+        assert_eq!(store.claim_jobs("dead", 10, STALE).await.unwrap().len(), 1);
+        sqlx::query("UPDATE jobs SET locked_at = now() - interval '1 hour' WHERE kind = 'now'")
+            .execute(store.pool())
+            .await
+            .unwrap();
+        let reclaimed = store.claim_jobs("alive", 10, STALE).await.unwrap();
+        assert_eq!(reclaimed.len(), 1);
+        assert_eq!(reclaimed[0].attempts, 2);
+    }
+}

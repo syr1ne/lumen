@@ -1,4 +1,163 @@
 //! PostgreSQL storage: migrations and every SQL query. No other crate writes
 //! SQL.
 //!
-//! Phase 0 scaffold; filled in Phase 1.
+//! [`Store`] wraps a connection pool; each area (users, sessions, feeds, …)
+//! adds its methods in its own module. Methods that act for a user take the
+//! user id and only touch that user's rows, so ownership checks live here, in
+//! the query, rather than in every caller.
+
+use std::time::Duration;
+
+use sqlx::{
+    PgPool,
+    postgres::{PgConnectOptions, PgPoolOptions},
+};
+
+/// `format!` for SQL text built only from this crate's constant column lists;
+/// values are always bound, never formatted in.
+macro_rules! sql {
+    ($($t:tt)*) => {
+        sqlx::AssertSqlSafe(format!($($t)*))
+    };
+}
+
+pub mod entries;
+pub mod feeds;
+pub mod folders;
+pub mod invites;
+pub mod jobs;
+pub mod sessions;
+pub mod settings;
+pub mod subscriptions;
+pub mod users;
+
+pub use chrono::{DateTime, Utc};
+pub use entries::{Entry, EntryQuery, EntryStatePatch, EntrySummary, MarkReadScope, NewEntry};
+pub use feeds::{Feed, FetchError, FetchSuccess};
+pub use folders::Folder;
+pub use invites::Invite;
+pub use jobs::Job;
+pub use sessions::{Session, SessionKind};
+pub use subscriptions::{NewSubscription, Subscription, SubscriptionPatch};
+pub use users::{NewUser, User};
+
+/// The embedded migrations (`crates/store/migrations`).
+pub static MIGRATOR: sqlx::migrate::Migrator = sqlx::migrate!("./migrations");
+
+/// Errors from the store. Database errors that callers can act on are mapped
+/// to their own variants; the rest stay as [`StoreError::Db`].
+#[derive(Debug, thiserror::Error)]
+pub enum StoreError {
+    /// The row does not exist, or it belongs to another user.
+    #[error("not found")]
+    NotFound,
+    /// A unique constraint was violated (for example a duplicate email).
+    #[error("already exists: {0}")]
+    Conflict(String),
+    /// The request is well formed but not allowed by the data (for example a
+    /// folder moved into its own descendant, or a used invite code).
+    #[error("{0}")]
+    Invalid(String),
+    #[error("database: {0}")]
+    Db(sqlx::Error),
+    #[error("migration: {0}")]
+    Migrate(#[from] sqlx::migrate::MigrateError),
+}
+
+impl From<sqlx::Error> for StoreError {
+    fn from(err: sqlx::Error) -> Self {
+        match &err {
+            sqlx::Error::RowNotFound => StoreError::NotFound,
+            sqlx::Error::Database(db) if db.code().as_deref() == Some("23505") => {
+                StoreError::Conflict(db.constraint().unwrap_or("unique").to_owned())
+            }
+            _ => StoreError::Db(err),
+        }
+    }
+}
+
+pub type StoreResult<T> = Result<T, StoreError>;
+
+/// Connection settings for [`Store::connect`].
+#[derive(Debug, Clone)]
+pub struct StoreOptions {
+    pub max_connections: u32,
+    pub acquire_timeout: Duration,
+}
+
+impl Default for StoreOptions {
+    fn default() -> Self {
+        Self {
+            max_connections: 16,
+            acquire_timeout: Duration::from_secs(10),
+        }
+    }
+}
+
+/// The database handle. Cheap to clone.
+#[derive(Debug, Clone)]
+pub struct Store {
+    pool: PgPool,
+}
+
+impl Store {
+    /// Connects to `database_url` (a `postgres://` URL).
+    pub async fn connect(database_url: &str, options: &StoreOptions) -> StoreResult<Self> {
+        let connect: PgConnectOptions = database_url.parse()?;
+        let pool = PgPoolOptions::new()
+            .max_connections(options.max_connections)
+            .acquire_timeout(options.acquire_timeout)
+            .connect_with(connect.application_name("lumen-server"))
+            .await?;
+        Ok(Self { pool })
+    }
+
+    /// Wraps an existing pool (tests use this with `#[sqlx::test]`).
+    pub fn from_pool(pool: PgPool) -> Self {
+        Self { pool }
+    }
+
+    /// Applies pending migrations. Safe to run on every start; concurrent
+    /// servers serialise on sqlx's advisory lock.
+    pub async fn migrate(&self) -> StoreResult<()> {
+        MIGRATOR.run(&self.pool).await?;
+        Ok(())
+    }
+
+    /// Checks the database answers (used by the health endpoint).
+    pub async fn ping(&self) -> StoreResult<()> {
+        sqlx::query("SELECT 1").execute(&self.pool).await?;
+        Ok(())
+    }
+
+    pub fn pool(&self) -> &PgPool {
+        &self.pool
+    }
+}
+
+/// Fails with [`StoreError::NotFound`] when an UPDATE or DELETE touched no row.
+pub(crate) fn expect_one(result: sqlx::postgres::PgQueryResult) -> StoreResult<()> {
+    if result.rows_affected() == 0 {
+        Err(StoreError::NotFound)
+    } else {
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+pub(crate) mod test_support {
+    use super::*;
+
+    /// Creates a user directly, for tests that need an owner.
+    pub async fn user(store: &Store, email: &str) -> User {
+        store
+            .create_user(NewUser {
+                email: email.to_owned(),
+                name: String::new(),
+                password_hash: "x".to_owned(),
+                invite_code_hash: None,
+            })
+            .await
+            .unwrap()
+    }
+}
