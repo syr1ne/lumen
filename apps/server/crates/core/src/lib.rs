@@ -18,6 +18,7 @@ pub mod rsshub;
 pub mod sanitize;
 pub mod sites;
 pub mod source;
+pub mod syndication;
 pub mod transcript;
 pub mod view;
 
