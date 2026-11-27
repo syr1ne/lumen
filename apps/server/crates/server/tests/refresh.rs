@@ -3,14 +3,18 @@
 use std::{sync::Arc, time::Duration};
 
 use futures::StreamExt;
-use lumen_api::events::{Event, Events};
+use lumen_api::{
+    events::{Event, Events},
+    rules::RuleCache,
+};
 use lumen_core::{FetchSettings, Fetcher, Guard, PrivateNetworks};
 use lumen_server::{
     refresh::{HostLimits, Outcome, Refresher},
     schedule::Bounds,
     worker::Worker,
 };
-use lumen_store::{EntryQuery, NewSubscription, NewUser, Store};
+use lumen_store::{EntryQuery, NewSubscription, NewUser, RuleInput, Store};
+use serde_json::json;
 use tokio::sync::Notify;
 use wiremock::{
     Mock, MockServer, ResponseTemplate,
@@ -63,6 +67,7 @@ async fn setup(pool: sqlx::PgPool) -> Setup {
         bounds: BOUNDS,
         events: events.clone(),
         hosts: HostLimits::new(2),
+        rules: RuleCache::default(),
     });
     Setup {
         store,
@@ -223,4 +228,127 @@ async fn scheduler_queues_due_feeds_once(pool: sqlx::PgPool) {
     assert_eq!(worker.schedule_due().await.unwrap(), 0);
     assert_eq!(s.store.job_count().await.unwrap(), 1);
     let _ = orphan;
+}
+
+#[sqlx::test(migrator = "lumen_store::MIGRATOR")]
+async fn rules_act_for_their_owner_only(pool: sqlx::PgPool) {
+    let s = setup(pool).await;
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/feed.xml"))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .insert_header("content-type", "application/rss+xml")
+                .set_body_string(RSS),
+        )
+        .mount(&server)
+        .await;
+    let feed = s
+        .store
+        .upsert_feed(&format!("{}/feed.xml", server.uri()))
+        .await
+        .unwrap();
+    let other = s
+        .store
+        .create_user(NewUser {
+            email: "other@example.com".into(),
+            name: String::new(),
+            password_hash: "x".into(),
+            invite_code_hash: None,
+        })
+        .await
+        .unwrap()
+        .id;
+    for user in [s.user, other] {
+        s.store
+            .subscribe(user, feed.id, &NewSubscription::default())
+            .await
+            .unwrap();
+    }
+    // Only `s.user` has rules: hide "First", mark "Second" read and notify.
+    let rule = |name: &str, title: &str, actions: serde_json::Value| RuleInput {
+        name: name.into(),
+        enabled: true,
+        sort_order: None,
+        trigger: "new_entry".into(),
+        scope_folder_id: None,
+        scope_feed_id: Some(feed.id),
+        conditions: json!({"any": [[{"field": "entry_title", "op": "eq", "value": title}]]}),
+        actions,
+        version: None,
+    };
+    s.store
+        .create_rule(s.user, &rule("hide", "first", json!([{"type": "hide"}])))
+        .await
+        .unwrap();
+    s.store
+        .create_rule(
+            s.user,
+            &rule(
+                "quiet",
+                "second",
+                json!([{"type": "mark_read"}, {"type": "notify"}]),
+            ),
+        )
+        .await
+        .unwrap();
+    // A disabled rule does nothing.
+    let mut disabled = rule("off", "second", json!([{"type": "star"}]));
+    disabled.enabled = false;
+    s.store.create_rule(s.user, &disabled).await.unwrap();
+
+    let mut mine = Box::pin(s.events.stream(s.user));
+    let mut theirs = Box::pin(s.events.stream(other));
+    assert_eq!(
+        s.refresher.refresh(feed.id).await.unwrap(),
+        Outcome::Updated { new_entries: 2 }
+    );
+
+    // The hidden entry isn't announced to its owner; the other one is, and
+    // the rule's notification follows.
+    assert_eq!(
+        mine.next().await,
+        Some(Event::EntriesAdded {
+            feed_id: feed.id,
+            count: 1
+        })
+    );
+    match mine.next().await {
+        Some(Event::Notify {
+            title, feed_title, ..
+        }) => {
+            assert_eq!(title.as_deref(), Some("Second"));
+            assert_eq!(feed_title, "Example Feed");
+        }
+        other => panic!("expected a notification, got {other:?}"),
+    }
+    assert_eq!(
+        theirs.next().await,
+        Some(Event::EntriesAdded {
+            feed_id: feed.id,
+            count: 2
+        })
+    );
+
+    let all = EntryQuery {
+        limit: 10,
+        ..Default::default()
+    };
+    let listed = s.store.entries(s.user, &all).await.unwrap();
+    assert_eq!(listed.len(), 1);
+    assert_eq!(listed[0].title.as_deref(), Some("Second"));
+    assert!(listed[0].read_at.is_some());
+    assert!(listed[0].starred_at.is_none(), "disabled rule");
+    let sub = s
+        .store
+        .subscription_for_feed(s.user, feed.id)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(sub.unread_count, 0);
+
+    // The other subscriber's state is untouched.
+    let theirs_listed = s.store.entries(other, &all).await.unwrap();
+    assert_eq!(theirs_listed.len(), 2);
+    assert!(theirs_listed.iter().all(|e| e.read_at.is_none()));
 }

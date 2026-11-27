@@ -1,6 +1,6 @@
 //! Refreshing one feed: fetch (conditional GET, through the SSRF guard),
-//! parse and sanitise (lumen-core), store new entries, schedule the next
-//! check, and tell subscribers.
+//! parse and sanitise (lumen-core), store new entries, run subscribers'
+//! rules on them, schedule the next check, and tell subscribers.
 
 use std::{
     collections::HashMap,
@@ -9,7 +9,10 @@ use std::{
 };
 
 use chrono::{DateTime, Utc};
-use lumen_api::events::{Event, Events};
+use lumen_api::{
+    events::{Event, Events},
+    rules::{RuleCache, UserRules, evaluate_new, new_entry_ctx, source_ctx},
+};
 use lumen_core::{
     FetchError, FetchOutcome, Fetcher, ParsedEntry, RsshubSettings, Validators, parse_feed, rsshub,
 };
@@ -79,6 +82,21 @@ pub struct Refresher {
     pub bounds: Bounds,
     pub events: Events,
     pub hosts: HostLimits,
+    /// Compiled rules per user, shared with the API (which invalidates it).
+    pub rules: RuleCache,
+}
+
+/// Most notify events one refresh sends one user (a feed's first fetch can
+/// bring dozens of entries).
+pub const MAX_NOTIFY_PER_REFRESH: usize = 10;
+
+/// What subscribers' rules did to a batch of new entries.
+#[derive(Debug, Default)]
+struct RulesApplied {
+    /// Entries hidden, per user.
+    hidden: HashMap<i64, usize>,
+    /// Notify events to send, per user, in entry order.
+    notify: Vec<(i64, Event)>,
 }
 
 enum Failure {
@@ -192,15 +210,21 @@ impl Refresher {
                             },
                         )
                         .await?;
+                    let applied = self.apply_rules(feed_id, &inserted).await;
                     let subscribers = self.store.feed_subscribers(feed_id).await?;
                     if !inserted.is_empty() {
-                        self.events.send_many(
-                            &subscribers,
-                            &Event::EntriesAdded {
-                                feed_id,
-                                count: inserted.len(),
-                            },
-                        );
+                        // Entries a user's rule hid aren't new to them.
+                        for &user in &subscribers {
+                            let hidden = applied.hidden.get(&user).copied().unwrap_or(0);
+                            let count = inserted.len().saturating_sub(hidden);
+                            if count > 0 {
+                                self.events
+                                    .send(user, Event::EntriesAdded { feed_id, count });
+                            }
+                        }
+                    }
+                    for (user, event) in applied.notify {
+                        self.events.send(user, event);
                     }
                     if feed.error_count > 0 || feed.title != parsed.title {
                         self.events
@@ -215,6 +239,81 @@ impl Refresher {
         }
         let failure = last_failure.unwrap_or_else(|| Failure::Other("nothing to fetch".into()));
         self.fail(feed_id, feed.error_count, failure).await
+    }
+
+    /// Runs the rules of the feed's subscribers on its new entries: state
+    /// actions are written in one statement per user, notify actions become
+    /// events. The entries are loaded once; each user's compiled rules come
+    /// from the cache; only subscribers with enabled rules are looked at.
+    ///
+    /// Failures are logged, not returned: the entries are already stored,
+    /// and retrying the refresh wouldn't see them as new again.
+    async fn apply_rules(&self, feed_id: i64, ids: &[i64]) -> RulesApplied {
+        match self.try_apply_rules(feed_id, ids).await {
+            Ok(applied) => applied,
+            Err(e) => {
+                tracing::warn!(feed_id, error = %e, "applying rules to new entries failed");
+                RulesApplied::default()
+            }
+        }
+    }
+
+    async fn try_apply_rules(&self, feed_id: i64, ids: &[i64]) -> Result<RulesApplied, StoreError> {
+        let mut applied = RulesApplied::default();
+        if ids.is_empty() {
+            return Ok(applied);
+        }
+        let mut sets: Vec<(i64, Arc<UserRules>)> = Vec::new();
+        for user in self.store.rule_users_for_feed(feed_id).await? {
+            let rules = self.rules.get(&self.store, user).await?;
+            if rules.acts_on_arrival() {
+                sets.push((user, rules));
+            }
+        }
+        if sets.is_empty() {
+            return Ok(applied);
+        }
+        let users: Vec<i64> = sets.iter().map(|(u, _)| *u).collect();
+        let sources: HashMap<i64, _> = self
+            .store
+            .rule_sources_for_feed(feed_id, &users)
+            .await?
+            .iter()
+            .map(|s| (s.user_id, source_ctx(s)))
+            .collect();
+        let entries = self.store.rule_entries(ids).await?;
+        let with_content = sets.iter().any(|(_, r)| r.needs_content());
+        let ctxs: Vec<_> = entries
+            .iter()
+            .map(|e| new_entry_ctx(e, with_content))
+            .collect();
+        for (user, rules) in sets {
+            let Some(src) = sources.get(&user) else {
+                continue;
+            };
+            let (effects, notify) = evaluate_new(&rules, src, &entries, &ctxs);
+            if let Err(e) = self.store.apply_rule_effects(user, &effects).await {
+                tracing::warn!(feed_id, user, error = %e, "storing rule actions failed");
+                continue;
+            }
+            let hidden = effects.iter().filter(|f| f.hide).count();
+            if hidden > 0 {
+                applied.hidden.insert(user, hidden);
+            }
+            for n in notify.into_iter().take(MAX_NOTIFY_PER_REFRESH) {
+                let e = &entries[n];
+                applied.notify.push((
+                    user,
+                    Event::Notify {
+                        entry_id: e.id,
+                        feed_id,
+                        title: e.title.clone(),
+                        feed_title: src.title.clone(),
+                    },
+                ));
+            }
+        }
+        Ok(applied)
     }
 
     async fn fail(

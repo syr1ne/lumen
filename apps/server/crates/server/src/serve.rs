@@ -145,6 +145,7 @@ pub async fn serve(
             bounds: config.refresh_bounds(),
             events,
             hosts: HostLimits::new(config.fetch_per_host),
+            rules: state.rules.clone(),
         }),
         wakeup,
         concurrency: config.fetch_workers,
