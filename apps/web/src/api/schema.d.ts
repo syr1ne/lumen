@@ -299,7 +299,11 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** The timeline, newest first, a page at a time; with `q`, a search within it. */
+        /**
+         * The timeline, a page at a time; with `q`, a search within it.
+         * @description Newest first unless `order=oldest`; with `history`, the entries you have
+         *     read, most recently read first.
+         */
         get: operations["list_entries"];
         put?: never;
         post?: never;
@@ -319,9 +323,11 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Mark everything in a scope as read.
-         * @description `all` and `view` leave out feeds hidden from the All timelines, as those
-         *     timelines do.
+         * Mark everything in a scope as read, or everything above or below an entry.
+         * @description Answers with the ids it changed, so the client can undo exactly those
+         *     (`POST /entries/state` with `read: false`). `older_than` / `newer_than`
+         *     name an entry you can see (404 otherwise). `all` and `view` leave out
+         *     feeds hidden from the All timelines, as those timelines do.
          */
         post: operations["mark_read"];
         delete?: never;
@@ -1255,7 +1261,10 @@ export interface components {
         };
         EntryPage: {
             entries: components["schemas"]["EntrySummary"][];
-            /** @description Pass as `cursor` for the next (older) page; absent on the last page. */
+            /**
+             * @description Pass as `cursor` for the next page (older ones, newer ones when
+             *     oldest first); absent on the last page.
+             */
             next_cursor?: string | null;
         };
         /** @description An entry as listed in the timeline, with the user's state. */
@@ -1568,9 +1577,22 @@ export interface components {
         MarkRead: {
             /**
              * Format: int64
-             * @description The feed id, folder id or view number; not used with `all`.
+             * @description The feed id, folder id, view number or list id; not used with `all`.
              */
             id?: number | null;
+            /**
+             * Format: int64
+             * @description Only entries newer than this entry in timeline order: "mark above as
+             *     read" (below when the list is oldest first).
+             */
+            newer_than?: number | null;
+            /**
+             * Format: int64
+             * @description Only entries older than this entry in timeline order (`sort_at`,
+             *     then `id`), as listed newest first: "mark below as read" (above when
+             *     the list is oldest first). The entry itself is left alone.
+             */
+            older_than?: number | null;
             scope: components["schemas"]["MarkReadKind"];
             /**
              * Format: date-time
@@ -1580,10 +1602,15 @@ export interface components {
             until?: string | null;
         };
         /** @enum {string} */
-        MarkReadKind: "all" | "feed" | "folder" | "view";
+        MarkReadKind: "all" | "feed" | "folder" | "view" | "list";
         MarkedRead: {
             /** Format: int64 */
             count: number;
+            /**
+             * @description The entries this marked read (those already read are left out), so
+             *     an undo can mark exactly these unread again.
+             */
+            ids: number[];
         };
         Meta: {
             /**
@@ -2865,8 +2892,20 @@ export interface operations {
                 starred?: boolean;
                 read_later?: boolean;
                 /**
+                 * @description History: only entries you have read, most recently read first.
+                 *     Combines with the other filters and `q`; `unread` and `order` don't
+                 *     apply, and the cursor follows the read time.
+                 */
+                history?: boolean;
+                /**
+                 * @description `newest` first (default) or `oldest` first, by the timeline time
+                 *     (`sort_at`, then `id`). The cursor follows the order, so pass the
+                 *     same order with every page.
+                 */
+                order?: "newest" | "oldest";
+                /**
                  * @description Search text. Narrows the list chosen by the other filters (feed,
-                 *     folder, view, starred, read later) and keeps its newest-first order,
+                 *     folder, view, starred, read later, history) and keeps its order,
                  *     so `cursor` pages through the results. Whole words in title, author,
                  *     summary and content, with web-search syntax: `"a phrase"`, `or`,
                  *     `-word`. No prefix matching. Text with Chinese, Japanese or Korean
@@ -2875,8 +2914,8 @@ export interface operations {
                  */
                 q?: string;
                 /**
-                 * @description A smart folder's timeline. Combines only with `unread`, `cursor` and
-                 *     `limit`. Its pages are filled by checking at most 5,000 entries per
+                 * @description A smart folder's timeline. Combines only with `unread`, `order`,
+                 *     `cursor` and `limit`. Its pages are filled by checking at most 5,000 entries per
                  *     request, so a page can be shorter than `limit` (even empty) and still
                  *     have a `next_cursor`: keep paging until it is absent.
                  */
@@ -2937,6 +2976,14 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["MarkedRead"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
                 };
             };
             422: {

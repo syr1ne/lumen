@@ -715,7 +715,8 @@
         "tags": [
           "entries"
         ],
-        "summary": "The timeline, newest first, a page at a time; with `q`, a search within it.",
+        "summary": "The timeline, a page at a time; with `q`, a search within it.",
+        "description": "Newest first unless `order=oldest`; with `history`, the entries you have\nread, most recently read first.",
         "operationId": "list_entries",
         "parameters": [
           {
@@ -784,9 +785,32 @@
             }
           },
           {
+            "name": "history",
+            "in": "query",
+            "description": "History: only entries you have read, most recently read first.\nCombines with the other filters and `q`; `unread` and `order` don't\napply, and the cursor follows the read time.",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          },
+          {
+            "name": "order",
+            "in": "query",
+            "description": "`newest` first (default) or `oldest` first, by the timeline time\n(`sort_at`, then `id`). The cursor follows the order, so pass the\nsame order with every page.",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "description": "Timeline order.",
+              "enum": [
+                "newest",
+                "oldest"
+              ]
+            }
+          },
+          {
             "name": "q",
             "in": "query",
-            "description": "Search text. Narrows the list chosen by the other filters (feed,\nfolder, view, starred, read later) and keeps its newest-first order,\nso `cursor` pages through the results. Whole words in title, author,\nsummary and content, with web-search syntax: `\"a phrase\"`, `or`,\n`-word`. No prefix matching. Text with Chinese, Japanese or Korean\nalso matches substrings of the title and summary. Trimmed and cut to\n200 characters; empty means no search.",
+            "description": "Search text. Narrows the list chosen by the other filters (feed,\nfolder, view, starred, read later, history) and keeps its order,\nso `cursor` pages through the results. Whole words in title, author,\nsummary and content, with web-search syntax: `\"a phrase\"`, `or`,\n`-word`. No prefix matching. Text with Chinese, Japanese or Korean\nalso matches substrings of the title and summary. Trimmed and cut to\n200 characters; empty means no search.",
             "required": false,
             "schema": {
               "type": "string"
@@ -795,7 +819,7 @@
           {
             "name": "smart_folder_id",
             "in": "query",
-            "description": "A smart folder's timeline. Combines only with `unread`, `cursor` and\n`limit`. Its pages are filled by checking at most 5,000 entries per\nrequest, so a page can be shorter than `limit` (even empty) and still\nhave a `next_cursor`: keep paging until it is absent.",
+            "description": "A smart folder's timeline. Combines only with `unread`, `order`,\n`cursor` and `limit`. Its pages are filled by checking at most 5,000 entries per\nrequest, so a page can be shorter than `limit` (even empty) and still\nhave a `next_cursor`: keep paging until it is absent.",
             "required": false,
             "schema": {
               "type": "integer",
@@ -858,8 +882,8 @@
         "tags": [
           "entries"
         ],
-        "summary": "Mark everything in a scope as read.",
-        "description": "`all` and `view` leave out feeds hidden from the All timelines, as those\ntimelines do.",
+        "summary": "Mark everything in a scope as read, or everything above or below an entry.",
+        "description": "Answers with the ids it changed, so the client can undo exactly those\n(`POST /entries/state` with `read: false`). `older_than` / `newer_than`\nname an entry you can see (404 otherwise). `all` and `view` leave out\nfeeds hidden from the All timelines, as those timelines do.",
         "operationId": "mark_read",
         "requestBody": {
           "content": {
@@ -877,6 +901,15 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/MarkedRead"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
                 }
               }
             }
@@ -3572,7 +3605,7 @@
               "string",
               "null"
             ],
-            "description": "Pass as `cursor` for the next (older) page; absent on the last page."
+            "description": "Pass as `cursor` for the next page (older ones, newer ones when\noldest first); absent on the last page."
           }
         }
       },
@@ -4485,7 +4518,23 @@
               "null"
             ],
             "format": "int64",
-            "description": "The feed id, folder id or view number; not used with `all`."
+            "description": "The feed id, folder id, view number or list id; not used with `all`."
+          },
+          "newer_than": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Only entries newer than this entry in timeline order: \"mark above as\nread\" (below when the list is oldest first)."
+          },
+          "older_than": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Only entries older than this entry in timeline order (`sort_at`,\nthen `id`), as listed newest first: \"mark below as read\" (above when\nthe list is oldest first). The entry itself is left alone."
           },
           "scope": {
             "$ref": "#/components/schemas/MarkReadKind"
@@ -4506,19 +4555,29 @@
           "all",
           "feed",
           "folder",
-          "view"
+          "view",
+          "list"
         ]
       },
       "MarkedRead": {
         "type": "object",
         "required": [
-          "count"
+          "count",
+          "ids"
         ],
         "properties": {
           "count": {
             "type": "integer",
             "format": "int64",
             "minimum": 0
+          },
+          "ids": {
+            "type": "array",
+            "items": {
+              "type": "integer",
+              "format": "int64"
+            },
+            "description": "The entries this marked read (those already read are left out), so\nan undo can mark exactly these unread again."
           }
         }
       },

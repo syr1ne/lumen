@@ -11,6 +11,8 @@ export interface Toast {
   title: string;
   body?: string | undefined;
   action?: (() => void) | undefined;
+  /** What the action does ("Undo"), shown as the toast's button text. */
+  actionLabel?: string | undefined;
 }
 
 const [toasts, setToasts] = createSignal<Toast[]>([]);
@@ -48,6 +50,9 @@ export function Toasts() {
               <strong>{item.title}</strong>
               <Show when={item.body}>
                 <span class="muted small">{item.body}</span>
+              </Show>
+              <Show when={item.action && item.actionLabel}>
+                <span class="toast-action">{item.actionLabel}</span>
               </Show>
             </button>
             <button

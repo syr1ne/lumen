@@ -1,15 +1,15 @@
 # Performance budgets
 
-Budgets Lumen is held to, how each is checked, and the latest measurement. CI enforces the ones marked **CI**; the rest are checked by hand at the end of each milestone. The database budgets are timed by `cargo run --release -p lumen-db --example bench` (`crates/db/examples/bench.rs`), which fails when a budgeted median is over its budget.
+Budgets Lumen is held to, how each is checked, and the latest measurement. `scripts/check.sh` enforces the rebuild's ones marked **check.sh** (there is no hosted CI); the rest are checked by hand at the end of each milestone. The database budgets are timed by `cargo run --release -p lumen-db --example bench` (`crates/db/examples/bench.rs`), which fails when a budgeted median is over its budget.
 
 ## Rebuild (`apps/`, ADR 0014)
 
 | What | Budget | How it's checked | Latest (2026-11-27, pre-merge review) |
 |---|---|---|---|
-| Web client initial JS (scripts `index.html` loads, gzipped) | **≤ 200 KB** | **CI** (`web.yml`, `pnpm check:size`) | 83.9 KB after the pre-merge review (83.2 KB after Phase 4 ; 63.1 KB at Phase 2); one bundle with Solid, router, TanStack Query and Virtual, openapi-fetch and the three locales; the desktop-only Tauri API is a separate 1 KB chunk |
+| Web client initial JS (scripts `index.html` loads, gzipped) | **≤ 200 KB** | **check.sh** (`pnpm check:size`) | 83.9 KB after the pre-merge review (83.2 KB after Phase 4 ; 63.1 KB at Phase 2); one bundle with Solid, router, TanStack Query and Virtual, openapi-fetch and the three locales; the desktop-only Tauri API is a separate 1 KB chunk |
 | First paint from cache | ≤ 300 ms | by hand: Playwright, median of 7 reloads, navigation start → first timeline row | 44 ms with a warm HTTP cache and a local server. The persisted data cache (paint before the API answers) arrives with offline reading in Phase 6; until then this depends on the API round trip. |
 | Timeline scrolling at 10,000 entries | 60 fps | by hand: Playwright, all 10,000 entries loaded, scrolled top to bottom over 600 animation frames | median frame 16.7 ms, p95 17.6 ms, worst 20.4 ms; about 30 rows in the DOM at any time (TanStack Virtual). Chromium, Apple-silicon Mac. |
-| End-to-end suite | < 2 min | **CI** (`web.yml` `e2e` job, informational) | 16 s locally (15 tests) |
+| End-to-end suite | < 2 min | **check.sh** (`scripts/check.sh e2e`, informational) | 16 s locally (15 tests) |
 | Timeline first page (server) | < 50 ms | by hand: `EXPLAIN ANALYZE` on a generated library of 200,000 entries | 37 ms; the existing indexes serve it, so no new one was added |
 | Library (subscriptions with unread counts) | < 50 ms | by hand: as above | 40 ms, after counting read and hidden entries per feed in one pass (was 950 ms) |
 

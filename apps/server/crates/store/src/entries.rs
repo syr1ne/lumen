@@ -98,8 +98,16 @@ pub struct EntryQuery {
     /// the input is cleaned). Results keep timeline order, so `before` still
     /// pages through them.
     pub search: Option<String>,
-    /// Keyset cursor: only entries strictly after this `(sort_at, id)` in
-    /// timeline order (that is, older).
+    /// Oldest first instead of newest first (ignored in [`history`]).
+    ///
+    /// [`history`]: EntryQuery::history
+    pub oldest_first: bool,
+    /// History: only entries the user has read, most recently read first.
+    /// The cursor is then `(read_at, id)`.
+    pub history: bool,
+    /// Keyset cursor: only entries strictly past this key in list order.
+    /// The key is `(sort_at, id)` (`(read_at, id)` in history); past means
+    /// older when newest first, newer when oldest first.
     pub before: Option<(DateTime<Utc>, i64)>,
     pub limit: i64,
     /// Leave out subscriptions hidden from the All timelines (set for the
@@ -126,6 +134,8 @@ pub struct ScanQuery {
     pub unread_only: bool,
     /// Only entries whose timeline time is at or after this.
     pub since: Option<DateTime<Utc>>,
+    /// Oldest first instead of newest first.
+    pub oldest_first: bool,
     /// Keyset cursor, as in [`EntryQuery::before`].
     pub before: Option<(DateTime<Utc>, i64)>,
     pub limit: i64,
@@ -167,6 +177,40 @@ pub enum MarkReadScope {
     Feed(i64),
     Folder(i64),
     View(i16),
+    /// One of the user's lists (its feeds that the user follows).
+    List(i64),
+}
+
+/// Limits on "mark all as read" within its scope. Bounds are timeline keys
+/// `(sort_at, id)`, the order the timeline and its cursor use, so "mark
+/// above / below" covers exactly what the list shows above or below an entry.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct MarkReadBounds {
+    /// Only entries stored up to this time (default now).
+    pub until: Option<DateTime<Utc>>,
+    /// Only entries strictly older than this key.
+    pub older_than: Option<(DateTime<Utc>, i64)>,
+    /// Only entries strictly newer than this key.
+    pub newer_than: Option<(DateTime<Utc>, i64)>,
+}
+
+/// `AND (e.sort_at, e.id) < (…)` (or `>`): the keyset comparison for a
+/// cursor or a bound.
+fn push_key_bound(
+    qb: &mut QueryBuilder<Postgres>,
+    column: &str,
+    op: &str,
+    key: (DateTime<Utc>, i64),
+) {
+    qb.push(" AND (")
+        .push(column)
+        .push(", e.id) ")
+        .push(op)
+        .push(" (")
+        .push_bind(key.0)
+        .push(", ")
+        .push_bind(key.1)
+        .push(")");
 }
 
 /// Longest search text used, in characters; longer input is cut.
@@ -457,7 +501,8 @@ impl Store {
         )
     }
 
-    /// The user's timeline, newest first.
+    /// The user's timeline, newest first (or oldest first); in history, the
+    /// entries they read, most recently read first.
     pub async fn entries(&self, user_id: i64, q: &EntryQuery) -> StoreResult<Vec<EntrySummary>> {
         let saved = q.starred_only || q.read_later_only;
         let mut qb = QueryBuilder::new("SELECT ");
@@ -479,7 +524,9 @@ impl Store {
         if q.skip_hidden_from_all && !saved {
             push_not_hidden_from_all(&mut qb, user_id);
         }
-        if q.unread_only {
+        if q.history {
+            qb.push(" AND st.read_at IS NOT NULL");
+        } else if q.unread_only {
             qb.push(" AND st.read_at IS NULL");
         }
         if q.starred_only {
@@ -491,16 +538,25 @@ impl Store {
         if let Some(text) = q.search.as_deref().and_then(search_text) {
             SearchPlan::new(&text).push(&mut qb);
         }
-        if let Some((at, id)) = q.before {
-            qb.push(" AND (e.sort_at, e.id) < (")
-                .push_bind(at)
-                .push(", ")
-                .push_bind(id)
-                .push(")");
-        }
-        qb.push(" ORDER BY e.sort_at DESC, e.id DESC LIMIT ")
-            .push_bind(q.limit.clamp(1, 500));
+        let (column, oldest) = if q.history {
+            ("st.read_at", false)
+        } else {
+            ("e.sort_at", q.oldest_first)
+        };
+        push_order(&mut qb, column, oldest, q.before);
+        qb.push(" LIMIT ").push_bind(q.limit.clamp(1, 500));
         Ok(qb.build_query_as().fetch_all(&self.pool).await?)
+    }
+
+    /// An entry's timeline key `(sort_at, id)`, if the user can see it.
+    pub async fn entry_key(&self, user_id: i64, id: i64) -> StoreResult<(DateTime<Utc>, i64)> {
+        Ok(sqlx::query_as(sql!(
+            "SELECT e.sort_at, e.id FROM entries e WHERE e.id = $2 AND {VISIBLE_TO_USER_1}"
+        ))
+        .bind(user_id)
+        .bind(id)
+        .fetch_one(&self.pool)
+        .await?)
     }
 
     /// One entry with its content, if the user can see it.
@@ -559,15 +615,17 @@ impl Store {
         .await?)
     }
 
-    /// Marks every unread entry in `scope` as read, up to `until` (default
-    /// now), so entries that arrive while the user looks aren't swept up.
-    /// Returns how many entries changed.
+    /// Marks every unread entry in `scope` as read, within `bounds`: stored
+    /// up to `until` (default now), so entries that arrive while the user
+    /// looks aren't swept up, and between the timeline keys given. Returns
+    /// the ids it changed (so the change can be undone exactly), in no
+    /// particular order.
     pub async fn mark_read(
         &self,
         user_id: i64,
         scope: MarkReadScope,
-        until: Option<DateTime<Utc>>,
-    ) -> StoreResult<u64> {
+        bounds: MarkReadBounds,
+    ) -> StoreResult<Vec<i64>> {
         let mut qb = QueryBuilder::new(
             "INSERT INTO entry_states AS st (user_id, entry_id, read_at) SELECT ",
         );
@@ -577,7 +635,7 @@ impl Store {
             // When stored, not when published: an old item that arrived after
             // the list was loaded hasn't been seen yet.
             .push(" WHERE e.inserted_at <= COALESCE(")
-            .push_bind(until)
+            .push_bind(bounds.until)
             .push("::TIMESTAMPTZ, now()) AND NOT EXISTS (SELECT 1 FROM entry_states x WHERE x.entry_id = e.id AND x.user_id = ")
             .push_bind(user_id)
             .push(" AND (x.read_at IS NOT NULL OR x.hidden_at IS NOT NULL))");
@@ -592,11 +650,19 @@ impl Store {
                 qb.push(" AND s.view_type = ").push_bind(view);
                 push_not_hidden_from_all(&mut qb, user_id);
             }
+            MarkReadScope::List(list_id) => push_list_filter(&mut qb, user_id, list_id),
+        }
+        if let Some(key) = bounds.older_than {
+            push_key_bound(&mut qb, "e.sort_at", "<", key);
+        }
+        if let Some(key) = bounds.newer_than {
+            push_key_bound(&mut qb, "e.sort_at", ">", key);
         }
         qb.push(
-            " ON CONFLICT (user_id, entry_id) DO UPDATE SET read_at = COALESCE(st.read_at, now())",
+            " ON CONFLICT (user_id, entry_id) DO UPDATE SET read_at = COALESCE(st.read_at, now())
+              RETURNING entry_id",
         );
-        Ok(qb.build().execute(&self.pool).await?.rows_affected())
+        Ok(qb.build_query_scalar().fetch_all(&self.pool).await?)
     }
 }
 
@@ -699,15 +765,8 @@ impl Store {
         qb.push(SUMMARY_COLUMNS)
             .push(detail_columns(q.with_content));
         push_scan(&mut qb, user_id, q);
-        if let Some((at, id)) = q.before {
-            qb.push(" AND (e.sort_at, e.id) < (")
-                .push_bind(at)
-                .push(", ")
-                .push_bind(id)
-                .push(")");
-        }
-        qb.push(" ORDER BY e.sort_at DESC, e.id DESC LIMIT ")
-            .push_bind(q.limit.clamp(1, 5000));
+        push_order(&mut qb, "e.sort_at", q.oldest_first, q.before);
+        qb.push(" LIMIT ").push_bind(q.limit.clamp(1, 5000));
         Ok(qb.build_query_as().fetch_all(&self.pool).await?)
     }
 
@@ -718,6 +777,30 @@ impl Store {
         push_scan(&mut qb, user_id, q);
         Ok(qb.build_query_scalar().fetch_one(&self.pool).await?)
     }
+}
+
+/// The keyset cursor and `ORDER BY` for a list ordered by `(column, e.id)`:
+/// descending (newest first) or ascending, with `cursor` the last key seen.
+fn push_order(
+    qb: &mut QueryBuilder<Postgres>,
+    column: &str,
+    ascending: bool,
+    cursor: Option<(DateTime<Utc>, i64)>,
+) {
+    let (op, dir) = if ascending {
+        (">", "ASC")
+    } else {
+        ("<", "DESC")
+    };
+    if let Some(key) = cursor {
+        push_key_bound(qb, column, op, key);
+    }
+    qb.push(" ORDER BY ")
+        .push(column)
+        .push(" ")
+        .push(dir)
+        .push(", e.id ")
+        .push(dir);
 }
 
 fn push_scan(qb: &mut QueryBuilder<Postgres>, user_id: i64, q: &ScanQuery) {
@@ -1027,7 +1110,11 @@ mod tests {
         );
         // "Mark all read" in All leaves the hidden feed alone.
         assert_eq!(
-            store.mark_read(a, MarkReadScope::All, None).await.unwrap(),
+            store
+                .mark_read(a, MarkReadScope::All, MarkReadBounds::default())
+                .await
+                .unwrap()
+                .len(),
             1
         );
         // The feed's own "off" beats the folder's "on".
@@ -1082,9 +1169,14 @@ mod tests {
         // Folder scope includes subfolders.
         assert_eq!(
             store
-                .mark_read(a, MarkReadScope::Folder(folder.id), None)
+                .mark_read(
+                    a,
+                    MarkReadScope::Folder(folder.id),
+                    MarkReadBounds::default()
+                )
                 .await
-                .unwrap(),
+                .unwrap()
+                .len(),
             2
         );
         assert_eq!(
@@ -1098,18 +1190,352 @@ mod tests {
         assert_eq!(store.subscription(a, sub).await.unwrap().unread_count, 1);
 
         // `until` in the past leaves newer entries alone.
-        let past = now - Duration::hours(1);
+        let past = MarkReadBounds {
+            until: Some(now - Duration::hours(1)),
+            ..Default::default()
+        };
+        assert!(
+            store
+                .mark_read(a, MarkReadScope::All, past)
+                .await
+                .unwrap()
+                .is_empty()
+        );
         assert_eq!(
             store
-                .mark_read(a, MarkReadScope::All, Some(past))
+                .mark_read(a, MarkReadScope::All, MarkReadBounds::default())
                 .await
-                .unwrap(),
-            0
-        );
-        assert_eq!(
-            store.mark_read(a, MarkReadScope::All, None).await.unwrap(),
+                .unwrap()
+                .len(),
             1
         );
+    }
+
+    /// Every page of `q`, two at a time, following the cursor; the titles in
+    /// order. The cursor key is taken from each page's last entry, as the
+    /// API does.
+    async fn walk(store: &Store, user: i64, q: EntryQuery) -> Vec<String> {
+        let mut seen = Vec::new();
+        let mut before = None;
+        loop {
+            let page = store
+                .entries(
+                    user,
+                    &EntryQuery {
+                        before,
+                        limit: 2,
+                        ..q.clone()
+                    },
+                )
+                .await
+                .unwrap();
+            let Some(last) = page.last() else { break };
+            let at = if q.history {
+                last.read_at.unwrap()
+            } else {
+                last.sort_at
+            };
+            before = Some((at, last.id));
+            seen.extend(page.into_iter().map(|e| e.title.unwrap()));
+        }
+        seen
+    }
+
+    #[sqlx::test(migrator = "crate::MIGRATOR")]
+    async fn oldest_first_pages_both_ways(pool: sqlx::PgPool) {
+        let store = Store::from_pool(pool);
+        let (u, feed, _) = setup(&store).await;
+        let now = Utc::now();
+        // Items 2 and 3 share a time: the id breaks the tie, in both orders.
+        let items: Vec<NewEntry> = (0..7)
+            .map(|n| {
+                let hours = if n == 3 { 2 } else { i64::from(n) };
+                item(n, now - Duration::hours(hours))
+            })
+            .collect();
+        store.insert_entries(feed, &items).await.unwrap();
+
+        let newest = walk(&store, u, EntryQuery::default()).await;
+        let oldest = walk(
+            &store,
+            u,
+            EntryQuery {
+                oldest_first: true,
+                ..Default::default()
+            },
+        )
+        .await;
+        assert_eq!(newest.len(), 7);
+        assert_eq!(
+            newest,
+            [
+                "Item 0", "Item 1", "Item 3", "Item 2", "Item 4", "Item 5", "Item 6"
+            ]
+        );
+        let mut reversed = newest.clone();
+        reversed.reverse();
+        assert_eq!(oldest, reversed);
+
+        // Unread only, oldest first: still every unread entry once.
+        let first = store
+            .entries(
+                u,
+                &EntryQuery {
+                    oldest_first: true,
+                    limit: 1,
+                    ..Default::default()
+                },
+            )
+            .await
+            .unwrap();
+        let read = EntryStatePatch {
+            read: Some(true),
+            ..Default::default()
+        };
+        store
+            .set_entry_state(u, &[first[0].id], read)
+            .await
+            .unwrap();
+        let unread = walk(
+            &store,
+            u,
+            EntryQuery {
+                oldest_first: true,
+                unread_only: true,
+                ..Default::default()
+            },
+        )
+        .await;
+        assert_eq!(unread, reversed[1..]);
+
+        // Rule scans (smart folders) page oldest first too.
+        let mut scan = ScanQuery {
+            oldest_first: true,
+            limit: 3,
+            ..Default::default()
+        };
+        let mut scanned = Vec::new();
+        loop {
+            let page = store.scan_entries(u, &scan).await.unwrap();
+            let Some(last) = page.last() else { break };
+            scan.before = Some((last.summary.sort_at, last.summary.id));
+            scanned.extend(page.into_iter().map(|e| e.summary.title.unwrap()));
+        }
+        assert_eq!(scanned, reversed);
+    }
+
+    #[sqlx::test(migrator = "crate::MIGRATOR")]
+    async fn mark_read_bounds_return_the_changed_ids(pool: sqlx::PgPool) {
+        let store = Store::from_pool(pool);
+        let (a, feed, _) = setup(&store).await;
+        let now = Utc::now();
+        // Newest first: ids[0] (now) … ids[5] (5 hours ago); ids[2] and a
+        // tie at the same time as ids[2] (ids[6]).
+        let mut items: Vec<NewEntry> = (0..6)
+            .map(|n| item(n, now - Duration::hours(i64::from(n))))
+            .collect();
+        items.push(item(6, now - Duration::hours(2)));
+        let ids = store.insert_entries(feed, &items).await.unwrap();
+        let anchor = store.entry_key(a, ids[2]).await.unwrap();
+        assert_eq!(anchor.1, ids[2]);
+
+        // Already read entries aren't returned (nothing to undo there).
+        let read = EntryStatePatch {
+            read: Some(true),
+            ..Default::default()
+        };
+        store.set_entry_state(a, &[ids[0]], read).await.unwrap();
+        // Above, newest first: strictly newer by (sort_at, id). ids[6] shares
+        // the anchor's time but has a larger id, so it is newer.
+        let mut above = store
+            .mark_read(
+                a,
+                MarkReadScope::Feed(feed),
+                MarkReadBounds {
+                    newer_than: Some(anchor),
+                    ..Default::default()
+                },
+            )
+            .await
+            .unwrap();
+        above.sort_unstable();
+        assert_eq!(above, vec![ids[1], ids[6]]);
+        // Below: strictly older; the anchor itself is never included.
+        let mut below = store
+            .mark_read(
+                a,
+                MarkReadScope::All,
+                MarkReadBounds {
+                    older_than: Some(anchor),
+                    ..Default::default()
+                },
+            )
+            .await
+            .unwrap();
+        below.sort_unstable();
+        assert_eq!(below, vec![ids[3], ids[4], ids[5]]);
+        // Running it again changes nothing.
+        assert!(
+            store
+                .mark_read(
+                    a,
+                    MarkReadScope::All,
+                    MarkReadBounds {
+                        older_than: Some(anchor),
+                        ..Default::default()
+                    }
+                )
+                .await
+                .unwrap()
+                .is_empty()
+        );
+        // Undo puts back exactly those: the anchor stays unread throughout.
+        let unread = EntryStatePatch {
+            read: Some(false),
+            ..Default::default()
+        };
+        store.set_entry_state(a, &below, unread).await.unwrap();
+        let still_unread: Vec<i64> = store
+            .entries(
+                a,
+                &EntryQuery {
+                    unread_only: true,
+                    limit: 10,
+                    ..Default::default()
+                },
+            )
+            .await
+            .unwrap()
+            .iter()
+            .map(|e| e.id)
+            .collect();
+        assert_eq!(still_unread, vec![ids[2], ids[3], ids[4], ids[5]]);
+
+        // Someone who can't see the entry gets no key for it.
+        let b = user(&store, "b@example.com").await.id;
+        assert!(matches!(
+            store.entry_key(b, ids[2]).await,
+            Err(StoreError::NotFound)
+        ));
+    }
+
+    #[sqlx::test(migrator = "crate::MIGRATOR")]
+    async fn mark_read_list_scope(pool: sqlx::PgPool) {
+        let store = Store::from_pool(pool);
+        let (a, feed, _) = setup(&store).await;
+        let other = store
+            .upsert_feed("https://other.example/feed")
+            .await
+            .unwrap();
+        store
+            .subscribe(a, other.id, &NewSubscription::default())
+            .await
+            .unwrap();
+        let now = Utc::now();
+        let in_list = store.insert_entries(feed, &[item(1, now)]).await.unwrap();
+        store
+            .insert_entries(other.id, &[item(1, now)])
+            .await
+            .unwrap();
+        let list = store
+            .create_list(
+                a,
+                &crate::NewList {
+                    title: "L".into(),
+                    ..Default::default()
+                },
+                "slug",
+            )
+            .await
+            .unwrap();
+        store.add_list_feeds(a, list.id, &[feed]).await.unwrap();
+        let b = user(&store, "b@example.com").await.id;
+        // Another user's list id marks nothing.
+        assert!(
+            store
+                .mark_read(b, MarkReadScope::List(list.id), MarkReadBounds::default())
+                .await
+                .unwrap()
+                .is_empty()
+        );
+        assert_eq!(
+            store
+                .mark_read(a, MarkReadScope::List(list.id), MarkReadBounds::default())
+                .await
+                .unwrap(),
+            in_list
+        );
+    }
+
+    #[sqlx::test(migrator = "crate::MIGRATOR")]
+    async fn history_lists_read_entries_most_recent_first(pool: sqlx::PgPool) {
+        let store = Store::from_pool(pool);
+        let (a, feed, _) = setup(&store).await;
+        let b = user(&store, "b@example.com").await.id;
+        store
+            .subscribe(b, feed, &NewSubscription::default())
+            .await
+            .unwrap();
+        let now = Utc::now();
+        let ids = store
+            .insert_entries(
+                feed,
+                &(0..5)
+                    .map(|n| item(n, now - Duration::hours(i64::from(n))))
+                    .collect::<Vec<_>>(),
+            )
+            .await
+            .unwrap();
+        let read = EntryStatePatch {
+            read: Some(true),
+            ..Default::default()
+        };
+        // a reads items 3, 0 and 4, in that order (item 3 first, so least
+        // recently); items 1 and 2 stay unread.
+        store
+            .set_entry_state(a, &[ids[3], ids[0], ids[4]], read)
+            .await
+            .unwrap();
+        for (n, minutes) in [(3, 30), (0, 20), (4, 10)] {
+            sqlx::query(
+                "UPDATE entry_states SET read_at = $3 WHERE user_id = $1 AND entry_id = $2",
+            )
+            .bind(a)
+            .bind(ids[n])
+            .bind(now - Duration::minutes(minutes))
+            .execute(&store.pool)
+            .await
+            .unwrap();
+        }
+        let history = EntryQuery {
+            history: true,
+            ..Default::default()
+        };
+        assert_eq!(
+            walk(&store, a, history.clone()).await,
+            ["Item 4", "Item 0", "Item 3"]
+        );
+        // `unread_only` and `oldest_first` don't apply to history.
+        assert_eq!(
+            walk(
+                &store,
+                a,
+                EntryQuery {
+                    unread_only: true,
+                    oldest_first: true,
+                    ..history.clone()
+                }
+            )
+            .await,
+            ["Item 4", "Item 0", "Item 3"]
+        );
+        // Searches within it.
+        assert_eq!(
+            titles(&store, a, "\"Item 0\"", history.clone()).await,
+            ["Item 0"]
+        );
+        // Per user: b has read nothing.
+        assert!(walk(&store, b, history).await.is_empty());
     }
 
     /// An entry with the given fields, `age` minutes old.
@@ -1514,8 +1940,11 @@ mod tests {
         assert!(hidden.summary.read_later_at.is_some());
         // Mark all as read leaves hidden entries alone.
         assert_eq!(
-            store.mark_read(a, MarkReadScope::All, None).await.unwrap(),
-            1
+            store
+                .mark_read(a, MarkReadScope::All, MarkReadBounds::default())
+                .await
+                .unwrap(),
+            vec![ids[2]]
         );
 
         // b's state is untouched.

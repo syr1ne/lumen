@@ -7,8 +7,8 @@ use std::collections::HashMap;
 use axum::{Json, extract::State, http::StatusCode};
 use chrono::{DateTime, Utc};
 use lumen_store::{
-    FolderSettingsPatch, MAX_BULK, MarkReadScope, NewSubscription, StoreError, Subscription,
-    SubscriptionPatch, SubscriptionStats,
+    FolderSettingsPatch, MAX_BULK, MarkReadBounds, MarkReadScope, NewSubscription, StoreError,
+    Subscription, SubscriptionPatch, SubscriptionStats,
 };
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
@@ -254,10 +254,15 @@ pub async fn bulk(
             let feeds = s.store.subscription_feed_ids(me.id, &body.ids).await?;
             let mut marked = 0;
             for feed in feeds {
+                let bounds = MarkReadBounds {
+                    until,
+                    ..Default::default()
+                };
                 marked += s
                     .store
-                    .mark_read(me.id, MarkReadScope::Feed(feed), until)
-                    .await?;
+                    .mark_read(me.id, MarkReadScope::Feed(feed), bounds)
+                    .await?
+                    .len() as u64;
             }
             if marked > 0 {
                 s.events.send(me.id, Event::EntriesBulkChanged);

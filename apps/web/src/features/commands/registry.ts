@@ -166,6 +166,7 @@ export const COMMANDS = [
   { id: "go.all", label: "command.go_all", category: "navigate", keys: ["g a", "g e"] },
   { id: "go.starred", label: "command.go_starred", category: "navigate", keys: ["g s"] },
   { id: "go.later", label: "command.go_later", category: "navigate", keys: ["g l"] },
+  { id: "go.history", label: "command.go_history", category: "navigate", keys: ["g h"] },
   { id: "view.articles", label: "command.view_articles", category: "navigate", keys: ["1"] },
   { id: "view.social", label: "command.view_social", category: "navigate", keys: ["2"] },
   { id: "view.pictures", label: "command.view_pictures", category: "navigate", keys: ["3"] },
@@ -178,12 +179,17 @@ export const COMMANDS = [
   { id: "entry.later", label: "command.toggle_later", category: "entry", keys: ["b"] },
   { id: "entry.browser", label: "command.open_original", category: "entry", keys: ["v"] },
   { id: "entry.full_text", label: "command.full_text", category: "entry", keys: ["f"] },
+  { id: "entry.read_above", label: "command.mark_above_read", category: "entry", keys: [] },
+  { id: "entry.read_below", label: "command.mark_below_read", category: "entry", keys: [] },
   // Timeline
   { id: "timeline.mark_all", label: "command.mark_all_read", category: "timeline", keys: ["shift+a"] },
   { id: "timeline.refresh", label: "command.refresh", category: "timeline", keys: ["r"] },
   { id: "timeline.unread", label: "command.toggle_unread_only", category: "timeline", keys: ["u"] },
   { id: "timeline.search", label: "command.search", category: "timeline", keys: ["/"] },
   { id: "timeline.shorts", label: "command.toggle_shorts", category: "timeline", keys: [] },
+  { id: "timeline.sort", label: "command.toggle_sort", category: "timeline", keys: [] },
+  { id: "timeline.group_date", label: "command.toggle_group_date", category: "timeline", keys: [] },
+  { id: "timeline.masonry", label: "command.toggle_masonry", category: "timeline", keys: [] },
   // Subscriptions
   { id: "sub.edit", label: "command.edit_subscription", category: "subscriptions", keys: ["e"] },
   { id: "sub.unsubscribe", label: "command.unsubscribe", category: "subscriptions", keys: ["mod+backspace"] },
@@ -234,6 +240,7 @@ export const COMMANDS = [
   { id: "app.new_list", label: "command.new_list", category: "app", keys: [] },
   { id: "app.new_smart", label: "command.new_smart_folder", category: "app", keys: [] },
   { id: "app.sign_out", label: "command.sign_out", category: "app", keys: [] },
+  { id: "app.undo", label: "command.undo", category: "app", keys: ["mod+z"] },
   { id: "app.help", label: "command.help", category: "app", keys: ["?"], dialog: "dialog.help-sheet" },
 ] as const satisfies readonly CommandDef[];
 

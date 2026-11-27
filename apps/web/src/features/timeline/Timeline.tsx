@@ -1,3 +1,4 @@
+import { useNavigate } from "@solidjs/router";
 import { createInfiniteQuery, useQueryClient } from "@tanstack/solid-query";
 import { createVirtualizer } from "@tanstack/solid-virtual";
 import {
@@ -15,17 +16,42 @@ import {
   untrack,
 } from "solid-js";
 import type { EntrySummary } from "../../api/client";
-import { fetchEntries, keys, markRead, setEntryState, useLibrary, useSmartFolders } from "../../api/queries";
+import {
+  fetchEntries,
+  fetchEntry,
+  keys,
+  setEntryState,
+  useLibrary,
+  useSmartFolders,
+} from "../../api/queries";
 import { Icon } from "../../components/Icon";
 import { Spinner } from "../../components/Spinner";
 import { toastError } from "../../components/Toasts";
-import { t } from "../../i18n";
+import { locale, t } from "../../i18n";
 import { errorText } from "../../lib/errors";
-import { setShowShorts, setUnreadOnly, showShorts, unreadOnly } from "../../lib/prefs";
-import { type ReaderState, scopeMarkRead, scopeTitle, scopeView, VIEW } from "../layout/state";
-import { newEntries, searchOpen, setNewEntries, setSearchOpen } from "../layout/ui";
+import {
+  groupByDate,
+  hoverDelayMs,
+  markReadOnHover,
+  markReadOnRender,
+  markReadOnScroll,
+  picturesImageOnly,
+  picturesMasonry,
+  setPicturesMasonry,
+  setShowShorts,
+  setSortOrder,
+  setUnreadOnly,
+  showShorts,
+  sortOrder,
+  unreadOnly,
+} from "../../lib/prefs";
+import type { TimelineHandle } from "../commands/commands";
+import { isCollection, type ReaderState, scopeTitle, scopeView, VIEW } from "../layout/state";
+import { arrivals, searchOpen, setSearchOpen } from "../layout/ui";
 import { isShort } from "../media/media";
+import { markAll, markRelative } from "./actions";
 import { PictureTile, Row, SocialCard, VideoTile } from "./Cards";
+import { entriesToMark, newCount, type Placed, type TimelineItem, timelineItems } from "./grouping";
 
 /** The loaded entries of the current timeline query, for keyboard navigation. */
 export type LoadedEntries = () => EntrySummary[];
@@ -54,12 +80,17 @@ function columnsFor(layout: Layout, width: number): number {
   return 1;
 }
 
+/** A picture tile's caption (title and source), in pixels. */
+const CAPTION = 52;
+const HEADER = 40;
+
 export function Timeline(props: {
   state: ReaderState;
-  /** Shares the loaded entries and the header's "mark all as read" (Shift+A runs the same). */
-  onLoaded: (get: LoadedEntries, markAllRead: () => Promise<void>) => void;
+  /** Shares the loaded entries and the list's actions with the commands (Shift+A runs the same). */
+  onLoaded: (handle: TimelineHandle) => void;
 }) {
   const qc = useQueryClient();
+  const navigate = useNavigate();
   const library = useLibrary();
   const smartFolders = useSmartFolders();
   const query = createInfiniteQuery(() => ({
@@ -68,11 +99,30 @@ export function Timeline(props: {
     initialPageParam: undefined as string | undefined,
     getNextPageParam: (last) => last.next_cursor ?? undefined,
   }));
-  const layout = createMemo(() => layoutFor(scopeView(props.state.scope(), library.data)));
+  const scope = () => props.state.scope();
+  const layout = createMemo(() => layoutFor(scopeView(scope(), library.data, smartFolders.data)));
   const all = createMemo(() => query.data?.pages.flatMap((p) => p.entries) ?? []);
   // Shorts stay out of the Videos view unless asked for.
   const entries = createMemo(() =>
     layout() === "videos" && !showShorts() ? all().filter((e) => !isShort(e)) : all(),
+  );
+
+  // Date headers in row and Social lists (not while searching); History
+  // groups by when entries were read.
+  const [now, setNow] = createSignal(new Date());
+  const clock = setInterval(() => setNow(new Date()), 60_000);
+  onCleanup(() => clearInterval(clock));
+  const grouped = () =>
+    groupByDate() &&
+    !props.state.query() &&
+    (layout() === "list" || layout() === "audio" || layout() === "social");
+  const dateOf = (e: EntrySummary) => (scope().kind === "history" ? (e.read_at ?? e.sort_at) : e.sort_at);
+  const items = createMemo<TimelineItem[]>(() =>
+    timelineItems(entries(), grouped(), dateOf, now(), {
+      today: t("timeline.today"),
+      yesterday: t("timeline.yesterday"),
+      locale: locale(),
+    }),
   );
 
   let scroller: HTMLDivElement | undefined;
@@ -84,40 +134,48 @@ export function Timeline(props: {
     onCleanup(() => observer.disconnect());
   });
   const lanes = createMemo(() => columnsFor(layout(), width()));
+  const masonry = () => layout() === "pictures" && picturesMasonry();
+  /** Tiles all the same size (no measuring): videos, and pictures in the square grid. */
+  const fixedGrid = () => layout() === "videos" || (layout() === "pictures" && !picturesMasonry());
   const rowHeight = () => {
+    const column = width() / lanes();
     switch (layout()) {
       case "pictures":
-        return width() / lanes();
+        return column + (picturesImageOnly() ? 0 : CAPTION);
       case "videos":
-        return ((width() / lanes()) * 9) / 16 + 64;
+        return (column * 9) / 16 + 64;
       case "social":
         return 160;
       default:
         return 88;
     }
   };
-  const grid = () => layout() === "pictures" || layout() === "videos";
   const virtual = createVirtualizer({
     get count() {
-      return entries().length;
+      return items().length;
     },
     get lanes() {
       return lanes();
     },
     getScrollElement: () => scroller ?? null,
-    estimateSize: () => rowHeight(),
+    estimateSize: (i) => (items()[i]?.kind === "header" ? HEADER : rowHeight()),
+    getItemKey: (i) => items()[i]?.key ?? i,
     overscan: 10,
   });
   // Grid tiles are sized from the pane: re-measure when it changes (the
   // virtualizer caches sizes per count and lanes, not per estimate).
-  createEffect(on([lanes, layout, width], () => virtual.measure(), { defer: true }));
+  createEffect(
+    on([lanes, layout, width, picturesMasonry, picturesImageOnly, grouped], () => virtual.measure(), {
+      defer: true,
+    }),
+  );
 
   // Load the next page when the last rows come into view, or when filtering
   // (hidden Shorts) left nothing to scroll.
   createEffect(() => {
-    const items = virtual.getVirtualItems();
-    const last = items[items.length - 1];
-    const nearEnd = last ? last.index >= entries().length - 5 : entries().length === 0 && all().length > 0;
+    const shown = virtual.getVirtualItems();
+    const last = shown[shown.length - 1];
+    const nearEnd = last ? last.index >= items().length - 5 : entries().length === 0 && all().length > 0;
     if (nearEnd && query.hasNextPage && !query.isFetchingNextPage) {
       void query.fetchNextPage();
     }
@@ -126,60 +184,116 @@ export function Timeline(props: {
   createEffect(
     on(
       () => JSON.stringify(props.state.filter()),
-      () => scroller?.scrollTo({ top: 0 }),
+      () => {
+        scroller?.scrollTo({ top: 0 });
+        marked.clear();
+      },
       { defer: true },
     ),
   );
   // Keep the keyboard selection in view; only when it changes, so loading
-  // more entries doesn't pull the list back to it.
+  // more entries doesn't pull the list back to it. Fetch the next entry
+  // ahead, so `j` opens it at once.
   createEffect(
     on(
       () => props.state.selectedId(),
       (id) => {
-        const index = untrack(entries).findIndex((e) => e.id === id);
+        const index = untrack(items).findIndex((it) => it.kind === "entry" && it.entry.id === id);
         if (index >= 0) virtual.scrollToIndex(index, { align: "auto" });
+        const list = untrack(entries);
+        const next = list[list.findIndex((e) => e.id === id) + 1];
+        if (id !== undefined && next) {
+          void qc.prefetchQuery({ queryKey: keys.entry(next.id), queryFn: () => fetchEntry(next.id) });
+        }
       },
     ),
   );
 
-  const markAllRead = async () => {
-    const target = scopeMarkRead(props.state.scope());
-    if (!target) {
-      // Smart folders and lists: mark what this list has loaded (1000 at a time).
-      const ids = entries()
-        .filter((e) => !e.read_at)
-        .map((e) => e.id);
-      try {
-        for (let i = 0; i < ids.length; i += 1000) {
-          await setEntryState(qc, ids.slice(i, i + 1000), { read: true });
-        }
-      } catch (err) {
-        toastError(err);
-      }
-      return;
-    }
-    // Only what was loaded: entries that arrived since stay unread.
-    const until = new Date(query.dataUpdatedAt || Date.now()).toISOString();
-    try {
-      await markRead(qc, target, until);
-    } catch (err) {
-      toastError(err);
-    }
+  // Mark read as entries scroll past or (Social, Pictures) once fully shown,
+  // in batches; each entry at most once per list, so marking one unread
+  // again sticks.
+  const marked = new Set<number>();
+  const markBatch = (ids: number[]) => {
+    const fresh = ids.filter((id) => !marked.has(id));
+    if (fresh.length === 0) return;
+    for (const id of fresh) marked.add(id);
+    void setEntryState(qc, fresh, { read: true }).catch(toastError);
   };
-  props.onLoaded(entries, markAllRead);
+  let sweepTimer: ReturnType<typeof setTimeout> | undefined;
+  const renderMarks = () => markReadOnRender() && (layout() === "social" || layout() === "pictures");
+  const sweep = () => {
+    sweepTimer = undefined;
+    if (!scroller) return;
+    const list = items();
+    const rows: Placed[] = [];
+    for (const m of virtual.measurementsCache) {
+      const it = list[m.index];
+      if (it?.kind === "entry")
+        rows.push({ id: it.entry.id, unread: !it.entry.read_at, start: m.start, end: m.end });
+    }
+    markBatch(
+      entriesToMark(rows, scroller.scrollTop, scroller.clientHeight, {
+        onScroll: markReadOnScroll(),
+        onRender: renderMarks(),
+      }),
+    );
+  };
+  const scheduleSweep = () => {
+    if (sweepTimer || !(markReadOnScroll() || renderMarks())) return;
+    sweepTimer = setTimeout(sweep, renderMarks() ? 900 : 400);
+  };
+  onCleanup(() => clearTimeout(sweepTimer));
+  // A list that fits on screen never scrolls: check once it renders.
+  createEffect(on(items, () => untrack(scheduleSweep)));
+
+  // Mark read on hover, after a delay (a real mouse only).
+  let hoverTimer: ReturnType<typeof setTimeout> | undefined;
+  const hoverStart = (e: PointerEvent, entry: EntrySummary) => {
+    clearTimeout(hoverTimer);
+    if (e.pointerType !== "mouse" || !markReadOnHover() || entry.read_at) return;
+    hoverTimer = setTimeout(() => markBatch([entry.id]), hoverDelayMs());
+  };
+  const hoverEnd = () => clearTimeout(hoverTimer);
+  onCleanup(hoverEnd);
+
+  const context = () => ({
+    qc,
+    scope: scope(),
+    searching: !!props.state.query(),
+    oldestFirst: props.state.filter().order === "oldest",
+    loaded: entries(),
+    loadedAt: query.dataUpdatedAt || Date.now(),
+  });
+  const markAllRead = () => markAll(context()).catch(toastError);
+  props.onLoaded({
+    entries,
+    markAllRead,
+    markRelative: (id, above) => markRelative(context(), id, above).catch(toastError),
+    hasMore: () => !!query.hasNextPage,
+  });
+
+  // "N new entries": what arrived for this list since it loaded.
+  const fresh = createMemo(() =>
+    props.state.query() ? 0 : newCount(scope(), library.data, arrivals(), query.dataUpdatedAt),
+  );
   const showNew = () => {
-    setNewEntries(false);
     scroller?.scrollTo({ top: 0 });
     void query.refetch();
   };
+  const collection = () => isCollection(scope());
 
   return (
     <section class="timeline" aria-label={t("timeline.label")}>
       <header class="pane-head">
         <h1 class="pane-title">
           {props.state.query()
-            ? t("timeline.search_results", { q: props.state.query() })
-            : scopeTitle(props.state.scope(), library.data, smartFolders.data)}
+            ? scope().kind === "all"
+              ? t("timeline.search_results", { q: props.state.query() })
+              : t("timeline.search_in", {
+                  q: props.state.query(),
+                  list: scopeTitle(scope(), library.data, smartFolders.data),
+                })
+            : scopeTitle(scope(), library.data, smartFolders.data)}
         </h1>
         <button
           type="button"
@@ -201,13 +315,29 @@ export function Timeline(props: {
             {t("timeline.show_shorts")}
           </button>
         </Show>
-        <Show
-          when={
-            !props.state.query() &&
-            props.state.scope().kind !== "starred" &&
-            props.state.scope().kind !== "later"
-          }
-        >
+        <Show when={layout() === "pictures"}>
+          <button
+            type="button"
+            class="icon-button"
+            aria-pressed={picturesMasonry()}
+            aria-label={t("timeline.masonry")}
+            title={t("timeline.masonry")}
+            onClick={() => setPicturesMasonry(!picturesMasonry())}
+          >
+            <Icon name="masonry" />
+          </button>
+        </Show>
+        <Show when={!props.state.query() && !collection()}>
+          <button
+            type="button"
+            class="icon-button"
+            aria-pressed={sortOrder() === "oldest"}
+            aria-label={t("timeline.oldest_first")}
+            title={sortOrder() === "oldest" ? t("timeline.sorted_oldest") : t("timeline.sorted_newest")}
+            onClick={() => setSortOrder(sortOrder() === "oldest" ? "newest" : "oldest")}
+          >
+            <Icon name={sortOrder() === "oldest" ? "sort-up" : "sort-down"} />
+          </button>
           <button
             type="button"
             class="toggle"
@@ -230,12 +360,16 @@ export function Timeline(props: {
       <Show when={searchOpen() || props.state.query()}>
         <SearchBox state={props.state} />
       </Show>
-      <Show when={newEntries() && !props.state.query()}>
+      <Show when={fresh() !== 0}>
         <button type="button" class="new-entries" onClick={showNew}>
-          {t("timeline.new_entries")}
+          {fresh() === null
+            ? t("timeline.new_entries")
+            : fresh() === 1
+              ? t("timeline.new_entries_one")
+              : t("timeline.new_entries_n", { n: fresh() ?? 0 })}
         </button>
       </Show>
-      <div class="timeline-scroll" ref={scroller}>
+      <div class="timeline-scroll" ref={scroller} onScroll={scheduleSweep}>
         <Show when={query.isPending}>
           <div class="pane-center">
             <Spinner label={t("status.loading")} />
@@ -251,44 +385,67 @@ export function Timeline(props: {
         </Show>
         <Show when={query.isSuccess && entries().length === 0}>
           <div class="pane-center muted">
-            <p>
-              {props.state.query()
-                ? t("timeline.no_results", { q: props.state.query() })
-                : unreadOnly()
-                  ? t("timeline.empty_unread")
-                  : t("timeline.empty")}
-            </p>
+            <p>{emptyText(props.state, library.data?.subscriptions.length === 0)}</p>
+            <Show when={props.state.query() && scope().kind !== "all"}>
+              <button
+                type="button"
+                class="button"
+                onClick={() => navigate(`/?q=${encodeURIComponent(props.state.query())}`)}
+              >
+                {t("timeline.search_everything")}
+              </button>
+            </Show>
           </div>
         </Show>
-        <div class="virtual-space" data-layout={layout()} style={{ height: `${virtual.getTotalSize()}px` }}>
+        <div
+          class="virtual-space"
+          data-layout={layout()}
+          data-masonry={masonry() ? "" : undefined}
+          style={{ height: `${virtual.getTotalSize()}px` }}
+        >
           <For each={virtual.getVirtualItems()}>
-            {(item) => {
-              const entry = () => entries()[item.index];
+            {(row) => {
+              const item = () => items()[row.index];
+              const style = (): JSX.CSSProperties =>
+                lanes() > 1
+                  ? {
+                      transform: `translate(${(row.lane * 100).toString()}%, ${row.start}px)`,
+                      width: `${100 / lanes()}%`,
+                      ...(fixedGrid() && { height: `${row.size}px` }),
+                    }
+                  : { transform: `translateY(${row.start}px)` };
               return (
-                <Show when={entry()}>
-                  {(e) => (
+                <Show when={item()}>
+                  {(it) => (
                     <div
                       class="virtual-row"
-                      data-index={item.index}
+                      data-index={row.index}
                       ref={(el) => {
-                        if (!grid()) queueMicrotask(() => virtual.measureElement(el));
+                        if (!fixedGrid()) queueMicrotask(() => virtual.measureElement(el));
                       }}
-                      style={
-                        grid()
-                          ? {
-                              transform: `translate(${(item.lane * 100).toString()}%, ${item.start}px)`,
-                              width: `${100 / lanes()}%`,
-                              height: `${item.size}px`,
-                            }
-                          : { transform: `translateY(${item.start}px)` }
-                      }
+                      style={style()}
                     >
-                      <Card
-                        layout={layout()}
-                        entry={e()}
-                        selected={props.state.selectedId() === e().id}
-                        onOpen={() => props.state.open(e().id)}
-                      />
+                      <Show
+                        when={
+                          it().kind === "entry" && (it() as Extract<TimelineItem, { kind: "entry" }>).entry
+                        }
+                        fallback={
+                          <h2 class="date-header">
+                            {(it() as Extract<TimelineItem, { kind: "header" }>).label}
+                          </h2>
+                        }
+                      >
+                        {(e) => (
+                          <div onPointerEnter={(ev) => hoverStart(ev, e())} onPointerLeave={hoverEnd}>
+                            <Card
+                              layout={layout()}
+                              entry={e()}
+                              selected={props.state.selectedId() === e().id}
+                              onOpen={() => props.state.open(e().id)}
+                            />
+                          </div>
+                        )}
+                      </Show>
                     </div>
                   )}
                 </Show>
@@ -304,6 +461,23 @@ export function Timeline(props: {
       </div>
     </section>
   );
+}
+
+/** What an empty list says, by what it is. */
+function emptyText(state: ReaderState, noFeeds: boolean): string {
+  const q = state.query();
+  if (q) return t("timeline.no_results", { q });
+  switch (state.scope().kind) {
+    case "starred":
+      return t("timeline.empty_starred");
+    case "later":
+      return t("timeline.empty_later");
+    case "history":
+      return t("timeline.empty_history");
+    default:
+      if (noFeeds) return t("timeline.empty_no_feeds");
+      return unreadOnly() ? t("timeline.empty_unread") : t("timeline.empty");
+  }
 }
 
 function Card(props: { layout: Layout } & Parameters<typeof Row>[0]): JSX.Element {

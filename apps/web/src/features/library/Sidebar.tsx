@@ -433,6 +433,7 @@ export function Sidebar() {
         <NavLink href="/" end icon="all" label={t("nav.all")} count={tree()?.unread ?? 0} />
         <NavLink href="/starred" icon="star" label={t("nav.starred")} />
         <NavLink href="/later" icon="bookmark" label={t("nav.read_later")} />
+        <NavLink href="/history" icon="history" label={t("nav.history")} />
         <div class="sidebar-section">
           <span>{t("nav.smart_folders")}</span>
           <button

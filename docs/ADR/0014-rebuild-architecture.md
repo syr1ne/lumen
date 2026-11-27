@@ -76,6 +76,14 @@ the branch as a reference while it is ported, and is removed before the merge.
 
 ## CI
 
+**Update (2026-11-27):** hosted CI is removed. The repository is private on
+GitHub's free plan, and Actions jobs were refused once the included minutes
+ran out ("recent account payments have failed or your spending limit needs to
+be increased"). `scripts/check.sh` runs the same checks locally (server,
+web, desktop, E2E, Docker image) and releases are built by hand
+(`apps/desktop/README.md`, `apps/server/README.md`). What follows describes the
+workflows as they were.
+
 One workflow per app, each started only by changes to its own folder:
 
 | Workflow | Paths | Runs |

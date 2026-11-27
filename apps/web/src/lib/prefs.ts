@@ -127,6 +127,23 @@ export const [thumbShape, setThumbShape] = pref<ThumbShape>(
   oneOf("square", "original"),
 );
 
+// Timeline (features/timeline)
+export type SortOrder = "newest" | "oldest";
+export const [sortOrder, setSortOrder] = pref<SortOrder>("sortOrder", "newest", oneOf("newest", "oldest"));
+/** Today / Yesterday / date headers in row and Social lists. */
+export const [groupByDate, setGroupByDate] = pref("groupByDate", false, isBool);
+export const [markReadOnScroll, setMarkReadOnScroll] = pref("markReadOnScroll", false, isBool);
+export const [markReadOnHover, setMarkReadOnHover] = pref("markReadOnHover", false, isBool);
+export const [hoverDelayMs, setHoverDelayMs] = pref("hoverDelayMs", 600, inRange(0, 10_000));
+/** Social and Pictures: mark read once fully on screen. */
+export const [markReadOnRender, setMarkReadOnRender] = pref("markReadOnRender", false, isBool);
+/** Social: show long posts whole instead of clamped with "Show more". */
+export const [expandSocial, setExpandSocial] = pref("expandSocial", false, isBool);
+/** Pictures: masonry (true) or a square grid. */
+export const [picturesMasonry, setPicturesMasonry] = pref("picturesMasonry", true, isBool);
+/** Pictures: hide titles and captions. */
+export const [picturesImageOnly, setPicturesImageOnly] = pref("picturesImageOnly", false, isBool);
+
 // Reading
 export const [readerFont, setReaderFont] = pref("readerFont", "", isString);
 export const READER_SIZE = { min: 14, max: 26, fallback: 18 } as const;

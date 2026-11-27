@@ -12,6 +12,7 @@ import "./styles/app.css";
 import "./styles/keyboard.css";
 import "./styles/appearance.css";
 import "./styles/library.css";
+import "./styles/timeline.css";
 import "./styles/media.css";
 
 const root = document.getElementById("root");

@@ -8,7 +8,7 @@ import { Spinner } from "../../components/Spinner";
 import { toast } from "../../components/Toasts";
 import { t } from "../../i18n";
 import { pullPrefs, startPrefSync } from "../../lib/prefsync";
-import { setNewEntries } from "../layout/ui";
+import { noteArrival } from "../layout/ui";
 import { onPlaybackChanged } from "../media/playback";
 import { episode } from "../media/player";
 
@@ -70,7 +70,7 @@ function Live(props: { user: number }) {
         onPlayback: (id) => {
           if (id === undefined || episode()?.entryId !== id) onPlaybackChanged(id);
         },
-        onNewEntries: () => setNewEntries(true),
+        onNewEntries: noteArrival,
         onNotify: (e) =>
           toast({
             title: e.title || t("entry.untitled"),

@@ -17,19 +17,26 @@ import { toast, toastError } from "../../components/Toasts";
 import { t } from "../../i18n";
 import { safeUrl } from "../../lib/html";
 import {
+  groupByDate,
   layout,
+  picturesMasonry,
+  setGroupByDate,
   setLayout,
+  setPicturesMasonry,
   setShowShorts,
   setSidebarHidden,
   setSidebarSide,
+  setSortOrder,
   setTheme,
   setUnreadOnly,
   showShorts,
   sidebarHidden,
   sidebarSide,
+  sortOrder,
   toggleTheme,
   unreadOnly,
 } from "../../lib/prefs";
+import { undoLast } from "../../lib/undo";
 import type { ReaderState } from "../layout/state";
 import {
   drawerOpen,
@@ -80,6 +87,10 @@ export interface TimelineHandle {
   entries: () => EntrySummary[];
   /** The header's "mark all as read" (the same function, so both behave alike). */
   markAllRead: () => Promise<void>;
+  /** Marks everything above (or below) an entry read, with undo. */
+  markRelative: (id: number, above: boolean) => Promise<void>;
+  /** More entries load as the list scrolls. */
+  hasMore: () => boolean;
 }
 
 const phone = () => typeof matchMedia !== "undefined" && matchMedia("(max-width: 700px)").matches;
@@ -151,7 +162,15 @@ export function useCommands(state: ReaderState, timeline: () => TimelineHandle |
     const list = loaded();
     if (list.length === 0) return;
     const index = list.findIndex((e) => e.id === state.selectedId());
+    // Legacy said so at the ends (the last one only when nothing more loads).
+    if (index === 0 && delta < 0) toast({ title: t("timeline.at_first") });
+    else if (index === list.length - 1 && delta > 0 && !timeline()?.hasMore())
+      toast({ title: t("timeline.at_last") });
     openIndex(index < 0 ? 0 : Math.min(list.length - 1, Math.max(0, index + delta)));
+  };
+  const markSide = (above: boolean) => {
+    const e = needEntry();
+    if (e) void timeline()?.markRelative(e.id, above);
   };
   const toggle = (flag: EntryFlag) => {
     const e = needEntry();
@@ -321,6 +340,7 @@ export function useCommands(state: ReaderState, timeline: () => TimelineHandle |
     "go.all": () => navigate("/"),
     "go.starred": () => navigate("/starred"),
     "go.later": () => navigate("/later"),
+    "go.history": () => navigate("/history"),
     "view.articles": view(0),
     "view.social": view(1),
     "view.pictures": view(2),
@@ -331,6 +351,8 @@ export function useCommands(state: ReaderState, timeline: () => TimelineHandle |
     "entry.read": () => toggle("read"),
     "entry.later": () => toggle("read_later"),
     "entry.browser": () => openUrl(needEntry()?.url),
+    "entry.read_above": () => markSide(true),
+    "entry.read_below": () => markSide(false),
     "entry.full_text": () => {
       if (needEntry()) runProvided("entry.full_text");
     },
@@ -362,6 +384,10 @@ export function useCommands(state: ReaderState, timeline: () => TimelineHandle |
     "timeline.unread": () => setUnreadOnly(!unreadOnly()),
     "timeline.search": () => setSearchOpen(true),
     "timeline.shorts": () => setShowShorts(!showShorts()),
+    "timeline.sort": () => setSortOrder(sortOrder() === "oldest" ? "newest" : "oldest"),
+    "timeline.group_date": () => setGroupByDate(!groupByDate()),
+    "timeline.masonry": () => setPicturesMasonry(!picturesMasonry()),
+    "app.undo": () => undoLast(),
     "sub.edit": () => {
       const row = needRow();
       if (row?.kind === "folder") setEditing({ kind: "folder", id: row.id });

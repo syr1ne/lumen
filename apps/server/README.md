@@ -69,3 +69,17 @@ RSSHub; no database), `store` (the only crate with SQL; migrations in
 `crates/store/migrations`), `api` (Axum routes, auth, SSE, OpenAPI), `ai`
 (Phase 5), `server` (configuration, refresh worker, startup). See
 [docs/ARCHITECTURE.md](../../docs/ARCHITECTURE.md).
+
+## Release
+
+There is no hosted CI; run `scripts/check.sh all` from the repository root
+first. Then build and push the multi-arch image by hand:
+
+```sh
+docker buildx build --platform linux/amd64,linux/arm64 \
+  --build-context web=../web \
+  -t ghcr.io/<owner>/lumen-server:X.Y.Z -t ghcr.io/<owner>/lumen-server:latest \
+  --push .
+```
+
+(Run it in `apps/server`, signed in with `docker login ghcr.io`.)

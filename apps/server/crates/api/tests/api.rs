@@ -332,6 +332,142 @@ async fn unauthenticated_requests_are_rejected(pool: sqlx::PgPool) {
     assert_eq!(r.status, StatusCode::UNAUTHORIZED);
 }
 
+/// Titles of every page of `path` (which ends in a query string), two at a time.
+async fn walk_titles(c: &Client, me: &str, path: &str) -> Vec<String> {
+    let mut titles = Vec::new();
+    let mut cursor: Option<String> = None;
+    loop {
+        let url = match &cursor {
+            Some(cur) => format!("{path}&limit=2&cursor={cur}"),
+            None => format!("{path}&limit=2"),
+        };
+        let page = c.send("GET", &url, Some(me), None).await;
+        assert_eq!(page.status, StatusCode::OK, "{:?}", page.body);
+        for e in page.body["entries"].as_array().unwrap() {
+            titles.push(e["title"].as_str().unwrap().to_owned());
+        }
+        match page.body["next_cursor"].as_str() {
+            Some(next) => cursor = Some(next.to_owned()),
+            None => return titles,
+        }
+    }
+}
+
+#[sqlx::test(migrator = "lumen_store::MIGRATOR")]
+async fn order_history_and_mark_read_bounds(pool: sqlx::PgPool) {
+    let c = Client::new(pool);
+    let me = c.signup("me@example.com", json!({})).await.cookie.unwrap();
+    let sub = c
+        .send(
+            "POST",
+            "/api/v1/subscriptions",
+            Some(&me),
+            Some(json!({"url": "https://example.com/feed.xml"})),
+        )
+        .await;
+    let feed_id = sub.body["feed_id"].as_i64().unwrap();
+    // Item 0 is the newest.
+    let items: Vec<NewEntry> = (0..5)
+        .map(|n| NewEntry {
+            guid: format!("g{n}"),
+            dedupe_hash: format!("h{n}"),
+            title: Some(format!("Item {n}")),
+            published_at: Some(chrono::Utc::now() - chrono::Duration::minutes(n)),
+            ..Default::default()
+        })
+        .collect();
+    let ids = c.store.insert_entries(feed_id, &items).await.unwrap();
+
+    // Both orders page through everything once, in opposite orders.
+    let newest = walk_titles(&c, &me, "/api/v1/entries?order=newest").await;
+    assert_eq!(newest, ["Item 0", "Item 1", "Item 2", "Item 3", "Item 4"]);
+    let oldest = walk_titles(&c, &me, "/api/v1/entries?order=oldest").await;
+    assert_eq!(oldest, ["Item 4", "Item 3", "Item 2", "Item 1", "Item 0"]);
+    let bad = c
+        .send("GET", "/api/v1/entries?order=sideways", Some(&me), None)
+        .await;
+    assert!(bad.status.is_client_error());
+
+    // Mark above Item 2 (newest first): exactly the newer ones, returned.
+    let above = c
+        .send(
+            "POST",
+            "/api/v1/entries/mark-read",
+            Some(&me),
+            Some(json!({"scope": "feed", "id": feed_id, "newer_than": ids[2]})),
+        )
+        .await;
+    assert_eq!(above.status, StatusCode::OK, "{:?}", above.body);
+    let mut expected = vec![ids[0], ids[1]];
+    expected.sort_unstable();
+    assert_eq!(above.body["ids"], json!(expected));
+    assert_eq!(above.body["count"], 2);
+    // Below Item 3: only Item 4.
+    let below = c
+        .send(
+            "POST",
+            "/api/v1/entries/mark-read",
+            Some(&me),
+            Some(json!({"scope": "all", "older_than": ids[3]})),
+        )
+        .await;
+    assert_eq!(below.body["ids"], json!([ids[4]]));
+    let unread = walk_titles(&c, &me, "/api/v1/entries?unread=true").await;
+    assert_eq!(unread, ["Item 2", "Item 3"]);
+    // An unknown anchor is "not found"; a scope without its id is invalid.
+    let unknown = c
+        .send(
+            "POST",
+            "/api/v1/entries/mark-read",
+            Some(&me),
+            Some(json!({"scope": "all", "older_than": 999_999})),
+        )
+        .await;
+    assert_eq!(unknown.status, StatusCode::NOT_FOUND);
+    let no_id = c
+        .send(
+            "POST",
+            "/api/v1/entries/mark-read",
+            Some(&me),
+            Some(json!({"scope": "list"})),
+        )
+        .await;
+    assert_eq!(no_id.status, StatusCode::UNPROCESSABLE_ENTITY);
+    let foreign_list = c
+        .send(
+            "POST",
+            "/api/v1/entries/mark-read",
+            Some(&me),
+            Some(json!({"scope": "list", "id": 424_242})),
+        )
+        .await;
+    assert_eq!(foreign_list.status, StatusCode::NOT_FOUND);
+
+    // Undo: mark exactly the returned ids unread again.
+    let undo = c
+        .send(
+            "POST",
+            "/api/v1/entries/state",
+            Some(&me),
+            Some(json!({"ids": above.body["ids"], "read": false})),
+        )
+        .await;
+    assert_eq!(undo.body["ids"], json!(expected));
+
+    // History: the read entry (Item 4), with its own cursor.
+    let history = walk_titles(&c, &me, "/api/v1/entries?history=true&unread=true").await;
+    assert_eq!(history, ["Item 4"]);
+    let smart = c
+        .send(
+            "GET",
+            "/api/v1/entries?history=true&smart_folder_id=1",
+            Some(&me),
+            None,
+        )
+        .await;
+    assert_eq!(smart.status, StatusCode::UNPROCESSABLE_ENTITY);
+}
+
 #[sqlx::test(migrator = "lumen_store::MIGRATOR")]
 async fn library_and_entries(pool: sqlx::PgPool) {
     let c = Client::new(pool);

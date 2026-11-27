@@ -3,6 +3,7 @@
 
 import { createSignal } from "solid-js";
 import type { Pane } from "../commands/registry";
+import type { Arrival } from "../timeline/grouping";
 
 export type Editing = { kind: "subscription"; id: number } | { kind: "folder"; id: number } | undefined;
 
@@ -21,8 +22,12 @@ export const [feedManagerOpen, setFeedManagerOpen] = createSignal(false);
 export const [editing, setEditing] = createSignal<Editing>();
 /** The sidebar drawer on narrow screens. */
 export const [drawerOpen, setDrawerOpen] = createSignal(false);
-/** Entries arrived since the timeline was loaded (shown as a button). */
-export const [newEntries, setNewEntries] = createSignal(false);
+/** Entries that arrived live (the timeline counts those for the list on screen). */
+export const [arrivals, setArrivals] = createSignal<Arrival[]>([]);
+/** Notes an `entries_added` event (the last 200 are kept). */
+export function noteArrival(feedId: number, count: number): void {
+  setArrivals((all) => [...all.slice(-199), { feedId, count, at: Date.now() }]);
+}
 /** The timeline's search box is open. */
 export const [searchOpen, setSearchOpen] = createSignal(false);
 /** The smart folder or list being created ("new") or edited (its id). */

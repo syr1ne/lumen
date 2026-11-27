@@ -15,7 +15,7 @@ How the rebuilt Lumen fits together. The decisions behind it are in
 ```
 
 Every client needs a server. The only contract between them is
-`apps/server/openapi.json`, generated from the server code and checked in CI.
+`apps/server/openapi.json`, generated from the server code and checked by `scripts/check.sh`.
 
 ## Server (`apps/server`)
 
@@ -205,7 +205,7 @@ doesn't hang.
 - **Response headers:** API responses are `no-store`. All responses carry
   `nosniff`, `no-referrer` and `X-Frame-Options: DENY`. The web client is
   served with a strict CSP (`serve.rs`, `WEB_CSP`).
-- **CI** runs `cargo deny` (advisories, licenses, sources).
+- **`scripts/check.sh`** runs `cargo deny` (advisories, licenses, sources) when it is installed.
 - **Still to come:** encrypting secrets at rest arrives with the first secrets
   (AI keys, Phase 5; VAPID, Phase 6).
 
@@ -217,11 +217,11 @@ gzip. It is the only UI: browsers load it from the server
 
 | Folder | Holds |
 |---|---|
-| `src/api` | `schema.d.ts` (generated from `openapi.json`: `pnpm gen:api`; CI checks it), the openapi-fetch client, the transport, query keys, shared queries and mutations (`queries.ts`), live events, the desktop shell's commands and state (`desktop.ts`) |
+| `src/api` | `schema.d.ts` (generated from `openapi.json`: `pnpm gen:api`; `scripts/check.sh` checks it), the openapi-fetch client, the transport, query keys, shared queries and mutations (`queries.ts`), live events, the desktop shell's commands and state (`desktop.ts`) |
 | `src/features` | `auth` (sign-in, setup, the desktop connect page), `layout` (the three panes and URL state), `library` (sidebar with context menus and multi-select, feed, folder, list and move dialogs, the lazy-loaded feed manager, undo actions), `timeline`, `reader`, `media` (the podcast player with Media Session and synced playback, the lazy full-screen player, lightbox and transcript, video embeds, feed HTML preparation), `rules` (rules, conditions, smart folders), `public` (a shared list's page), `settings` (one file per tab), `commands` (shortcuts, palette, help) |
 | `src/components` | Shared UI: dialog, confirmation, context menu (`Menu.tsx`: right-click, long-press, menu key; roving focus; mirror-safe placement), form status, toasts, icons, spinner |
 | `src/lib` | Preferences (`prefs.ts`) and their storage and account sync (`storage.ts`, `prefsync.ts`), appearance (`appearance.ts`), Spotlight, reorderable cell rows (`cells.ts`), shortcut matching and rebinding rules (conflicts, swap, replace), error text, HTML escaping and safe links |
-| `src/i18n`, `locales/` | `t()` and the English, Simplified Chinese and Japanese strings (CI checks the keys match) |
+| `src/i18n`, `locales/` | `t()` and the English, Simplified Chinese and Japanese strings (`pnpm check:locales` checks the keys match) |
 
 - **Transport.** Every request goes through one function. In browsers it is
   `fetch` on the same origin with the session cookie. In the desktop shell
@@ -232,7 +232,11 @@ gzip. It is the only UI: browsers load it from the server
     copy and the sidebar counts at once, and refetch if the server refuses.
   - **Live events:** they refetch counts and open entries, but only mark
     lists stale, so the list being read never shifts. New entries show a
-    button instead.
+    button instead, counting the `entries_added` events for the list on
+    screen since it loaded.
+  - **Undo:** `lib/undo.ts` keeps one stack (20 deep) for toast Undo
+    buttons and ⌘Z; each undo runs once. Mark-read undo uses the ids
+    `POST /entries/mark-read` returns, so it unmarks exactly what changed.
   - **UI state** (dialogs, drawer, preferences) is in Solid signals.
   - **Preferences** are read from localStorage (instant first paint, works
     offline) and synced to the account: everything written through
@@ -250,7 +254,7 @@ gzip. It is the only UI: browsers load it from the server
     in its own `<style>`; opening the app with `?safe` keeps it off for the
     session.
 - **URL.** The scope is in the path (`/`, `/feed/:id`, `/folder/:id`,
-  `/starred`, `/later`) and the open entry in `?entry=`. Back, forward and
+  `/starred`, `/later`, `/history`) and the open entry in `?entry=`. Back, forward and
   links all work.
 - **Layouts.** CSS picks the arrangement from `data-layout`, `data-side`
   and `data-reading`:

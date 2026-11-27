@@ -43,8 +43,8 @@ Every setting is listed in [apps/server/README.md](apps/server/README.md).
 
 ## Desktop app
 
-Build it from [apps/desktop](apps/desktop/README.md); tagged releases
-(`desktop-v…`) will publish installers. On first start it asks for your
+Build it from [apps/desktop](apps/desktop/README.md) (installers are built
+by hand; see its Release section). On first start it asks for your
 server's address; your sign-in is kept in the system keychain.
 
 ## Moving in

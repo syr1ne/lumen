@@ -5,7 +5,9 @@ use axum::{
     extract::{Path, Query, State},
 };
 use chrono::{DateTime, Utc};
-use lumen_store::{Entry, EntryQuery, EntryStatePatch, EntrySummary, MarkReadScope, search_text};
+use lumen_store::{
+    Entry, EntryQuery, EntryStatePatch, EntrySummary, MarkReadBounds, MarkReadScope, search_text,
+};
 use serde::{Deserialize, Serialize};
 use utoipa::{IntoParams, ToSchema};
 
@@ -22,6 +24,15 @@ const DEFAULT_PAGE: i64 = 50;
 const MAX_PAGE: i64 = 200;
 /// Most ids one state change may name.
 const MAX_IDS: usize = 1000;
+
+/// Timeline order.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum EntryOrder {
+    #[default]
+    Newest,
+    Oldest,
+}
 
 #[derive(Debug, Default, Deserialize, IntoParams)]
 #[into_params(parameter_in = Query)]
@@ -42,16 +53,26 @@ pub struct EntryListQuery {
     pub starred: bool,
     #[serde(default)]
     pub read_later: bool,
+    /// History: only entries you have read, most recently read first.
+    /// Combines with the other filters and `q`; `unread` and `order` don't
+    /// apply, and the cursor follows the read time.
+    #[serde(default)]
+    pub history: bool,
+    /// `newest` first (default) or `oldest` first, by the timeline time
+    /// (`sort_at`, then `id`). The cursor follows the order, so pass the
+    /// same order with every page.
+    #[param(inline)]
+    pub order: Option<EntryOrder>,
     /// Search text. Narrows the list chosen by the other filters (feed,
-    /// folder, view, starred, read later) and keeps its newest-first order,
+    /// folder, view, starred, read later, history) and keeps its order,
     /// so `cursor` pages through the results. Whole words in title, author,
     /// summary and content, with web-search syntax: `"a phrase"`, `or`,
     /// `-word`. No prefix matching. Text with Chinese, Japanese or Korean
     /// also matches substrings of the title and summary. Trimmed and cut to
     /// 200 characters; empty means no search.
     pub q: Option<String>,
-    /// A smart folder's timeline. Combines only with `unread`, `cursor` and
-    /// `limit`. Its pages are filled by checking at most 5,000 entries per
+    /// A smart folder's timeline. Combines only with `unread`, `order`,
+    /// `cursor` and `limit`. Its pages are filled by checking at most 5,000 entries per
     /// request, so a page can be shorter than `limit` (even empty) and still
     /// have a `next_cursor`: keep paging until it is absent.
     pub smart_folder_id: Option<i64>,
@@ -64,7 +85,8 @@ pub struct EntryListQuery {
 #[derive(Debug, Serialize, ToSchema)]
 pub struct EntryPage {
     pub entries: Vec<EntrySummary>,
-    /// Pass as `cursor` for the next (older) page; absent on the last page.
+    /// Pass as `cursor` for the next page (older ones, newer ones when
+    /// oldest first); absent on the last page.
     pub next_cursor: Option<String>,
 }
 
@@ -92,21 +114,32 @@ pub enum MarkReadKind {
     Feed,
     Folder,
     View,
+    List,
 }
 
 #[derive(Debug, Deserialize, ToSchema)]
 pub struct MarkRead {
     pub scope: MarkReadKind,
-    /// The feed id, folder id or view number; not used with `all`.
+    /// The feed id, folder id, view number or list id; not used with `all`.
     pub id: Option<i64>,
     /// Only entries up to this time: pass when the list was loaded, so
     /// entries that arrived since stay unread.
     pub until: Option<DateTime<Utc>>,
+    /// Only entries older than this entry in timeline order (`sort_at`,
+    /// then `id`), as listed newest first: "mark below as read" (above when
+    /// the list is oldest first). The entry itself is left alone.
+    pub older_than: Option<i64>,
+    /// Only entries newer than this entry in timeline order: "mark above as
+    /// read" (below when the list is oldest first).
+    pub newer_than: Option<i64>,
 }
 
 #[derive(Debug, Serialize, ToSchema)]
 pub struct MarkedRead {
     pub count: u64,
+    /// The entries this marked read (those already read are left out), so
+    /// an undo can mark exactly these unread again.
+    pub ids: Vec<i64>,
 }
 
 /// A cursor is `<sort_at in microseconds>_<id>`.
@@ -121,7 +154,10 @@ pub(crate) fn decode_cursor(cursor: &str) -> ApiResult<(DateTime<Utc>, i64)> {
     Ok((at, id.parse().map_err(|_| bad())?))
 }
 
-/// The timeline, newest first, a page at a time; with `q`, a search within it.
+/// The timeline, a page at a time; with `q`, a search within it.
+///
+/// Newest first unless `order=oldest`; with `history`, the entries you have
+/// read, most recently read first.
 #[utoipa::path(get, path = "/api/v1/entries", tag = "entries", params(EntryListQuery),
     responses((status = 200, body = EntryPage), (status = 404, body = ErrorBody),
         (status = 422, body = ErrorBody)))]
@@ -139,15 +175,17 @@ pub async fn list_entries(
             || q.view.is_some()
             || q.starred
             || q.read_later
+            || q.history
             || search.is_some()
         {
             return Err(ApiError::invalid(
-                "a smart folder can only be combined with unread",
+                "a smart folder can only be combined with unread and order",
             ));
         }
         let before = q.cursor.as_deref().map(decode_cursor).transpose()?;
         let size = usize::try_from(limit).unwrap_or(1);
-        let mut page = smart_folders::page(&s, me.id, id, q.unread, before, size).await?;
+        let oldest = q.order == Some(EntryOrder::Oldest);
+        let mut page = smart_folders::page(&s, me.id, id, q.unread, oldest, before, size).await?;
         rewrite_summaries(&s, me.id, &mut page.entries).await?;
         return Ok(Json(page));
     }
@@ -165,18 +203,30 @@ pub async fn list_entries(
         starred_only: q.starred,
         read_later_only: q.read_later,
         search,
+        oldest_first: q.order == Some(EntryOrder::Oldest),
+        history: q.history,
         before: q.cursor.as_deref().map(decode_cursor).transpose()?,
         // One extra row tells whether another page exists.
         limit: limit + 1,
         // The All timelines (everything, or one view) leave out feeds hidden
         // from them; a feed, folder or list shows all of its own.
-        skip_hidden_from_all: q.feed_id.is_none() && q.folder_id.is_none() && q.list_id.is_none(),
+        // History lists everything read, hidden from All or not.
+        skip_hidden_from_all: q.feed_id.is_none()
+            && q.folder_id.is_none()
+            && q.list_id.is_none()
+            && !q.history,
     };
     let mut entries = s.store.entries(me.id, &query).await?;
     let more = entries.len() as i64 > limit;
     entries.truncate(usize::try_from(limit).unwrap_or(usize::MAX));
     let next_cursor = more
-        .then(|| entries.last().map(|e| encode_cursor(e.sort_at, e.id)))
+        .then(|| {
+            entries.last().map(|e| {
+                // History pages by read time (always set there).
+                let at = if q.history { e.read_at } else { None };
+                encode_cursor(at.unwrap_or(e.sort_at), e.id)
+            })
+        })
         .flatten();
     rewrite_summaries(&s, me.id, &mut entries).await?;
     Ok(Json(EntryPage {
@@ -229,12 +279,15 @@ pub async fn set_state(
     Ok(Json(StateChanged { ids }))
 }
 
-/// Mark everything in a scope as read.
+/// Mark everything in a scope as read, or everything above or below an entry.
 ///
-/// `all` and `view` leave out feeds hidden from the All timelines, as those
-/// timelines do.
+/// Answers with the ids it changed, so the client can undo exactly those
+/// (`POST /entries/state` with `read: false`). `older_than` / `newer_than`
+/// name an entry you can see (404 otherwise). `all` and `view` leave out
+/// feeds hidden from the All timelines, as those timelines do.
 #[utoipa::path(post, path = "/api/v1/entries/mark-read", tag = "entries", request_body = MarkRead,
-    responses((status = 200, body = MarkedRead), (status = 422, body = ErrorBody)))]
+    responses((status = 200, body = MarkedRead), (status = 404, body = ErrorBody),
+        (status = 422, body = ErrorBody)))]
 pub async fn mark_read(
     State(s): State<AppState>,
     me: CurrentUser,
@@ -254,12 +307,35 @@ pub async fn mark_read(
                 .filter(|v| (0..=5).contains(v))
                 .ok_or_else(|| ApiError::invalid("view must be 0 to 5"))?,
         ),
+        MarkReadKind::List => {
+            let id = need_id()?;
+            // Someone else's list is "not found", like its timeline.
+            s.store.list(me.id, id).await?;
+            MarkReadScope::List(id)
+        }
     };
-    let count = s.store.mark_read(me.id, scope, body.until).await?;
-    if count > 0 {
+    let older_than = match body.older_than {
+        Some(id) => Some(s.store.entry_key(me.id, id).await?),
+        None => None,
+    };
+    let newer_than = match body.newer_than {
+        Some(id) => Some(s.store.entry_key(me.id, id).await?),
+        None => None,
+    };
+    let bounds = MarkReadBounds {
+        until: body.until,
+        older_than,
+        newer_than,
+    };
+    let mut ids = s.store.mark_read(me.id, scope, bounds).await?;
+    ids.sort_unstable();
+    if !ids.is_empty() {
         s.events.send(me.id, Event::EntriesBulkChanged);
     }
-    Ok(Json(MarkedRead { count }))
+    Ok(Json(MarkedRead {
+        count: ids.len() as u64,
+        ids,
+    }))
 }
 
 #[cfg(test)]
