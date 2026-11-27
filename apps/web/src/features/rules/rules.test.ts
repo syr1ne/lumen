@@ -1,6 +1,5 @@
 import { describe, expect, it } from "vitest";
 import type { Condition } from "../../api/client";
-import { addressProblem, cleanAddress, listAddress, shareUrl, suggestAddress } from "../library/share";
 import {
   cleanConditions,
   FIELDS,
@@ -133,38 +132,5 @@ describe("open modes", () => {
     expect(takeOpenMode({ id: 1, open_mode: "website" })).toBeUndefined();
     expect(takeOpenMode({ id: 2, open_mode: null })).toBeUndefined();
     expect(takeOpenMode({ id: 3, open_mode: "full_text" })).toBe("full_text");
-  });
-});
-
-describe("list addresses", () => {
-  it("are checked as the server checks them", () => {
-    expect(addressProblem("my-picks")).toBeUndefined();
-    expect(addressProblem(" My-Picks ")).toBeUndefined();
-    expect(cleanAddress(" My-Picks ")).toBe("my-picks");
-    expect(addressProblem("ab")).toBe("length");
-    expect(addressProblem("a".repeat(41))).toBe("length");
-    expect(addressProblem("my picks")).toBe("chars");
-    expect(addressProblem("café")).toBe("chars");
-    expect(addressProblem("-abc")).toBe("hyphens");
-    expect(addressProblem("abc-")).toBe("hyphens");
-    expect(addressProblem("a--b")).toBe("hyphens");
-    expect(addressProblem("admin")).toBe("reserved");
-    expect(addressProblem("RSS")).toBe("reserved");
-  });
-
-  it("are suggested from the title", () => {
-    expect(suggestAddress("Morning Reads!")).toBe("morning-reads");
-    expect(suggestAddress("  Café  Crème ")).toBe("cafe-creme");
-    expect(suggestAddress("日本語")).toBe("");
-    expect(suggestAddress("x".repeat(60))).toHaveLength(40);
-    expect(suggestAddress(`${"a".repeat(39)} b`)).toBe("a".repeat(39));
-  });
-
-  it("link to the chosen address first", () => {
-    const random = { share_slug: "Rand0mRand0mRand0mRand", custom_slug: null };
-    expect(listAddress(random)).toBe("Rand0mRand0mRand0mRand");
-    expect(shareUrl({ ...random, custom_slug: "picks" }, "https://r.example")).toBe(
-      "https://r.example/l/picks",
-    );
   });
 });

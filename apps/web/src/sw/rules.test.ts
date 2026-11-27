@@ -8,7 +8,7 @@ describe("what the service worker caches", () => {
       "/api/v1/library",
       "/api/v1/entries",
       "/api/v1/entries/42",
-      "/api/v1/smart-folders/counts",
+      "/api/v1/playback",
       "/api/v1/account/preferences",
     ])
       expect(isCacheableApi(p), p).toBe(true);
@@ -28,7 +28,6 @@ describe("what the service worker caches", () => {
     expect(routeFor("POST", "/api/v1/entries/state", "cors")).toBe("pass");
     expect(routeFor("GET", "/api/v1/events", "cors")).toBe("pass");
     expect(routeFor("GET", "/feed/3", "navigate")).toBe("navigate");
-    expect(routeFor("GET", "/l/news/feed.xml", "navigate")).toBe("pass");
     expect(routeFor("GET", "/assets/index-abc.js", "cors")).toBe("asset");
     expect(routeFor("GET", "/sw.js", "same-origin")).toBe("pass");
   });

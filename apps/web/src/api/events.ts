@@ -95,10 +95,7 @@ export function connectLiveEvents(
     if (pending.has("details")) void qc.invalidateQueries({ queryKey: keys.allEntryDetails });
     // An entry's highlights and the Highlights view (features/highlights).
     if (pending.has("highlights")) void qc.invalidateQueries({ queryKey: ["highlights"] });
-    if (pending.has("library")) {
-      void qc.invalidateQueries({ queryKey: keys.library });
-      void qc.invalidateQueries({ queryKey: keys.smartCounts });
-    }
+    if (pending.has("library")) void qc.invalidateQueries({ queryKey: keys.library });
     pending.clear();
   };
   const dispatch = (event: LiveEvent) => {

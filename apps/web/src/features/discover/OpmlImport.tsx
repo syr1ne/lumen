@@ -4,7 +4,7 @@
 // feeds.
 
 import { useQueryClient } from "@tanstack/solid-query";
-import { createEffect, createMemo, createSignal, For, onMount, Show } from "solid-js";
+import { createEffect, createMemo, createSignal, For, Show } from "solid-js";
 import { api, type Schemas, unwrap } from "../../api/client";
 import { keys } from "../../api/queries";
 import { FormStatus } from "../../components/FormStatus";
@@ -27,12 +27,7 @@ import {
 
 type Report = Schemas["ImportReport"];
 
-export function OpmlImport(props: {
-  /** Download and preview this address at once. */
-  url?: string;
-  /** Called after an import. */
-  onDone?: (report: Report) => void;
-}) {
+export function OpmlImport() {
   const qc = useQueryClient();
   const [preview, setPreview] = createSignal<OpmlPreview>();
   const [chosen, setChosen] = createSignal<ReadonlySet<string>>(new Set());
@@ -78,17 +73,12 @@ export function OpmlImport(props: {
       setReport(r);
       await qc.invalidateQueries({ queryKey: keys.library });
       toast({ title: t("opml.imported", { n: r.added }) });
-      props.onDone?.(r);
     });
-
-  onMount(() => {
-    if (props.url) void load({ url: props.url });
-  });
 
   const total = () => preview()?.feeds.length ?? 0;
   return (
     <div class="opml-import stack">
-      <Show when={!props.url && !preview()}>
+      <Show when={!preview()}>
         <div class="row">
           <label class="button file-button">
             {busy() ? t("status.loading") : t("settings.opml_import")}
@@ -125,9 +115,6 @@ export function OpmlImport(props: {
             {t("opml.load")}
           </button>
         </form>
-      </Show>
-      <Show when={props.url && busy() && !preview()}>
-        <p class="muted">{t("status.loading")}</p>
       </Show>
       <FormStatus error={error()} />
       <Show when={preview()}>

@@ -79,7 +79,6 @@ describe("buildTree", () => {
   it("nests folders and rolls unread counts up", () => {
     const lib: Library = {
       folders: [folder(1, null), folder(2, 1), folder(3, 99)],
-      lists: [],
       subscriptions: [sub(1, 2, 3), sub(2, 1, 1), sub(3, null, 5), sub(4, 42, 2)],
     };
     const tree = buildTree(lib);

@@ -25,7 +25,6 @@ const folder = (id: number, parent: number | null) => ({
 
 const library = {
   folders: [folder(1, null), folder(2, 1), folder(3, null)],
-  lists: [],
   subscriptions: [sub(10, 1, VIEW.audio), sub(11, 2, VIEW.audio), sub(12, 3, VIEW.audio), sub(13, 3, 0)],
 } as unknown as Library;
 

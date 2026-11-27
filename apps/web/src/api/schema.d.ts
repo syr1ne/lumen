@@ -32,7 +32,7 @@ export interface paths {
         /**
          * Delete your account and everything in it.
          * @description Needs the current password. Your subscriptions, folders, saved entries,
-         *     rules, lists and settings go; the last admin can't leave until another
+         *     rules and settings go; the last admin can't leave until another
          *     account is made admin. Signs out everywhere.
          */
         post: operations["delete_account"];
@@ -72,8 +72,7 @@ export interface paths {
         /**
          * Download everything in your account as one JSON file.
          * @description Subscriptions (also as OPML), folders, starred and read-later entries,
-         *     rules, smart folders, lists, preferences and highlights. Limited to a few exports an
-         *     hour.
+         *     rules, preferences and highlights. Limited to a few exports an hour.
          */
         get: operations["export"];
         put?: never;
@@ -772,137 +771,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/v1/lists": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** Your lists, in order. */
-        get: operations["list_lists"];
-        put?: never;
-        /** Create a list. It starts private, unless `is_public` is set. */
-        post: operations["create_list"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/lists/{id}": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get: operations["get_list"];
-        put?: never;
-        post?: never;
-        /** Delete a list. Its feeds and your subscriptions stay. */
-        delete: operations["delete_list"];
-        options?: never;
-        head?: never;
-        /** Rename, describe, reorder, picture, or make a list public or private. */
-        patch: operations["update_list"];
-        trace?: never;
-    };
-    "/api/v1/lists/{id}/address": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        /**
-         * Choose the list's public address (`/l/{slug}`), or remove it with
-         *     `null`. The random link keeps working; a previous chosen address stops
-         *     working at once. 409 when another list has it.
-         */
-        put: operations["set_address"];
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/lists/{id}/feeds": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * Add feeds to the end of a list. Each must be a feed you follow; feeds
-         *     already in the list are skipped.
-         */
-        post: operations["add_feeds"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/lists/{id}/feeds/order": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        /**
-         * Reorder a list's feeds: the feeds named come first, in that order; the
-         *     rest follow as they were. Ids not in the list are ignored.
-         */
-        put: operations["reorder_feeds"];
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/lists/{id}/feeds/{feed_id}": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        post?: never;
-        /** Take a feed out of a list (your subscription stays). */
-        delete: operations["remove_feed"];
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/lists/{id}/slug": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** Give the list a new public link; the old one stops working at once. */
-        post: operations["regenerate_slug"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/api/v1/meta": {
         parameters: {
             query?: never;
@@ -1046,98 +914,6 @@ export interface paths {
         get: operations["image"];
         put?: never;
         post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/public/lists/{slug}": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * A public list, its feeds and its newest entries. No sign-in needed; the
-         *     list must be public.
-         */
-        get: operations["public_list"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/public/lists/{slug}/feed.json": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** The list's newest entries as a JSON Feed 1.1, to follow in any reader. */
-        get: operations["public_list_json"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/public/lists/{slug}/feed.xml": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** The list's newest entries as an RSS 2.0 feed, to follow in any reader. */
-        get: operations["public_list_rss"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/public/lists/{slug}/opml": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** The list's feeds as OPML, to import into any reader. */
-        get: operations["public_list_opml"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/public/lists/{slug}/subscribe": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * Follow every feed in someone's public list that you don't follow yet.
-         *     New subscriptions go to the top level in the list's view; the server's
-         *     per-account feed limit applies (feeds past it are reported as failed).
-         */
-        post: operations["subscribe_all"];
         delete?: never;
         options?: never;
         head?: never;
@@ -1478,65 +1254,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/v1/smart-folders": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** Your smart folders in sidebar order. */
-        get: operations["list_smart_folders"];
-        put?: never;
-        post: operations["create_smart_folder"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/smart-folders/counts": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * Unread counts of your smart folders. Separate from the library so the
-         *     library stays cheap: fetch this when smart folders are shown, and again
-         *     after entry events. Folders with conditions check at most the newest
-         *     1,000 unread candidates each (`exact` is false when there were more).
-         */
-        get: operations["smart_folder_counts"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/smart-folders/{id}": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get: operations["get_smart_folder"];
-        /**
-         * Replace a smart folder. Send the `updated_at` you loaded: if it changed
-         *     since, the answer is 409 (`stale`) and nothing is saved.
-         */
-        put: operations["update_smart_folder"];
-        post?: never;
-        delete: operations["delete_smart_folder"];
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/api/v1/subscriptions": {
         parameters: {
             query?: never;
@@ -1848,12 +1565,10 @@ export interface components {
             format: string;
             /** @description Highlighted passages with their notes and entries, newest first. */
             highlights: components["schemas"]["ListedHighlight"][];
-            lists: components["schemas"]["ExportList"][];
             preferences: components["schemas"]["Preferences"];
             rules: components["schemas"]["Rule"][];
             /** @description Starred and read-later entries, most recently saved first. */
             saved_entries: components["schemas"]["SavedEntry"][];
-            smart_folders: components["schemas"]["SmartFolder"][];
             subscriptions: components["schemas"]["Subscription"][];
             /** @description The subscriptions as an OPML document (as `GET /api/v1/opml`). */
             subscriptions_opml: string;
@@ -2013,10 +1728,6 @@ export interface components {
             created_at: string;
             email: string;
             name: string;
-        };
-        /** @description A list with its feeds' addresses (feed ids mean nothing elsewhere). */
-        ExportList: components["schemas"]["List"] & {
-            feed_urls: string[];
         };
         FeedCandidate: {
             title?: string | null;
@@ -2354,84 +2065,10 @@ export interface components {
             /** Format: int64 */
             used_by?: number | null;
         };
-        /** @description Folders, subscriptions and lists in one response, for the sidebar. */
+        /** @description Folders and subscriptions in one response, for the sidebar. */
         Library: {
             folders: components["schemas"]["Folder"][];
-            lists: components["schemas"]["LibraryList"][];
             subscriptions: components["schemas"]["Subscription"][];
-        };
-        /** @description A list with its unread count. */
-        LibraryList: components["schemas"]["List"] & {
-            /**
-             * Format: int64
-             * @description Unread entries in the list's feeds that you follow (what its timeline
-             *     shows); the sum of those subscriptions' unread counts.
-             */
-            unread_count: number;
-        };
-        /** @description A list as its owner sees it. */
-        List: {
-            /** Format: date-time */
-            created_at: string;
-            /**
-             * @description The address the owner chose (`/l/{custom_slug}`), which works next to
-             *     the random one while the list is public.
-             */
-            custom_slug?: string | null;
-            description: string;
-            /** @description The list's feeds (`feeds.id`, a subscription's `feed_id`) in order. */
-            feed_ids: number[];
-            /** Format: int64 */
-            id: number;
-            /** @description A picture for the public page and its feeds (https). */
-            image_url?: string | null;
-            /** @description Whether the public pages (`/api/v1/public/lists/{share_slug}`) answer. */
-            is_public: boolean;
-            /**
-             * @description The random token in the public link. Regenerating it retires the old
-             *     link.
-             */
-            share_slug: string;
-            /** Format: double */
-            sort_order: number;
-            title: string;
-            /** Format: date-time */
-            updated_at: string;
-            /**
-             * Format: int32
-             * @description The view its timeline opens in: 0 articles, 1 social, 2 pictures,
-             *     3 videos, 4 audio, 5 notifications.
-             */
-            view_type: number;
-        };
-        /** @description The address a list's owner chooses for its public page. */
-        ListAddress: {
-            /**
-             * @description 3 to 40 lower-case letters, digits and single hyphens, not starting
-             *     or ending with one (upper case is lowered); some words are reserved.
-             *     `null` or `""` removes it (the random link keeps working).
-             */
-            slug?: string | null;
-        };
-        ListFeeds: {
-            /** @description Feed ids (a subscription's `feed_id`). */
-            feed_ids: number[];
-        };
-        /** @description A partial update; a missing field is left as it is. */
-        ListPatchBody: {
-            description?: string | null;
-            /** @description A picture for the public page (`https`); `null` or `""` removes it. */
-            image_url?: string | null;
-            /** @description Turn the public link on or off. */
-            is_public?: boolean | null;
-            /**
-             * Format: double
-             * @description Position among your lists.
-             */
-            sort_order?: number | null;
-            title?: string | null;
-            /** Format: int32 */
-            view_type?: number | null;
         };
         /** @description A highlight with the entry it belongs to (the Highlights view). */
         ListedHighlight: components["schemas"]["Highlight"] & {
@@ -2447,7 +2084,7 @@ export interface components {
         MarkRead: {
             /**
              * Format: int64
-             * @description The feed id, folder id, view number or list id; not used with `all`.
+             * @description The feed id, folder id or view number; not used with `all`.
              */
             id?: number | null;
             /**
@@ -2472,7 +2109,7 @@ export interface components {
             until?: string | null;
         };
         /** @enum {string} */
-        MarkReadKind: "all" | "feed" | "folder" | "view" | "list";
+        MarkReadKind: "all" | "feed" | "folder" | "view";
         MarkedRead: {
             /** Format: int64 */
             count: number;
@@ -2511,21 +2148,6 @@ export interface components {
              */
             expires_in_days?: number | null;
             note?: string;
-        };
-        NewListBody: {
-            /** @description At most 2000 characters. */
-            description?: string;
-            /** @description A picture for the public page and its feeds: an `https` address. */
-            image_url?: string | null;
-            /** @description Whether the public link works (default false). */
-            is_public?: boolean;
-            /** @description 1 to 200 characters. */
-            title: string;
-            /**
-             * Format: int32
-             * @description 0 articles, 1 social, 2 pictures, 3 videos, 4 audio, 5 notifications.
-             */
-            view_type?: number;
         };
         NewSubscriptionBody: {
             /** Format: int64 */
@@ -2618,8 +2240,8 @@ export interface components {
             /** @description The OPML document (at most 5 MB)… */
             opml?: string | null;
             /**
-             * @description …or its address, downloaded now (a public Lumen list's page works
-             *     too; at most 5 MB, through the SSRF guard).
+             * @description …or its address, downloaded now (at most 5 MB, through the SSRF
+             *     guard).
              */
             url?: string | null;
         };
@@ -2769,46 +2391,6 @@ export interface components {
         };
         ProfilePatch: {
             name: string;
-        };
-        PublicEntry: {
-            feed_title: string;
-            /** Format: date-time */
-            published_at?: string | null;
-            /** @description Plain text. */
-            summary?: string | null;
-            title?: string | null;
-            url?: string | null;
-        };
-        PublicFeed: {
-            /**
-             * @description The address to follow it at in any reader; absent for a page-to-feed
-             *     feed, which only works in Lumen (`site_url` is its page).
-             */
-            feed_url?: string | null;
-            site_url?: string | null;
-            /** @description The feed's own title, else its address. */
-            title: string;
-        };
-        /** @description A public list and a page of its newest entries. */
-        PublicListPage: {
-            /** @description The address its owner chose, if any: the one to link to. */
-            address?: string | null;
-            description: string;
-            /** @description Newest first, 50 at a time. */
-            entries: components["schemas"]["PublicEntry"][];
-            /** @description The list's feeds, in the owner's order. */
-            feeds: components["schemas"]["PublicFeed"][];
-            /** @description The list's picture (`https`), if it has one. */
-            image_url?: string | null;
-            /** @description Pass as `cursor` for the next (older) page; absent on the last page. */
-            next_cursor?: string | null;
-            title: string;
-            /**
-             * Format: int32
-             * @description The view the owner reads it in: 0 articles, 1 social, 2 pictures,
-             *     3 videos, 4 audio, 5 notifications.
-             */
-            view_type: number;
         };
         /** @description A browser that receives pushes, as its owner sees it (no keys). */
         PushDevice: {
@@ -3350,89 +2932,9 @@ export interface components {
             token?: string | null;
             user: components["schemas"]["User"];
         };
-        /** @description A smart folder. */
-        SmartFolder: {
-            /** Format: date-time */
-            created_at: string;
-            /** Format: int64 */
-            id: number;
-            name: string;
-            /**
-             * Format: int64
-             * @description The folder it sits in, in the sidebar; `null` for the top level.
-             */
-            parent_folder_id?: number | null;
-            query: components["schemas"]["SmartQuery"];
-            /** Format: double */
-            sort_order: number;
-            /**
-             * Format: date-time
-             * @description Also the version: send it back as `updated_at` when saving.
-             */
-            updated_at: string;
-        };
-        /** @description A smart folder to create, or to replace an existing one with. */
-        SmartFolderBody: {
-            /** @description 1 to 200 characters. */
-            name: string;
-            /**
-             * Format: int64
-             * @description Where it appears in the sidebar; leave out for the top level.
-             */
-            parent_folder_id?: number | null;
-            query?: components["schemas"]["SmartQuery"];
-            /** Format: double */
-            sort_order?: number | null;
-            /**
-             * Format: date-time
-             * @description Updates only: the `updated_at` you loaded (409 if it changed since).
-             */
-            updated_at?: string | null;
-        };
-        SmartFolderCount: {
-            /**
-             * @description False when only the newest 1,000 unread candidates were checked: show
-             *     the count as "N+".
-             */
-            exact: boolean;
-            /** Format: int64 */
-            id: number;
-            /** Format: int64 */
-            unread_count: number;
-        };
-        /**
-         * @description A smart folder's saved query: SQL narrows by the simple parts, then the
-         *     rules engine checks `conditions` on each candidate.
-         */
-        SmartQuery: {
-            /** @description Rule conditions every entry must match. */
-            conditions?: components["schemas"]["Conditions"];
-            /**
-             * Format: int64
-             * @description Only feeds in this folder or its subfolders.
-             */
-            folder_id?: number | null;
-            /**
-             * Format: int32
-             * @description Only entries from the last this many days (1 to 3650).
-             */
-            max_age_days?: number | null;
-            /**
-             * @description Search words, as in the timeline's search box (whole words,
-             *     `"phrases"`, `or`, `-excluded`); at most 200 characters.
-             */
-            search?: string | null;
-            /** @description Only unread entries. */
-            unread_only?: boolean;
-            /**
-             * Format: int32
-             * @description Only subscriptions with this view (0 to 5).
-             */
-            view?: number | null;
-        };
         StateChange: {
             /**
-             * @description Hide from lists and unread counts (as a rule's "hide" does), or show
+             * @description Hide from timelines and unread counts (as a rule's "hide" does), or show
              *     again.
              */
             hidden?: boolean | null;
@@ -4564,8 +4066,6 @@ export interface operations {
                 feed_id?: number;
                 /** @description Only feeds in this folder or its subfolders. */
                 folder_id?: number;
-                /** @description Only feeds in this list (one of yours; another's answers 404). */
-                list_id?: number;
                 /** @description Only subscriptions with this view (0 to 5). */
                 view?: number;
                 /**
@@ -4597,13 +4097,6 @@ export interface operations {
                  *     200 characters; empty means no search.
                  */
                 q?: string;
-                /**
-                 * @description A smart folder's timeline. Combines only with `unread`, `order`, `q`
-                 *     (on top of the folder's own search words), `cursor` and `limit`. Its pages are filled by checking at most 5,000 entries per
-                 *     request, so a page can be shorter than `limit` (even empty) and still
-                 *     have a `next_cursor`: keep paging until it is absent.
-                 */
-                smart_folder_id?: number;
                 /** @description `next_cursor` from the previous page. */
                 cursor?: string;
                 /** @description Page size, 1 to 200 (default 50). */
@@ -4621,14 +4114,6 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["EntryPage"];
-                };
-            };
-            404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorBody"];
                 };
             };
             422: {
@@ -5265,335 +4750,6 @@ export interface operations {
             };
         };
     };
-    list_lists: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["List"][];
-                };
-            };
-        };
-    };
-    create_list: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["NewListBody"];
-            };
-        };
-        responses: {
-            201: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["List"];
-                };
-            };
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorBody"];
-                };
-            };
-        };
-    };
-    get_list: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                id: number;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["List"];
-                };
-            };
-            404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorBody"];
-                };
-            };
-        };
-    };
-    delete_list: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                id: number;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            204: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorBody"];
-                };
-            };
-        };
-    };
-    update_list: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                id: number;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["ListPatchBody"];
-            };
-        };
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["List"];
-                };
-            };
-            404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorBody"];
-                };
-            };
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorBody"];
-                };
-            };
-        };
-    };
-    set_address: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                id: number;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["ListAddress"];
-            };
-        };
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["List"];
-                };
-            };
-            404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorBody"];
-                };
-            };
-            /** @description Another list has this address */
-            409: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorBody"];
-                };
-            };
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorBody"];
-                };
-            };
-        };
-    };
-    add_feeds: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                id: number;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["ListFeeds"];
-            };
-        };
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["List"];
-                };
-            };
-            404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorBody"];
-                };
-            };
-            /** @description A feed you don't follow, or the list is full */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorBody"];
-                };
-            };
-        };
-    };
-    reorder_feeds: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                id: number;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["ListFeeds"];
-            };
-        };
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["List"];
-                };
-            };
-            404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorBody"];
-                };
-            };
-        };
-    };
-    remove_feed: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                id: number;
-                feed_id: number;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            204: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorBody"];
-                };
-            };
-        };
-    };
-    regenerate_slug: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                id: number;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["List"];
-                };
-            };
-            404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorBody"];
-                };
-            };
-        };
-    };
     meta: {
         parameters: {
             query?: never;
@@ -5835,210 +4991,6 @@ export interface operations {
                 };
             };
             422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorBody"];
-                };
-            };
-        };
-    };
-    public_list: {
-        parameters: {
-            query?: {
-                /** @description `next_cursor` from the previous page. */
-                cursor?: string;
-            };
-            header?: never;
-            path: {
-                slug: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["PublicListPage"];
-                };
-            };
-            404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorBody"];
-                };
-            };
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorBody"];
-                };
-            };
-            429: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorBody"];
-                };
-            };
-        };
-    };
-    public_list_json: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                slug: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/feed+json": Record<string, never>;
-                };
-            };
-            404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorBody"];
-                };
-            };
-            429: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorBody"];
-                };
-            };
-        };
-    };
-    public_list_rss: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                slug: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/rss+xml": string;
-                };
-            };
-            404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorBody"];
-                };
-            };
-            429: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorBody"];
-                };
-            };
-        };
-    };
-    public_list_opml: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                slug: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "text/x-opml": string;
-                };
-            };
-            404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorBody"];
-                };
-            };
-            429: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorBody"];
-                };
-            };
-        };
-    };
-    subscribe_all: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                slug: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ImportReport"];
-                };
-            };
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorBody"];
-                };
-            };
-            404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorBody"];
-                };
-            };
-            429: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -6672,180 +5624,6 @@ export interface operations {
                 };
             };
             422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorBody"];
-                };
-            };
-        };
-    };
-    list_smart_folders: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["SmartFolder"][];
-                };
-            };
-        };
-    };
-    create_smart_folder: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["SmartFolderBody"];
-            };
-        };
-        responses: {
-            201: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["SmartFolder"];
-                };
-            };
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorBody"];
-                };
-            };
-        };
-    };
-    smart_folder_counts: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["SmartFolderCount"][];
-                };
-            };
-        };
-    };
-    get_smart_folder: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                id: number;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["SmartFolder"];
-                };
-            };
-            404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorBody"];
-                };
-            };
-        };
-    };
-    update_smart_folder: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                id: number;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["SmartFolderBody"];
-            };
-        };
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["SmartFolder"];
-                };
-            };
-            404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorBody"];
-                };
-            };
-            409: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorBody"];
-                };
-            };
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorBody"];
-                };
-            };
-        };
-    };
-    delete_smart_folder: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                id: number;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            204: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            404: {
                 headers: {
                     [name: string]: unknown;
                 };

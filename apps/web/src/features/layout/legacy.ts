@@ -1,7 +1,7 @@
 // Old bookmarks: the legacy app's addresses (`/pictures`,
 // `/articles/feed/3/entry/42`, `…/search/rust`; legacy router.rs) mapped to
-// today's routes, so links people saved still land on the same list, search
-// and entry. Anything else goes to All.
+// today's routes, so links people saved still land on the same timeline,
+// search and entry. Anything else goes to All.
 
 import { VIEW } from "./state";
 
@@ -51,8 +51,6 @@ export function legacyPath(pathname: string): string {
   const [first, second, third] = parts;
   if (parts.length === 1 && (first === "starred" || first === "later" || first === "history")) {
     path = `/${first}`;
-  } else if (parts.length === 2 && (first === "list" || first === "smart") && id(second) !== undefined) {
-    path = `/${first}/${second}`;
   } else if (first !== undefined && first in VIEW_NAMES) {
     if (parts.length === 1) path = `/view/${VIEW_NAMES[first]}`;
     else if (parts.length === 3 && (second === "feed" || second === "folder") && id(third) !== undefined)

@@ -2,7 +2,7 @@ import { A, useLocation, useNavigate } from "@solidjs/router";
 import { useQueryClient } from "@tanstack/solid-query";
 import { createMemo, createSignal, For, type JSX, Show } from "solid-js";
 import { api, type Folder, type Subscription, unwrap } from "../../api/client";
-import { keys, useLibrary, useSmartCounts, useSmartFolders } from "../../api/queries";
+import { keys, useLibrary } from "../../api/queries";
 import { Icon, type IconName } from "../../components/Icon";
 import { type MenuSpec, menuTrigger, openMenu } from "../../components/Menu";
 import { toastError } from "../../components/Toasts";
@@ -14,24 +14,13 @@ import {
   setDrawerOpen,
   setEditing,
   setHelpOpen,
-  setListDialog,
   setNewFolderOpen,
   setPaletteOpen,
-  setSmartDialog,
 } from "../layout/ui";
 import { imageSrc } from "../media/media";
-import {
-  feedMenu,
-  folderMenu,
-  listMenu,
-  type MenuContext,
-  selectionMenu,
-  sidebarOptionsMenu,
-  smartFolderMenu,
-} from "./menus";
+import { feedMenu, folderMenu, type MenuContext, selectionMenu, sidebarOptionsMenu } from "./menus";
 import {
   clearSelection,
-  closedSections,
   collapseAll,
   collapsed,
   expandAll,
@@ -46,18 +35,14 @@ import {
   subscriptionSort,
   toggleFolder,
   toggleGroup,
-  toggleSection,
   toggleSelected,
 } from "./sidebarState";
 import { buildTree, type FolderNode, groupBySite, isSiteGroup, type SiteGroup } from "./tree";
 
-function Count(props: { n: number; atLeast?: boolean }) {
+function Count(props: { n: number }) {
   return (
     <Show when={props.n > 0 && showUnreadCounts()}>
-      <span class="count">
-        {props.n > 999 ? "999+" : props.n}
-        {props.atLeast ? "+" : ""}
-      </span>
+      <span class="count">{props.n > 999 ? "999+" : props.n}</span>
     </Show>
   );
 }
@@ -116,47 +101,6 @@ function RenameField(props: { value: string; label: string; onSave: (name: strin
       }}
       onBlur={(e) => void finish(e.currentTarget, true)}
     />
-  );
-}
-
-/** A sidebar row with an edit button and a context menu (smart folders, lists). */
-function EditableLink(props: {
-  href: string;
-  icon: IconName;
-  label: string;
-  count: number;
-  atLeast?: boolean;
-  editLabel: string;
-  onEdit: () => void;
-  menu: () => MenuSpec;
-}) {
-  return (
-    <div class="tree-row" ref={(el) => menuTrigger(el, () => props.menu())}>
-      <A href={props.href} class="nav-item" activeClass="active" onClick={() => setDrawerOpen(false)}>
-        <Icon name={props.icon} size={16} />
-        <span class="nav-label">{props.label}</span>
-        <Count n={props.count} atLeast={props.atLeast ?? false} />
-      </A>
-      <button type="button" class="row-action" aria-label={props.editLabel} onClick={() => props.onEdit()}>
-        <Icon name="edit" size={14} />
-      </button>
-    </div>
-  );
-}
-
-/** A section's name, which opens and closes it (remembered on the account). */
-function SectionToggle(props: { name: string; label: string }) {
-  const open = () => !closedSections().has(props.name);
-  return (
-    <button
-      type="button"
-      class="section-toggle"
-      aria-expanded={open()}
-      onClick={() => toggleSection(props.name)}
-    >
-      <Icon name="chevron" size={12} />
-      <span>{props.label}</span>
-    </button>
   );
 }
 
@@ -446,8 +390,6 @@ export function Sidebar() {
   const navigate = useNavigate();
   const location = useLocation();
   const library = useLibrary();
-  const smartFolders = useSmartFolders();
-  const smartCounts = useSmartCounts();
   const active = createMemo(() => {
     const m = location.pathname.match(/^\/(feed|folder)\/(\d+)/);
     return {
@@ -535,58 +477,6 @@ export function Sidebar() {
         <NavLink href="/later" icon="bookmark" label={t("nav.read_later")} />
         <NavLink href="/history" icon="history" label={t("nav.history")} />
         <NavLink href="/highlights" icon="highlight" label={t("nav.highlights")} />
-        <div class="sidebar-section">
-          <SectionToggle name="smart" label={t("nav.smart_folders")} />
-          <button
-            type="button"
-            class="icon-button small"
-            aria-label={t("smart.new")}
-            onClick={() => setSmartDialog("new")}
-          >
-            <Icon name="plus" size={14} />
-          </button>
-        </div>
-        <For each={closedSections().has("smart") ? [] : (smartFolders.data ?? [])}>
-          {(f) => {
-            const count = () => smartCounts.data?.find((c) => c.id === f.id);
-            return (
-              <EditableLink
-                href={`/smart/${f.id}`}
-                icon="search"
-                label={f.name}
-                count={count()?.unread_count ?? 0}
-                atLeast={count()?.exact === false}
-                editLabel={t("smart.edit_named", { name: f.name })}
-                onEdit={() => setSmartDialog(f.id)}
-                menu={() => smartFolderMenu(ctx, f)}
-              />
-            );
-          }}
-        </For>
-        <div class="sidebar-section">
-          <SectionToggle name="lists" label={t("nav.lists")} />
-          <button
-            type="button"
-            class="icon-button small"
-            aria-label={t("list.new")}
-            onClick={() => setListDialog("new")}
-          >
-            <Icon name="plus" size={14} />
-          </button>
-        </div>
-        <For each={closedSections().has("lists") ? [] : (library.data?.lists ?? [])}>
-          {(l) => (
-            <EditableLink
-              href={`/list/${l.id}`}
-              icon={l.is_public ? "share" : "all"}
-              label={l.title}
-              count={l.unread_count}
-              editLabel={t("list.edit_named", { name: l.title })}
-              onEdit={() => setListDialog(l.id)}
-              menu={() => listMenu(ctx, l)}
-            />
-          )}
-        </For>
         <div class="sidebar-section">
           <span>{t("nav.subscriptions")}</span>
           <span class="section-tools">

@@ -22,8 +22,6 @@ export type Conditions = Schemas["Conditions"];
 export type Condition = Schemas["Condition"];
 export type Action = Schemas["Action"];
 export type RuleScope = Schemas["RuleScope"];
-export type SmartFolder = Schemas["SmartFolder"];
-export type List = Schemas["List"];
 
 /** An error answer from the server (`{ error, message }`), or a network failure (status 0). */
 export class ApiError extends Error {

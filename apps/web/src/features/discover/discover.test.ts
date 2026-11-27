@@ -8,7 +8,6 @@ import {
   folderUrls,
   importTree,
   isSearchWord,
-  listFeedAddress,
   matchingUrls,
   type OpmlPreviewFeed,
   routeDocsUrl,
@@ -42,23 +41,6 @@ describe("RSSHub routes", () => {
     for (const a of ["example.com", "https://x", "rsshub://a/b", "localhost:8080", "a/b", " "]) {
       expect(isSearchWord(a)).toBe(false);
     }
-  });
-});
-
-describe("list addresses", () => {
-  it("finds a public list's feed", () => {
-    expect(listFeedAddress("https://r.example/l/abc")).toBe(
-      "https://r.example/api/v1/public/lists/abc/feed.xml",
-    );
-    expect(listFeedAddress("https://r.example/api/v1/public/lists/abc/opml")).toBe(
-      "https://r.example/api/v1/public/lists/abc/feed.xml",
-    );
-    expect(listFeedAddress("https://old.example/public/lists/7.opml")).toBe(
-      "https://old.example/public/lists/7.rss",
-    );
-    expect(listFeedAddress("https://x.example/subs.opml")).toBeUndefined();
-    expect(listFeedAddress("not a url")).toBeUndefined();
-    expect(listFeedAddress("javascript:alert(1)//l/x")).toBeUndefined();
   });
 });
 

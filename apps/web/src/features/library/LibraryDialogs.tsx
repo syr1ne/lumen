@@ -238,7 +238,7 @@ export function EditSubscriptionDialog() {
   // The folder chosen in the form decides what "inherit" means.
   const [folder, setFolder] = createSignal<number | null>(null);
   createEffect(on(sub, (s) => setFolder(s?.folder_id ?? null)));
-  const lib = (): Library => library.data ?? { folders: [], subscriptions: [], lists: [] };
+  const lib = (): Library => library.data ?? { folders: [], subscriptions: [] };
   const close = () => {
     setEditing(undefined);
     setError(undefined);
@@ -464,7 +464,7 @@ export function EditFolderDialog() {
   });
   const [parent, setParent] = createSignal<number | null>(null);
   createEffect(on(folder, (f) => setParent(f?.parent_id ?? null)));
-  const lib = (): Library => library.data ?? { folders: [], subscriptions: [], lists: [] };
+  const lib = (): Library => library.data ?? { folders: [], subscriptions: [] };
   const close = () => {
     setEditing(undefined);
     setError(undefined);

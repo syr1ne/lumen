@@ -1,18 +1,9 @@
 // What the sidebar's context menus offer (legacy overlays.rs): one feed, one
-// folder, a smart folder, a list, several selected rows, and the
-// subscriptions section's own options.
+// folder, several selected rows, and the subscriptions section's own options.
 
 import type { QueryClient } from "@tanstack/solid-query";
-import {
-  api,
-  type Folder,
-  type Library,
-  type List,
-  type SmartFolder,
-  type Subscription,
-  unwrap,
-} from "../../api/client";
-import { keys, type markRead } from "../../api/queries";
+import type { Folder, Library, Subscription } from "../../api/client";
+import type { markRead } from "../../api/queries";
 import { confirmAction } from "../../components/Confirm";
 import type { MenuEntry, MenuSpec } from "../../components/Menu";
 import { toast, toastError } from "../../components/Toasts";
@@ -23,11 +14,9 @@ import { downloadOpml } from "../discover/download";
 import {
   setEditing,
   setFeedManagerOpen,
-  setListDialog,
   setMoveTarget,
   setNewFolderOpen,
   setNewFolderParent,
-  setSmartDialog,
 } from "../layout/ui";
 import { markScopeRead } from "../timeline/actions";
 import {
@@ -39,7 +28,6 @@ import {
   refreshSubscription,
   unsubscribeWithUndo,
 } from "./actions";
-import { shareUrl } from "./share";
 import {
   clearSelection,
   collapseAll,
@@ -101,49 +89,6 @@ function openExternal(url: string) {
   window.open(url, "_blank", "noopener,noreferrer");
 }
 
-async function newListWith(qc: QueryClient, sub: Subscription) {
-  try {
-    const list = await unwrap(
-      api.POST("/api/v1/lists", { body: { title: sub.title.slice(0, 200), view_type: sub.view_type } }),
-    );
-    await unwrap(
-      api.POST("/api/v1/lists/{id}/feeds", {
-        params: { path: { id: list.id } },
-        body: { feed_ids: [sub.feed_id] },
-      }),
-    );
-    await qc.invalidateQueries({ queryKey: keys.library });
-    setListDialog(list.id);
-  } catch (err) {
-    toastError(err);
-  }
-}
-
-/** Puts a feed into a list or takes it out, and says so. */
-async function toggleInList(qc: QueryClient, list: List, sub: Subscription, add: boolean) {
-  try {
-    if (add)
-      await unwrap(
-        api.POST("/api/v1/lists/{id}/feeds", {
-          params: { path: { id: list.id } },
-          body: { feed_ids: [sub.feed_id] },
-        }),
-      );
-    else
-      await unwrap(
-        api.DELETE("/api/v1/lists/{id}/feeds/{feed_id}", {
-          params: { path: { id: list.id, feed_id: sub.feed_id } },
-        }),
-      );
-    await qc.invalidateQueries({ queryKey: keys.library });
-    toast({
-      title: add ? t("list.added_to", { list: list.title }) : t("list.removed_from", { list: list.title }),
-    });
-  } catch (err) {
-    toastError(err);
-  }
-}
-
 export function feedMenu(ctx: MenuContext, sub: Subscription): MenuSpec {
   const site = safeUrl(sub.site_url ?? "");
   const feedUrl = safeUrl(sub.url);
@@ -186,22 +131,7 @@ export function feedMenu(ctx: MenuContext, sub: Subscription): MenuSpec {
   items.push(
     { label: t("feed.copy_url"), icon: "copy", run: () => void copyText(sub.url, t("feed.copied_url")) },
     { label: t("feed.copy_id"), run: () => void copyText(String(sub.feed_id), t("feed.copied_id")) },
-    { label: t("feed.new_list"), icon: "all", run: () => void newListWith(ctx.qc, sub) },
   );
-  // Add to or take out of each list (legacy collections.rs:282-311).
-  const lists = ctx.library()?.lists ?? [];
-  if (lists.length > 0) {
-    items.push(SEP, { kind: "heading", label: t("nav.lists") });
-    for (const list of lists) {
-      const inList = list.feed_ids.includes(sub.feed_id);
-      items.push({
-        label: list.title,
-        role: "checkbox",
-        checked: inList,
-        run: () => void toggleInList(ctx.qc, list, sub, !inList),
-      });
-    }
-  }
   items.push(SEP, {
     label: t("feed.unsubscribe"),
     icon: "trash",
@@ -265,74 +195,6 @@ export function folderMenu(ctx: MenuContext, folder: Folder): MenuSpec {
       },
     ],
   };
-}
-
-export function smartFolderMenu(ctx: MenuContext, folder: SmartFolder): MenuSpec {
-  return {
-    label: folder.name,
-    items: [
-      { label: t("smart.edit_menu"), icon: "edit", run: () => setSmartDialog(folder.id) },
-      SEP,
-      {
-        label: t("action.delete"),
-        icon: "trash",
-        danger: true,
-        run: async () => {
-          if (!(await confirmAction(t("smart.delete_confirm", { name: folder.name }), t("action.delete"))))
-            return;
-          try {
-            await unwrap(api.DELETE("/api/v1/smart-folders/{id}", { params: { path: { id: folder.id } } }));
-            await ctx.qc.invalidateQueries({ queryKey: keys.smartFolders });
-            ctx.leave(`/smart/${folder.id}`);
-          } catch (err) {
-            toastError(err);
-          }
-        },
-      },
-    ],
-  };
-}
-
-export function listMenu(ctx: MenuContext, list: List): MenuSpec {
-  const subs = () =>
-    (ctx.library()?.subscriptions ?? []).filter((s) => list.feed_ids.includes(s.feed_id)).map((s) => s.id);
-  const items: MenuEntry[] = [
-    {
-      label: t("action.mark_all_read"),
-      icon: "checks",
-      run: () => void bulkWithToast(ctx.qc, subs(), { op: "mark_read" }, ""),
-    },
-    { label: t("list.edit_menu"), icon: "edit", run: () => setListDialog(list.id) },
-    { label: t("list.copy_id"), run: () => void copyText(String(list.id), t("list.copied_id")) },
-  ];
-  if (list.is_public) {
-    items.push({
-      label: t("list.copy_link"),
-      icon: "copy",
-      run: () => void copyText(shareUrl(list), t("list.copied")),
-    });
-    items.push({
-      label: t("list.open_page"),
-      icon: "external",
-      run: () => openExternal(shareUrl(list)),
-    });
-  }
-  items.push(SEP, {
-    label: t("action.delete"),
-    icon: "trash",
-    danger: true,
-    run: async () => {
-      if (!(await confirmAction(t("list.delete_confirm", { name: list.title }), t("action.delete")))) return;
-      try {
-        await unwrap(api.DELETE("/api/v1/lists/{id}", { params: { path: { id: list.id } } }));
-        await ctx.qc.invalidateQueries({ queryKey: keys.library });
-        ctx.leave(`/list/${list.id}`);
-      } catch (err) {
-        toastError(err);
-      }
-    },
-  });
-  return { label: list.title, items };
 }
 
 /** Subscription ids the selection covers: selected feeds plus every feed in selected folders. */

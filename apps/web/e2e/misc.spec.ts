@@ -116,7 +116,7 @@ test("Settings › About: versions, diagnostics and the welcome tips again", asy
   await expect(dialog).toBeHidden();
 });
 
-test("entry menu goes to the feed; lists from the feed menu", async ({ page }) => {
+test("entry menu goes to the feed", async ({ page }) => {
   await signIn(page);
   await page.goto("/");
   const list = page.getByRole("region", { name: "Entries" });
@@ -125,22 +125,6 @@ test("entry menu goes to the feed; lists from the feed menu", async ({ page }) =
   await expect(menu.getByRole("menuitem", { name: "Quick look" })).toBeVisible();
   await menu.getByRole("menuitem", { name: /Go to E2E Gazette/ }).click();
   await expect(page).toHaveURL(/\/feed\/\d+\?entry=\d+$/);
-
-  // A list to put the feed in, from the feed's own menu.
-  const created = await page.request.post("/api/v1/lists", { data: { title: "B13 list", view_type: 0 } });
-  const listId = (await created.json()).id;
-  try {
-    await page.reload();
-    const library = page.getByRole("navigation", { name: "Library" });
-    await library.getByRole("link", { name: /E2E Gazette/ }).click({ button: "right" });
-    await page.getByRole("menuitemcheckbox", { name: "B13 list" }).click();
-    await expect(page.getByText("Added to “B13 list”")).toBeVisible();
-    await expect
-      .poll(async () => (await (await page.request.get(`/api/v1/lists/${listId}`)).json()).feed_ids.length)
-      .toBe(1);
-  } finally {
-    await page.request.delete(`/api/v1/lists/${listId}`);
-  }
 });
 
 test("rename a feed in place, and resize the sidebar", async ({ page }) => {

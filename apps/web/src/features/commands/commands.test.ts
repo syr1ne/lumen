@@ -289,7 +289,6 @@ describe("navigation helpers", () => {
     const library = {
       folders: [{ id: 1, name: "A", parent_id: null, sort_order: 0 }],
       subscriptions: [sub(1, 1), sub(2, null)],
-      lists: [],
     } as unknown as Library;
     const tree = buildTree(library);
     const open = visibleRows(tree, new Set());

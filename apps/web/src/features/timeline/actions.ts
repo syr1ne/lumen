@@ -44,14 +44,14 @@ function report(qc: QueryClient, ids: readonly number[], reload: boolean): void 
   });
 }
 
-/** Marks a whole feed, folder, view or list read now, with Undo (sidebar menus). */
+/** Marks a whole feed, folder or view read now, with Undo (sidebar menus). */
 export async function markScopeRead(qc: QueryClient, target: MarkReadScope): Promise<void> {
   report(qc, await markReadIds(qc, target, { until: new Date().toISOString() }), true);
 }
 
 /**
  * Mark all as read: the server marks the whole scope (up to load time);
- * smart folders and searches mark what is loaded. The loaded entries turn
+ * searches mark what is loaded. The loaded entries turn
  * read at once, and come back if the server fails.
  */
 export async function markAll(ctx: MarkContext): Promise<void> {

@@ -278,8 +278,6 @@ export const COMMANDS = [
   { id: "app.rules", label: "command.rules", category: "app", keys: [] },
   { id: "app.toolbar", label: "command.customize_toolbar", category: "app", keys: [] },
   { id: "app.data", label: "command.opml", category: "app", keys: [] },
-  { id: "app.new_list", label: "command.new_list", category: "app", keys: [] },
-  { id: "app.new_smart", label: "command.new_smart_folder", category: "app", keys: [] },
   { id: "app.sign_out", label: "command.sign_out", category: "app", keys: [] },
   { id: "app.undo", label: "command.undo", category: "app", keys: ["mod+z"] },
   { id: "app.help", label: "command.help", category: "app", keys: ["?"], dialog: "dialog.help-sheet" },

@@ -50,19 +50,6 @@ export function collapseAll(ids: number[]) {
   saveCollapsed(new Set(ids));
 }
 
-/** The sidebar's Smart folders and Lists sections that are closed (legacy collections.rs:74-100). */
-const [closedSections, setClosedSections] = createSignal(stringSet("closedSidebarSections"));
-
-export { closedSections };
-
-export function toggleSection(name: string) {
-  const next = new Set(closedSections());
-  if (next.has(name)) next.delete(name);
-  else next.add(name);
-  setClosedSections(next);
-  writePref("closedSidebarSections", [...next]);
-}
-
 /** Site groups ("3 feeds from example.com") start closed; these are open. */
 const [openGroups, setOpenGroups] = createSignal(stringSet("openSiteGroups"));
 

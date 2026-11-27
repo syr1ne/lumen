@@ -279,32 +279,6 @@
   }
 }
 
-/* ── Collapsible sidebar sections (Smart folders, Lists) ──────────────────── */
-.section-toggle {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  min-height: 36px;
-  margin-inline-start: -16px;
-  padding: 0 4px 0 0;
-  border: 0;
-  background: none;
-  color: inherit;
-  font: inherit;
-  letter-spacing: inherit;
-  text-transform: inherit;
-  cursor: pointer;
-}
-.section-toggle .icon {
-  transition: transform var(--fast) var(--ease);
-}
-.section-toggle[aria-expanded="true"] .icon {
-  transform: rotate(90deg);
-}
-.section-toggle:hover {
-  color: var(--fg);
-}
-
 /* ── Notifications: compact rows (icon, title, time at the end) ───────────── */
 .entry-row.compact {
   align-items: center;

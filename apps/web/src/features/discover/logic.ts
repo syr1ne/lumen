@@ -48,28 +48,6 @@ export function isSearchWord(input: string): boolean {
   );
 }
 
-/**
- * A public Lumen list's single feed (its latest entries), from the list's
- * page address: `/l/{slug}` (or the API address) gives the list's
- * `feed.xml`, a legacy `/public/lists/{name}` its `.rss`.
- */
-export function listFeedAddress(input: string): string | undefined {
-  let u: URL;
-  try {
-    u = new URL(input.trim());
-  } catch {
-    return undefined;
-  }
-  if (u.protocol !== "http:" && u.protocol !== "https:") return undefined;
-  const path = u.pathname.replace(/\/+$/, "");
-  const slug =
-    /^\/l\/([^/]+)$/.exec(path)?.[1] ?? /^\/api\/v1\/public\/lists\/([^/]+)(?:\/.*)?$/.exec(path)?.[1];
-  if (slug) return `${u.origin}/api/v1/public/lists/${slug}/feed.xml`;
-  const legacy = /^(\/public\/lists\/[^/]+?)(?:\.(?:opml|json|rss))?$/.exec(path)?.[1];
-  if (legacy) return `${u.origin}${legacy}.rss`;
-  return undefined;
-}
-
 // ── OPML import preview ───────────────────────────────────────────────────
 
 export interface ImportFolder {
