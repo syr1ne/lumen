@@ -31,6 +31,8 @@ export function targetsFor(event: LiveEvent): Target[] {
       return ["library"];
     // A rule's "notify me": shown as a toast, nothing to refetch.
     case "notify":
+    // Preferences are merged by lib/prefsync.ts, not refetched as queries.
+    case "preferences_changed":
       return [];
     // `resync`, and anything newer than this client: refetch everything.
     default:
@@ -48,6 +50,7 @@ const EVENT_NAMES = [
   "library_changed",
   "feed_updated",
   "notify",
+  "preferences_changed",
   "resync",
 ] as const;
 
@@ -57,6 +60,8 @@ export function connectLiveEvents(
   hooks: {
     onNewEntries?: () => void;
     onNotify?: (event: Extract<LiveEvent, { type: "notify" }>) => void;
+    /** The account's preferences may have changed (`version` when known). */
+    onPreferences?: (version?: number) => void;
   } = {},
 ): () => void {
   const pending = new Set<Target>();
@@ -75,6 +80,8 @@ export function connectLiveEvents(
     for (const t of targetsFor(event)) pending.add(t);
     if (event.type === "entries_added") hooks.onNewEntries?.();
     if (event.type === "notify") hooks.onNotify?.(event);
+    if (event.type === "preferences_changed") hooks.onPreferences?.(event.version);
+    if (event.type === "resync") hooks.onPreferences?.();
     timer ??= setTimeout(flush, 300);
   };
   const stopTimer = () => {
