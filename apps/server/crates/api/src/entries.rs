@@ -111,10 +111,6 @@ pub struct MarkedRead {
 
 /// A cursor is `<sort_at in microseconds>_<id>`.
 pub(crate) fn encode_cursor(sort_at: DateTime<Utc>, id: i64) -> String {
-    cursor(sort_at, id)
-}
-
-pub(crate) fn cursor(sort_at: DateTime<Utc>, id: i64) -> String {
     format!("{}_{}", sort_at.timestamp_micros(), id)
 }
 

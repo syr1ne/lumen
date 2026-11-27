@@ -11,7 +11,7 @@ use std::{
 use chrono::{DateTime, Utc};
 use lumen_api::{
     events::{Event, Events},
-    rules::{RuleCache, UserRules, evaluate_new, new_entry_ctx, source_ctx},
+    rules::{RuleCache, UserRules, evaluate_new, new_entry_ctx, rewritten_title, source_ctx},
 };
 use lumen_core::{
     FetchError, FetchOutcome, Fetcher, ParsedEntry, RsshubSettings, Validators, parse_feed, rsshub,
@@ -187,7 +187,24 @@ impl Refresher {
                         }
                     };
                     let entries: Vec<NewEntry> = parsed.entries.iter().map(to_new_entry).collect();
-                    let inserted = self.store.insert_entries(feed_id, &entries).await?;
+                    // Data the database refuses (it shouldn't, after
+                    // `to_new_entry`) is a failed fetch, so the feed backs off
+                    // and shows the error, instead of being retried every
+                    // minute.
+                    let inserted = match self.store.insert_entries(feed_id, &entries).await {
+                        Ok(ids) => ids,
+                        Err(StoreError::Db(e)) => {
+                            tracing::warn!(feed_id, error = %e, "couldn't store the feed's entries");
+                            return self
+                                .fail(
+                                    feed_id,
+                                    feed.error_count,
+                                    Failure::Other("the feed has entries Lumen can't store".into()),
+                                )
+                                .await;
+                        }
+                        Err(e) => return Err(e),
+                    };
                     let next = self
                         .next_check(feed_id, parsed.ttl, fetched.max_age)
                         .await?;
@@ -196,11 +213,11 @@ impl Refresher {
                         .record_fetch_success(
                             feed_id,
                             &FetchSuccess {
-                                title: parsed.title.clone(),
-                                site_url: parsed.site_url.clone(),
-                                description: parsed.description.clone(),
-                                image: parsed.image.clone(),
-                                language: parsed.language.clone(),
+                                title: clean_opt(parsed.title.as_ref()),
+                                site_url: clean_opt(parsed.site_url.as_ref()),
+                                description: clean_opt(parsed.description.as_ref()),
+                                image: clean_opt(parsed.image.as_ref()),
+                                language: clean_opt(parsed.language.as_ref()),
                                 ttl_minutes: parsed.ttl.and_then(|t| i32::try_from(t).ok()),
                                 // A fallback instance's validators don't apply
                                 // to the primary URL next time.
@@ -307,7 +324,7 @@ impl Refresher {
                     Event::Notify {
                         entry_id: e.id,
                         feed_id,
-                        title: e.title.clone(),
+                        title: rewritten_title(&rules, src, &ctxs[n], e.title.clone()),
                         feed_title: src.title.clone(),
                     },
                 ));
@@ -395,23 +412,63 @@ pub fn dedupe_hash(e: &ParsedEntry) -> String {
     h.finalize().iter().map(|b| format!("{b:02x}")).collect()
 }
 
+/// Guids longer than this are stored as their hash (the unique index on
+/// `(feed_id, guid)` can't hold very long values).
+const MAX_GUID_BYTES: usize = 512;
+
+/// Text without NUL characters, which PostgreSQL refuses in `TEXT` and
+/// `JSONB`; feeds (especially JSON Feeds) can contain them.
+fn clean(s: &str) -> String {
+    s.replace('\0', "")
+}
+
+fn clean_opt(s: Option<&String>) -> Option<String> {
+    s.map(|s| clean(s))
+}
+
+/// Removes NUL characters from every string inside a JSON value.
+fn clean_json(mut v: serde_json::Value) -> serde_json::Value {
+    fn walk(v: &mut serde_json::Value) {
+        match v {
+            serde_json::Value::String(s) if s.contains('\0') => *s = clean(s),
+            serde_json::Value::Array(items) => items.iter_mut().for_each(walk),
+            serde_json::Value::Object(map) => map.values_mut().for_each(walk),
+            _ => {}
+        }
+    }
+    walk(&mut v);
+    v
+}
+
+/// The guid to store: as given, or a stable hash when it is too long.
+fn stored_guid(guid: &str) -> String {
+    let guid = clean(guid);
+    if guid.len() <= MAX_GUID_BYTES {
+        return guid;
+    }
+    let digest = Sha256::digest(guid.as_bytes());
+    let hex: String = digest.iter().map(|b| format!("{b:02x}")).collect();
+    format!("sha256:{hex}")
+}
+
 fn to_new_entry(e: &ParsedEntry) -> NewEntry {
+    let json = |v: serde_json::Result<serde_json::Value>| clean_json(v.unwrap_or_default());
     NewEntry {
-        guid: e.guid.clone(),
+        guid: stored_guid(&e.guid),
         dedupe_hash: dedupe_hash(e),
-        url: e.url.clone(),
-        title: e.title.clone(),
-        author: e.author.clone(),
-        summary: e.description.clone(),
-        content_html: e.content_html.clone(),
+        url: clean_opt(e.url.as_ref()),
+        title: clean_opt(e.title.as_ref()),
+        author: clean_opt(e.author.as_ref()),
+        summary: clean_opt(e.description.as_ref()),
+        content_html: clean_opt(e.content_html.as_ref()),
         published_at: e.published_at.and_then(DateTime::from_timestamp_millis),
-        media: serde_json::to_value(&e.media).unwrap_or_default(),
-        attachments: serde_json::to_value(&e.attachments).unwrap_or_default(),
-        categories: e.categories.clone(),
-        author_url: e.author_url.clone(),
-        author_avatar: e.author_avatar.clone(),
-        language: e.language.clone(),
-        extra_links: serde_json::to_value(&e.extra_links).unwrap_or_default(),
+        media: json(serde_json::to_value(&e.media)),
+        attachments: json(serde_json::to_value(&e.attachments)),
+        categories: e.categories.iter().map(|c| clean(c)).collect(),
+        author_url: clean_opt(e.author_url.as_ref()),
+        author_avatar: clean_opt(e.author_avatar.as_ref()),
+        language: clean_opt(e.language.as_ref()),
+        extra_links: json(serde_json::to_value(&e.extra_links)),
     }
 }
 
@@ -426,6 +483,29 @@ mod tests {
             title: title.map(Into::into),
             ..Default::default()
         }
+    }
+
+    #[test]
+    fn database_safe_entries() {
+        let mut e = entry("g\0uid", Some("https://x/\0a"), Some("T\0itle"));
+        e.categories = vec!["c\0at".into()];
+        e.attachments = vec![lumen_core::Attachment {
+            url: "https://x/a\0.mp3".into(),
+            mime: None,
+            size: None,
+            title: Some("t\0".into()),
+            duration_secs: None,
+            rel: None,
+        }];
+        let n = to_new_entry(&e);
+        assert_eq!(n.guid, "guid");
+        assert_eq!(n.title.as_deref(), Some("Title"));
+        assert_eq!(n.categories, ["cat"]);
+        assert!(!n.attachments.to_string().contains("\\u0000"));
+        let long = "x".repeat(5000);
+        let g = stored_guid(&long);
+        assert!(g.starts_with("sha256:") && g.len() < 80);
+        assert_eq!(g, stored_guid(&long), "stable across refreshes");
     }
 
     #[test]

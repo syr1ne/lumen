@@ -51,6 +51,8 @@ pub async fn full_text(
 ) -> ApiResult<Json<Entry>> {
     let entry = s.store.entry(me.id, id).await?;
     if entry.content_full.is_some() {
+        let mut entry = entry;
+        crate::rules::rewrite_entry(&s, me.id, &mut entry).await?;
         return Ok(Json(entry));
     }
     let url = entry.summary.url.clone().ok_or_else(|| {
@@ -78,7 +80,9 @@ pub async fn full_text(
             )
         })?;
     s.store.set_full_content(id, &article).await?;
-    Ok(Json(s.store.entry(me.id, id).await?))
+    let mut entry = s.store.entry(me.id, id).await?;
+    crate::rules::rewrite_entry(&s, me.id, &mut entry).await?;
+    Ok(Json(entry))
 }
 
 /// One timed line of a transcript.

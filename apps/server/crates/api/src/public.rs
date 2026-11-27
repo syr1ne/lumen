@@ -34,7 +34,7 @@ use utoipa::{IntoParams, ToSchema};
 use crate::{
     AppState,
     auth::CurrentUser,
-    entries::{cursor, decode_cursor},
+    entries::{decode_cursor, encode_cursor},
     error::{ApiError, ApiResult, ErrorBody},
     events::Event,
     feeds::{ImportFailure, ImportReport, export_url, message},
@@ -178,7 +178,7 @@ pub async fn public_list(
     let more = rows.len() as i64 > PUBLIC_PAGE;
     rows.truncate(PUBLIC_PAGE as usize);
     let next_cursor = more
-        .then(|| rows.last().map(|e| cursor(e.sort_at, e.id)))
+        .then(|| rows.last().map(|e| encode_cursor(e.sort_at, e.id)))
         .flatten();
     let entries = rows
         .into_iter()

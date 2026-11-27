@@ -33,7 +33,7 @@ use crate::{
     entries::{EntryPage, encode_cursor},
     error::{ApiError, ApiResult, ErrorBody},
     events::Event,
-    rules::{entry_ctx, source_for, user_sources},
+    rules::{batch_contexts, source_for, user_sources},
 };
 
 /// Rows a smart folder page scans at most before it returns what it found.
@@ -176,13 +176,14 @@ pub async fn page(
         let short = (batch.len() as i64) < scan.limit;
         let total = batch.len();
         let mut used = 0;
-        for e in batch {
+        let (batch, ctxs) = batch_contexts(batch, filtered && scan.with_content).await?;
+        for (e, ctx) in batch.into_iter().zip(ctxs) {
             used += 1;
             scanned += 1;
             scan.before = Some((e.summary.sort_at, e.summary.id));
             let keep = !filtered || {
                 let src = source_for(&sources, &mut orphans, &e.summary);
-                conditions.matches(src, &entry_ctx(&e, scan.with_content))
+                conditions.matches(src, &ctx)
             };
             if keep {
                 out.push(e.summary);
@@ -325,10 +326,11 @@ pub async fn smart_folder_counts(
             scan.limit = SCAN_BATCH;
             let batch = s.store.scan_entries(me.id, &scan).await?;
             let short = (batch.len() as i64) < scan.limit;
-            for e in &batch {
+            let (batch, ctxs) = batch_contexts(batch, scan.with_content).await?;
+            for (e, ctx) in batch.iter().zip(&ctxs) {
                 scanned += 1;
                 let src = source_for(&sources, &mut orphans, &e.summary);
-                if conditions.matches(src, &entry_ctx(e, scan.with_content)) {
+                if conditions.matches(src, ctx) {
                     matched += 1;
                 }
             }

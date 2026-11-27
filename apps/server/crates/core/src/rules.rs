@@ -40,6 +40,21 @@ const REGEX_SIZE_LIMIT: usize = 1 << 20;
 /// A rewrite whose output would grow past this many bytes beyond twice the
 /// input is skipped (a `$0$0$0…` replacement can't blow up memory).
 const REWRITE_SLACK: usize = 64 * 1024;
+/// Hard ceilings for a field after all of a user's rewrites, whatever its
+/// original size (a chain of rewrites must not grow text without bound).
+const MAX_REWRITTEN_TITLE: usize = 8 * 1024;
+const MAX_REWRITTEN_SUMMARY: usize = 64 * 1024;
+const MAX_REWRITTEN_HTML: usize = 4 * 1024 * 1024;
+
+/// The most a field may grow to through a whole chain of rewrites: twice
+/// its original size plus [`REWRITE_SLACK`], and never past `ceiling`.
+fn rewrite_budget(original: Option<&str>, ceiling: usize) -> usize {
+    original
+        .map_or(0, str::len)
+        .saturating_mul(2)
+        .saturating_add(REWRITE_SLACK)
+        .min(ceiling)
+}
 
 /// An invalid rule or smart folder, with a message for the person editing it.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -637,9 +652,9 @@ impl CompiledRewrite {
     }
 
     /// Replaces every match, giving up when the result would grow past
-    /// twice the input plus [`REWRITE_SLACK`].
-    fn replace(&self, text: &str) -> Replaced {
-        let budget = text.len().saturating_mul(2).saturating_add(REWRITE_SLACK);
+    /// `budget` bytes (fixed per field for the whole chain of rewrites, so
+    /// repeated rewrites can't compound).
+    fn replace(&self, text: &str, budget: usize) -> Replaced {
         let mut out = String::new();
         let mut last = 0;
         let mut changed = false;
@@ -668,11 +683,11 @@ impl CompiledRewrite {
         }
     }
 
-    fn apply(&self, field: &mut Option<String>) -> bool {
+    fn apply(&self, field: &mut Option<String>, budget: usize) -> bool {
         let Some(text) = field.as_deref() else {
             return false;
         };
-        match self.replace(text) {
+        match self.replace(text, budget) {
             Replaced::Changed(out) => {
                 *field = Some(out);
                 true
@@ -865,19 +880,32 @@ pub fn rewrite<'a>(
     } = f;
     let mut changed = false;
     let mut html_changed = false;
+    // Budgets come from the original text, before any rewrite.
+    let title_budget = rewrite_budget(title.as_deref(), MAX_REWRITTEN_TITLE);
+    let summary_budget = rewrite_budget(summary.as_deref(), MAX_REWRITTEN_SUMMARY);
+    let original_html = content_html.as_deref().and_then(|h| h.clone());
+    let html_budget = rewrite_budget(original_html.as_deref(), MAX_REWRITTEN_HTML);
     for rw in rules.into_iter().flat_map(|r| &r.rewrites) {
         if matches!(rw.target, RewriteTarget::All | RewriteTarget::Title) {
-            changed |= rw.apply(title);
+            changed |= rw.apply(title, title_budget);
         }
         if matches!(rw.target, RewriteTarget::All | RewriteTarget::Content) {
-            changed |= rw.apply(summary);
+            changed |= rw.apply(summary, summary_budget);
             if let Some(html) = content_html.as_deref_mut() {
-                html_changed |= rw.apply(html);
+                html_changed |= rw.apply(html, html_budget);
             }
         }
     }
     if html_changed && let Some(Some(html)) = content_html {
-        *html = sanitize_html(html, None);
+        let clean = sanitize_html(html, None);
+        // Sanitising can grow text (escaping stray markup); past the hard
+        // ceiling, keep the feed's own HTML instead.
+        if clean.len() <= MAX_REWRITTEN_HTML {
+            *html = clean;
+        } else if let Some(original) = original_html {
+            *html = original;
+            html_changed = false;
+        }
     }
     changed || html_changed
 }
@@ -1256,5 +1284,34 @@ mod tests {
             EntryCtx::media_stats(&serde_json::Value::Null, &serde_json::json!([])),
             (0, 0)
         );
+    }
+
+    #[test]
+    fn chained_rewrites_cannot_compound() {
+        // Twenty doubling rewrites: each step alone would pass a per-step
+        // check, but the chain is held to one budget from the original.
+        let actions: Vec<Action> = (0..20)
+            .map(|_| Action::Rewrite {
+                from: "(?s).".into(),
+                to: "$0$0".into(),
+                regex: true,
+                target: RewriteTarget::All,
+            })
+            .collect();
+        let rule =
+            CompiledRule::compile(0, RuleScope::All, &Conditions::default(), actions).unwrap();
+        let mut title = Some("abcd".repeat(500));
+        let mut summary = None;
+        let mut html = Some("<p>x</p>".repeat(1000));
+        rewrite(
+            [&rule],
+            RewriteFields {
+                title: &mut title,
+                summary: &mut summary,
+                content_html: Some(&mut html),
+            },
+        );
+        assert!(title.unwrap().len() <= MAX_REWRITTEN_TITLE);
+        assert!(html.unwrap().len() <= MAX_REWRITTEN_HTML);
     }
 }

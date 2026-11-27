@@ -237,6 +237,25 @@ pub(crate) fn entry_ctx(e: &Entry, with_content: bool) -> EntryCtx {
     }
 }
 
+/// The rule contexts of a scanned batch. Turning content HTML into text is
+/// CPU-heavy, so with content it runs on a blocking thread, keeping the
+/// async workers free.
+pub(crate) async fn batch_contexts(
+    batch: Vec<Entry>,
+    with_content: bool,
+) -> ApiResult<(Vec<Entry>, Vec<EntryCtx>)> {
+    if !with_content {
+        let ctxs = batch.iter().map(|e| entry_ctx(e, false)).collect();
+        return Ok((batch, ctxs));
+    }
+    tokio::task::spawn_blocking(move || {
+        let ctxs = batch.iter().map(|e| entry_ctx(e, true)).collect();
+        (batch, ctxs)
+    })
+    .await
+    .map_err(ApiError::internal)
+}
+
 pub(crate) fn source_for<'a>(
     sources: &'a HashMap<i64, SourceCtx>,
     orphans: &'a mut HashMap<i64, SourceCtx>,
@@ -328,7 +347,8 @@ pub async fn rewrite_summaries(
                 RewriteFields {
                     title: &mut sum.title,
                     summary: &mut sum.summary,
-                    content_html: None,
+                    // Social-view rows carry their content (`inline_html`).
+                    content_html: Some(&mut sum.inline_html),
                 },
             );
         }
@@ -362,18 +382,58 @@ pub async fn rewrite_entry(s: &AppState, user_id: i64, entry: &mut Entry) -> Api
         let Entry {
             summary,
             content_html,
+            content_full,
             ..
         } = entry;
         rewrite(
-            matched,
+            matched.iter().copied(),
             RewriteFields {
                 title: &mut summary.title,
                 summary: &mut summary.summary,
                 content_html: Some(content_html),
             },
         );
+        // The full-text article reads the same way; title and summary were
+        // done above, so this pass only touches the HTML.
+        if content_full.is_some() {
+            rewrite(
+                matched,
+                RewriteFields {
+                    title: &mut None,
+                    summary: &mut None,
+                    content_html: Some(content_full),
+                },
+            );
+        }
     }
     Ok(())
+}
+
+/// The title a user sees for a new entry (their matching title rewrites
+/// applied), for notifications.
+pub fn rewritten_title(
+    rules: &UserRules,
+    src: &SourceCtx,
+    ctx: &EntryCtx,
+    title: Option<String>,
+) -> Option<String> {
+    let matched: Vec<&CompiledRule> = rules
+        .rules
+        .iter()
+        .filter(|r| r.has_rewrites() && r.matches(src, ctx))
+        .collect();
+    let mut title = title;
+    if !matched.is_empty() {
+        rewrite(
+            matched,
+            RewriteFields {
+                title: &mut title,
+                summary: &mut None,
+                content_html: None,
+            },
+        );
+    }
+    title
 }
 
 // ── API types ───────────────────────────────────────────────────────────────
@@ -675,9 +735,10 @@ pub async fn run_rule(
         scan.before = Some((last.summary.sort_at, last.summary.id));
         let full = batch.len() as i64 == scan.limit;
         checked += batch.len();
-        for e in &batch {
+        let (batch, ctxs) = batch_contexts(batch, scan.with_content).await?;
+        for (e, ctx) in batch.iter().zip(&ctxs) {
             let src = source_for(&sources, &mut orphans, &e.summary);
-            if rule.matches(src, &entry_ctx(e, scan.with_content)) {
+            if rule.matches(src, ctx) {
                 effects.push(RuleEffect {
                     entry_id: e.summary.id,
                     read: o.mark_read,

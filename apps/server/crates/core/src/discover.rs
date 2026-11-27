@@ -80,8 +80,14 @@ pub async fn discover(fetcher: &Fetcher, input: &str) -> Result<Vec<Candidate>, 
     }
     let base =
         Url::parse(&page.final_url).map_err(|e| DiscoverError::InvalidInput(e.to_string()))?;
-    let html = String::from_utf8_lossy(&page.body);
-    let (mut found, page_title) = links_in_html(&html, &base);
+    // Parsing a large page is CPU-heavy: off the async workers.
+    let body = page.body.clone();
+    let page_base = base.clone();
+    let (mut found, page_title) = tokio::task::spawn_blocking(move || {
+        links_in_html(&String::from_utf8_lossy(&body), &page_base)
+    })
+    .await
+    .unwrap_or_default();
     if found.is_empty() {
         found = probe_common_paths(fetcher, &base).await;
     }

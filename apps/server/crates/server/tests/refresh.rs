@@ -7,7 +7,7 @@ use lumen_api::{
     events::{Event, Events},
     rules::RuleCache,
 };
-use lumen_core::{FetchSettings, Fetcher, Guard, PrivateNetworks};
+use lumen_core::{FetchSettings, Fetcher, Guard, PrivateNetworks, RsshubInstance, RsshubSettings};
 use lumen_server::{
     refresh::{HostLimits, Outcome, Refresher},
     schedule::Bounds,
@@ -18,7 +18,7 @@ use serde_json::json;
 use tokio::sync::Notify;
 use wiremock::{
     Mock, MockServer, ResponseTemplate,
-    matchers::{header, method, path},
+    matchers::{header, method, path, query_param},
 };
 
 const RSS: &str = r#"<?xml version="1.0"?>
@@ -52,6 +52,7 @@ async fn setup(pool: sqlx::PgPool) -> Setup {
             name: String::new(),
             password_hash: "x".into(),
             invite_code_hash: None,
+            first_only: false,
         })
         .await
         .unwrap()
@@ -200,6 +201,58 @@ async fn failures_back_off_and_private_addresses_are_refused(pool: sqlx::PgPool)
 }
 
 #[sqlx::test(migrator = "lumen_store::MIGRATOR")]
+async fn rsshub_routes_fall_back_and_send_keys(pool: sqlx::PgPool) {
+    let s = setup(pool).await;
+    let primary = MockServer::start().await;
+    let fallback = MockServer::start().await;
+    Mock::given(path("/github/x"))
+        .and(query_param("key", "k1"))
+        .respond_with(ResponseTemplate::new(503))
+        .expect(1)
+        .mount(&primary)
+        .await;
+    Mock::given(path("/github/x"))
+        .and(query_param("key", "k 2"))
+        .respond_with(ResponseTemplate::new(200).set_body_string(RSS))
+        .expect(1)
+        .mount(&fallback)
+        .await;
+    let hub = RsshubSettings {
+        url: primary.uri(),
+        key: Some("k1".into()),
+        fallbacks: vec![RsshubInstance {
+            url: fallback.uri(),
+            key: Some("k 2".into()),
+        }],
+    };
+    let refresher = Refresher {
+        store: s.store.clone(),
+        fetcher: s.refresher.fetcher.clone(),
+        rsshub: Some(hub),
+        bounds: BOUNDS,
+        events: s.events.clone(),
+        hosts: HostLimits::new(2),
+        rules: RuleCache::default(),
+    };
+    let feed = s.store.upsert_feed("rsshub://github/x").await.unwrap();
+    assert!(matches!(
+        refresher.refresh(feed.id).await.unwrap(),
+        Outcome::Updated { new_entries: 2 }
+    ));
+    // The stored address stays the route: no instance or key in it.
+    assert_eq!(
+        s.store.feed(feed.id).await.unwrap().url,
+        "rsshub://github/x"
+    );
+
+    // Without an instance, a route fails with a reason instead of being fetched.
+    assert!(matches!(
+        s.refresher.refresh(feed.id).await.unwrap(),
+        Outcome::Failed { .. }
+    ));
+}
+
+#[sqlx::test(migrator = "lumen_store::MIGRATOR")]
 async fn scheduler_queues_due_feeds_once(pool: sqlx::PgPool) {
     let s = setup(pool).await;
     let feed = s
@@ -255,6 +308,7 @@ async fn rules_act_for_their_owner_only(pool: sqlx::PgPool) {
             name: String::new(),
             password_hash: "x".into(),
             invite_code_hash: None,
+            first_only: false,
         })
         .await
         .unwrap()
