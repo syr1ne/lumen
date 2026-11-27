@@ -6,7 +6,8 @@
 --     and holds only feeds of that category. Subfolders have their parent's
 --     category. `folders.category` replaces `folders.default_view`.
 --   * Existing folders: a whole top-level folder tree gets the category most
---     of the feeds anywhere inside it have (a tie: Articles); an empty tree
+--     of the feeds anywhere inside it have (a tie: the first tied category,
+--     so no folder is left empty); an empty tree
 --     takes its default view, else Articles. A feed of another category moves to a copy of its
 --     folder (same name, same place, same settings) in its own category,
 --     made once per category and reused.
@@ -27,20 +28,16 @@ UPDATE folders SET hidden = true WHERE hide_from_all;
 UPDATE subscriptions SET hidden = true WHERE hide_from_all;
 
 -- One category per top-level folder tree: the one most of its feeds have;
--- a tie goes to Articles; no feeds: the folder's default view, else
--- Articles.
+-- a tie goes to the first tied category (in view order); no feeds: the
+-- folder's default view, else Articles.
 DO $$
 DECLARE
     root RECORD;
     c RECORD;
     best SMALLINT;
-    best_n BIGINT;
-    tied BOOLEAN;
 BEGIN
     FOR root IN SELECT id, default_view FROM folders WHERE parent_id IS NULL LOOP
         best := NULL;
-        best_n := 0;
-        tied := false;
         FOR c IN
             WITH RECURSIVE tree (id) AS (
                 SELECT root.id
@@ -49,19 +46,13 @@ BEGIN
             SELECT s.view_type AS v, count(*) AS n
             FROM subscriptions s WHERE s.folder_id IN (SELECT id FROM tree)
             GROUP BY s.view_type
+            ORDER BY count(*) DESC, s.view_type
+            LIMIT 1
         LOOP
-            IF c.n > best_n THEN
-                best := c.v;
-                best_n := c.n;
-                tied := false;
-            ELSIF c.n = best_n THEN
-                tied := true;
-            END IF;
+            best := c.v;
         END LOOP;
         IF best IS NULL THEN
             best := COALESCE(root.default_view, 0);
-        ELSIF tied THEN
-            best := 0;
         END IF;
         WITH RECURSIVE tree (id) AS (
             SELECT root.id

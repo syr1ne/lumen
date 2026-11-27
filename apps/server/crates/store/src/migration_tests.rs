@@ -112,14 +112,13 @@ async fn categories_and_hidden_0017(pool: PgPool) {
         .unwrap();
     assert_eq!(name, "News");
 
-    // A tie goes to Articles: both feeds move to copies in their own
-    // categories.
-    assert_eq!(folder(&pool, 2).await.0, 0);
-    for (s, category) in [(4, 1), (5, 2)] {
-        let f = sub(&pool, s).await.0.unwrap();
-        assert_ne!(f, 2);
-        assert_eq!(folder(&pool, f).await.0, category);
-    }
+    // A tie goes to the first tied category (Social): the social feed
+    // stays, the pictures feed moves to a Pictures copy; no empty folder.
+    assert_eq!(folder(&pool, 2).await.0, 1);
+    assert_eq!(sub(&pool, 4).await.0, Some(2));
+    let f = sub(&pool, 5).await.0.unwrap();
+    assert_ne!(f, 2);
+    assert_eq!(folder(&pool, f).await.0, 2);
 
     // Nested: the whole tree is Articles; the video moved to a copy of the
     // path (Top › Sub) in Videos, keeping the subfolder's hidden flag.

@@ -53,7 +53,7 @@ The owner reworked how the library is organised (2026-11-27):
   Changing a top-level folder's category takes its subfolders and feeds
   along; a subfolder's can't change on its own.
 - **Migration 0017** gives each existing top-level folder tree the category
-  most of its feeds have; a tie goes to Articles; a tree without feeds takes
+  most of its feeds have; a tie goes to the first tied category (so no folder is left empty); a tree without feeds takes
   its default view, else Articles. Every feed of another category moves to
   a copy of its folder path in its own category (same name, place and
   settings; made once per category and reused), so a folder of articles and
