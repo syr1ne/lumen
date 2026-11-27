@@ -19,9 +19,11 @@ import { safeUrl } from "../../lib/html";
 import {
   groupByDate,
   layout,
+  picturesImageOnly,
   picturesMasonry,
   setGroupByDate,
   setLayout,
+  setPicturesImageOnly,
   setPicturesMasonry,
   setShowShorts,
   setSidebarHidden,
@@ -50,6 +52,7 @@ import {
   setFeedManagerOpen,
   setHelpOpen,
   setListDialog,
+  setMoveTarget,
   setNewFolderOpen,
   setPaletteOpen,
   setPane,
@@ -58,7 +61,7 @@ import {
 } from "../layout/ui";
 import { visibleViews } from "../layout/views";
 import { refreshFeeds, refreshScope } from "../library/actions";
-import { collapseAll, collapsed, expandAll, toggleFolder } from "../library/sidebarState";
+import { collapseAll, collapsed, expandAll, selectedIds, toggleFolder } from "../library/sidebarState";
 import { buildTree } from "../library/tree";
 import { rateLabel } from "../media/PlayerBar";
 import {
@@ -262,6 +265,11 @@ export function useCommands(state: ReaderState, timeline: () => TimelineHandle |
   };
 
   const view = (n: number) => () => navigate(`/view/${n}`);
+  /** The n-th view in the strip's order (hidden views skipped). */
+  const tab = (n: number) => () => {
+    const v = visibleViews()[n];
+    if (v !== undefined) navigate(`/view/${v}`);
+  };
 
   /** Runs `work` with the episode loaded in the player, or says nothing is. */
   const withEpisode = (work: () => void) => () => {
@@ -314,6 +322,12 @@ export function useCommands(state: ReaderState, timeline: () => TimelineHandle |
     "view.videos": view(3),
     "view.audio": view(4),
     "view.notifications": view(5),
+    "view.tab1": tab(0),
+    "view.tab2": tab(1),
+    "view.tab3": tab(2),
+    "view.tab4": tab(3),
+    "view.tab5": tab(4),
+    "view.tab6": tab(5),
     "entry.star": () => toggle("starred"),
     "entry.read": () => toggle("read"),
     "entry.later": () => toggle("read_later"),
@@ -392,6 +406,7 @@ export function useCommands(state: ReaderState, timeline: () => TimelineHandle |
     "timeline.sort": () => setSortOrder(sortOrder() === "oldest" ? "newest" : "oldest"),
     "timeline.group_date": () => setGroupByDate(!groupByDate()),
     "timeline.masonry": () => setPicturesMasonry(!picturesMasonry()),
+    "timeline.images_only": () => setPicturesImageOnly(!picturesImageOnly()),
     "app.undo": () => undoLast(),
     "sub.edit": () => {
       const row = needRow();
@@ -413,6 +428,16 @@ export function useCommands(state: ReaderState, timeline: () => TimelineHandle |
     "sub.collapse_all": () => collapseAll(library()?.folders.map((f) => f.id) ?? []),
     "sub.expand_all": () => expandAll(),
     "sub.manager": () => setFeedManagerOpen(true),
+    "sub.move": () => {
+      // The sidebar's selection, else the feed or folder at the cursor / on screen.
+      const subs = selectedIds("s");
+      const folders = selectedIds("f");
+      if (subs.length + folders.length > 0) return setMoveTarget({ subscriptions: subs, folders });
+      const row = needRow();
+      if (row?.kind === "folder") setMoveTarget({ subscriptions: [], folders: [row.id] });
+      const sub = row?.kind === "feed" ? currentSub() : undefined;
+      if (sub) setMoveTarget({ subscriptions: [sub.id], folders: [] });
+    },
     "app.refresh_all": () => void refreshFeeds(),
     "app.new_folder": () => setNewFolderOpen(true),
     "focus.sidebar": () => focusPane("sidebar"),

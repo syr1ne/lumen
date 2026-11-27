@@ -1,10 +1,11 @@
 import { A, useLocation, useNavigate } from "@solidjs/router";
 import { useQueryClient } from "@tanstack/solid-query";
 import { createMemo, createSignal, For, type JSX, Show } from "solid-js";
-import type { Folder, Subscription } from "../../api/client";
-import { useLibrary, useSmartCounts, useSmartFolders } from "../../api/queries";
+import { api, type Folder, type Subscription, unwrap } from "../../api/client";
+import { keys, useLibrary, useSmartCounts, useSmartFolders } from "../../api/queries";
 import { Icon, type IconName } from "../../components/Icon";
 import { type MenuSpec, menuTrigger, openMenu } from "../../components/Menu";
+import { toastError } from "../../components/Toasts";
 import { t } from "../../i18n";
 import { isDark, setSidebarSide, showUnreadCounts, sidebarSide, toggleTheme } from "../../lib/prefs";
 import { displayKeys } from "../../lib/shortcuts";
@@ -38,8 +39,10 @@ import {
   hideReadFeeds,
   openGroups,
   type RowKey,
+  renaming,
   selection,
   selectRange,
+  setRenaming,
   subscriptionSort,
   toggleFolder,
   toggleGroup,
@@ -76,6 +79,43 @@ export function Favicon(props: { src: string | null | undefined }) {
         />
       )}
     </Show>
+  );
+}
+
+/**
+ * Renaming a feed or folder in place (legacy sidebar.rs:430-495): Enter or
+ * leaving the field saves, Escape cancels. An empty feed name goes back to
+ * the feed's own title; an empty folder name changes nothing.
+ */
+function RenameField(props: { value: string; label: string; onSave: (name: string) => Promise<void> }) {
+  let done = false;
+  const finish = async (input: HTMLInputElement, save: boolean) => {
+    if (done) return;
+    done = true;
+    const name = input.value.trim();
+    if (save && name !== props.value) await props.onSave(name).catch(toastError);
+    setRenaming(undefined);
+  };
+  return (
+    <input
+      class="rename-field"
+      type="text"
+      value={props.value}
+      maxLength={200}
+      aria-label={props.label}
+      ref={(el) =>
+        queueMicrotask(() => {
+          el.focus();
+          el.select();
+        })
+      }
+      onKeyDown={(e) => {
+        e.stopPropagation();
+        if (e.key === "Enter") void finish(e.currentTarget, true);
+        else if (e.key === "Escape") void finish(e.currentTarget, false);
+      }}
+      onBlur={(e) => void finish(e.currentTarget, true)}
+    />
   );
 }
 
@@ -174,12 +214,32 @@ function FeedItem(props: RowProps & { sub: Subscription }) {
       data-selected={selection().has(key()) ? "" : undefined}
       ref={(el) => menuTrigger(el, () => rowMenu(props.ctx, key(), () => feedMenu(props.ctx, props.sub)))}
     >
+      <Show when={renaming() === key()}>
+        <RenameField
+          value={props.sub.custom_title ?? props.sub.title}
+          label={t("library.rename")}
+          onSave={async (name) => {
+            await unwrap(
+              api.PATCH("/api/v1/subscriptions/{id}", {
+                params: { path: { id: props.sub.id } },
+                body: { title: name || null },
+              }),
+            );
+            await props.ctx.qc.invalidateQueries({ queryKey: keys.library });
+          }}
+        />
+      </Show>
       <A
         href={`/feed/${props.sub.feed_id}`}
         class="nav-item feed"
         activeClass="active"
+        hidden={renaming() === key()}
         title={props.sub.last_error ? t("feed.error", { error: props.sub.last_error }) : props.sub.title}
         onClick={(e) => selectOnClick(e, key(), props.order)}
+        onDblClick={(e) => {
+          e.preventDefault();
+          setRenaming(key());
+        }}
       >
         <Favicon src={props.sub.image} />
         <span class="nav-label">{props.sub.title}</span>
@@ -298,11 +358,32 @@ function FolderItem(props: RowProps & { node: FolderNode }): JSX.Element {
         >
           <Icon name="chevron" size={14} />
         </button>
+        <Show when={renaming() === key()}>
+          <RenameField
+            value={props.node.folder.name}
+            label={t("library.rename")}
+            onSave={async (name) => {
+              if (!name) return;
+              await unwrap(
+                api.PATCH("/api/v1/folders/{id}", {
+                  params: { path: { id: props.node.folder.id } },
+                  body: { name },
+                }),
+              );
+              await props.ctx.qc.invalidateQueries({ queryKey: keys.library });
+            }}
+          />
+        </Show>
         <A
           href={`/folder/${props.node.folder.id}`}
           class="nav-item folder"
           activeClass="active"
+          hidden={renaming() === key()}
           onClick={(e) => selectOnClick(e, key(), props.order)}
+          onDblClick={(e) => {
+            e.preventDefault();
+            setRenaming(key());
+          }}
         >
           <FolderIcon folder={props.node.folder} />
           <span class="nav-label">{props.node.folder.name}</span>

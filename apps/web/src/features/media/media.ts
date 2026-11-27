@@ -44,6 +44,17 @@ export function thumbnailOf(e: Pick<EntrySummary, "media">): string | undefined 
   return first?.preview_url ?? first?.url;
 }
 
+/** How long an entry's video is, when the feed says (seconds). */
+export function videoDurationOf(e: Pick<EntrySummary, "media">): number | undefined {
+  const d = mediaOf(e).find((m) => m.kind === "video" && m.duration_secs)?.duration_secs;
+  return d && d > 0 ? d : undefined;
+}
+
+/** A video file of the entry the browser can play inline (for hover previews). */
+export function directVideoOf(e: Pick<EntrySummary, "media">): string | undefined {
+  return mediaOf(e).find((m) => m.kind === "video" && isDirectVideo(m.url, m.mime))?.url;
+}
+
 /** The YouTube video id in a watch, short, embed, live, `/v/` or youtu.be address. */
 export function youtubeId(url: string | null | undefined): string | undefined {
   const u = parse(url);

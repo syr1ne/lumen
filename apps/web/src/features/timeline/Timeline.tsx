@@ -51,6 +51,7 @@ import {
 import type { TimelineHandle } from "../commands/commands";
 import { isCollection, type ReaderState, scopeTitle, scopeView, VIEW } from "../layout/state";
 import { arrivals, searchOpen, setSearchOpen } from "../layout/ui";
+import { refreshScope } from "../library/actions";
 import { isShort } from "../media/media";
 import { markAll, markRelative } from "./actions";
 import { PictureTile, Row, SocialCard, VideoTile } from "./Cards";
@@ -63,7 +64,7 @@ const WelcomePanel = lazy(() => import("../layout/Welcome").then((m) => ({ defau
 /** The loaded entries of the current timeline query, for keyboard navigation. */
 export type LoadedEntries = () => EntrySummary[];
 
-type Layout = "list" | "audio" | "social" | "pictures" | "videos";
+type Layout = "list" | "audio" | "social" | "pictures" | "videos" | "notifications";
 
 function layoutFor(view: number): Layout {
   switch (view) {
@@ -75,6 +76,8 @@ function layoutFor(view: number): Layout {
       return "videos";
     case VIEW.audio:
       return "audio";
+    case VIEW.notifications:
+      return "notifications";
     default:
       return "list";
   }
@@ -122,7 +125,7 @@ export function Timeline(props: {
   const grouped = () =>
     groupByDate() &&
     !props.state.query() &&
-    (layout() === "list" || layout() === "audio" || layout() === "social");
+    (layout() === "list" || layout() === "audio" || layout() === "social" || layout() === "notifications");
   const dateOf = (e: EntrySummary) => (scope().kind === "history" ? (e.read_at ?? e.sort_at) : e.sort_at);
   const items = createMemo<TimelineItem[]>(() =>
     timelineItems(entries(), grouped(), dateOf, now(), {
@@ -153,6 +156,8 @@ export function Timeline(props: {
         return (column * 9) / 16 + 64;
       case "social":
         return 160;
+      case "notifications":
+        return 56;
       default:
         return 88;
     }
@@ -323,6 +328,17 @@ export function Timeline(props: {
         >
           <Icon name="search" />
         </button>
+        <Show when={!collection()}>
+          <button
+            type="button"
+            class="icon-button"
+            aria-label={t("command.refresh")}
+            title={`${t("command.refresh")} (R)`}
+            onClick={() => void refreshScope(qc, scope(), library.data).catch(toastError)}
+          >
+            <Icon name="refresh" />
+          </button>
+        </Show>
         <Show when={layout() === "videos"}>
           <button
             type="button"
@@ -512,6 +528,9 @@ function Card(props: { layout: Layout } & Parameters<typeof Row>[0]): JSX.Elemen
     <Switch fallback={<Row {...props} />}>
       <Match when={props.layout === "audio"}>
         <Row {...props} audio />
+      </Match>
+      <Match when={props.layout === "notifications"}>
+        <Row {...props} compact />
       </Match>
       <Match when={props.layout === "social"}>
         <SocialCard {...props} />

@@ -1,5 +1,5 @@
 // Quick look: an entry in a window over the list, without opening it in the
-// reader (`p` toggles it; ← / → step through the list; Space scrolls).
+// reader (`p` toggles it; ← / → or j / k step through the list; Space scrolls).
 // Loaded the first time it opens.
 
 import { createQuery, useQueryClient } from "@tanstack/solid-query";
@@ -69,8 +69,9 @@ export default function QuickLook(props: {
     if (e.metaKey || e.ctrlKey || e.altKey) return;
     const el = e.target as HTMLElement;
     if (el.closest("input, textarea, select, [contenteditable]")) return;
-    if (e.key === "ArrowRight") step(1);
-    else if (e.key === "ArrowLeft") step(-1);
+    // j / k keep stepping through the list, as they do outside (legacy keys.rs:19-21).
+    if (e.key === "ArrowRight" || e.key === "j") step(1);
+    else if (e.key === "ArrowLeft" || e.key === "k") step(-1);
     else return;
     e.preventDefault();
   };

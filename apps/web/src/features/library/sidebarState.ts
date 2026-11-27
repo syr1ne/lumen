@@ -136,3 +136,6 @@ export function selectRange(key: RowKey, order: readonly RowKey[]) {
 
 export const selectedIds = (kind: "s" | "f"): number[] =>
   [...selection()].filter((k) => k.startsWith(kind)).map((k) => Number(k.slice(1)));
+
+/** The row being renamed in place (double-click, or Rename in its menu). */
+export const [renaming, setRenaming] = createSignal<RowKey>();

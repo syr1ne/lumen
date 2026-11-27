@@ -168,12 +168,20 @@ export const COMMANDS = [
   { id: "go.later", label: "command.go_later", category: "navigate", keys: ["g l"] },
   { id: "go.history", label: "command.go_history", category: "navigate", keys: ["g h"] },
   { id: "go.highlights", label: "command.go_highlights", category: "navigate", keys: ["g n"] },
-  { id: "view.articles", label: "command.view_articles", category: "navigate", keys: ["1"] },
-  { id: "view.social", label: "command.view_social", category: "navigate", keys: ["2"] },
-  { id: "view.pictures", label: "command.view_pictures", category: "navigate", keys: ["3"] },
-  { id: "view.videos", label: "command.view_videos", category: "navigate", keys: ["4"] },
-  { id: "view.audio", label: "command.view_audio", category: "navigate", keys: ["5"] },
-  { id: "view.notifications", label: "command.view_notifications", category: "navigate", keys: ["6"] },
+  // The palette goes to a view by name; the number keys follow the view
+  // strip's order (Settings › Appearance), so they match what's on screen.
+  { id: "view.articles", label: "command.view_articles", category: "navigate", keys: [] },
+  { id: "view.social", label: "command.view_social", category: "navigate", keys: [] },
+  { id: "view.pictures", label: "command.view_pictures", category: "navigate", keys: [] },
+  { id: "view.videos", label: "command.view_videos", category: "navigate", keys: [] },
+  { id: "view.audio", label: "command.view_audio", category: "navigate", keys: [] },
+  { id: "view.notifications", label: "command.view_notifications", category: "navigate", keys: [] },
+  { id: "view.tab1", label: "command.view_tab1", category: "navigate", keys: ["1"], keyOnly: true },
+  { id: "view.tab2", label: "command.view_tab2", category: "navigate", keys: ["2"], keyOnly: true },
+  { id: "view.tab3", label: "command.view_tab3", category: "navigate", keys: ["3"], keyOnly: true },
+  { id: "view.tab4", label: "command.view_tab4", category: "navigate", keys: ["4"], keyOnly: true },
+  { id: "view.tab5", label: "command.view_tab5", category: "navigate", keys: ["5"], keyOnly: true },
+  { id: "view.tab6", label: "command.view_tab6", category: "navigate", keys: ["6"], keyOnly: true },
   // Entry
   { id: "entry.star", label: "command.toggle_star", category: "entry", keys: ["s"] },
   { id: "entry.read", label: "command.toggle_read", category: "entry", keys: ["m"] },
@@ -215,6 +223,7 @@ export const COMMANDS = [
   { id: "timeline.sort", label: "command.toggle_sort", category: "timeline", keys: [] },
   { id: "timeline.group_date", label: "command.toggle_group_date", category: "timeline", keys: [] },
   { id: "timeline.masonry", label: "command.toggle_masonry", category: "timeline", keys: [] },
+  { id: "timeline.images_only", label: "command.toggle_images_only", category: "timeline", keys: [] },
   // Subscriptions
   { id: "sub.edit", label: "command.edit_subscription", category: "subscriptions", keys: ["e"] },
   { id: "sub.unsubscribe", label: "command.unsubscribe", category: "subscriptions", keys: ["mod+backspace"] },
@@ -224,6 +233,7 @@ export const COMMANDS = [
   { id: "sub.collapse_all", label: "command.collapse_all", category: "subscriptions", keys: ["shift+c"] },
   { id: "sub.expand_all", label: "command.expand_all", category: "subscriptions", keys: ["shift+e"] },
   { id: "sub.manager", label: "command.feed_manager", category: "subscriptions", keys: [] },
+  { id: "sub.move", label: "command.move_to_folder", category: "subscriptions", keys: [] },
   // No default key: browsers keep Mod+Shift+R for a hard reload. The
   // desktop app's File menu gives it Mod+Shift+R.
   { id: "app.refresh_all", label: "command.refresh_all", category: "subscriptions", keys: [] },

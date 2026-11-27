@@ -40,12 +40,12 @@ export function ViewStrip() {
   return (
     <nav class="view-strip" aria-label={t("nav.views")}>
       <For each={visibleViews()}>
-        {(view) => (
+        {(view, i) => (
           <A
             href={`/view/${view}`}
             class="cell"
             activeClass="active"
-            title={t(VIEW_KEYS[view] ?? "view.articles")}
+            title={`${t(VIEW_KEYS[view] ?? "view.articles")} (${i() + 1})`}
           >
             <Icon name={VIEW_ICONS[view] ?? "article"} size={16} />
             <span class="label-text">{t(VIEW_KEYS[view] ?? "view.articles")}</span>

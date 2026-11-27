@@ -48,6 +48,7 @@ import {
   selectedIds,
   setGroupSites,
   setHideReadFeeds,
+  setRenaming,
   setSubscriptionSort,
   subscriptionSort,
 } from "./sidebarState";
@@ -157,6 +158,7 @@ export function feedMenu(ctx: MenuContext, sub: Subscription): MenuSpec {
       icon: "edit",
       run: () => setEditing({ kind: "subscription", id: sub.id }),
     },
+    { label: t("library.rename"), run: () => setRenaming(`s${sub.id}`) },
     {
       label: t("library.move_to"),
       icon: "folder",
@@ -229,6 +231,7 @@ export function folderMenu(ctx: MenuContext, folder: Folder): MenuSpec {
         icon: "edit",
         run: () => setEditing({ kind: "folder", id: folder.id }),
       },
+      { label: t("library.rename"), run: () => setRenaming(`f${folder.id}`) },
       {
         label: t("folder.new_sub"),
         icon: "plus",
