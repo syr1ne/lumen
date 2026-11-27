@@ -391,16 +391,53 @@ fn take_deep_links(app: AppHandle) -> Vec<DeepLink> {
     std::mem::take(&mut *s.pending_links.lock().unwrap())
 }
 
+/// `GET /api/v1/opml`'s options, as the page sends them.
+#[derive(Debug, Default, serde::Deserialize)]
+#[serde(default)]
+struct OpmlQuery {
+    folder: Option<String>,
+    layout: Option<String>,
+    rsshub: Option<String>,
+}
+
+impl OpmlQuery {
+    /// The query string: only known values, so the page can't add anything
+    /// else to the request.
+    fn to_query(&self) -> Result<String, String> {
+        let mut parts = vec![];
+        if let Some(f) = &self.folder {
+            let id: i64 = f.parse().map_err(|_| "not a folder id".to_string())?;
+            parts.push(format!("folder={id}"));
+        }
+        match self.layout.as_deref() {
+            None => {}
+            Some(l @ ("folders" | "views" | "flat")) => parts.push(format!("layout={l}")),
+            Some(_) => return Err("unknown OPML layout".into()),
+        }
+        match self.rsshub.as_deref() {
+            None => {}
+            Some(r @ ("url" | "route")) => parts.push(format!("rsshub={r}")),
+            Some(_) => return Err("unknown RSSHub option".into()),
+        }
+        Ok(if parts.is_empty() {
+            String::new()
+        } else {
+            format!("?{}", parts.join("&"))
+        })
+    }
+}
+
 /// Saves the OPML export to the Downloads folder and returns its path.
 #[tauri::command]
-async fn export_opml(app: AppHandle) -> Result<String, String> {
+async fn export_opml(app: AppHandle, query: Option<OpmlQuery>) -> Result<String, String> {
+    let query = query.unwrap_or_default().to_query()?;
     let conn = shell(&app)
         .conn
         .read()
         .await
         .clone()
         .ok_or("connect to a Lumen server first")?;
-    let resp = conn.get("/api/v1/opml").await?;
+    let resp = conn.get(&format!("/api/v1/opml{query}")).await?;
     if !resp.status().is_success() {
         return Err(format!("the server answered {}", resp.status()));
     }
@@ -666,6 +703,25 @@ mod tests {
 
     fn config() -> Value {
         serde_json::from_str(include_str!("../tauri.conf.json")).unwrap()
+    }
+
+    #[test]
+    fn opml_export_options_are_checked() {
+        let q = |folder: Option<&str>, layout: Option<&str>, rsshub: Option<&str>| OpmlQuery {
+            folder: folder.map(Into::into),
+            layout: layout.map(Into::into),
+            rsshub: rsshub.map(Into::into),
+        };
+        assert_eq!(OpmlQuery::default().to_query().unwrap(), "");
+        assert_eq!(
+            q(Some("12"), Some("flat"), Some("route"))
+                .to_query()
+                .unwrap(),
+            "?folder=12&layout=flat&rsshub=route"
+        );
+        assert!(q(Some("1&x=y"), None, None).to_query().is_err());
+        assert!(q(None, Some("flat&x"), None).to_query().is_err());
+        assert!(q(None, None, Some("key")).to_query().is_err());
     }
 
     /// The UI is bundled: the shell never loads a remote page.
