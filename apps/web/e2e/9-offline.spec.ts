@@ -63,7 +63,8 @@ test("offline: read a cached entry, star it, and it syncs when back online", asy
   await page.reload();
   const reader = page.getByRole("region", { name: "Reader" });
   await expect(reader.getByRole("heading", { name: "First story" })).toBeVisible();
-  await expect(page.getByTestId("live-mark")).toHaveText(/live/i);
+  // Online: no connection mark next to the logo.
+  await expect(page.getByTestId("live-mark")).toHaveCount(0);
 
   // Offline: the app opens from the device, with the article.
   await context.setOffline(true);

@@ -3,7 +3,6 @@
 
 import { A } from "@solidjs/router";
 import { type Accessor, createMemo, For, Show } from "solid-js";
-import { liveConnected } from "../../api/events";
 import { useLibrary } from "../../api/queries";
 import { Icon, type IconName } from "../../components/Icon";
 import { toast } from "../../components/Toasts";
@@ -41,15 +40,12 @@ export function BrandCell() {
             <span class="visually-hidden">{t("offline.waiting", { n: changesWaiting() })}</span>
           </span>
         </Show>
-        <span
-          class="live label"
-          data-on={liveConnected() && !offline() ? "" : undefined}
-          data-offline={offline() ? "" : undefined}
-          title={offline() ? t("offline.hint") : undefined}
-          data-testid="live-mark"
-        >
-          {liveConnected() && !offline() ? t("status.live") : t("status.offline")}
-        </span>
+        {/* Only when there's no network: being connected needs no mark. */}
+        <Show when={offline()}>
+          <span class="live label" data-offline="" title={t("offline.hint")} data-testid="live-mark">
+            {t("status.offline")}
+          </span>
+        </Show>
       </span>
     </div>
   );

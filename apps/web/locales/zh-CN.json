@@ -1196,7 +1196,6 @@
   "sort.name_desc": "名称（Z–A）",
   "sort.unread": "未读最多",
   "sort.unread_asc": "未读最少",
-  "status.live": "实时",
   "status.loading": "加载中…",
   "status.offline": "离线",
   "status.reconnecting": "正在重新连接服务器…",

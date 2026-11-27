@@ -36,9 +36,6 @@
 :root[data-reduce-motion] .spinner {
   animation-duration: 3s;
 }
-:root[data-reduce-motion] .live[data-on]::before {
-  animation: none;
-}
 /* Without the hand cursor: the arrow on controls; links keep theirs. */
 :root[data-no-pointer]
   :is(button, .cell, .button, .icon-button, .toggle, label, select, summary, [role="button"]) {
