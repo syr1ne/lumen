@@ -35,6 +35,9 @@ CREATE TABLE sessions (
     user_agent   TEXT,
     created_at   TIMESTAMPTZ NOT NULL DEFAULT now(),
     last_used_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    -- Browser sessions end after this long unused; device tokens have none
+    -- and last until revoked.
+    idle_timeout_secs INTEGER,
     expires_at   TIMESTAMPTZ
 );
 CREATE INDEX sessions_user ON sessions (user_id);

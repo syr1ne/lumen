@@ -1,15 +1,240 @@
 //! The HTTP API under `/api/v1`: Axum routes, accounts and tokens, SSE and the
 //! OpenAPI document that `apps/server/openapi.json` is generated from.
 //!
-//! Phase 0 scaffold; filled in Phase 1.
+//! The API is the only contract between the server and its clients (web,
+//! desktop, and later the native mobile apps). Every route is documented with
+//! `#[utoipa::path]` and listed in [`ApiDoc`]; CI fails when the committed
+//! `openapi.json` no longer matches.
 
-/// The API version clients see in `GET /api/v1/meta`.
+pub mod account;
+pub mod admin;
+pub mod auth;
+pub mod entries;
+pub mod error;
+pub mod events;
+pub mod jobs;
+pub mod library;
+pub mod limits;
+pub mod meta;
+pub mod settings;
+
+use std::{ops::Deref, sync::Arc};
+
+use axum::{
+    Router,
+    extract::DefaultBodyLimit,
+    middleware,
+    routing::{delete, get, patch, post},
+};
+use lumen_store::Store;
+use tokio::sync::Notify;
+use utoipa::{
+    Modify, OpenApi,
+    openapi::security::{ApiKey, ApiKeyValue, Http, HttpAuthScheme, SecurityScheme},
+};
+
+/// The API version clients see in `GET /api/v1/meta`; also the URL prefix.
 pub const API_VERSION: u32 = 1;
+/// Clients older than this should ask their user to update.
+pub const MIN_CLIENT_VERSION: &str = "0.1.0";
+/// Largest request body accepted (JSON); OPML uploads get their own limit.
+pub const BODY_LIMIT: usize = 1024 * 1024;
+
+/// Settings the API needs from the server's configuration.
+#[derive(Debug, Clone, Default)]
+pub struct ApiConfig {
+    /// The public URL the server is reached at, when known. An `https` URL
+    /// makes cookies `Secure`.
+    pub public_url: Option<url::Url>,
+    /// Trust `X-Forwarded-For` / `X-Forwarded-Proto` from a reverse proxy.
+    pub trust_proxy: bool,
+    /// Whether an RSSHub instance is configured (`rsshub://` feeds work).
+    pub rsshub_enabled: bool,
+}
+
+/// Shared state for every handler. Cheap to clone.
+#[derive(Clone)]
+pub struct AppState(Arc<Inner>);
+
+pub struct Inner {
+    pub store: Store,
+    pub config: ApiConfig,
+    pub events: events::Events,
+    pub limits: limits::RateLimits,
+    /// Woken when a job is queued, so the worker doesn't wait for its poll.
+    pub job_wakeup: Arc<Notify>,
+}
+
+impl Deref for AppState {
+    type Target = Inner;
+
+    fn deref(&self) -> &Inner {
+        &self.0
+    }
+}
+
+impl AppState {
+    pub fn new(
+        store: Store,
+        config: ApiConfig,
+        events: events::Events,
+        job_wakeup: Arc<Notify>,
+    ) -> Self {
+        Self(Arc::new(Inner {
+            store,
+            config,
+            events,
+            limits: limits::RateLimits::default(),
+            job_wakeup,
+        }))
+    }
+}
+
+/// The `/api/v1` router, with authentication applied.
+pub fn router(state: AppState) -> Router {
+    let api = Router::new()
+        .route("/meta", get(meta::meta))
+        .route("/health", get(meta::health))
+        .route("/auth/signup", post(account::signup))
+        .route("/auth/login", post(account::login))
+        .route("/auth/logout", post(account::logout))
+        .route("/auth/session", get(account::session))
+        .route("/account", patch(account::update_profile))
+        .route("/account/password", post(account::change_password))
+        .route("/account/sessions", get(account::sessions))
+        .route("/account/sessions/{id}", delete(account::revoke_session))
+        .route("/admin/users", get(admin::list_users))
+        .route(
+            "/admin/users/{id}",
+            patch(admin::update_user).delete(admin::delete_user),
+        )
+        .route(
+            "/admin/users/{id}/reset-password",
+            post(admin::reset_password),
+        )
+        .route(
+            "/admin/invites",
+            get(admin::list_invites).post(admin::create_invite),
+        )
+        .route("/admin/invites/{id}", delete(admin::delete_invite))
+        .route(
+            "/admin/settings",
+            get(settings::get_settings).put(settings::put_settings),
+        )
+        .route("/library", get(library::library))
+        .route("/folders", post(library::create_folder))
+        .route(
+            "/folders/{id}",
+            patch(library::update_folder).delete(library::delete_folder),
+        )
+        .route("/subscriptions", post(library::subscribe))
+        .route(
+            "/subscriptions/{id}",
+            patch(library::update_subscription).delete(library::unsubscribe),
+        )
+        .route(
+            "/subscriptions/{id}/refresh",
+            post(library::refresh_subscription),
+        )
+        .route("/entries", get(entries::list_entries))
+        .route("/entries/state", post(entries::set_state))
+        .route("/entries/mark-read", post(entries::mark_read))
+        .route("/entries/{id}", get(entries::get_entry))
+        .route("/events", get(events::events));
+    Router::new()
+        .nest("/api/v1", api)
+        .layer(middleware::from_fn_with_state(
+            state.clone(),
+            auth::require_auth,
+        ))
+        .layer(DefaultBodyLimit::max(BODY_LIMIT))
+        .with_state(state)
+}
+
+/// The OpenAPI document for `/api/v1`.
+#[derive(OpenApi)]
+#[openapi(
+    info(
+        title = "Lumen API",
+        description = "The Lumen server API. Browsers authenticate with the session cookie; \
+                       apps send a device token as `Authorization: Bearer`.",
+        license(name = "MIT OR Apache-2.0"),
+    ),
+    modifiers(&Security),
+    security(("session" = []), ("bearer" = [])),
+    paths(
+        meta::meta, meta::health,
+        account::signup, account::login, account::logout, account::session,
+        account::update_profile, account::change_password, account::sessions,
+        account::revoke_session,
+        admin::list_users, admin::update_user, admin::delete_user, admin::reset_password,
+        admin::list_invites, admin::create_invite, admin::delete_invite,
+        settings::get_settings, settings::put_settings,
+        library::library, library::create_folder, library::update_folder,
+        library::delete_folder, library::subscribe, library::update_subscription,
+        library::unsubscribe, library::refresh_subscription,
+        entries::list_entries, entries::get_entry, entries::set_state, entries::mark_read,
+        events::events,
+    ),
+    tags(
+        (name = "meta", description = "Server information"),
+        (name = "auth", description = "Sign-up, sign-in and sign-out"),
+        (name = "account", description = "The signed-in account, its sessions and devices"),
+        (name = "admin", description = "Accounts, invites and server settings (admin only)"),
+        (name = "library", description = "Folders and subscriptions"),
+        (name = "entries", description = "Timeline, reader and entry state"),
+        (name = "events", description = "Live updates (Server-Sent Events)"),
+    )
+)]
+pub struct ApiDoc;
+
+struct Security;
+
+impl Modify for Security {
+    fn modify(&self, openapi: &mut utoipa::openapi::OpenApi) {
+        let components = openapi.components.get_or_insert_with(Default::default);
+        components.add_security_scheme(
+            "session",
+            SecurityScheme::ApiKey(ApiKey::Cookie(ApiKeyValue::new(auth::COOKIE))),
+        );
+        components.add_security_scheme(
+            "bearer",
+            SecurityScheme::Http(Http::new(HttpAuthScheme::Bearer)),
+        );
+    }
+}
+
+/// The OpenAPI document as pretty JSON with a trailing newline, exactly as
+/// committed in `apps/server/openapi.json`.
+pub fn openapi_json() -> String {
+    let mut json = ApiDoc::openapi()
+        .to_pretty_json()
+        .expect("the OpenAPI document serialises");
+    json.push('\n');
+    json
+}
 
 #[cfg(test)]
 mod tests {
+    use super::*;
+
     #[test]
     fn api_version_starts_at_one() {
-        assert_eq!(super::API_VERSION, 1);
+        assert_eq!(API_VERSION, 1);
+    }
+
+    #[test]
+    fn every_route_is_documented() {
+        let doc = ApiDoc::openapi();
+        let paths: Vec<&String> = doc.paths.paths.keys().collect();
+        for expected in [
+            "/api/v1/meta",
+            "/api/v1/auth/signup",
+            "/api/v1/entries",
+            "/api/v1/events",
+            "/api/v1/subscriptions/{id}/refresh",
+        ] {
+            assert!(paths.iter().any(|p| *p == expected), "{expected} missing");
+        }
     }
 }

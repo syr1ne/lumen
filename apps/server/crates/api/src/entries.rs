@@ -1,0 +1,226 @@
+//! The timeline, the reader and read / star / read-later state.
+
+use axum::{
+    Json,
+    extract::{Path, Query, State},
+};
+use chrono::{DateTime, Utc};
+use lumen_store::{Entry, EntryQuery, EntryStatePatch, EntrySummary, MarkReadScope};
+use serde::{Deserialize, Serialize};
+use utoipa::{IntoParams, ToSchema};
+
+use crate::{
+    AppState,
+    auth::CurrentUser,
+    error::{ApiError, ApiResult, ErrorBody},
+    events::Event,
+};
+
+const DEFAULT_PAGE: i64 = 50;
+const MAX_PAGE: i64 = 200;
+/// Most ids one state change may name.
+const MAX_IDS: usize = 1000;
+
+#[derive(Debug, Default, Deserialize, IntoParams)]
+#[into_params(parameter_in = Query)]
+pub struct EntryListQuery {
+    /// Only this feed (a subscription's `feed_id`).
+    pub feed_id: Option<i64>,
+    /// Only feeds in this folder or its subfolders.
+    pub folder_id: Option<i64>,
+    /// Only subscriptions with this view (0 to 5).
+    pub view: Option<i16>,
+    #[serde(default)]
+    pub unread: bool,
+    #[serde(default)]
+    pub starred: bool,
+    #[serde(default)]
+    pub read_later: bool,
+    /// `next_cursor` from the previous page.
+    pub cursor: Option<String>,
+    /// Page size, 1 to 200 (default 50).
+    pub limit: Option<i64>,
+}
+
+#[derive(Debug, Serialize, ToSchema)]
+pub struct EntryPage {
+    pub entries: Vec<EntrySummary>,
+    /// Pass as `cursor` for the next (older) page; absent on the last page.
+    pub next_cursor: Option<String>,
+}
+
+#[derive(Debug, Deserialize, ToSchema)]
+pub struct StateChange {
+    pub ids: Vec<i64>,
+    pub read: Option<bool>,
+    pub starred: Option<bool>,
+    pub read_later: Option<bool>,
+}
+
+#[derive(Debug, Serialize, ToSchema)]
+pub struct StateChanged {
+    /// The entries that changed; ids the user can't see are left out.
+    pub ids: Vec<i64>,
+}
+
+#[derive(Debug, Clone, Copy, Deserialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum MarkReadKind {
+    All,
+    Feed,
+    Folder,
+    View,
+}
+
+#[derive(Debug, Deserialize, ToSchema)]
+pub struct MarkRead {
+    pub scope: MarkReadKind,
+    /// The feed id, folder id or view number; not used with `all`.
+    pub id: Option<i64>,
+    /// Only entries up to this time: pass when the list was loaded, so
+    /// entries that arrived since stay unread.
+    pub until: Option<DateTime<Utc>>,
+}
+
+#[derive(Debug, Serialize, ToSchema)]
+pub struct MarkedRead {
+    pub count: u64,
+}
+
+/// A cursor is `<sort_at in microseconds>_<id>`.
+fn encode_cursor(entry: &EntrySummary) -> String {
+    format!("{}_{}", entry.sort_at.timestamp_micros(), entry.id)
+}
+
+fn decode_cursor(cursor: &str) -> ApiResult<(DateTime<Utc>, i64)> {
+    let bad = || ApiError::invalid("bad cursor");
+    let (micros, id) = cursor.split_once('_').ok_or_else(bad)?;
+    let at = DateTime::from_timestamp_micros(micros.parse().map_err(|_| bad())?).ok_or_else(bad)?;
+    Ok((at, id.parse().map_err(|_| bad())?))
+}
+
+/// The timeline, newest first, a page at a time.
+#[utoipa::path(get, path = "/api/v1/entries", tag = "entries", params(EntryListQuery),
+    responses((status = 200, body = EntryPage), (status = 422, body = ErrorBody)))]
+pub async fn list_entries(
+    State(s): State<AppState>,
+    me: CurrentUser,
+    Query(q): Query<EntryListQuery>,
+) -> ApiResult<Json<EntryPage>> {
+    let limit = q.limit.unwrap_or(DEFAULT_PAGE).clamp(1, MAX_PAGE);
+    let query = EntryQuery {
+        feed_id: q.feed_id,
+        folder_id: q.folder_id,
+        view_type: q.view,
+        unread_only: q.unread,
+        starred_only: q.starred,
+        read_later_only: q.read_later,
+        before: q.cursor.as_deref().map(decode_cursor).transpose()?,
+        // One extra row tells whether another page exists.
+        limit: limit + 1,
+    };
+    let mut entries = s.store.entries(me.id, &query).await?;
+    let more = entries.len() as i64 > limit;
+    entries.truncate(usize::try_from(limit).unwrap_or(usize::MAX));
+    let next_cursor = more.then(|| entries.last().map(encode_cursor)).flatten();
+    Ok(Json(EntryPage {
+        entries,
+        next_cursor,
+    }))
+}
+
+/// One entry with its content, for the reader.
+#[utoipa::path(get, path = "/api/v1/entries/{id}", tag = "entries",
+    params(("id" = i64, Path)),
+    responses((status = 200, body = Entry), (status = 404, body = ErrorBody)))]
+pub async fn get_entry(
+    State(s): State<AppState>,
+    me: CurrentUser,
+    Path(id): Path<i64>,
+) -> ApiResult<Json<Entry>> {
+    Ok(Json(s.store.entry(me.id, id).await?))
+}
+
+/// Mark entries read or unread, starred or not, saved for later or not.
+#[utoipa::path(post, path = "/api/v1/entries/state", tag = "entries", request_body = StateChange,
+    responses((status = 200, body = StateChanged), (status = 422, body = ErrorBody)))]
+pub async fn set_state(
+    State(s): State<AppState>,
+    me: CurrentUser,
+    Json(body): Json<StateChange>,
+) -> ApiResult<Json<StateChanged>> {
+    if body.ids.len() > MAX_IDS {
+        return Err(ApiError::invalid(format!("at most {MAX_IDS} ids at once")));
+    }
+    let patch = EntryStatePatch {
+        read: body.read,
+        starred: body.starred,
+        read_later: body.read_later,
+    };
+    let ids = s.store.set_entry_state(me.id, &body.ids, patch).await?;
+    if !ids.is_empty() {
+        s.events
+            .send(me.id, Event::EntriesChanged { ids: ids.clone() });
+    }
+    Ok(Json(StateChanged { ids }))
+}
+
+/// Mark everything in a scope as read.
+#[utoipa::path(post, path = "/api/v1/entries/mark-read", tag = "entries", request_body = MarkRead,
+    responses((status = 200, body = MarkedRead), (status = 422, body = ErrorBody)))]
+pub async fn mark_read(
+    State(s): State<AppState>,
+    me: CurrentUser,
+    Json(body): Json<MarkRead>,
+) -> ApiResult<Json<MarkedRead>> {
+    let need_id = || {
+        body.id
+            .ok_or_else(|| ApiError::invalid("this scope needs an id"))
+    };
+    let scope = match body.scope {
+        MarkReadKind::All => MarkReadScope::All,
+        MarkReadKind::Feed => MarkReadScope::Feed(need_id()?),
+        MarkReadKind::Folder => MarkReadScope::Folder(need_id()?),
+        MarkReadKind::View => MarkReadScope::View(
+            i16::try_from(need_id()?)
+                .ok()
+                .filter(|v| (0..=5).contains(v))
+                .ok_or_else(|| ApiError::invalid("view must be 0 to 5"))?,
+        ),
+    };
+    let count = s.store.mark_read(me.id, scope, body.until).await?;
+    if count > 0 {
+        s.events.send(me.id, Event::EntriesBulkChanged);
+    }
+    Ok(Json(MarkedRead { count }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn cursor_round_trip() {
+        let at = DateTime::from_timestamp_micros(1_732_700_000_123_456).unwrap();
+        let entry = EntrySummary {
+            id: 42,
+            feed_id: 1,
+            subscription_id: None,
+            feed_title: String::new(),
+            url: None,
+            title: None,
+            author: None,
+            summary: None,
+            published_at: None,
+            sort_at: at,
+            media: serde_json::json!([]),
+            read_at: None,
+            starred_at: None,
+            read_later_at: None,
+        };
+        assert_eq!(decode_cursor(&encode_cursor(&entry)).unwrap(), (at, 42));
+        for bad in ["", "x_1", "1", "1_x", "99999999999999999999_1"] {
+            assert!(decode_cursor(bad).is_err(), "{bad}");
+        }
+    }
+}

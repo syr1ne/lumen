@@ -12,4 +12,24 @@ publish = false
 workspace = true
 
 [dependencies]
+lumen-store = { workspace = true, features = ["openapi"] }
+argon2.workspace = true
+axum.workspace = true
+base64.workspace = true
+chrono.workspace = true
+futures.workspace = true
+getrandom.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+tokio.workspace = true
+tokio-stream.workspace = true
+tracing.workspace = true
+url.workspace = true
+utoipa.workspace = true
+
+[dev-dependencies]
+http-body-util = "0.1"
+sqlx.workspace = true
+tower = { version = "0.5", features = ["util"] }
 

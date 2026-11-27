@@ -74,7 +74,9 @@ impl From<SessionRow> for Session {
 const SESSION_COLUMNS: &str = "id, kind, name, user_agent, created_at, last_used_at, expires_at";
 
 impl Store {
-    /// Records a new session or device token and returns it.
+    /// Records a new session or device token and returns it. With an
+    /// `idle_timeout`, the session expires that long after its last use;
+    /// without one it lasts until revoked.
     pub async fn create_session(
         &self,
         user_id: i64,
@@ -82,30 +84,38 @@ impl Store {
         kind: SessionKind,
         name: &str,
         user_agent: Option<&str>,
-        expires_at: Option<DateTime<Utc>>,
+        idle_timeout: Option<std::time::Duration>,
     ) -> StoreResult<Session> {
+        let idle_secs = idle_timeout.map(|d| i32::try_from(d.as_secs()).unwrap_or(i32::MAX));
         let row: SessionRow = sqlx::query_as(sql!(
-            "INSERT INTO sessions (user_id, token_hash, kind, name, user_agent, expires_at)
-             VALUES ($1, $2, $3, $4, $5, $6) RETURNING {SESSION_COLUMNS}"
+            "INSERT INTO sessions (user_id, token_hash, kind, name, user_agent,
+                                   idle_timeout_secs, expires_at)
+             VALUES ($1, $2, $3, $4, $5, $6, now() + make_interval(secs => $6))
+             RETURNING {SESSION_COLUMNS}"
         ))
         .bind(user_id)
         .bind(token_hash)
         .bind(kind.as_str())
         .bind(name)
         .bind(user_agent)
-        .bind(expires_at)
+        .bind(idle_secs)
         .fetch_one(&self.pool)
         .await?;
         Ok(row.into())
     }
 
     /// Resolves a token hash to its session and enabled, unexpired account.
-    /// Refreshes `last_used_at` at most once a minute to keep reads cheap.
+    /// Refreshes `last_used_at` (and, for sessions with an idle timeout, the
+    /// expiry) at most once a minute to keep reads cheap.
     pub async fn session_user(&self, token_hash: &[u8]) -> StoreResult<Option<(Session, User)>> {
         let row: Option<(i64, i64)> = sqlx::query_as(
-            "UPDATE sessions s SET last_used_at = CASE
-                 WHEN s.last_used_at < now() - interval '1 minute' THEN now()
-                 ELSE s.last_used_at END
+            "UPDATE sessions s SET
+                 last_used_at = CASE WHEN s.last_used_at < now() - interval '1 minute'
+                                     THEN now() ELSE s.last_used_at END,
+                 expires_at = CASE WHEN s.idle_timeout_secs IS NOT NULL
+                                    AND s.last_used_at < now() - interval '1 minute'
+                                   THEN now() + make_interval(secs => s.idle_timeout_secs)
+                                   ELSE s.expires_at END
              FROM users u
              WHERE s.token_hash = $1 AND u.id = s.user_id AND NOT u.disabled
                AND (s.expires_at IS NULL OR s.expires_at > now())
@@ -173,8 +183,6 @@ impl Store {
 
 #[cfg(test)]
 mod tests {
-    use chrono::Duration;
-
     use super::*;
     use crate::test_support::user;
 
@@ -201,9 +209,20 @@ mod tests {
         let store = Store::from_pool(pool);
         let admin = user(&store, "a@example.com").await;
         let other = user(&store, "b@example.com").await;
-        let past = Utc::now() - Duration::hours(1);
         store
-            .create_session(admin.id, b"old", SessionKind::Browser, "", None, Some(past))
+            .create_session(
+                admin.id,
+                b"old",
+                SessionKind::Browser,
+                "",
+                None,
+                Some(std::time::Duration::from_secs(3600)),
+            )
+            .await
+            .unwrap();
+        assert!(store.session_user(b"old").await.unwrap().is_some());
+        sqlx::query("UPDATE sessions SET expires_at = now() - interval '1 second'")
+            .execute(store.pool())
             .await
             .unwrap();
         assert!(store.session_user(b"old").await.unwrap().is_none());
