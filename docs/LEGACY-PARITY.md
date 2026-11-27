@@ -21,16 +21,16 @@ Every user-facing feature of the legacy frontend (`main`, tag `legacy-v0`) and i
 
 | Status | Rows |
 |---|---|
-| present | 202 |
+| present | 226 |
 | partial | 155 |
-| missing | 266 |
+| missing | 242 |
 | excluded | 27 |
 | later (Phase 5) | 94 |
 | later (Phase 6) | 29 |
 | later (unscheduled: drag-and-drop) | 4 |
 | **total** | **777** |
 
-Leaving out excluded and later rows, the Phase 2-4 surface is 623 rows: 202 present (32%), 155 partial (25%) and 266 missing (43%).
+Leaving out excluded and later rows, the Phase 2-4 surface is 623 rows: 226 present (36%), 155 partial (25%) and 242 missing (39%).
 
 | Area | present | partial | missing | excluded | later |
 |---|---|---|---|---|---|
@@ -45,7 +45,7 @@ Leaving out excluded and later rows, the Phase 2-4 surface is 623 rows: 202 pres
 | highlights/annotations | – | – | 7 | – | – |
 | AI | – | – | 1 | 1 | 80 (5) |
 | notifications/push/offline (incl. live updates) | 7 | 4 | 6 | 2 | 19 (6: 17, 5: 2) |
-| settings/appearance | 5 | 3 | 24 | – | – |
+| settings/appearance | 29 | 3 | 0 | – | – |
 | keyboard/commands/palette | 17 | 40 | 49 | 4 | 6 (5) |
 | desktop shell | 19 | 2 | 10 | 2 | 2 (5: 1, 6: 1) |
 | integrations | – | – | – | 6 | – |
@@ -120,7 +120,7 @@ These are legacy features that are neither kept nor dropped by the blueprint or 
   - no player keys;
   - no Vimeo or Bilibili embeds, even though the desktop CSP and the sanitizer allow them;
   - **The lightbox is a bare zoom toggle:** no pinch/wheel zoom, swipe, caption, download/copy/share, or video slides.
-- **Settings:** 24 appearance and reading settings are missing: accent, fonts, sizes, date format, custom CSS, reader toolbar editor, view tab editor and Spotlight.
+- **Settings:** the 24 appearance and reading settings landed with the preferences sync (batch B7). Left: the theme command's system-aware toggle and number keys following the view tab order (both in the keyboard batch's files) and the feed health list.
 - **Keyboard:**
   - **Only 20 of 88 legacy commands exist.**
   - no rebinding;
@@ -160,7 +160,7 @@ Grouped from the "Server on rebuild" column; none of these exist in `apps/server
   - an OPML import preview with an include list;
   - OPML export parameters: one folder, structure, RSSHub-as-URL;
   - page-to-feed scrape configs.
-- **Account:** change email, delete own account, create an API token, account language, a UI-settings resource.
+- **Account:** change email, delete own account, create an API token, account language. (The UI-settings resource exists now: `GET/PUT /api/v1/account/preferences`.)
 - **Admin:** fetch, RSSHub and retention settings in the API; RSSHub fallbacks; a retention job; an image disk cache.
 - **Content:**
   - highlights CRUD;
@@ -905,54 +905,54 @@ Rows: excluded 2, later-5 2, later-6 17, missing 6, partial 4, present 7
 
 ### settings/appearance
 
-Rows: missing 24, partial 3, present 5
+Rows: missing 0, partial 3, present 29
 
 #### Preferences
 
 | Feature | Legacy ref | Status | Rebuild ref / what is missing | Server on rebuild |
 |---|---|---|---|---|
-| Theme button always changes what's on screen (system-aware toggle) | state.rs:162-175, 2036-2060 | **partial** | Command toggles dark↔light only (commands.ts:79-83): from "system" on a dark device it picks "dark", so nothing changes | n/a |
+| Theme button always changes what's on screen (system-aware toggle) | state.rs:162-175, 2036-2060 | **partial** | Command toggles dark↔light only (commands.ts:79-83): from "system" on a dark device it picks "dark", so nothing changes. `toggleTheme()` / `toggledTheme()` in `lib/prefs.ts` (tested) do it right; the command in commands.ts (keyboard batch) still has to call it | n/a |
 
 #### Spotlight (keyword highlighting)
 
 | Feature | Legacy ref | Status | Rebuild ref / what is missing | Server on rebuild |
 |---|---|---|---|---|
-| Spotlight: colour-highlight chosen words in entry titles and excerpts (earlier rules win overlaps, 10-colour palette) | spotlight.rs:74-120, 175-197 | **missing** | No "spotlight" or highlight-word code or strings. | no endpoint (legacy kept it in UI settings; could be a device pref) |
-| Spotlight inside the article body (wraps text nodes in `<mark>`, skipping code, pre, script and style) | spotlight.rs:122-173 | **missing** |  | n/a |
-| Spotlight rule options: regex mode with validation message, case sensitivity, enable/disable per rule | spotlight.rs:28-62 | **missing** |  | n/a |
+| Spotlight: colour-highlight chosen words in entry titles and excerpts (earlier rules win overlaps, 10-colour palette) | spotlight.rs:74-120, 175-197 | **present** | `lib/spotlight.ts`, `components/Spot.tsx`; titles and excerpts in `timeline/Cards.tsx`, the reader title. Rules sync with the account (`spotlight` pref) | `/api/v1/account/preferences` |
+| Spotlight inside the article body (wraps text nodes in `<mark>`, skipping code, pre, script and style) | spotlight.rs:122-173 | **present** | `highlightDom` (`lib/spotlight.ts`) on the reader body and social posts | n/a |
+| Spotlight rule options: regex mode with validation message, case sensitivity, enable/disable per rule | spotlight.rs:28-62 | **present** | `features/settings/SpotlightSettings.tsx` (also reorder, custom colour, live preview) | n/a |
 
 #### Settings
 
 | Feature | Legacy ref | Status | Rebuild ref / what is missing | Server on rebuild |
 |---|---|---|---|---|
 | Settings in tabs, each tab opened directly | settings.rs:144-178 | **present** | `SettingsPage.tsx` (routes `/settings/:tab`) |  |
-| UI preferences synced across devices (saved on the server) | settings.rs:1-2, appearance.rs:171-173 | **missing** | Preferences are per device (`lib/prefs.ts:1-35`) | no endpoint |
-| Language: English / 简体中文 / 日本語 | settings.rs:432-450, i18n.rs:11-13, 93-97 | **present** | `features/settings/Appearance.tsx:50-55`, `i18n/index.ts:47-50`. Switches without a reload; stored per device, not per account |  |
+| UI preferences synced across devices (saved on the server) | settings.rs:1-2, appearance.rs:171-173 | **present** | `lib/storage.ts` + `lib/prefsync.ts`: every pref syncs, live (`preferences_changed`), versioned with a per-key merge; theme, pane layout, phone sidebar side and custom CSS stay per device | `GET/PUT /api/v1/account/preferences` |
+| Language: English / 简体中文 / 日本語 | settings.rs:432-450, i18n.rs:11-13, 93-97 | **present** | `features/settings/Appearance.tsx`, `i18n/index.ts`. Switches without a reload; synced with the account |  |
 | Theme: system / light / dark | settings.rs:542-545 | **present** | `Appearance.tsx:56-65`, `lib/prefs.ts:27, 38-47` |  |
 | Layout side (sidebar left / right) | settings.rs:546-549, appearance.rs:143-145 | **present** | `Appearance.tsx:76-84` |  |
-| Dim read entries | settings.rs:550 | **missing** | none | client only |
-| Show thumbnails (on/off) | settings.rs:551 | **missing** | Thumbnails are always shown (`features/timeline/Cards.tsx`) | client only |
-| Thumbnail shape: square / original proportions | settings.rs:552-555 | **missing** | none | client only |
-| Accent colour: 8 presets + default, light and dark variants | settings.rs:254-268, appearance.rs:30-40, 79-105 | **missing** | Fixed `--accent` (`styles/base.css:9, 31, 48`) | client only |
-| Custom accent colour (colour picker) | settings.rs:269-271 | **missing** | none | client only |
-| Interface size (Smaller 0.9 to Largest 1.2, page zoom) | settings.rs:274-281, appearance.rs:106-109 | **missing** | none | client only |
-| Interface font: system / sans / serif / mono / any font by name | settings.rs:282-287, appearance.rs:51-63 | **missing** | none | client only |
-| Article font (reading serif default / sans / serif / mono / custom) | settings.rs:291-296 | **missing** | Fixed `--reading` (`styles/base.css:18`) | client only |
-| Article text size slider 14-26 px | settings.rs:297-301 | **missing** | none | client only |
-| Article line height (Tight to Loose, 5 steps) | settings.rs:302-305 | **missing** | none | client only |
-| Reading width: standard / wide / wider / full (title size follows) | settings.rs:306-310, appearance.rs:117-126 | **missing** | The "Wide reader" layout (`Appearance.tsx:66-75`) is a pane layout, not a column width | client only |
-| Article text colour: default / high contrast / soft / warm | settings.rs:311-314, appearance.rs:134-138 | **missing** | none | client only |
-| Date format: relative / 2026-11-25 / 25/11/2026 / 11/25/2026 | settings.rs:315-318, appearance.rs:42-49 | **missing** | Fixed relative / locale format (`i18n/index.ts:69-81`) | client only |
-| Reduce motion toggle (system setting always honoured) | settings.rs:324, appearance.rs:139 | **partial** | Only the system `prefers-reduced-motion` (`styles/app.css:168`); no in-app toggle | client only |
-| Hand cursor on clickable things | settings.rs:325, appearance.rs:140 | **missing** | none | client only |
-| Dim the page behind dialogs | settings.rs:326, appearance.rs:141 | **missing** | none | client only |
-| Reader toolbar: show/hide each of 15 buttons (still in palette and shortcuts) | settings.rs:328-348, appearance.rs:11-28, 155-161 | **missing** | none | client only |
-| Custom CSS for the whole app, applied as you type | settings.rs:349-358, appearance.rs:147-167 | **missing** | none | client only (legacy stored it on the server) |
-| View tabs editor: reorder and hide views (Articles fixed first, number keys follow the order) | settings.rs:569-572, 653-712 | **missing** | Fixed `VIEW_KEYS` order (`features/layout/state.ts:25`) | client only |
+| Dim read entries | settings.rs:550 | **present** | `dimRead` pref, `styles/appearance.css` | client only |
+| Show thumbnails (on/off) | settings.rs:551 | **present** | `showThumbnails` pref (list rows) | client only |
+| Thumbnail shape: square / original proportions | settings.rs:552-555 | **present** | `thumbShape` pref | client only |
+| Accent colour: 8 presets + default, light and dark variants | settings.rs:254-268, appearance.rs:30-40, 79-105 | **present** | `lib/appearance.ts` (`ACCENTS`), `styles/appearance.css`; text on the accent picks black or white by contrast | client only |
+| Custom accent colour (colour picker) | settings.rs:269-271 | **present** | `Appearance.tsx` `AccentSetting` | client only |
+| Interface size (Smaller 0.9 to Largest 1.2, page zoom) | settings.rs:274-281, appearance.rs:106-109 | **present** | `uiScale` pref, `zoom` on `#root` | client only |
+| Interface font: system / sans / serif / mono / any font by name | settings.rs:282-287, appearance.rs:51-63 | **present** | `uiFont` pref → `--font` (names are filtered so they can't inject CSS) | client only |
+| Article font (reading serif default / sans / serif / mono / custom) | settings.rs:291-296 | **present** | `readerFont` pref → `--reading` | client only |
+| Article text size slider 14-26 px | settings.rs:297-301 | **present** | `readerSize` pref → `--read-size` | client only |
+| Article line height (Tight to Loose, 5 steps) | settings.rs:302-305 | **present** | `readerLineHeight` pref → `--read-lh` | client only |
+| Reading width: standard / wide / wider / full (title size follows) | settings.rs:306-310, appearance.rs:117-126 | **present** | `readerWidth` pref → `--measure`, `--title-size`; phones always fit the screen | client only |
+| Article text colour: default / high contrast / soft / warm | settings.rs:311-314, appearance.rs:134-138 | **present** | `readerColor` pref, `data-reader-color` | client only |
+| Date format: relative / 2026-11-25 / 25/11/2026 / 11/25/2026 | settings.rs:315-318, appearance.rs:42-49 | **present** | `dateFormat` pref; `relativeTime` (older than a week) and `dateTime` in `i18n/index.ts` | client only |
+| Reduce motion toggle (system setting always honoured) | settings.rs:324, appearance.rs:139 | **present** | `reduceMotion` pref sets `--fast`/`--slow` to 0 like the system setting | client only |
+| Hand cursor on clickable things | settings.rs:325, appearance.rs:140 | **present** | `pointerCursor` pref (on by default, as the rebuild already used it) | client only |
+| Dim the page behind dialogs | settings.rs:326, appearance.rs:141 | **present** | `dimDialogs` pref | client only |
+| Reader toolbar: show/hide each of 15 buttons (still in palette and shortcuts) | settings.rs:328-348, appearance.rs:11-28, 155-161 | **present** | Show, hide and reorder (`features/reader/tools.ts`, `settings/CellSettings.tsx`). Covers the rebuild's six cells; new cells join by adding to `READER_TOOLS` | client only |
+| Custom CSS for the whole app, applied as you type | settings.rs:349-358, appearance.rs:147-167 | **present** | Per device (improvement §5 item 14), with a `?safe` safe mode and a banner (`lib/appearance.ts`, `components/SafeModeBanner.tsx`) | client only |
+| View tabs editor: reorder and hide views (Articles fixed first, number keys follow the order) | settings.rs:569-572, 653-712 | **partial** | Reorder and hide, Articles first (`features/layout/views.ts`, `Chrome.tsx` ViewStrip, `settings/CellSettings.tsx`). Missing: number keys following the order; `visibleViews()` is there for the keyboard batch | client only |
 | Mark as read when opening | settings.rs:487 | **present** | `Appearance.tsx:85-92`, `lib/prefs.ts:30` |  |
-| Reset reader preferences to defaults | settings.rs:509-517 | **missing** | none | client only |
+| Reset reader preferences to defaults | settings.rs:509-517 | **present** | "Reset reading settings" (`READING_PREFS` in `lib/prefs.ts`) | client only |
 | Feed health list (failing since, error, Re-fetch, Edit) | settings.rs:819-841 | **partial** | Per-feed error mark in the sidebar (`Sidebar.tsx:102-104`), plus `last_error` and Refresh in the edit dialog (`features/library/LibraryDialogs.tsx:283-303`). No list of all failing feeds | `GET /api/v1/library` (subscriptions carry `error_count` / `last_error`), `POST /api/v1/subscriptions/{id}/refresh` |
-| Reset this device (forget local prefs and cached app files, then reload) | settings.rs:1012-1020 | **missing** | none | client only |
+| Reset this device (forget local prefs and cached app files, then reload) | settings.rs:1012-1020 | **present** | `Appearance.tsx` `resetDevice`; synced prefs come back from the account | client only |
 
 ### keyboard/commands/palette
 
