@@ -741,7 +741,8 @@ export interface paths {
         /**
          * Load an image through the server: for `http:` images on an `https:`
          *     page, and for people who don't want image hosts to see their address.
-         *     Signed-in only; raster images only; at most 12 MB.
+         *     Signed-in only; raster images only; at most 12 MB. With `download`, the
+         *     image comes as a file to save (the lightbox's download button).
          */
         get: operations["image"];
         put?: never;
@@ -3762,6 +3763,11 @@ export interface operations {
             query: {
                 /** @description The image's `http(s)` address. */
                 url: string;
+                /**
+                 * @description Answer as a file to save (`Content-Disposition: attachment`), named
+                 *     after the address.
+                 */
+                download?: boolean;
             };
             header?: never;
             path?: never;

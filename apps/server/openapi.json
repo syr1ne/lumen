@@ -1947,7 +1947,7 @@
         "tags": [
           "entries"
         ],
-        "summary": "Load an image through the server: for `http:` images on an `https:`\npage, and for people who don't want image hosts to see their address.\nSigned-in only; raster images only; at most 12 MB.",
+        "summary": "Load an image through the server: for `http:` images on an `https:`\npage, and for people who don't want image hosts to see their address.\nSigned-in only; raster images only; at most 12 MB. With `download`, the\nimage comes as a file to save (the lightbox's download button).",
         "operationId": "image",
         "parameters": [
           {
@@ -1957,6 +1957,15 @@
             "required": true,
             "schema": {
               "type": "string"
+            }
+          },
+          {
+            "name": "download",
+            "in": "query",
+            "description": "Answer as a file to save (`Content-Disposition: attachment`), named\nafter the address.",
+            "required": false,
+            "schema": {
+              "type": "boolean"
             }
           }
         ],
