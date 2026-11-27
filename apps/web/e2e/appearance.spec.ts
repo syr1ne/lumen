@@ -123,3 +123,10 @@ test("custom CSS stays on its device, and safe mode turns it off", async ({ page
   await page.getByRole("button", { name: "Clear" }).click();
   await expect(page.locator("style#lumen-custom-css")).toHaveCount(0);
 });
+
+test("interface size: Default (100%) is chosen by default", async ({ page }) => {
+  await page.goto("/settings/appearance");
+  const size = page.getByRole("group", { name: "Interface size" });
+  await expect(size.getByRole("radio", { name: "Default", exact: true })).toBeChecked();
+  await expect(page.locator("html")).not.toHaveAttribute("data-ui-scale", /.*/);
+});
