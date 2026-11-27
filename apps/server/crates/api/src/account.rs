@@ -69,6 +69,35 @@ pub struct PasswordChange {
     pub new: String,
 }
 
+#[derive(Debug, Deserialize, ToSchema)]
+pub struct EmailChange {
+    pub email: String,
+    /// The current password, to confirm it's you.
+    pub password: String,
+}
+
+#[derive(Debug, Deserialize, ToSchema)]
+pub struct AccountDeletion {
+    /// The current password, to confirm it's you.
+    pub password: String,
+}
+
+#[derive(Debug, Deserialize, ToSchema)]
+pub struct NewToken {
+    /// What the token is for, shown in the device list.
+    pub name: String,
+    /// The current password, to confirm it's you.
+    pub password: String,
+}
+
+#[derive(Debug, Serialize, ToSchema)]
+pub struct CreatedToken {
+    pub session: Session,
+    /// The bearer token (`Authorization: Bearer …`), shown once; the server
+    /// keeps only its hash.
+    pub token: String,
+}
+
 #[derive(Debug, Serialize, ToSchema)]
 pub struct SessionView {
     #[serde(flatten)]
@@ -307,6 +336,145 @@ pub async fn change_password(
     s.store.set_password_hash(me.id, &new_hash).await?;
     s.store.delete_sessions(me.id, Some(me.session_id)).await?;
     Ok(StatusCode::NO_CONTENT)
+}
+
+/// Checks the signed-in account's password, counting a wrong one against
+/// the sign-in limits.
+async fn confirm_password(
+    s: &AppState,
+    me: &CurrentUser,
+    addr: &str,
+    password: String,
+) -> ApiResult<User> {
+    let user = s.store.user(me.id).await?;
+    if password.len() > 1024 {
+        return Err(wrong_password());
+    }
+    let attempt = s.limits.begin_login(&user.email, addr)?;
+    let hash = s.store.password_hash(me.id).await?;
+    if !verify_password(password, hash).await {
+        return Err(wrong_password());
+    }
+    attempt.succeeded();
+    Ok(user)
+}
+
+fn wrong_password() -> ApiError {
+    ApiError::new(
+        StatusCode::UNAUTHORIZED,
+        "bad_credentials",
+        "the current password is wrong",
+    )
+}
+
+/// Change your sign-in email.
+///
+/// Needs the current password. Other sessions stay signed in.
+#[utoipa::path(post, path = "/api/v1/account/email", tag = "account",
+    request_body = EmailChange,
+    responses((status = 200, body = User), (status = 401, body = ErrorBody),
+        (status = 409, body = ErrorBody, description = "Another account has this email"),
+        (status = 422, body = ErrorBody), (status = 429, body = ErrorBody)))]
+pub async fn change_email(
+    State(s): State<AppState>,
+    me: CurrentUser,
+    ClientAddr(addr): ClientAddr,
+    Json(body): Json<EmailChange>,
+) -> ApiResult<Json<User>> {
+    let email = check_email(&body.email)?;
+    confirm_password(&s, &me, &addr, body.password).await?;
+    let user = s
+        .store
+        .set_user_email(me.id, &email)
+        .await
+        .map_err(|e| match e {
+            StoreError::Conflict(_) => ApiError::new(
+                StatusCode::CONFLICT,
+                "email_taken",
+                "an account with this email exists",
+            ),
+            other => other.into(),
+        })?;
+    tracing::info!(user = me.id, "sign-in email changed");
+    Ok(Json(user))
+}
+
+/// Delete your account and everything in it.
+///
+/// Needs the current password. Your subscriptions, folders, saved entries,
+/// rules, lists and settings go; the last admin can't leave until another
+/// account is made admin. Signs out everywhere.
+#[utoipa::path(post, path = "/api/v1/account/delete", tag = "account",
+    request_body = AccountDeletion,
+    responses((status = 204, description = "Deleted; the session cookie is cleared"),
+        (status = 401, body = ErrorBody),
+        (status = 422, body = ErrorBody, description = "The last admin can't delete their account"),
+        (status = 429, body = ErrorBody)))]
+pub async fn delete_account(
+    State(s): State<AppState>,
+    me: CurrentUser,
+    ClientAddr(addr): ClientAddr,
+    headers: HeaderMap,
+    Json(body): Json<AccountDeletion>,
+) -> ApiResult<Response> {
+    confirm_password(&s, &me, &addr, body.password).await?;
+    s.store.delete_user(me.id).await.map_err(|e| match e {
+        StoreError::Invalid(_) => ApiError::invalid(
+            "you're the only admin: make another account admin before deleting yours",
+        ),
+        other => other.into(),
+    })?;
+    s.rules.invalidate(me.id);
+    s.refresh_network_policy().await?;
+    tracing::info!(user = me.id, "account deleted by its owner");
+    let mut resp = StatusCode::NO_CONTENT.into_response();
+    resp.headers_mut()
+        .insert(header::SET_COOKIE, clear_cookie(&s, &headers));
+    Ok(resp)
+}
+
+/// Most API tokens one account may hold.
+pub const MAX_TOKENS: usize = 50;
+
+/// Create an API token for a script or another app.
+///
+/// Needs the current password. The token has full access to your account
+/// (there are no scopes) and lasts until revoked in the device list; it is
+/// shown once.
+#[utoipa::path(post, path = "/api/v1/account/tokens", tag = "account",
+    request_body = NewToken,
+    responses((status = 201, body = CreatedToken), (status = 401, body = ErrorBody),
+        (status = 422, body = ErrorBody), (status = 429, body = ErrorBody)))]
+pub async fn create_token(
+    State(s): State<AppState>,
+    me: CurrentUser,
+    ClientAddr(addr): ClientAddr,
+    Json(body): Json<NewToken>,
+) -> ApiResult<(StatusCode, Json<CreatedToken>)> {
+    let name: String = body.name.trim().chars().take(100).collect();
+    if name.is_empty() || name.chars().any(char::is_control) {
+        return Err(ApiError::invalid("give the token a name"));
+    }
+    confirm_password(&s, &me, &addr, body.password).await?;
+    let held = s
+        .store
+        .sessions(me.id)
+        .await?
+        .iter()
+        .filter(|x| x.kind == SessionKind::Token)
+        .count();
+    if held >= MAX_TOKENS {
+        return Err(ApiError::invalid(format!(
+            "an account can hold at most {MAX_TOKENS} API tokens; revoke one first"
+        )));
+    }
+    let (token, hash) = new_token();
+    let session = s
+        .store
+        .create_session(me.id, &hash, SessionKind::Token, &name, None, None)
+        .await?;
+    tracing::info!(user = me.id, session = session.id, "API token created");
+    Ok((StatusCode::CREATED, Json(CreatedToken { session, token })))
 }
 
 /// Your signed-in browsers and devices.

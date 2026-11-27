@@ -38,15 +38,51 @@ Environment variables win.
 | `ALLOWED_PRIVATE_HOSTS` | `allowed_private_hosts` | none | Host names that may resolve to private addresses |
 | `RSSHUB_URL` | `rsshub_url` | none | RSSHub instance for `rsshub://` feeds; none disables them |
 | `RSSHUB_KEY` | `rsshub_key` | none | Its access key |
+| `RSSHUB_FALLBACKS` | `rsshub_fallbacks` | none | More instances, comma-separated, tried in order (no keys; add keys in Settings) |
 | `FETCH_TIMEOUT_SECS` | `fetch_timeout_secs` | 30 | Outbound request timeout |
 | `FETCH_USER_AGENT` | `fetch_user_agent` | `Lumen/<version> …` | Outbound `User-Agent` |
 | `FETCH_PROXY` | `fetch_proxy` | none | Outbound proxy (resolves names itself, so only IP-literal SSRF checks apply through it) |
 | `FETCH_WORKERS` | `fetch_workers` | 16 | Feeds fetched at once |
 | `FETCH_PER_HOST` | `fetch_per_host` | 2 | Feeds fetched at once from one host |
 | `REFRESH_MIN_SECS` / `_DEFAULT_` / `_MAX_` | `refresh_min_secs` … | 600 / 1800 / 86400 | Refresh interval bounds |
+| `RETENTION_DAYS` | `retention_days` | 0 | Delete read entries older than this (0 keeps everything) |
+| `IMAGE_CACHE_MB` | `image_cache_mb` | 0 | Image proxy disk cache size (0 turns it off) |
+| `IMAGE_CACHE_DIR` | `image_cache_dir` | `<temp>/lumen-image-cache` | Where that cache lives (a volume keeps it across restarts) |
 | `RUST_LOG` | | `info,sqlx=warn` | Log filter |
 
 Commands: `lumen-server [serve | migrate | openapi | healthcheck | --version]`.
+
+### Settings an admin can change
+
+Settings → Server changes these at runtime, without a restart: the refresh
+bounds, `FETCH_USER_AGENT`, `FETCH_TIMEOUT_SECS`, RSSHub (`RSSHUB_URL`,
+`RSSHUB_KEY`, `RSSHUB_FALLBACKS`), `RETENTION_DAYS` and `IMAGE_CACHE_MB`.
+The variables above are the defaults: a section saved there is stored in the
+database and wins until "Use the server default" resets it. Several server
+processes pick a change up within a minute. `FETCH_PROXY`, `FETCH_WORKERS`
+and `FETCH_PER_HOST` are shown but only the environment sets them (a proxy
+resolves names itself, so it isn't something to change from a web page).
+
+Retention (off by default) runs hourly and only deletes entries that every
+subscriber has read, that nobody starred or saved for later, that aren't
+among their feed's newest 200 and that nothing else (a highlight, a note)
+refers to.
+
+## Back up
+
+Back up the database with `pg_dump`; there is no whole-server download over
+HTTP. Each person can download their own data in Settings → Account
+("Export your data": subscriptions as OPML, saved entries, rules, smart
+folders, lists and preferences).
+
+```bash
+# With the bundled docker compose (service `db`):
+docker compose exec -T db pg_dump -U lumen -Fc lumen > lumen-$(date +%F).dump
+# Restore into an empty database:
+docker compose exec -T db pg_restore -U lumen -d lumen --clean --if-exists < lumen-2026-11-27.dump
+```
+
+Nothing else needs saving: the image cache refills itself.
 
 ## Develop
 

@@ -71,6 +71,7 @@ export function SignIn() {
           {t("auth.sign_in")}
         </button>
       </form>
+      <p class="muted small">{t("auth.forgot_hint")}</p>
       <Show when={meta.data && meta.data.registration !== "closed"}>
         <p class="muted">
           {t("auth.no_account")} <A href="/signup">{t("auth.sign_up")}</A>

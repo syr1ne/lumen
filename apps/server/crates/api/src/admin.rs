@@ -2,20 +2,40 @@
 
 use axum::{
     Json,
-    extract::{Path, State},
+    extract::{Path, Query, State},
     http::StatusCode,
 };
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
 use chrono::{Duration, Utc};
-use lumen_store::{Invite, User};
+use lumen_store::{AdminUser, Invite, StoreError, User, UserCounts};
 use serde::{Deserialize, Serialize};
-use utoipa::ToSchema;
+use utoipa::{IntoParams, ToSchema};
 
 use crate::{
     AppState,
     auth::{Admin, hash_password, token_hash},
     error::{ApiError, ApiResult, ErrorBody},
 };
+
+#[derive(Debug, Deserialize, IntoParams)]
+#[into_params(parameter_in = Query)]
+pub struct UserSearch {
+    /// Part of an email or name (case-insensitive).
+    pub q: Option<String>,
+}
+
+/// The user list: the matching accounts (at most 1000) and counts over all
+/// of them.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct AdminUsers {
+    pub users: Vec<AdminUser>,
+    pub counts: UserCounts,
+}
+
+#[derive(Debug, Serialize, ToSchema)]
+pub struct CacheCleared {
+    pub freed_bytes: u64,
+}
 
 #[derive(Debug, Deserialize, ToSchema)]
 pub struct UserPatch {
@@ -51,10 +71,33 @@ fn random_secret(bytes: usize) -> String {
     URL_SAFE_NO_PAD.encode(b)
 }
 
-#[utoipa::path(get, path = "/api/v1/admin/users", tag = "admin",
-    responses((status = 200, body = Vec<User>)))]
-pub async fn list_users(State(s): State<AppState>, _: Admin) -> ApiResult<Json<Vec<User>>> {
-    Ok(Json(s.store.users().await?))
+/// Admin actions on accounts are logged with ids only: never an email, a
+/// name or a password.
+fn audit(admin: i64, user: i64, action: &'static str) {
+    tracing::info!(admin, user, action, "admin changed an account");
+}
+
+/// The last admin rule, as a clear 422.
+fn last_admin(e: StoreError) -> crate::error::ApiError {
+    match e {
+        StoreError::Invalid(m) => ApiError::invalid(m),
+        other => other.into(),
+    }
+}
+
+/// Accounts with what they hold, and counts over every account.
+#[utoipa::path(get, path = "/api/v1/admin/users", tag = "admin", params(UserSearch),
+    responses((status = 200, body = AdminUsers), (status = 403, body = ErrorBody)))]
+pub async fn list_users(
+    State(s): State<AppState>,
+    _: Admin,
+    Query(q): Query<UserSearch>,
+) -> ApiResult<Json<AdminUsers>> {
+    let search: Option<String> = q.q.map(|q| q.chars().take(200).collect());
+    Ok(Json(AdminUsers {
+        users: s.store.admin_users(search.as_deref()).await?,
+        counts: s.store.user_counts().await?,
+    }))
 }
 
 /// Disable or enable an account, or grant or remove admin. The last enabled
@@ -64,16 +107,37 @@ pub async fn list_users(State(s): State<AppState>, _: Admin) -> ApiResult<Json<V
     responses((status = 200, body = User), (status = 404, body = ErrorBody), (status = 422, body = ErrorBody)))]
 pub async fn update_user(
     State(s): State<AppState>,
-    _: Admin,
+    Admin(me): Admin,
     Path(id): Path<i64>,
     Json(patch): Json<UserPatch>,
 ) -> ApiResult<Json<User>> {
     let mut user = s.store.user(id).await?;
-    if let Some(disabled) = patch.disabled {
-        user = s.store.set_user_disabled(id, disabled).await?;
+    if patch.disabled == Some(true) && id == me.id {
+        return Err(ApiError::invalid("you can't disable your own account"));
     }
-    if let Some(is_admin) = patch.is_admin {
-        user = s.store.set_user_admin(id, is_admin).await?;
+    if let Some(disabled) = patch.disabled.filter(|d| *d != user.disabled) {
+        user = s
+            .store
+            .set_user_disabled(id, disabled)
+            .await
+            .map_err(last_admin)?;
+        audit(me.id, id, if disabled { "disable" } else { "enable" });
+    }
+    if let Some(is_admin) = patch.is_admin.filter(|a| *a != user.is_admin) {
+        user = s
+            .store
+            .set_user_admin(id, is_admin)
+            .await
+            .map_err(last_admin)?;
+        audit(
+            me.id,
+            id,
+            if is_admin {
+                "make_admin"
+            } else {
+                "remove_admin"
+            },
+        );
     }
     Ok(Json(user))
 }
@@ -92,8 +156,10 @@ pub async fn delete_user(
             "you can't delete your own account from the admin page",
         ));
     }
-    s.store.delete_user(id).await?;
+    s.store.delete_user(id).await.map_err(last_admin)?;
+    s.rules.invalidate(id);
     s.refresh_network_policy().await?;
+    audit(me.id, id, "delete");
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -103,15 +169,30 @@ pub async fn delete_user(
     responses((status = 200, body = PasswordReset), (status = 404, body = ErrorBody)))]
 pub async fn reset_password(
     State(s): State<AppState>,
-    _: Admin,
+    Admin(me): Admin,
     Path(id): Path<i64>,
 ) -> ApiResult<Json<PasswordReset>> {
     s.store.user(id).await?;
     let password = random_secret(12);
     let hash = hash_password(password.clone()).await?;
     s.store.set_password_hash(id, &hash).await?;
-    s.store.delete_sessions(id, None).await?;
+    // Your own reset keeps this session; anyone else is signed out.
+    let keep = (id == me.id).then_some(me.session_id);
+    s.store.delete_sessions(id, keep).await?;
+    audit(me.id, id, "reset_password");
     Ok(Json(PasswordReset { password }))
+}
+
+/// Empty the image proxy's disk cache.
+#[utoipa::path(post, path = "/api/v1/admin/image-cache/clear", tag = "admin",
+    responses((status = 200, body = CacheCleared), (status = 403, body = ErrorBody)))]
+pub async fn clear_image_cache(
+    State(s): State<AppState>,
+    Admin(me): Admin,
+) -> ApiResult<Json<CacheCleared>> {
+    let freed_bytes = s.image_cache.clear().await;
+    tracing::info!(admin = me.id, freed_bytes, "image cache emptied");
+    Ok(Json(CacheCleared { freed_bytes }))
 }
 
 #[utoipa::path(get, path = "/api/v1/admin/invites", tag = "admin",

@@ -6,7 +6,10 @@
 
 use std::{net::SocketAddr, path::PathBuf, time::Duration};
 
-use lumen_core::{FetchSettings, PrivateNetworks, RsshubSettings};
+use lumen_api::fetch_settings::{
+    ImageCacheSize, Outbound, RefreshIntervals, Retention, ServerDefaults,
+};
+use lumen_core::{FetchSettings, PrivateNetworks, RsshubInstance, RsshubSettings};
 use serde::Deserialize;
 
 /// Everything the server reads at startup.
@@ -39,6 +42,9 @@ pub struct Config {
     pub rsshub_url: Option<String>,
     /// Its access key, if it needs one (`RSSHUB_KEY`).
     pub rsshub_key: Option<String>,
+    /// More instances, tried in order when the first one fails
+    /// (`RSSHUB_FALLBACKS`, comma-separated addresses without keys).
+    pub rsshub_fallbacks: Vec<String>,
     /// Outbound request timeout in seconds (`FETCH_TIMEOUT_SECS`).
     pub fetch_timeout_secs: u64,
     /// `User-Agent` for outbound requests (`FETCH_USER_AGENT`).
@@ -55,6 +61,15 @@ pub struct Config {
     pub refresh_min_secs: i64,
     pub refresh_default_secs: i64,
     pub refresh_max_secs: i64,
+    /// Delete read entries older than this many days; 0 keeps everything
+    /// (`RETENTION_DAYS`).
+    pub retention_days: u32,
+    /// Largest size of the image proxy's disk cache in MB; 0 turns it off
+    /// (`IMAGE_CACHE_MB`).
+    pub image_cache_mb: u32,
+    /// Where the image cache lives (`IMAGE_CACHE_DIR`; default: a
+    /// `lumen-image-cache` folder in the system's temporary directory).
+    pub image_cache_dir: Option<PathBuf>,
 }
 
 impl Default for Config {
@@ -70,6 +85,7 @@ impl Default for Config {
             allowed_private_hosts: Vec::new(),
             rsshub_url: None,
             rsshub_key: None,
+            rsshub_fallbacks: Vec::new(),
             fetch_timeout_secs: 30,
             fetch_user_agent: None,
             fetch_proxy: None,
@@ -78,6 +94,9 @@ impl Default for Config {
             refresh_min_secs: 600,
             refresh_default_secs: 1800,
             refresh_max_secs: 86_400,
+            retention_days: 0,
+            image_cache_mb: 0,
+            image_cache_dir: None,
         }
     }
 }
@@ -194,6 +213,13 @@ impl Config {
         if let Some(v) = get("RSSHUB_KEY") {
             self.rsshub_key = Some(v);
         }
+        if let Some(v) = get("RSSHUB_FALLBACKS") {
+            self.rsshub_fallbacks = v
+                .split(',')
+                .map(|u| u.trim().to_owned())
+                .filter(|u| !u.is_empty())
+                .collect();
+        }
         if let Some(v) = get("FETCH_TIMEOUT_SECS") {
             self.fetch_timeout_secs = parse("FETCH_TIMEOUT_SECS", &v)?;
         }
@@ -217,6 +243,15 @@ impl Config {
         }
         if let Some(v) = get("REFRESH_MAX_SECS") {
             self.refresh_max_secs = parse("REFRESH_MAX_SECS", &v)?;
+        }
+        if let Some(v) = get("RETENTION_DAYS") {
+            self.retention_days = parse("RETENTION_DAYS", &v)?;
+        }
+        if let Some(v) = get("IMAGE_CACHE_MB") {
+            self.image_cache_mb = parse("IMAGE_CACHE_MB", &v)?;
+        }
+        if let Some(v) = get("IMAGE_CACHE_DIR") {
+            self.image_cache_dir = Some(PathBuf::from(v));
         }
         Ok(())
     }
@@ -245,6 +280,16 @@ impl Config {
             lumen_core::rsshub::validate_instance(u)
                 .map_err(|e| ConfigError::Invalid(format!("RSSHUB_URL: {e}")))?;
         }
+        if !self.rsshub_fallbacks.is_empty() && self.rsshub_url.is_none() {
+            return Err(ConfigError::Invalid(
+                "RSSHUB_FALLBACKS needs RSSHUB_URL".into(),
+            ));
+        }
+        for u in &self.rsshub_fallbacks {
+            lumen_core::rsshub::validate_instance(u)
+                .map_err(|e| ConfigError::Invalid(format!("RSSHUB_FALLBACKS: {e}")))?;
+        }
+
         Ok(())
     }
 
@@ -260,8 +305,47 @@ impl Config {
         self.rsshub_url.as_ref().map(|url| RsshubSettings {
             url: url.trim_end_matches('/').to_owned(),
             key: self.rsshub_key.clone(),
-            fallbacks: Vec::new(),
+            fallbacks: self
+                .rsshub_fallbacks
+                .iter()
+                .map(|u| RsshubInstance {
+                    url: u.trim_end_matches('/').to_owned(),
+                    key: None,
+                })
+                .collect(),
         })
+    }
+
+    /// The environment's values for the settings an admin can change
+    /// (`lumen_api::fetch_settings`).
+    pub fn server_defaults(&self) -> ServerDefaults {
+        ServerDefaults {
+            refresh: RefreshIntervals {
+                min_secs: self.refresh_min_secs,
+                default_secs: self.refresh_default_secs,
+                max_secs: self.refresh_max_secs,
+            },
+            outbound: Outbound {
+                user_agent: self.fetch_user_agent.clone(),
+                timeout_secs: self.fetch_timeout_secs,
+            },
+            proxy: self.fetch_proxy.clone(),
+            retention: Retention {
+                days: self.retention_days,
+            },
+            image_cache: ImageCacheSize {
+                max_mb: self.image_cache_mb,
+            },
+            fetch_workers: self.fetch_workers,
+            fetch_per_host: self.fetch_per_host,
+        }
+    }
+
+    /// Where the image cache lives.
+    pub fn image_cache_dir(&self) -> PathBuf {
+        self.image_cache_dir
+            .clone()
+            .unwrap_or_else(|| std::env::temp_dir().join("lumen-image-cache"))
     }
 
     pub fn refresh_bounds(&self) -> crate::schedule::Bounds {
@@ -306,9 +390,25 @@ mod tests {
                 ("BLOCK_PRIVATE_NETWORKS", "true"),
                 ("ALLOWED_PRIVATE_HOSTS", "nas.lan, ,feeds.lan"),
                 ("RSSHUB_URL", "http://rsshub:1200/"),
+                ("RSSHUB_FALLBACKS", "https://two.test/, ,https://three.test"),
+                ("RETENTION_DAYS", "90"),
+                ("IMAGE_CACHE_MB", "256"),
             ]),
         )
         .unwrap();
+        let hub = c.rsshub().unwrap();
+        assert_eq!(
+            hub.instance_urls().collect::<Vec<_>>(),
+            [
+                "http://rsshub:1200",
+                "https://two.test",
+                "https://three.test"
+            ]
+        );
+        let d = c.server_defaults();
+        assert_eq!(d.retention.days, 90);
+        assert_eq!(d.image_cache.max_mb, 256);
+        assert_eq!(d.refresh.default_secs, 1800);
         assert_eq!(c.listen.port(), 9000);
         assert!(c.trust_proxy);
         assert_eq!(c.private_networks, PrivateNetworks::Block);
@@ -354,5 +454,14 @@ mod tests {
         )
         .unwrap_err();
         assert!(matches!(err, ConfigError::Invalid(_)));
+        for bad in [
+            ("RSSHUB_FALLBACKS", "https://x.test"),
+            ("RETENTION_DAYS", "-1"),
+        ] {
+            assert!(
+                Config::from_sources(None, env(&[("DATABASE_URL", "postgres://x"), bad])).is_err(),
+                "{bad:?}"
+            );
+        }
     }
 }
