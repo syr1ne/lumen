@@ -4,7 +4,7 @@
 // toolbar or the keyboard starts here.
 
 import { createQuery, useQueryClient } from "@tanstack/solid-query";
-import { createEffect, createSignal, lazy, on, Show } from "solid-js";
+import { createEffect, createMemo, createSignal, lazy, on, Show } from "solid-js";
 import type { Entry } from "../../api/client";
 import { toast, toastError } from "../../components/Toasts";
 import { t } from "../../i18n";
@@ -48,14 +48,9 @@ export function Highlights(props: HighlightsProps) {
   const query = createQuery(() => entryHighlightsQuery(props.entry.id));
   const list = () => query.data ?? [];
   const [busy, setBusy] = createSignal(false);
-  // A new entry: nothing is being edited.
-  createEffect(
-    on(
-      () => props.entry.id,
-      () => setEditing(undefined),
-      { defer: true },
-    ),
-  );
+  // A new entry (not a refetch of this one): nothing is being edited.
+  const entryId = createMemo(() => props.entry.id);
+  createEffect(on(entryId, () => setEditing(undefined), { defer: true }));
 
   const create: HighlightActions["create"] = async (range, opts = {}) => {
     const root = props.body();
