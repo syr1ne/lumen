@@ -16,6 +16,7 @@ import { confirmAction } from "../../components/Confirm";
 import { toast, toastError } from "../../components/Toasts";
 import { t } from "../../i18n";
 import { safeUrl } from "../../lib/html";
+import { leaveThisDevice } from "../../lib/notify";
 import {
   groupByDate,
   layout,
@@ -299,6 +300,7 @@ export function useCommands(state: ReaderState, timeline: () => TimelineHandle |
   };
 
   const signOut = async () => {
+    await leaveThisDevice();
     await unwrap(api.POST("/api/v1/auth/logout")).catch(() => {});
     qc.clear();
     navigate("/login", { replace: true });

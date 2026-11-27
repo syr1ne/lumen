@@ -19,6 +19,8 @@ const RulesSettings = lazy(() => import("../rules/RulesSettings"));
 // Admin pages: only admins open them, and rarely.
 const ServerAdmin = lazy(() => import("./ServerAdmin"));
 const Users = lazy(() => import("./Users"));
+// Notification permission, push and its devices: rarely opened.
+const Notifications = lazy(() => import("./Notifications"));
 
 export const TABS: { id: string; label: Key; admin?: boolean; desktop?: boolean }[] = [
   { id: "account", label: "settings.account" },
@@ -26,6 +28,7 @@ export const TABS: { id: string; label: Key; admin?: boolean; desktop?: boolean 
   { id: "appearance", label: "settings.appearance" },
   { id: "library", label: "settings.library" },
   { id: "rules", label: "rules.title" },
+  { id: "notifications", label: "notify.title" },
   { id: "shortcuts", label: "shortcuts.title" },
   { id: "desktop", label: "desktop.tab", desktop: true },
   { id: "users", label: "users.title", admin: true },
@@ -67,6 +70,9 @@ export function SettingsPage() {
           </Match>
           <Match when={tab() === "rules"}>
             <RulesSettings />
+          </Match>
+          <Match when={tab() === "notifications"}>
+            <Notifications />
           </Match>
           <Match when={tab() === "shortcuts"}>
             <Shortcuts />

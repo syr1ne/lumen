@@ -9,8 +9,9 @@
 //   the page only shows toasts there.
 
 import { createSignal } from "solid-js";
+import { api, unwrap } from "../api/client";
 import { isDesktop } from "../api/transport";
-import { workerSupported } from "./offline/worker";
+import { clearCachedAccountData, workerSupported } from "./offline/worker";
 
 export type Permission = "granted" | "denied" | "default" | "unsupported";
 
@@ -91,4 +92,18 @@ export async function showSystemNotification(n: NotifyEvent, open: (url: string)
   } catch {
     return false;
   }
+}
+
+/** Turns push off for this browser: on the server and in the browser. */
+export async function turnOffPushHere(): Promise<void> {
+  const sub = await pushSubscription();
+  if (!sub) return;
+  await unwrap(api.POST("/api/v1/push/unsubscribe", { body: { endpoint: sub.endpoint } })).catch(() => {});
+  await sub.unsubscribe().catch(() => false);
+}
+
+/** Before signing out: no more pushes here, and no cached account data. */
+export async function leaveThisDevice(): Promise<void> {
+  await turnOffPushHere().catch(() => {});
+  clearCachedAccountData();
 }

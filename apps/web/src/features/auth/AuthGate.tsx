@@ -1,12 +1,26 @@
 import { Navigate, useNavigate } from "@solidjs/router";
 import { createQuery, useQueryClient } from "@tanstack/solid-query";
-import { createContext, type JSX, Match, onCleanup, onMount, Switch, useContext } from "solid-js";
+import {
+  createContext,
+  createEffect,
+  type JSX,
+  Match,
+  on,
+  onCleanup,
+  onMount,
+  Show,
+  Switch,
+  useContext,
+} from "solid-js";
 import { ApiError, type User } from "../../api/client";
-import { connectLiveEvents } from "../../api/events";
-import { fetchSession, keys, useMeta } from "../../api/queries";
+import { connectLiveEvents, liveConnected } from "../../api/events";
+import { fetchSession, keys, refreshReading, useMeta } from "../../api/queries";
 import { Spinner } from "../../components/Spinner";
 import { toast } from "../../components/Toasts";
 import { t } from "../../i18n";
+import { showSystemNotification } from "../../lib/notify";
+import { flushStateQueue, startStateQueue } from "../../lib/offline/sync";
+import { claimCache, onWorkerNavigate } from "../../lib/offline/worker";
 import { pullPrefs, startPrefSync } from "../../lib/prefsync";
 import { noteArrival } from "../layout/ui";
 import { onPlaybackChanged } from "../media/playback";
@@ -35,7 +49,10 @@ export function AuthGate(props: { children: JSX.Element }) {
       <Match when={session.data}>
         {(s) => (
           <UserContext.Provider value={() => s().user}>
-            <Live user={s().user.id} />
+            {/* Restarted for another account (a cached session can be replaced). */}
+            <Show when={s().user.id} keyed>
+              {(id) => <Live user={id} />}
+            </Show>
             {props.children}
           </UserContext.Provider>
         )}
@@ -71,14 +88,29 @@ function Live(props: { user: number }) {
           if (id === undefined || episode()?.entryId !== id) onPlaybackChanged(id);
         },
         onNewEntries: noteArrival,
-        onNotify: (e) =>
-          toast({
-            title: e.title || t("entry.untitled"),
-            body: e.feed_title,
-            action: () => navigate(`/feed/${e.feed_id}?entry=${e.entry_id}`),
-          }),
+        onNotify: (e) => {
+          const url = `/feed/${e.feed_id}?entry=${e.entry_id}`;
+          const title = e.title || t("entry.untitled");
+          // In the background: a system notification (or the push the
+          // service worker shows); otherwise a toast.
+          void showSystemNotification(
+            { title, body: e.feed_title, url, tag: `lumen-entry-${e.entry_id}` },
+            navigate,
+          ).then((shown) => {
+            if (!shown) toast({ title, body: e.feed_title, action: () => navigate(url) });
+          });
+        },
       }),
     ),
   );
+  // Offline reading: the worker caches this account's answers; changes made
+  // offline (or before a reload) are sent, and sent again on reconnecting.
+  onMount(() => {
+    claimCache(props.user);
+    onWorkerNavigate(navigate);
+    onCleanup(() => onWorkerNavigate(undefined));
+    onCleanup(startStateQueue(props.user, () => void refreshReading(qc)));
+  });
+  createEffect(on(liveConnected, (up) => up && flushStateQueue(), { defer: true }));
   return null;
 }

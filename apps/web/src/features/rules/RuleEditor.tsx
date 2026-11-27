@@ -24,6 +24,7 @@ import { Icon } from "../../components/Icon";
 import { toast } from "../../components/Toasts";
 import { type Key, t } from "../../i18n";
 import { errorText } from "../../lib/errors";
+import { permission, requestPermission } from "../../lib/notify";
 import { folderChoices } from "../library/tree";
 import { SwitchRow } from "../settings/controls";
 import { FieldCell, FormActions } from "../settings/forms";
@@ -416,6 +417,14 @@ export function RuleEditor(props: { rule?: Rule; onDone: () => void }) {
             </label>
           )}
         </For>
+        <Show when={draft().simple.includes("notify") && permission() === "default"}>
+          <div class="notify-rule-hint" role="status">
+            <small>{t("notify.rule_hint")}</small>
+            <button type="button" class="cell" onClick={() => void requestPermission()}>
+              {t("notify.allow")}
+            </button>
+          </div>
+        </Show>
       </fieldset>
       <fieldset class="rule-rewrites">
         <legend class="label">{t("rules.rewrites")}</legend>
