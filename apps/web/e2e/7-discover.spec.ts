@@ -16,7 +16,7 @@ interface Sub {
   url: string;
   title: string;
   folder_id?: number | null;
-  hide_from_all?: boolean | null;
+  hidden: boolean;
   view_type: number;
 }
 
@@ -52,8 +52,7 @@ test("preview a feed, then follow it with a name and settings", async ({ page })
   await expect(recent.getByRole("listitem")).toHaveCount(3);
 
   await dialog.getByLabel("Title").fill("My weekly");
-  await dialog.getByLabel("Show as").selectOption({ label: "Social" });
-  await dialog.getByLabel(/Hide from the All timelines/).check();
+  await dialog.getByLabel("Category").selectOption({ label: "Social" });
   await dialog.getByRole("button", { name: "Subscribe" }).click();
   await expect(page).toHaveURL(/\/feed\/\d+$/);
   await expect(page.getByText("Following My weekly")).toBeVisible();
@@ -61,7 +60,7 @@ test("preview a feed, then follow it with a name and settings", async ({ page })
   const sub = (await library(page)).subscriptions.find((s) => s.url === `${BASE}/weekly.xml`);
   expect(sub?.title).toBe("My weekly");
   expect(sub?.view_type).toBe(1);
-  expect(sub?.hide_from_all).toBe(true);
+  expect(sub?.hidden).toBe(false);
 
   // Previewing it again offers to open it instead.
   await page.getByRole("button", { name: "Add a feed" }).first().click();

@@ -1,0 +1,208 @@
+import { expect, type Page, test } from "@playwright/test";
+import { FEED_PORT } from "./global-setup";
+
+// Categories (ADR 0018): the tab strip, the sidebar's category groups, the
+// add-feed window's category and folder, and Pictures / Videos filling the
+// area beside the sidebar. Runs after the earlier specs; works on its own.
+test.describe.configure({ mode: "serial" });
+
+const EMAIL = "admin@example.com";
+const PASSWORD = "correct horse battery";
+const BASE = `http://127.0.0.1:${FEED_PORT}`;
+
+interface Sub {
+  id: number;
+  feed_id: number;
+  url: string;
+  folder_id?: number | null;
+  view_type: number;
+  last_success_at?: string | null;
+}
+
+async function signIn(page: Page) {
+  const meta = await (await page.request.get("/api/v1/meta")).json();
+  const path = meta.setup_required ? "/api/v1/auth/signup" : "/api/v1/auth/login";
+  await page.request.post(path, { data: { email: EMAIL, password: PASSWORD } });
+}
+
+async function library(
+  page: Page,
+): Promise<{ subscriptions: Sub[]; folders: { id: number; name: string }[] }> {
+  return (await page.request.get("/api/v1/library")).json();
+}
+
+/** Subscribes (if needed) in a category and waits until the feed has been fetched. */
+async function follow(page: Page, path: string, view: number): Promise<Sub> {
+  const res = await page.request.post("/api/v1/subscriptions", {
+    data: { url: `${BASE}${path}`, view_type: view },
+  });
+  expect([201, 409]).toContain(res.status());
+  let found: Sub | undefined;
+  await expect(async () => {
+    found = (await library(page)).subscriptions.find((s) => s.url === `${BASE}${path}`);
+    expect(found?.last_success_at).toBeTruthy();
+  }).toPass({ timeout: 20_000 });
+  return found as Sub;
+}
+
+async function folder(page: Page, name: string, category: number): Promise<number> {
+  const existing = (await library(page)).folders.find((f) => f.name === name);
+  if (existing) return existing.id;
+  const res = await page.request.post("/api/v1/folders", { data: { name, category } });
+  expect(res.status()).toBe(201);
+  return (await res.json()).id;
+}
+
+const sidebar = (page: Page) => page.getByRole("navigation", { name: "Library" });
+const strip = (page: Page) => page.getByRole("navigation", { name: "Categories" });
+const group = (page: Page, name: string) =>
+  sidebar(page)
+    .locator(".category-group")
+    .filter({ has: page.locator(".group-label", { hasText: name }) });
+
+test.beforeEach(async ({ page }) => {
+  await signIn(page);
+});
+
+test("the All tab lists every category group; a category tab only its own", async ({ page }) => {
+  await follow(page, "/feed.xml", 0);
+  await follow(page, "/clips.xml", 3);
+  await follow(page, "/gallery.xml", 2);
+  await page.goto("/");
+  await expect(strip(page).getByRole("link", { name: /^All/ })).toHaveAttribute("aria-current", "page");
+  for (const name of ["Articles", "Social", "Pictures", "Videos", "Audio", "Notifications"]) {
+    await expect(group(page, name)).toBeVisible();
+  }
+  await expect(group(page, "Videos").getByRole("link", { name: /E2E Clips/ })).toBeVisible();
+  await expect(group(page, "Articles").getByRole("link", { name: /E2E Gazette/ })).toBeVisible();
+  // "All" is a tab now, not a sidebar row; Starred and the rest stay.
+  await expect(sidebar(page).getByRole("link", { name: "Starred" })).toBeVisible();
+
+  await strip(page)
+    .getByRole("link", { name: /^Videos/ })
+    .click();
+  await expect(page).toHaveURL(/\/view\/3$/);
+  await expect(group(page, "Videos")).toBeVisible();
+  await expect(group(page, "Articles")).toHaveCount(0);
+  await expect(sidebar(page).getByRole("link", { name: /E2E Gazette/ })).toHaveCount(0);
+  await expect(sidebar(page).getByRole("link", { name: /E2E Clips/ })).toBeVisible();
+  // The folder tools stay on every tab.
+  await expect(sidebar(page).getByRole("button", { name: "New folder" })).toBeVisible();
+});
+
+test("choosing a feed under Videos moves the tab to Videos", async ({ page }) => {
+  const clips = await follow(page, "/clips.xml", 3);
+  await page.goto("/");
+  await group(page, "Videos")
+    .getByRole("link", { name: /E2E Clips/ })
+    .click();
+  await expect(page).toHaveURL(new RegExp(`/feed/${clips.feed_id}$`));
+  await expect(strip(page).getByRole("link", { name: /^Videos/ })).toHaveAttribute("aria-current", "page");
+  await expect(strip(page).getByRole("link", { name: /^All/ })).not.toHaveAttribute("aria-current", "page");
+  // Folders too, and the sidebar now lists only Videos.
+  await expect(group(page, "Articles")).toHaveCount(0);
+});
+
+test("new folder: in the tab's category, or the one chosen on All", async ({ page }) => {
+  await page.goto("/view/3");
+  await sidebar(page).getByRole("button", { name: "New folder" }).click();
+  const dialog = page.getByRole("dialog", { name: "New folder" });
+  await expect(dialog.getByText("In Videos")).toBeVisible();
+  await expect(dialog.getByLabel("Category")).toHaveCount(0);
+  await dialog.getByRole("button", { name: "Close" }).click();
+
+  await page.goto("/");
+  await sidebar(page).getByRole("button", { name: "New folder" }).click();
+  await dialog.getByLabel("Name").fill("Audio shelf");
+  await dialog.getByLabel("Category").selectOption({ label: "Audio" });
+  await dialog.getByRole("button", { name: "Create" }).click();
+  await expect(group(page, "Audio").getByRole("link", { name: /Audio shelf/ })).toBeVisible();
+  const made = (await library(page)).folders.find((f) => f.name === "Audio shelf") as {
+    id: number;
+    category?: number;
+  };
+  expect(made.category).toBe(4);
+  await page.request.delete(`/api/v1/folders/${made.id}`);
+});
+
+test("add a feed: Category above Folder, folders follow the category, All with no folder", async ({
+  page,
+}) => {
+  const clipsFolder = await folder(page, "Clip shelf", 3);
+  await folder(page, "Reading", 0);
+  const open = async () => {
+    await page.goto("/");
+    await page.getByRole("button", { name: "Add a feed" }).first().click();
+    const dialog = page.getByRole("dialog", { name: "Add a feed" });
+    await dialog.getByLabel(/Web page/).fill(`${BASE}/fresh.xml`);
+    await dialog.getByRole("button", { name: "Find feeds" }).click();
+    await expect(dialog.getByRole("heading", { name: "E2E Fresh" })).toBeVisible();
+    return dialog;
+  };
+  const dialog = await open();
+  const category = dialog.getByLabel("Category");
+  const folderSelect = dialog.getByLabel("Folder");
+  // Category comes first, above the folder.
+  const [c, f] = [await category.boundingBox(), await folderSelect.boundingBox()];
+  expect(c && f && c.y < f.y).toBe(true);
+  // On the All tab: the feed's suggestion, and that category's folders only.
+  await expect(category).toHaveValue("0");
+  await expect(folderSelect.locator("option", { hasText: "Reading" })).toHaveCount(1);
+  await expect(folderSelect.locator("option", { hasText: "Clip shelf" })).toHaveCount(0);
+  await category.selectOption({ label: "Videos" });
+  await expect(folderSelect.locator("option", { hasText: "Clip shelf" })).toHaveCount(1);
+  await expect(folderSelect.locator("option", { hasText: "Reading" })).toHaveCount(0);
+  // All: every folder, by category; a folder decides the category.
+  await category.selectOption({ label: "All categories" });
+  await expect(folderSelect.locator("option", { hasText: "Clip shelf" })).toHaveCount(1);
+  await expect(folderSelect.locator("option", { hasText: "Reading" })).toHaveCount(1);
+  await folderSelect.selectOption({ label: "Clip shelf" });
+  // The old "hide from All" option is gone; Hide replaces it.
+  await expect(dialog.getByText(/Hide from the All timelines/)).toHaveCount(0);
+  await expect(dialog.getByLabel(/^Hide/)).not.toBeChecked();
+  await dialog.getByRole("button", { name: "Subscribe" }).click();
+  await expect(page).toHaveURL(/\/feed\/\d+$/);
+  let sub = (await library(page)).subscriptions.find((s) => s.url === `${BASE}/fresh.xml`);
+  expect(sub?.view_type).toBe(3);
+  expect(sub?.folder_id).toBe(clipsFolder);
+  await page.request.delete(`/api/v1/subscriptions/${sub?.id}`);
+
+  // All with no folder: the feed's suggested category (Articles).
+  const again = await open();
+  await again.getByLabel("Category").selectOption({ label: "All categories" });
+  await expect(again.getByText(/the feed goes to Articles/)).toBeVisible();
+  await again.getByRole("button", { name: "Subscribe" }).click();
+  await expect(page).toHaveURL(/\/feed\/\d+$/);
+  sub = (await library(page)).subscriptions.find((s) => s.url === `${BASE}/fresh.xml`);
+  expect(sub?.view_type).toBe(0);
+  expect(sub?.folder_id ?? null).toBeNull();
+  await page.request.delete(`/api/v1/subscriptions/${sub?.id}`);
+});
+
+test("pictures fill the area beside the sidebar; a tile opens the lightbox, the full entry opens over the grid", async ({
+  page,
+}) => {
+  await follow(page, "/gallery.xml", 2);
+  await page.goto("/view/2");
+  const list = page.getByRole("region", { name: "Entries" });
+  await expect(list.getByRole("button", { name: "Mountain" })).toBeVisible();
+  // No reader column: the grid is wide.
+  await expect(page.getByRole("region", { name: "Reader" })).toBeHidden();
+  expect((await list.boundingBox())?.width ?? 0).toBeGreaterThan(900);
+
+  await list.getByRole("button", { name: "Mountain" }).click();
+  const box = page.getByRole("dialog", { name: "Media viewer" });
+  await expect(box).toBeVisible();
+  await expect(box.getByText("E2E Gallery")).toBeVisible();
+  await expect(box.getByRole("button", { name: "Star" })).toBeVisible();
+  await expect(box.getByRole("button", { name: "Read later" })).toBeVisible();
+  await box.getByRole("button", { name: "Open the full entry" }).click();
+  await expect(box).toBeHidden();
+  const look = page.getByRole("dialog", { name: "Quick look" });
+  await expect(look.getByText("A mountain at dawn.")).toBeVisible();
+  await expect(look.getByRole("button", { name: "Open in the reader" })).toHaveCount(0);
+  await page.keyboard.press("Escape");
+  await expect(look).toBeHidden();
+  await expect(list.getByRole("button", { name: "Mountain" })).toBeVisible();
+  await expect(page).toHaveURL(/\/view\/2$/);
+});
