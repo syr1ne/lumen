@@ -27,6 +27,8 @@ feed-rs = "3"
 futures = { version = "0.3", default-features = false, features = ["std"] }
 getrandom = "0.4"
 quick-xml = "0.42"
+# Linear-time matching: rule regexes come from users.
+regex = "1"
 reqwest = { version = "0.13", default-features = false, features = ["rustls", "http2", "gzip", "brotli", "deflate", "charset"] }
 scraper = "0.29"
 serde = { version = "1", features = ["derive"] }

@@ -15,6 +15,7 @@ pub mod net;
 pub mod opml;
 pub mod parse;
 pub mod rsshub;
+pub mod rules;
 pub mod sanitize;
 pub mod sites;
 pub mod source;

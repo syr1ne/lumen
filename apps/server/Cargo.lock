@@ -1524,6 +1524,7 @@ dependencies = [
  "feed-rs",
  "futures",
  "quick-xml",
+ "regex",
  "reqwest",
  "scraper",
  "serde",
@@ -1531,6 +1532,7 @@ dependencies = [
  "thiserror",
  "tokio",
  "url",
+ "utoipa",
  "wiremock",
 ]
 
