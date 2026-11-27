@@ -38,6 +38,9 @@ type PushDevice = Schemas["PushDevice"];
 
 const PUSH_KEY = ["push"] as const;
 
+/** The browser didn't allow notifications. */
+class Denied extends Error {}
+
 /** "Chrome on macOS": how this browser is listed. */
 export function browserName(ua: string): string {
   const info = parseUserAgent(ua);
@@ -160,7 +163,7 @@ function Push() {
   const turnOn = async () => {
     const key = info.data?.public_key;
     if (!key) return;
-    if ((await requestPermission()) !== "granted") return;
+    if ((await requestPermission()) !== "granted") throw new Denied();
     const reg = await workerRegistration();
     if (!reg) throw new Error("no service worker");
     let sub = await reg.pushManager.getSubscription();
@@ -189,7 +192,13 @@ function Push() {
         status.succeed(on ? t("notify.push_on_done") : t("notify.push_off_done"));
       } catch (e) {
         // The browser's push service can refuse too (a DOMException).
-        status.fail(e instanceof ApiError ? errorText(e) : t("notify.push_failed"));
+        status.fail(
+          e instanceof Denied
+            ? t("notify.denied")
+            : e instanceof ApiError
+              ? errorText(e)
+              : t("notify.push_failed"),
+        );
       } finally {
         setBusy(false);
         await reload();
