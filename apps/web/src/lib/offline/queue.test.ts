@@ -1,0 +1,207 @@
+import { describe, expect, it, vi } from "vitest";
+import { ApiError } from "../../api/client";
+import {
+  classify,
+  coalesce,
+  OfflineQueue,
+  type QueuedChange,
+  type StatePatch,
+  waitingEntries,
+} from "./queue";
+
+function memory() {
+  let value: string | null = null;
+  return {
+    read: () => value,
+    write: (v: string | null) => {
+      value = v;
+    },
+  };
+}
+
+const change = (id: string, ids: number[], patch: StatePatch): QueuedChange => ({ id, ids, patch, at: 0 });
+
+/** A server we can switch between up, down and other answers. */
+function server() {
+  const calls: { ids: number[]; patch: StatePatch }[] = [];
+  let fail: ((ids: number[]) => unknown) | undefined;
+  const send = vi.fn(async (ids: number[], patch: StatePatch) => {
+    const error = fail?.(ids);
+    if (error) throw error;
+    calls.push({ ids, patch });
+  });
+  return {
+    calls,
+    send,
+    down: () => {
+      fail = () => new ApiError(0, "network", "offline");
+    },
+    answer: (status: number, only?: number) => {
+      fail = (ids) => (only === undefined || ids.includes(only) ? new ApiError(status, "x", "x") : undefined);
+    },
+    up: () => {
+      fail = undefined;
+    },
+  };
+}
+
+function queue(s: ReturnType<typeof server>, storage = memory()) {
+  const timers: (() => void)[] = [];
+  const waiting: number[] = [];
+  const dropped: number[][] = [];
+  const q = new OfflineQueue({
+    storage,
+    send: s.send,
+    onWaiting: (n) => waiting.push(n),
+    onDropped: (b) => dropped.push(b.ids),
+    schedule: (fn) => timers.push(fn),
+    cancel: () => {},
+    log: () => {},
+  });
+  return { q, storage, timers, waiting, dropped };
+}
+
+describe("coalescing", () => {
+  it("keeps each flag's latest value per entry and groups equal changes", () => {
+    const batches = coalesce([
+      change("a", [1, 2], { read: true }),
+      change("b", [1], { read: false }),
+      change("c", [3], { starred: true }),
+      change("d", [2], { starred: true }),
+    ]);
+    expect(batches).toEqual([
+      { ids: [1], patch: { read: false }, sources: ["a", "b"] },
+      { ids: [2], patch: { read: true, starred: true }, sources: ["a", "d"] },
+      { ids: [3], patch: { starred: true }, sources: ["c"] },
+    ]);
+    expect(waitingEntries([change("a", [1, 2], { read: true }), change("b", [1], { read: false })])).toBe(2);
+  });
+
+  it("splits large groups", () => {
+    const ids = Array.from({ length: 1200 }, (_, i) => i + 1);
+    const batches = coalesce([change("a", ids, { read: true })]);
+    expect(batches.map((b) => b.ids.length)).toEqual([500, 500, 200]);
+  });
+});
+
+describe("classify", () => {
+  it("drops only definitive refusals", () => {
+    expect(classify(new ApiError(401, "unauthorized", ""))).toBe("auth");
+    for (const s of [404, 409, 422]) expect(classify(new ApiError(s, "x", ""))).toBe("drop");
+    for (const s of [0, 400, 403, 408, 429, 500, 502, 503])
+      expect(classify(new ApiError(s, "x", ""))).toBe("retry");
+    expect(classify(new TypeError("Failed to fetch"))).toBe("retry");
+  });
+});
+
+describe("offline queue", () => {
+  it("sends at once when online and keeps nothing", async () => {
+    const s = server();
+    const { q, storage } = queue(s);
+    await expect(q.enqueue([7], { read: true })).resolves.toBe("sent");
+    expect(s.calls).toEqual([{ ids: [7], patch: { read: true } }]);
+    expect(storage.read()).toBeNull();
+  });
+
+  it("keeps changes while offline and replays them in order when back", async () => {
+    const s = server();
+    s.down();
+    const { q, storage, timers, waiting } = queue(s);
+    await expect(q.enqueue([1], { read: true })).resolves.toBe("queued");
+    await expect(q.enqueue([2], { starred: true })).resolves.toBe("queued");
+    await expect(q.enqueue([1], { read: false })).resolves.toBe("queued");
+    expect(q.state).toBe("retry");
+    expect(q.load()).toHaveLength(3);
+    expect(waiting.at(-1)).toBe(2);
+    expect(timers.length).toBeGreaterThan(0);
+
+    // A reload: a new queue on the same storage still has them.
+    const again = queue(s, storage);
+    s.up();
+    await again.q.flush();
+    expect(s.calls).toEqual([
+      { ids: [1], patch: { read: false } },
+      { ids: [2], patch: { starred: true } },
+    ]);
+    expect(storage.read()).toBeNull();
+    expect(again.waiting.at(-1)).toBe(0);
+  });
+
+  it("retries after transient errors instead of dropping", async () => {
+    const s = server();
+    const { q, timers } = queue(s);
+    for (const status of [500, 503, 429, 408, 403, 400]) {
+      s.answer(status);
+      await expect(q.enqueue([status], { read: true })).resolves.toBe("queued");
+    }
+    expect(q.load()).toHaveLength(6);
+    s.up();
+    timers.at(-1)?.();
+    await q.flush();
+    expect(q.load()).toHaveLength(0);
+    expect(s.calls.flatMap((c) => c.ids).sort()).toEqual([400, 403, 408, 429, 500, 503]);
+  });
+
+  it("keeps the queue on 401 until signed in again", async () => {
+    const s = server();
+    s.answer(401);
+    const { q, storage, timers } = queue(s);
+    await expect(q.enqueue([5], { read_later: true })).resolves.toBe("queued");
+    expect(q.state).toBe("auth");
+    expect(timers).toHaveLength(0);
+    expect(q.load()).toHaveLength(1);
+    // Signed in again: the app starts the queue, which sends it.
+    s.up();
+    const after = queue(s, storage);
+    await after.q.flush();
+    expect(s.calls).toEqual([{ ids: [5], patch: { read_later: true } }]);
+    expect(after.q.load()).toHaveLength(0);
+  });
+
+  it("drops a change the server refuses for good, with a log, and sends the rest", async () => {
+    const s = server();
+    s.answer(422, 9);
+    const { q, dropped } = queue(s);
+    await expect(q.enqueue([9], { starred: true })).rejects.toMatchObject({ status: 422 });
+    await expect(q.enqueue([10], { starred: false })).resolves.toBe("sent");
+    expect(dropped).toEqual([[9]]);
+    expect(q.load()).toHaveLength(0);
+    for (const status of [404, 409]) {
+      s.answer(status);
+      await expect(q.enqueue([1], { read: true })).rejects.toMatchObject({ status });
+    }
+  });
+
+  it("sends a change made during a send after it, in order", async () => {
+    const s = server();
+    let release: () => void = () => {};
+    s.send.mockImplementationOnce(
+      (ids, patch) =>
+        new Promise<void>((resolve) => {
+          release = () => {
+            s.calls.push({ ids, patch });
+            resolve();
+          };
+        }),
+    );
+    const { q } = queue(s);
+    const first = q.enqueue([1], { read: true });
+    const second = q.enqueue([1], { read: false });
+    release();
+    await expect(first).resolves.toBe("sent");
+    await expect(second).resolves.toBe("sent");
+    expect(s.calls).toEqual([
+      { ids: [1], patch: { read: true } },
+      { ids: [1], patch: { read: false } },
+    ]);
+  });
+
+  it("survives broken storage", async () => {
+    const s = server();
+    const storage = memory();
+    storage.write("{not json");
+    const { q } = queue(s, storage);
+    expect(q.load()).toEqual([]);
+    await expect(q.enqueue([1], { read: true })).resolves.toBe("sent");
+  });
+});

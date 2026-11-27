@@ -1,0 +1,10 @@
+{
+  // The service worker (src/sw/sw.ts): worker globals instead of the DOM.
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "lib": ["ES2022", "WebWorker"],
+    "types": []
+  },
+  "include": ["src/sw/sw.ts", "src/sw/rules.ts"],
+  "exclude": []
+}

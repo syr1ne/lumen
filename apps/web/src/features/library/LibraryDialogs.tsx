@@ -257,6 +257,7 @@ export function EditSubscriptionDialog() {
             paused: form.get("paused") === "on",
             full_text: triValue(form, "full_text"),
             hide_from_all: triValue(form, "hide_from_all"),
+            mute_notifications: form.get("mute") === "on",
           },
         }),
       );
@@ -316,6 +317,10 @@ export function EditSubscriptionDialog() {
               value={s().hide_from_all}
               inherits={inherited(lib(), folder(), "hide_from_all")}
             />
+            <label class="check">
+              <input type="checkbox" name="mute" checked={s().mute_notifications} />
+              {t("feed.mute_notifications")}
+            </label>
             <label class="check">
               <input type="checkbox" name="paused" checked={s().paused} />
               {t("feed.pause_refreshing")}

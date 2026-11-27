@@ -18,5 +18,7 @@
     "noEmit": true,
     "types": ["vite/client", "node"]
   },
-  "include": ["src", "e2e", "vite.config.ts", "playwright.config.ts"]
+  "include": ["src", "e2e", "vite.config.ts", "playwright.config.ts"],
+  // The service worker has its own globals (tsconfig.sw.json).
+  "exclude": ["src/sw/sw.ts"]
 }

@@ -1,0 +1,86 @@
+// What the service worker caches, and which cached answers it drops when
+// the cache is over its limits. Plain functions (no worker globals), so the
+// unit tests run them.
+
+/** Cache names. The shell cache is per build; the API cache is shared. */
+export const API_CACHE = "lumen-api-v1";
+export const SHELL_PREFIX = "lumen-shell-";
+/** Where the API cache records whose data it holds. */
+export const OWNER_KEY = "/__lumen/owner";
+
+/** Limits for cached API answers (legacy's, sw.js:19-22). */
+export const API_LIMITS = { count: 600, bytes: 32 * 1024 * 1024, itemBytes: 4 * 1024 * 1024 };
+/** Lazy chunks, fonts and other build files cached as they load. */
+export const ASSET_LIMITS = { count: 300, bytes: 48 * 1024 * 1024, itemBytes: 8 * 1024 * 1024 };
+
+/** Read-only API answers worth keeping for offline reading. */
+const CACHEABLE: readonly RegExp[] = [
+  /^\/api\/v1\/auth\/session$/,
+  /^\/api\/v1\/meta$/,
+  /^\/api\/v1\/library$/,
+  /^\/api\/v1\/entries$/,
+  /^\/api\/v1\/entries\/\d+$/,
+  /^\/api\/v1\/smart-folders$/,
+  /^\/api\/v1\/smart-folders\/counts$/,
+  /^\/api\/v1\/account\/preferences$/,
+  /^\/api\/v1\/playback$/,
+];
+
+/** Whether a GET to this path is kept for offline use. */
+export function isCacheableApi(pathname: string): boolean {
+  return CACHEABLE.some((r) => r.test(pathname));
+}
+
+/** How the worker handles a same-origin request. */
+export type Route = "api-cache" | "pass" | "navigate" | "asset";
+
+export function routeFor(method: string, pathname: string, mode: string): Route {
+  if (method !== "GET") return "pass";
+  if (pathname.startsWith("/api/")) return isCacheableApi(pathname) ? "api-cache" : "pass";
+  // Public list pages and their feed addresses are not the app.
+  if (pathname.startsWith("/l/")) return "pass";
+  if (mode === "navigate") return "navigate";
+  if (pathname.startsWith("/assets/")) return "asset";
+  return "pass";
+}
+
+/** Answers that mean the server (or the proxy before it) is down: use the cache. */
+export function isServerDown(status: number): boolean {
+  return status === 502 || status === 503 || status === 504;
+}
+
+export interface CachedItem {
+  key: string;
+  /** Last stored or read (ms). */
+  at: number;
+  bytes: number;
+}
+
+/**
+ * The least recently used items to drop so that what is left is within
+ * `count` items and `bytes` bytes.
+ */
+export function evictions(items: readonly CachedItem[], limits: { count: number; bytes: number }): string[] {
+  const sorted = [...items].sort((a, b) => a.at - b.at);
+  let count = sorted.length;
+  let bytes = sorted.reduce((n, i) => n + i.bytes, 0);
+  const drop: string[] = [];
+  for (const item of sorted) {
+    if (count <= limits.count && bytes <= limits.bytes) break;
+    drop.push(item.key);
+    count--;
+    bytes -= item.bytes;
+  }
+  return drop;
+}
+
+/** Notification click: the path to open, same origin only. */
+export function notificationPath(url: unknown, origin: string): string {
+  if (typeof url !== "string" || !url.startsWith("/") || url.startsWith("//")) return "/";
+  try {
+    const u = new URL(url, origin);
+    return u.origin === origin ? u.pathname + u.search : "/";
+  } catch {
+    return "/";
+  }
+}
