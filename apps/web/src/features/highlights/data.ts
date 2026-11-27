@@ -47,7 +47,7 @@ export function fetchHighlightPage(f: HighlightFilter, cursor: string | undefine
   );
 }
 
-export interface NewHighlight {
+interface NewHighlight {
   quote: string;
   prefix: string;
   suffix: string;

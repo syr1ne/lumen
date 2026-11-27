@@ -24,8 +24,8 @@ import {
   writeSyncState,
 } from "./storage";
 
-export type Prefs = Record<string, unknown>;
-export interface ServerPrefs {
+type Prefs = Record<string, unknown>;
+interface ServerPrefs {
   prefs: Prefs;
   version: number;
 }
@@ -106,7 +106,7 @@ export function afterSave(state: SyncState, sent: Prefs, saved: ServerPrefs, loc
 
 // ── The running sync ─────────────────────────────────────────────────────
 
-export type SyncStatus = "idle" | "syncing" | "offline" | "error";
+type SyncStatus = "idle" | "syncing" | "offline" | "error";
 /** For Settings: whether preferences are saved to the account. */
 export const [syncStatus, setSyncStatus] = createSignal<SyncStatus>("idle");
 export const [syncError, setSyncError] = createSignal<string>();

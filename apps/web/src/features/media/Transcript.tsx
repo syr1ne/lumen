@@ -61,7 +61,7 @@ export function searchCues(cues: readonly Pick<Cue, "text" | "speaker">[], query
   return out;
 }
 
-export function TranscriptView(props: { entryId: number; onPlay: (at?: number) => void }) {
+function TranscriptView(props: { entryId: number; onPlay: (at?: number) => void }) {
   const query = createQuery(() => transcriptQuery(props.entryId));
   const cues = () => query.data?.cues ?? [];
   const thisPlaying = () => episode()?.entryId === props.entryId;

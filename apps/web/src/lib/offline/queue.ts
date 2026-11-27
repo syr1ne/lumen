@@ -41,7 +41,7 @@ export interface Batch {
 }
 
 /** The most entries in one request (the server takes up to 1000). */
-export const BATCH_SIZE = 500;
+const BATCH_SIZE = 500;
 
 /** Merges changes so each entry's flags end at their latest value. */
 export function coalesce(changes: readonly QueuedChange[]): Batch[] {
@@ -88,7 +88,7 @@ export function waitingEntries(changes: readonly QueuedChange[]): number {
 }
 
 /** What to do after a failed send. */
-export type Verdict = "drop" | "retry" | "auth";
+type Verdict = "drop" | "retry" | "auth";
 
 /**
  * 401: keep, wait for sign-in. 404 / 409 / 422: the server will never take
@@ -103,14 +103,14 @@ export function classify(error: unknown): Verdict {
 }
 
 /** Where the queue is kept (localStorage in the app, a variable in tests). */
-export interface QueueStorage {
+interface QueueStorage {
   read(): string | null;
   write(value: string | null): void;
 }
 
 export type Outcome = "sent" | "queued";
 
-export interface QueueOptions {
+interface QueueOptions {
   storage: QueueStorage;
   send: (ids: number[], patch: StatePatch) => Promise<void>;
   /** A change the server refused for good (its entries' state should be reloaded). */

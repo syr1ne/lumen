@@ -197,7 +197,7 @@ export function quoteMarkdown(text: string, title: string, url?: string): string
 
 // ── Selection toolbar ────────────────────────────────────────────────────
 
-export interface Box {
+interface Box {
   top: number;
   left: number;
   width: number;

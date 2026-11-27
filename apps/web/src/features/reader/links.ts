@@ -13,7 +13,7 @@ export const pendingLink = pending;
 export const clearPendingLink = () => setPending(undefined);
 
 /** Whether following `url` should ask first, with the current settings. */
-export function shouldWarn(url: string): boolean {
+function shouldWarn(url: string): boolean {
   const here = typeof location === "undefined" ? "" : location.hostname;
   return needsLinkWarning(url, { enabled: linkWarning(), here, trusted: trustedDomains() });
 }

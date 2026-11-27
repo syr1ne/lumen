@@ -17,8 +17,8 @@ const KEYWORDS = new Set(
 const HASH_LANGS =
   /\b(?:language|lang)-(?:python|py|shell|bash|sh|zsh|ruby|rb|yaml|yml|toml|perl|r|elixir|makefile|dockerfile|nix)\b/;
 
-export type TokenKind = "c" | "s" | "n" | "k" | "f";
-export type Token = string | { kind: TokenKind; text: string };
+type TokenKind = "c" | "s" | "n" | "k" | "f";
+type Token = string | { kind: TokenKind; text: string };
 
 const isWordStart = (c: string) => /[\p{L}_]/u.test(c);
 const isWord = (c: string) => /[\p{L}\p{N}_]/u.test(c);

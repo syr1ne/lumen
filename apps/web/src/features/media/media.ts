@@ -5,7 +5,7 @@ import type { EntrySummary } from "../../api/client";
 import { isDesktop } from "../../api/transport";
 import { proxyImages } from "../../lib/prefs";
 
-export interface Media {
+interface Media {
   kind: "image" | "video" | "audio";
   url: string;
   mime?: string | null;
@@ -15,7 +15,7 @@ export interface Media {
   duration_secs?: number | null;
 }
 
-export interface Attachment {
+interface Attachment {
   url: string;
   mime?: string | null;
   size?: number | null;
@@ -128,9 +128,7 @@ export function isDirectVideo(url: string, mime?: string | null): boolean {
   return /\.(mp4|webm|mov|m4v|ogv)$/.test(path);
 }
 
-export type Video =
-  | { embed: string; poster?: string | undefined }
-  | { src: string; poster?: string | undefined };
+type Video = { embed: string; poster?: string | undefined } | { src: string; poster?: string | undefined };
 
 /**
  * How to play an entry's video, if it has one: a video media item (a

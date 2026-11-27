@@ -11,7 +11,7 @@ export type TimelineItem =
   | { kind: "entry"; entry: EntrySummary; key: string };
 
 /** Words the day labels need, in the current language. */
-export interface DayWords {
+interface DayWords {
   today: string;
   yesterday: string;
   locale: string;

@@ -12,7 +12,7 @@ import { openLightbox, pictureSlides, type Slide } from "../media/gallery";
 import { copyLink, shareLink } from "../media/share";
 import { markdownLink } from "./extras";
 
-export type CopyWhat = "link" | "title" | "title_link" | "markdown";
+type CopyWhat = "link" | "title" | "title_link" | "markdown";
 
 const titleOf = (e: Pick<EntrySummary, "title">) => e.title?.trim() || t("entry.untitled");
 

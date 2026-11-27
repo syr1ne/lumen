@@ -379,7 +379,7 @@ export function EditSubscriptionDialog() {
 }
 
 /** The folder colours (`--folder-<name>` in library.css), with "none" first. */
-export const FOLDER_COLORS = ["red", "orange", "yellow", "green", "teal", "blue", "purple", "grey"] as const;
+const FOLDER_COLORS = ["red", "orange", "yellow", "green", "teal", "blue", "purple", "grey"] as const;
 
 function ColorSwatches(props: { value: string | null | undefined }) {
   return (

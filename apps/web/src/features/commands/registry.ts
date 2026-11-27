@@ -288,4 +288,4 @@ export const COMMANDS = [
 export type CommandId = (typeof COMMANDS)[number]["id"];
 
 /** The registry as plain definitions (for code that doesn't need the literal types). */
-export const COMMAND_DEFS: readonly CommandDef[] = COMMANDS;
+export const COMMAND_DEFS: readonly CommandDef[] = [...COMMANDS];

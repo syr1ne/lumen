@@ -27,7 +27,7 @@ export function FormActions(props: { children: JSX.Element }) {
 }
 
 /** Copies text, saying whether it worked (the clipboard can refuse). */
-export async function copyText(text: string): Promise<void> {
+async function copyText(text: string): Promise<void> {
   try {
     await navigator.clipboard.writeText(text);
     toast({ title: t("secret.copied") });

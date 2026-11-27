@@ -87,7 +87,7 @@ function Section(props: { title: string; children: JSX.Element }) {
 }
 
 /** The hints themselves. `onDone` closes them for good. */
-export function WelcomeHints(props: { onDone: () => void }) {
+function WelcomeHints(props: { onDone: () => void }) {
   const qc = useQueryClient();
   const navigate = useNavigate();
   const [picked, setPicked] = createSignal<ReadonlySet<string>>(new Set());

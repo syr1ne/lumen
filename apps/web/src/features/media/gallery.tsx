@@ -24,7 +24,7 @@ export interface Slide {
   entryId?: number | undefined;
 }
 
-export interface Gallery {
+interface Gallery {
   slides: Slide[];
   index: number;
 }
@@ -69,7 +69,7 @@ export function pictureSlides(entries: readonly EntrySummary[]): Slide[] {
 }
 
 /** Each entry's video, as slides. */
-export function videoSlides(entries: readonly EntrySummary[], autoplay: boolean): Slide[] {
+function videoSlides(entries: readonly EntrySummary[], autoplay: boolean): Slide[] {
   return entries.flatMap((e) => {
     const v = videoOf(e, autoplay);
     if (!v) return [];

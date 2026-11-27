@@ -8,7 +8,7 @@ import { t } from "../i18n";
 /** How many undos are kept. */
 const DEPTH = 20;
 
-export interface UndoStack {
+interface UndoStack {
   /** Adds an undo; returns the function that runs it (once). */
   push: (run: () => unknown) => () => void;
   /** Runs the most recent undo still pending; false when there is none. */

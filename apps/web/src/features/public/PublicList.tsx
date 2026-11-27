@@ -13,7 +13,7 @@ import { relativeTime, t } from "../../i18n";
 import { errorText } from "../../lib/errors";
 import { safeUrl } from "../../lib/html";
 
-export function PublicList() {
+function PublicList() {
   const params = useParams<{ slug: string }>();
   const query = createInfiniteQuery(() => ({
     queryKey: keys.publicList(params.slug),

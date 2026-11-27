@@ -126,7 +126,7 @@ export const fetchEntry = (id: number) =>
   unwrap(api.GET("/api/v1/entries/{id}", { params: { path: { id } } }));
 
 /** Read / starred / read-later flags to set; missing ones stay as they are. */
-export interface StatePatch {
+interface StatePatch {
   read?: boolean;
   starred?: boolean;
   read_later?: boolean;
@@ -239,7 +239,7 @@ export type MarkReadScope =
   | { scope: "list"; id: number };
 
 /** Limits on a mark-read: load time, and an entry above or below which to mark. */
-export interface MarkReadBounds {
+interface MarkReadBounds {
   until: string;
   older_than?: number;
   newer_than?: number;

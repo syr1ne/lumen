@@ -5,7 +5,7 @@ import { createSignal } from "solid-js";
 import type { Pane } from "../commands/registry";
 import type { Arrival } from "../timeline/grouping";
 
-export type Editing = { kind: "subscription"; id: number } | { kind: "folder"; id: number } | undefined;
+type Editing = { kind: "subscription"; id: number } | { kind: "folder"; id: number } | undefined;
 
 export const [paletteOpen, setPaletteOpen] = createSignal(false);
 export const [helpOpen, setHelpOpen] = createSignal(false);

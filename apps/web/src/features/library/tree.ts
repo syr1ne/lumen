@@ -30,7 +30,7 @@ export const SUBSCRIPTION_SORTS: readonly SubscriptionSort[] = [
   "added",
 ];
 
-export interface TreeOptions {
+interface TreeOptions {
   sort?: SubscriptionSort;
   /** Leave out feeds with nothing unread, and folders left empty by that. */
   hideRead?: boolean;
@@ -248,7 +248,7 @@ export function folderPath(library: Pick<Library, "folders">, id: number | null 
 }
 
 /** The website a subscription belongs to (its site, else its feed's host). */
-export function siteHost(sub: Pick<Subscription, "site_url" | "url">): string | undefined {
+function siteHost(sub: Pick<Subscription, "site_url" | "url">): string | undefined {
   for (const raw of [sub.site_url, sub.url]) {
     if (!raw) continue;
     try {

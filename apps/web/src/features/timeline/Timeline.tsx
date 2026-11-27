@@ -58,9 +58,6 @@ import { entriesToMark, newCount, type Placed, type TimelineItem, timelineItems 
 // First-run hints: only new accounts see them.
 const WelcomePanel = lazy(() => import("../layout/Welcome").then((m) => ({ default: m.WelcomePanel })));
 
-/** The loaded entries of the current timeline query, for keyboard navigation. */
-export type LoadedEntries = () => EntrySummary[];
-
 type Layout = "list" | "audio" | "social" | "pictures" | "videos" | "notifications";
 
 function layoutFor(view: number): Layout {

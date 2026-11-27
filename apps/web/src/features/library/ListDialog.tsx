@@ -41,7 +41,7 @@ const PROBLEMS: Record<AddressProblem, Key> = {
 /** The API path of a public list's file, by its address. */
 const filePath = (list: List, file: string) => `/api/v1/public/lists/${listAddress(list)}/${file}`;
 
-export function ListDialog() {
+function ListDialog() {
   const qc = useQueryClient();
   const navigate = useNavigate();
   const library = useLibrary();

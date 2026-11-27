@@ -8,7 +8,7 @@
 
 const PREFIX = "lumen.";
 /** The sync bookkeeping (lib/prefsync.ts); never synced itself. */
-export const SYNC_STATE = "sync";
+const SYNC_STATE = "sync";
 
 /**
  * Preferences that stay on one device: the theme override, the sidebar side

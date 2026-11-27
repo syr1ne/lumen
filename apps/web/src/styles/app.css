@@ -31,7 +31,6 @@
 .button.danger {
   color: var(--danger);
 }
-.button.danger.solid,
 .confirm-dialog .button.danger {
   background: var(--danger);
   border-color: var(--danger);
@@ -388,7 +387,6 @@ kbd {
 .bottom-bar {
   display: none;
 }
-.only-narrow,
 .only-narrow-reader {
   display: none;
 }
@@ -576,7 +574,6 @@ kbd {
   .reader-layout[data-layout][data-reading] .timeline {
     display: none;
   }
-  .reader-layout .only-narrow,
   .reader-layout .only-narrow-reader {
     display: inline-flex;
   }
@@ -1076,10 +1073,6 @@ kbd {
   padding: 44px 40px 80px;
   animation: rise var(--slow) var(--ease);
 }
-.article-feed {
-  margin: 0;
-  color: var(--faint);
-}
 .article-title {
   margin: 14px 0 16px;
   font-family: var(--reading);
@@ -1352,13 +1345,6 @@ kbd {
 .file-button input {
   display: none;
 }
-.code-box code {
-  user-select: all;
-  padding: 4px 8px;
-  border: 1px solid var(--line);
-  background: var(--bg);
-  font-family: var(--mono);
-}
 @media (max-width: 700px) {
   .settings-page {
     grid-template-columns: minmax(0, 1fr);
@@ -1595,12 +1581,6 @@ kbd {
   margin: 12px 0;
   border-radius: 0;
   background: #000;
-}
-.article-tools {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  margin: -12px 0 16px;
 }
 .article-body img {
   cursor: zoom-in;

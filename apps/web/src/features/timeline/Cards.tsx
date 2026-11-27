@@ -30,7 +30,7 @@ import { episode, playFromList, playing } from "../media/player";
 import { masonryOn } from "./display";
 import { EntryActions } from "./EntryActions";
 
-export interface CardProps {
+interface CardProps {
   entry: EntrySummary;
   selected: boolean;
   onOpen: () => void;

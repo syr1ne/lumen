@@ -9,8 +9,8 @@ import { type DateFormat, dateFormat } from "../lib/prefs";
 import { readPref, watchPref, writePref } from "../lib/storage";
 
 export type Key = keyof typeof en;
-export type Locale = "en" | "zh-CN" | "ja";
-export type Vars = Record<string, string | number>;
+type Locale = "en" | "zh-CN" | "ja";
+type Vars = Record<string, string | number>;
 
 export const LOCALES: readonly { id: Locale; name: string }[] = [
   { id: "en", name: "English" },

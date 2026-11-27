@@ -32,7 +32,7 @@ export function isCacheableApi(pathname: string): boolean {
 }
 
 /** How the worker handles a same-origin request. */
-export type Route = "api-cache" | "pass" | "navigate" | "asset";
+type Route = "api-cache" | "pass" | "navigate" | "asset";
 
 export function routeFor(method: string, pathname: string, mode: string): Route {
   if (method !== "GET") return "pass";

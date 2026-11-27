@@ -4,7 +4,7 @@
 
 import { t } from "../i18n";
 
-export interface UserAgentInfo {
+interface UserAgentInfo {
   browser?: string;
   os?: string;
 }
@@ -45,7 +45,7 @@ function desktopSystem(name: string): string | undefined {
   return /^Lumen desktop \((.+)\)$/.exec(name.trim())?.[1];
 }
 
-export interface SessionLike {
+interface SessionLike {
   kind: "browser" | "device" | "token";
   name: string;
   user_agent?: string | null;

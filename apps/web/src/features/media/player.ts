@@ -25,7 +25,7 @@ import {
 import { audioOf, imageSrc, thumbnailOf } from "./media";
 import { fetchPlayback, isNearEnd, playbackOf, resumeAt, SaveThrottle, savePlayback } from "./playback";
 
-export interface Episode {
+interface Episode {
   entryId: number;
   title: string;
   feedTitle: string;
@@ -37,7 +37,7 @@ export interface Episode {
 }
 
 /** The speed button's cycle (as legacy). */
-export const RATES = [1, 1.25, 1.5, 1.75, 2, 0.75] as const;
+const RATES = [1, 1.25, 1.5, 1.75, 2, 0.75] as const;
 
 const [episode, setEpisode] = createSignal<Episode>();
 const [playing, setPlaying] = createSignal(false);
@@ -283,7 +283,7 @@ export function seek(seconds: number): void {
 }
 
 /** Jumps by `delta` seconds (the skip buttons use the saved amounts). */
-export const skip = (delta: number) => {
+const skip = (delta: number) => {
   if (episode()) seek(element().currentTime + delta);
 };
 export const skipBackward = () => skip(-skipBack());

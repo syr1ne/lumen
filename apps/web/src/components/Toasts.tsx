@@ -7,7 +7,7 @@ import { t } from "../i18n";
 import { errorText } from "../lib/errors";
 import { Icon } from "./Icon";
 
-export interface Toast {
+interface Toast {
   id: number;
   title: string;
   body?: string | undefined;

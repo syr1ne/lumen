@@ -18,7 +18,7 @@ import { isCollection, type Scope, scopeMarkRead } from "../layout/state";
 import { loadedAround, relativeBound } from "./grouping";
 
 /** The list on screen, as the marking actions need it. */
-export interface MarkContext {
+interface MarkContext {
   qc: QueryClient;
   scope: Scope;
   /** A search is showing: only its loaded results are marked. */

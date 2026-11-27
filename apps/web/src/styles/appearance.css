@@ -238,11 +238,6 @@ mark.spot {
   letter-spacing: 0;
   font-size: 14px;
 }
-.choice-cells > .cell .sample {
-  font-size: 15px;
-  text-transform: none;
-  letter-spacing: 0;
-}
 /* A switch row: the whole row is the hit target. */
 .switch-row {
   display: flex;

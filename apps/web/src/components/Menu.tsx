@@ -45,13 +45,11 @@ export function openMenu(spec: MenuSpec, at: { x: number; y: number } | DOMRect,
   setOpen({ ...spec, at, returnFocus: returnFocus ?? (document.activeElement as HTMLElement | null) });
 }
 
-export function closeMenu(restoreFocus = true) {
+function closeMenu(restoreFocus = true) {
   const current = open();
   setOpen(undefined);
   if (restoreFocus) current?.returnFocus?.focus?.();
 }
-
-export const menuOpen = () => open() !== undefined;
 
 const LONG_PRESS_MS = 500;
 const MOVE_SLOP = 10;

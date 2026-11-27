@@ -5,10 +5,10 @@
 
 import type { IconName } from "../../components/Icon";
 import type { Key } from "../../i18n";
-import { isHiddenCell, visibleCells } from "../../lib/cells";
+import { visibleCells } from "../../lib/cells";
 import { readerTools } from "../../lib/prefs";
 
-export interface ReaderTool {
+interface ReaderTool {
   id: string;
   label: Key;
   icon: IconName;
@@ -42,9 +42,4 @@ export const HIDDEN_TOOLS = READER_TOOLS.filter((t) => t.hidden).map((t) => t.id
 /** The shown toolbar cells, in order (reactive). */
 export function shownTools(): string[] {
   return visibleCells(IDS, readerTools(), undefined, HIDDEN_TOOLS);
-}
-
-/** Whether a cell is hidden now. */
-export function toolHidden(id: string): boolean {
-  return isHiddenCell(readerTools(), id, HIDDEN_TOOLS);
 }

@@ -45,7 +45,7 @@ function RuleRow(props: { rule: Rule; onEdit: () => void }) {
   );
 }
 
-export function RulesSettings() {
+function RulesSettings() {
   const qc = useQueryClient();
   const rules = createQuery(() => ({ queryKey: keys.rules, queryFn: fetchRules }));
   const [editing, setEditing] = createSignal<Rule | "new">();

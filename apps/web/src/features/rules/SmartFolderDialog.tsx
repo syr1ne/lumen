@@ -17,7 +17,7 @@ import { setSmartDialog, smartDialog } from "../layout/ui";
 import { FolderSelect } from "../library/LibraryDialogs";
 import { ConditionEditor, cleanConditions, groupsOf } from "./ConditionEditor";
 
-export function SmartFolderDialog() {
+function SmartFolderDialog() {
   const qc = useQueryClient();
   const navigate = useNavigate();
   const folders = useSmartFolders();

@@ -8,11 +8,11 @@
 // re-renders, reformatting and Spotlight / code-colour spans.
 
 /** Characters of context kept before and after a passage. */
-export const CONTEXT = 48;
+const CONTEXT = 48;
 /** Occurrences of one passage compared before giving up on finding a better one. */
 const MAX_OCCURRENCES = 2000;
 
-export interface TextIndex {
+interface TextIndex {
   /** The text nodes, in document order. */
   nodes: Text[];
   /** Where each node starts in the raw text. */
@@ -26,7 +26,7 @@ export interface TextIndex {
 }
 
 /** What a highlight needs to be found again. */
-export interface Anchor {
+interface Anchor {
   quote: string;
   prefix: string;
   suffix: string;
@@ -78,7 +78,7 @@ function isSpace(c: number): boolean {
 }
 
 /** Collapses whitespace runs to one space (as the index does). */
-export function collapse(s: string): string {
+function collapse(s: string): string {
   return s.replace(/\s+/g, " ");
 }
 

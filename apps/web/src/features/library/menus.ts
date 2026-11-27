@@ -120,7 +120,7 @@ async function newListWith(qc: QueryClient, sub: Subscription) {
 }
 
 /** Puts a feed into a list or takes it out, and says so. */
-export async function toggleInList(qc: QueryClient, list: List, sub: Subscription, add: boolean) {
+async function toggleInList(qc: QueryClient, list: List, sub: Subscription, add: boolean) {
   try {
     if (add)
       await unwrap(
@@ -336,7 +336,7 @@ export function listMenu(ctx: MenuContext, list: List): MenuSpec {
 }
 
 /** Subscription ids the selection covers: selected feeds plus every feed in selected folders. */
-export function selectedSubscriptions(library: Library | undefined): Subscription[] {
+function selectedSubscriptions(library: Library | undefined): Subscription[] {
   if (!library) return [];
   const subs = new Set(selectedIds("s"));
   const folders = new Set<number>();

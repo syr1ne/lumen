@@ -103,7 +103,7 @@ export function folderPath(
   return out;
 }
 
-export interface ArticleProps {
+interface ArticleProps {
   entry: Entry;
   /** The prepared HTML to show (feed text or full text). */
   html: string;

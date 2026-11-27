@@ -8,7 +8,7 @@ import { saveBlob } from "../../lib/save";
 import { markdownLink } from "../reader/extras";
 import { fetchHighlightPage, type HighlightFilter, type ListedHighlight } from "./data";
 
-export interface EntryInfo {
+interface EntryInfo {
   title?: string | null | undefined;
   url?: string | null | undefined;
   feedTitle?: string | null | undefined;

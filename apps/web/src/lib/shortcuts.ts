@@ -18,7 +18,7 @@ export interface Shortcut {
   anywhere?: boolean | undefined;
 }
 
-export const isApple = typeof navigator !== "undefined" && /Mac|iPhone|iPad/.test(navigator.platform);
+const isApple = typeof navigator !== "undefined" && /Mac|iPhone|iPad/.test(navigator.platform);
 
 const ALIASES: Record<string, string> = {
   " ": "space",
@@ -61,7 +61,7 @@ function parseChord(chord: string): { mods: string[]; key: string } {
 }
 
 /** One chord in canonical form ("Shift+Mod+C" → "mod+shift+c"). */
-export function normalizeChord(chord: string): string {
+function normalizeChord(chord: string): string {
   const { mods, key } = parseChord(chord);
   return [...mods, key].join("+");
 }
@@ -143,7 +143,7 @@ export function chordsOf(keys: string): string[] {
 // ── Rebinding ─────────────────────────────────────────────────────────────
 
 /** What the rebinding rules need to know about a command. */
-export interface BindingDef {
+interface BindingDef {
   id: string;
   keys: readonly string[];
   /** The pane the keys work in; none means everywhere. */
@@ -184,7 +184,7 @@ export function keysClash(a: string, b: string): boolean {
 }
 
 /** Keys of commands in different panes never meet; pane-less ones meet all. */
-export function panesOverlap(a: string | undefined, b: string | undefined): boolean {
+function panesOverlap(a: string | undefined, b: string | undefined): boolean {
   return a === undefined || b === undefined || a === b;
 }
 
@@ -371,7 +371,7 @@ function typing(target: EventTarget | null): boolean {
 /** Elements where Enter and Space already do something (press, follow, open). */
 const INTERACTIVE = "button, a[href], summary, select, input, textarea, [role=button], [role=option]";
 
-export interface InstallOptions {
+interface InstallOptions {
   /** Enter and Space on this element are ours even though it is a link or button. */
   claim?: (target: HTMLElement) => boolean;
 }

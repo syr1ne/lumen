@@ -19,11 +19,11 @@ export interface PlaybackState {
 }
 
 /** Closer than this to the end counts as played (seconds). */
-export const NEAR_END = 5;
+const NEAR_END = 5;
 /** Positions this close to the start aren't worth resuming (seconds). */
 export const MIN_RESUME = 2;
 /** How often to save while playing (ms). */
-export const SAVE_EVERY_MS = 10_000;
+const SAVE_EVERY_MS = 10_000;
 /** How many episodes the device copy keeps. */
 const CACHE_MAX = 300;
 const CACHE = "device.playback";
@@ -234,7 +234,7 @@ async function send(entryId: number, state: PlaybackState, keepalive: boolean): 
 }
 
 /** Sends saves that didn't reach the server (offline at the time). */
-export async function flushDirty(): Promise<void> {
+async function flushDirty(): Promise<void> {
   for (const [id, s] of states()) if (s.dirty) await send(id, s, false);
 }
 

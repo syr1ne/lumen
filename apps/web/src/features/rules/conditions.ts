@@ -8,12 +8,12 @@ import type { Key } from "../../i18n";
 
 export type Field = Condition["field"];
 export type Op = Condition["op"];
-export type Kind = "text" | "number" | "view" | "status";
+type Kind = "text" | "number" | "view" | "status";
 
 /** Where a text field's suggestions come from (the reader's own library). */
 export type Suggest = "folders" | "feed_titles" | "feed_urls" | "site_urls";
 
-export interface FieldInfo {
+interface FieldInfo {
   id: Field;
   label: Key;
   kind: Kind;
@@ -132,7 +132,7 @@ export function groupsOf(c: Conditions | undefined): Condition[][] {
 }
 
 /** Whether a row says something (blank text and number rows are left out). */
-export function isFilled(c: Condition): boolean {
+function isFilled(c: Condition): boolean {
   const kind = kindOf(c.field);
   return kind === "view" || kind === "status" || (c.value ?? "").trim() !== "";
 }
@@ -181,7 +181,7 @@ export function placeholderFor(c: Condition): Key | undefined {
 // ── Rules as files: export, import, copy ──────────────────────────────────
 
 /** A rule as exported (`PortableRule` on the server): no id or version. */
-export type PortableRule = {
+type PortableRule = {
   name: string;
   enabled: boolean;
   trigger: Rule["trigger"];

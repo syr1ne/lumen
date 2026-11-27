@@ -7,7 +7,7 @@
 export type Transport = (request: Request) => Promise<Response>;
 
 /** The subset of the request the desktop shell forwards. */
-export interface ShellRequest {
+interface ShellRequest {
   method: string;
   /** Path and query, e.g. `/api/v1/entries?unread=true`. */
   path: string;
@@ -15,7 +15,7 @@ export interface ShellRequest {
   body: string | null;
 }
 
-export interface ShellResponse {
+interface ShellResponse {
   status: number;
   headers: Record<string, string>;
   body: string;

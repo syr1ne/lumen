@@ -1,7 +1,6 @@
 // Small pure helpers behind the navigation commands (kept apart so they can
 // be tested without a page).
 
-import type { Library } from "../../api/client";
 import type { Scope } from "../layout/state";
 import type { Tree } from "../library/tree";
 
@@ -55,20 +54,4 @@ export function stepView(scope: Scope, delta: number, order: readonly number[] =
   const at = scope.kind === "view" ? order.indexOf(scope.view) : -1;
   if (at < 0) return (delta > 0 ? order[0] : order[n - 1]) ?? 0;
   return order[(((at + delta) % n) + n) % n] ?? 0;
-}
-
-/** A folder and all its subfolders. */
-export function folderAndBelow(library: Library, id: number): Set<number> {
-  const out = new Set([id]);
-  let grew = true;
-  while (grew) {
-    grew = false;
-    for (const f of library.folders) {
-      if (f.parent_id != null && out.has(f.parent_id) && !out.has(f.id)) {
-        out.add(f.id);
-        grew = true;
-      }
-    }
-  }
-  return out;
 }

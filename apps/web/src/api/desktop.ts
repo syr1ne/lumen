@@ -7,7 +7,7 @@ import { t } from "../i18n";
 import { keys } from "./queries";
 import { isDesktop, shellInvoke } from "./transport";
 
-export interface DesktopState {
+interface DesktopState {
   version: string;
   os: string;
   server_url: string | null;

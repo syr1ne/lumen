@@ -19,10 +19,10 @@ export function addressUrl(slug: string, origin = location.origin): string {
 }
 
 /** Shape of a chosen address, as the server checks it (`lists::check_address`). */
-export const ADDRESS_PATTERN = /^[a-z0-9](?:[a-z0-9]|-(?!-)){1,38}[a-z0-9]$/;
+const ADDRESS_PATTERN = /^[a-z0-9](?:[a-z0-9]|-(?!-)){1,38}[a-z0-9]$/;
 
 /** Words nobody can choose (mirrors `lists::RESERVED_ADDRESSES`). */
-export const RESERVED_ADDRESSES = new Set([
+const RESERVED_ADDRESSES = new Set([
   "about",
   "account",
   "admin",

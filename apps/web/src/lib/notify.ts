@@ -13,7 +13,7 @@ import { api, unwrap } from "../api/client";
 import { isDesktop } from "../api/transport";
 import { clearCachedAccountData, workerSupported } from "./offline/worker";
 
-export type Permission = "granted" | "denied" | "default" | "unsupported";
+type Permission = "granted" | "denied" | "default" | "unsupported";
 
 function readPermission(): Permission {
   if (isDesktop() || typeof Notification === "undefined") return "unsupported";
@@ -59,7 +59,7 @@ export async function pushSubscription(): Promise<PushSubscription | null> {
   }
 }
 
-export interface NotifyEvent {
+interface NotifyEvent {
   title: string;
   body: string;
   /** A path inside Lumen. */

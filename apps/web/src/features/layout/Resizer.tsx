@@ -8,7 +8,7 @@ import { createSignal } from "solid-js";
 import { t } from "../../i18n";
 import { readPref, writePref } from "../../lib/storage";
 
-export interface PaneSize {
+interface PaneSize {
   min: number;
   max: number;
   fallback: number;

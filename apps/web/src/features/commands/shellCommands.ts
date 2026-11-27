@@ -9,9 +9,9 @@ import { onShellEvent } from "../../api/desktop";
 import { COMMANDS, type CommandId } from "./registry";
 
 /** Commands only the desktop app sends (not in the registry). */
-export type ShellOnly = "desktop.switch_server";
+type ShellOnly = "desktop.switch_server";
 
-export type ShellCommand = { kind: "command"; id: CommandId } | { kind: "shell"; id: ShellOnly };
+type ShellCommand = { kind: "command"; id: CommandId } | { kind: "shell"; id: ShellOnly };
 
 const IDS = new Set<string>(COMMANDS.map((c) => c.id));
 const SHELL_ONLY = new Set<string>(["desktop.switch_server"] satisfies ShellOnly[]);
@@ -26,7 +26,7 @@ export function shellCommand(payload: unknown): ShellCommand | undefined {
 }
 
 /** Commands that only open a page: they don't need the reader. */
-export const ROUTES: Partial<Record<CommandId | ShellOnly, string>> = {
+const ROUTES: Partial<Record<CommandId | ShellOnly, string>> = {
   "app.settings": "/settings",
   "app.account": "/settings/account",
   "app.rules": "/settings/rules",

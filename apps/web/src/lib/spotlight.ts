@@ -40,7 +40,7 @@ export function ruleError(rule: SpotRule): string | undefined {
   }
 }
 
-export interface Compiled {
+interface Compiled {
   re: RegExp;
   color: string;
 }
@@ -59,7 +59,7 @@ export function compileRules(rules: readonly SpotRule[]): Compiled[] {
   return out;
 }
 
-export interface Segment {
+interface Segment {
   text: string;
   color?: string;
 }

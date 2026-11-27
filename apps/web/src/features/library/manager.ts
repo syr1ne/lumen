@@ -4,9 +4,9 @@
 import type { Library, Schemas, Subscription } from "../../api/client";
 import { folderPath } from "./tree";
 
-export type Stats = Schemas["SubscriptionStats"];
+type Stats = Schemas["SubscriptionStats"];
 
-export interface ManagerRow {
+interface ManagerRow {
   sub: Subscription;
   folder: string;
   /** Entries per week over the last 30 days. */
