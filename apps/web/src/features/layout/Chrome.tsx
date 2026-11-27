@@ -8,6 +8,7 @@ import { useLibrary } from "../../api/queries";
 import { Icon, type IconName } from "../../components/Icon";
 import { toast } from "../../components/Toasts";
 import { t } from "../../i18n";
+import { showUnreadCounts } from "../../lib/prefs";
 import type { Command } from "../commands/commands";
 import { allUnread } from "../library/tree";
 import { type ReaderState, VIEW_KEYS } from "./state";
@@ -48,7 +49,7 @@ export function ViewStrip() {
           >
             <Icon name={VIEW_ICONS[view] ?? "article"} size={16} />
             <span class="label-text">{t(VIEW_KEYS[view] ?? "view.articles")}</span>
-            <Show when={(unread()[view] ?? 0) > 0}>
+            <Show when={(unread()[view] ?? 0) > 0 && showUnreadCounts()}>
               <span class="count">{unread()[view]}</span>
             </Show>
           </A>

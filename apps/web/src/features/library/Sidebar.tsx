@@ -6,7 +6,7 @@ import { useLibrary, useSmartCounts, useSmartFolders } from "../../api/queries";
 import { Icon, type IconName } from "../../components/Icon";
 import { type MenuSpec, menuTrigger, openMenu } from "../../components/Menu";
 import { t } from "../../i18n";
-import { isDark, setSidebarSide, sidebarSide, toggleTheme } from "../../lib/prefs";
+import { isDark, setSidebarSide, showUnreadCounts, sidebarSide, toggleTheme } from "../../lib/prefs";
 import { displayKeys } from "../../lib/shortcuts";
 import {
   setAddFeedOpen,
@@ -30,6 +30,7 @@ import {
 } from "./menus";
 import {
   clearSelection,
+  closedSections,
   collapseAll,
   collapsed,
   expandAll,
@@ -42,13 +43,14 @@ import {
   subscriptionSort,
   toggleFolder,
   toggleGroup,
+  toggleSection,
   toggleSelected,
 } from "./sidebarState";
 import { buildTree, type FolderNode, groupBySite, isSiteGroup, type SiteGroup } from "./tree";
 
 function Count(props: { n: number; atLeast?: boolean }) {
   return (
-    <Show when={props.n > 0}>
+    <Show when={props.n > 0 && showUnreadCounts()}>
       <span class="count">
         {props.n > 999 ? "999+" : props.n}
         {props.atLeast ? "+" : ""}
@@ -99,6 +101,22 @@ function EditableLink(props: {
         <Icon name="edit" size={14} />
       </button>
     </div>
+  );
+}
+
+/** A section's name, which opens and closes it (remembered on the account). */
+function SectionToggle(props: { name: string; label: string }) {
+  const open = () => !closedSections().has(props.name);
+  return (
+    <button
+      type="button"
+      class="section-toggle"
+      aria-expanded={open()}
+      onClick={() => toggleSection(props.name)}
+    >
+      <Icon name="chevron" size={12} />
+      <span>{props.label}</span>
+    </button>
   );
 }
 
@@ -437,7 +455,7 @@ export function Sidebar() {
         <NavLink href="/history" icon="history" label={t("nav.history")} />
         <NavLink href="/highlights" icon="highlight" label={t("nav.highlights")} />
         <div class="sidebar-section">
-          <span>{t("nav.smart_folders")}</span>
+          <SectionToggle name="smart" label={t("nav.smart_folders")} />
           <button
             type="button"
             class="icon-button small"
@@ -447,7 +465,7 @@ export function Sidebar() {
             <Icon name="plus" size={14} />
           </button>
         </div>
-        <For each={smartFolders.data ?? []}>
+        <For each={closedSections().has("smart") ? [] : (smartFolders.data ?? [])}>
           {(f) => {
             const count = () => smartCounts.data?.find((c) => c.id === f.id);
             return (
@@ -465,7 +483,7 @@ export function Sidebar() {
           }}
         </For>
         <div class="sidebar-section">
-          <span>{t("nav.lists")}</span>
+          <SectionToggle name="lists" label={t("nav.lists")} />
           <button
             type="button"
             class="icon-button small"
@@ -475,7 +493,7 @@ export function Sidebar() {
             <Icon name="plus" size={14} />
           </button>
         </div>
-        <For each={library.data?.lists ?? []}>
+        <For each={closedSections().has("lists") ? [] : (library.data?.lists ?? [])}>
           {(l) => (
             <EditableLink
               href={`/list/${l.id}`}

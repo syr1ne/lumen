@@ -18,6 +18,7 @@ import type { MenuEntry, MenuSpec } from "../../components/Menu";
 import { toast, toastError } from "../../components/Toasts";
 import { t } from "../../i18n";
 import { safeUrl } from "../../lib/html";
+import { setShowUnreadCounts, showUnreadCounts } from "../../lib/prefs";
 import { downloadOpml } from "../discover/download";
 import {
   setEditing,
@@ -116,6 +117,31 @@ async function newListWith(qc: QueryClient, sub: Subscription) {
   }
 }
 
+/** Puts a feed into a list or takes it out, and says so. */
+export async function toggleInList(qc: QueryClient, list: List, sub: Subscription, add: boolean) {
+  try {
+    if (add)
+      await unwrap(
+        api.POST("/api/v1/lists/{id}/feeds", {
+          params: { path: { id: list.id } },
+          body: { feed_ids: [sub.feed_id] },
+        }),
+      );
+    else
+      await unwrap(
+        api.DELETE("/api/v1/lists/{id}/feeds/{feed_id}", {
+          params: { path: { id: list.id, feed_id: sub.feed_id } },
+        }),
+      );
+    await qc.invalidateQueries({ queryKey: keys.library });
+    toast({
+      title: add ? t("list.added_to", { list: list.title }) : t("list.removed_from", { list: list.title }),
+    });
+  } catch (err) {
+    toastError(err);
+  }
+}
+
 export function feedMenu(ctx: MenuContext, sub: Subscription): MenuSpec {
   const site = safeUrl(sub.site_url ?? "");
   const feedUrl = safeUrl(sub.url);
@@ -157,15 +183,27 @@ export function feedMenu(ctx: MenuContext, sub: Subscription): MenuSpec {
     { label: t("feed.copy_url"), icon: "copy", run: () => void copyText(sub.url, t("feed.copied_url")) },
     { label: t("feed.copy_id"), run: () => void copyText(String(sub.feed_id), t("feed.copied_id")) },
     { label: t("feed.new_list"), icon: "all", run: () => void newListWith(ctx.qc, sub) },
-    SEP,
-    {
-      label: t("feed.unsubscribe"),
-      icon: "trash",
-      danger: true,
-      run: () =>
-        void unsubscribeWithUndo(ctx.qc, [sub]).then((ok) => ok && ctx.leave(`/feed/${sub.feed_id}`)),
-    },
   );
+  // Add to or take out of each list (legacy collections.rs:282-311).
+  const lists = ctx.library()?.lists ?? [];
+  if (lists.length > 0) {
+    items.push(SEP, { kind: "heading", label: t("nav.lists") });
+    for (const list of lists) {
+      const inList = list.feed_ids.includes(sub.feed_id);
+      items.push({
+        label: list.title,
+        role: "checkbox",
+        checked: inList,
+        run: () => void toggleInList(ctx.qc, list, sub, !inList),
+      });
+    }
+  }
+  items.push(SEP, {
+    label: t("feed.unsubscribe"),
+    icon: "trash",
+    danger: true,
+    run: () => void unsubscribeWithUndo(ctx.qc, [sub]).then((ok) => ok && ctx.leave(`/feed/${sub.feed_id}`)),
+  });
   return { label: sub.title, items };
 }
 
@@ -387,6 +425,12 @@ export function sidebarOptionsMenu(ctx: MenuContext): MenuSpec {
         role: "checkbox",
         checked: hideReadFeeds(),
         run: () => setHideReadFeeds(!hideReadFeeds()),
+      },
+      {
+        label: t("library.show_counts"),
+        role: "checkbox",
+        checked: showUnreadCounts(),
+        run: () => setShowUnreadCounts(!showUnreadCounts()),
       },
       SEP,
       { label: t("library.expand_all"), icon: "chevron-down", run: expandAll },

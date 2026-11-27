@@ -57,6 +57,7 @@ import {
   setSmartDialog,
 } from "../layout/ui";
 import { visibleViews } from "../layout/views";
+import { refreshScope } from "../library/actions";
 import { collapseAll, collapsed, expandAll, toggleFolder } from "../library/sidebarState";
 import { buildTree } from "../library/tree";
 import { rateLabel } from "../media/PlayerBar";
@@ -78,7 +79,7 @@ import { copyEntry, openGallery, shareEntry } from "../reader/actions";
 import { openExternal } from "../reader/links";
 import { pointedEntry, quickLook, setQuickLook } from "../reader/peek";
 import { runProvided } from "./handlers";
-import { folderAndBelow, scopeRow, stepRow, stepView, type TreeKey, visibleRows } from "./nav";
+import { scopeRow, stepRow, stepView, type TreeKey, visibleRows } from "./nav";
 import { COMMANDS, type CommandDef, type CommandId, type Pane } from "./registry";
 
 export interface Command extends CommandDef {
@@ -124,22 +125,6 @@ function linkRow(el: Element | undefined): TreeKey | undefined {
 function openUrl(url: string | null | undefined): void {
   const safe = safeUrl(url);
   if (safe) window.open(safe, "_blank", "noopener,noreferrer");
-}
-
-/** Runs `work` over `items`, a few at a time. */
-async function pool<T>(
-  items: readonly T[],
-  size: number,
-  work: (item: T) => Promise<unknown>,
-): Promise<void> {
-  let next = 0;
-  const lane = async () => {
-    while (next < items.length) {
-      const item = items[next++];
-      if (item !== undefined) await work(item);
-    }
-  };
-  await Promise.all(Array.from({ length: Math.min(size, items.length) }, lane));
 }
 
 export function useCommands(state: ReaderState, timeline: () => TimelineHandle | undefined): () => Command[] {
@@ -242,35 +227,8 @@ export function useCommands(state: ReaderState, timeline: () => TimelineHandle |
     goRow(stepRow(visibleRows(buildTree(lib), collapsed()), scopeRow(state.scope()), delta));
   };
 
-  /** `r`: ask the server to fetch the open feed or folder now. */
-  const refresh = async () => {
-    const lib = library();
-    const scope = state.scope();
-    let subs: Subscription[] = [];
-    if (lib && scope.kind === "feed") subs = lib.subscriptions.filter((s) => s.feed_id === scope.feedId);
-    if (lib && scope.kind === "folder") {
-      const folders = folderAndBelow(lib, scope.folderId);
-      subs = lib.subscriptions.filter((s) => s.folder_id != null && folders.has(s.folder_id));
-    }
-    if (subs.length === 0) {
-      // No endpoint fetches everything yet: reload what's on screen.
-      await refreshReading(qc);
-      return;
-    }
-    toast({
-      title:
-        subs.length === 1 ? t("command.refreshing_one") : t("command.refreshing_many", { n: subs.length }),
-    });
-    try {
-      await pool(subs, 4, (s) =>
-        unwrap(api.POST("/api/v1/subscriptions/{id}/refresh", { params: { path: { id: s.id } } })),
-      );
-    } catch (err) {
-      toastError(err);
-    }
-    // New entries arrive live; counts and errors may have changed too.
-    await refreshReading(qc);
-  };
+  /** `r`: ask the server to fetch the open feed, folder, or everything now. */
+  const refresh = () => refreshScope(qc, state.scope(), library());
 
   const unsubscribe = async () => {
     const row = needRow();

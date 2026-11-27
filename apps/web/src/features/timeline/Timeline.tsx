@@ -26,6 +26,7 @@ import {
   useSmartFolders,
 } from "../../api/queries";
 import { Icon } from "../../components/Icon";
+import { menuTrigger } from "../../components/Menu";
 import { Spinner } from "../../components/Spinner";
 import { toastError } from "../../components/Toasts";
 import { locale, t } from "../../i18n";
@@ -53,6 +54,7 @@ import { arrivals, searchOpen, setSearchOpen } from "../layout/ui";
 import { isShort } from "../media/media";
 import { markAll, markRelative } from "./actions";
 import { PictureTile, Row, SocialCard, VideoTile } from "./Cards";
+import { type EntryMenuContext, entryMenu } from "./entryMenu";
 import { entriesToMark, newCount, type Placed, type TimelineItem, timelineItems } from "./grouping";
 
 // First-run hints: only new accounts see them.
@@ -286,6 +288,16 @@ export function Timeline(props: {
     void query.refetch();
   };
   const collection = () => isCollection(scope());
+  // The entries' right-click menu.
+  const menuContext = (): EntryMenuContext => ({
+    qc,
+    open: (id) => props.state.open(id),
+    goToFeed: (e) => navigate(`/feed/${e.feed_id}?entry=${e.id}`),
+    audio: layout() === "audio",
+    markRelative: collection()
+      ? undefined
+      : (id, above) => void markRelative(context(), id, above).catch(toastError),
+  });
   // A new account's empty list holds the welcome hints until they're dismissed.
   const firstRun = () => !welcomeDone() && library.data?.subscriptions.length === 0;
 
@@ -450,6 +462,7 @@ export function Timeline(props: {
                             data-entry-id={e().id}
                             onPointerEnter={(ev) => hoverStart(ev, e())}
                             onPointerLeave={hoverEnd}
+                            ref={(el) => menuTrigger(el, () => entryMenu(menuContext(), e()))}
                           >
                             <Card
                               layout={layout()}

@@ -195,6 +195,27 @@ export async function refreshFeeds(folderId?: number): Promise<void> {
   }
 }
 
+/**
+ * Refresh for the list on screen (`r`, the list's refresh button): its
+ * feed, its folder (with subfolders), or every feed elsewhere.
+ */
+export async function refreshScope(
+  qc: QueryClient,
+  scope: { kind: string; feedId?: number; folderId?: number },
+  library: Library | undefined,
+): Promise<void> {
+  if (scope.kind === "feed") {
+    const sub = library?.subscriptions.find((s) => s.feed_id === scope.feedId);
+    if (sub) await refreshSubscription(sub.id);
+  } else if (scope.kind === "folder") {
+    await refreshFeeds(scope.folderId);
+  } else {
+    await refreshFeeds();
+  }
+  // New entries arrive live; counts and errors may have changed too.
+  await refreshReading(qc);
+}
+
 /** Fetches one subscription's feed now. */
 export async function refreshSubscription(id: number): Promise<void> {
   try {
