@@ -141,7 +141,11 @@ function folderAndBelow(library: Library, id: number): Set<number> {
   return out;
 }
 
-/** How many entries arrived for this list since it loaded (`since`, ms). */
+/**
+ * How many entries arrived for this list since it loaded (`since`, ms).
+ * `library` holds the feeds the list can show: without hidden feeds, or
+ * only those for the Hidden tab's lists.
+ */
 export function newCount(
   scope: Scope,
   library: Library | undefined,
@@ -154,8 +158,11 @@ export function newCount(
   let feeds: ((feedId: number) => boolean) | undefined;
   switch (scope.kind) {
     case "all":
-      feeds = () => true;
+    case "hidden": {
+      const set = new Set(subs.map((s) => s.feed_id));
+      feeds = (f) => set.has(f);
       break;
+    }
     case "feed":
       feeds = (f) => f === scope.feedId;
       break;

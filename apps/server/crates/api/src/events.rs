@@ -64,6 +64,10 @@ pub enum Event {
         /// The user's title for the feed.
         feed_title: String,
     },
+    /// Hidden feeds were unlocked or locked, or their password changed
+    /// (possibly in another tab or device): check `GET
+    /// /api/v1/account/hidden` again.
+    HiddenChanged,
     /// The stream fell behind and dropped events: refetch everything.
     Resync,
 }
@@ -82,6 +86,7 @@ impl Event {
             Event::PlaybackBulkChanged => "playback_bulk_changed",
             Event::HighlightsChanged { .. } => "highlights_changed",
             Event::Notify { .. } => "notify",
+            Event::HiddenChanged => "hidden_changed",
             Event::Resync => "resync",
         }
     }

@@ -6,7 +6,8 @@ use axum::{
 };
 use chrono::{DateTime, Utc};
 use lumen_store::{
-    Entry, EntryQuery, EntryStatePatch, EntrySummary, MarkReadBounds, MarkReadScope, search_text,
+    Entry, EntryQuery, EntryStatePatch, EntrySummary, HiddenFeeds, MarkReadBounds, MarkReadScope,
+    search_text,
 };
 use serde::{Deserialize, Serialize};
 use utoipa::{IntoParams, ToSchema};
@@ -16,6 +17,7 @@ use crate::{
     auth::CurrentUser,
     error::{ApiError, ApiResult, ErrorBody},
     events::Event,
+    hidden::{ensure_entry_visible, require_unlocked},
     rules::{rewrite_entry, rewrite_summaries},
 };
 
@@ -40,8 +42,13 @@ pub struct EntryListQuery {
     pub feed_id: Option<i64>,
     /// Only feeds in this folder or its subfolders.
     pub folder_id: Option<i64>,
-    /// Only subscriptions with this view (0 to 5).
+    /// Only subscriptions of this category (`view_type`, 0 to 5).
     pub view: Option<i16>,
+    /// Only hidden feeds' entries (the Hidden tab). Needs hidden feeds
+    /// unlocked (403 `hidden_locked` otherwise). Without it, hidden feeds'
+    /// entries are always left out, unlocked or not.
+    #[serde(default)]
+    pub hidden_feeds: bool,
     /// Only unread entries. Ignored while searching (`q`): a search covers
     /// the whole list on screen, read or not.
     #[serde(default)]
@@ -111,6 +118,10 @@ pub enum MarkReadKind {
 #[derive(Debug, Deserialize, ToSchema)]
 pub struct MarkRead {
     pub scope: MarkReadKind,
+    /// Hidden feeds' entries only (the Hidden tab; needs hidden feeds
+    /// unlocked). Without it they are left alone.
+    #[serde(default)]
+    pub hidden_feeds: bool,
     /// The feed id, folder id or view number; not used with `all`.
     pub id: Option<i64>,
     /// Only entries up to this time: pass when the list was loaded, so
@@ -131,6 +142,16 @@ pub struct MarkedRead {
     /// The entries this marked read (those already read are left out), so
     /// an undo can mark exactly these unread again.
     pub ids: Vec<i64>,
+}
+
+/// Hidden feeds' entries appear only in their own list (the Hidden tab),
+/// never in the others, unlocked or not.
+fn hidden_scope(hidden_feeds: bool) -> HiddenFeeds {
+    if hidden_feeds {
+        HiddenFeeds::Only
+    } else {
+        HiddenFeeds::Exclude
+    }
 }
 
 /// A cursor is `<sort_at in microseconds>_<id>`.
@@ -156,6 +177,9 @@ pub async fn list_entries(
     me: CurrentUser,
     Query(q): Query<EntryListQuery>,
 ) -> ApiResult<Json<EntryPage>> {
+    if q.hidden_feeds {
+        require_unlocked(&me)?;
+    }
     let limit = q.limit.unwrap_or(DEFAULT_PAGE).clamp(1, MAX_PAGE);
     let search = q.q.as_deref().and_then(search_text);
     let query = EntryQuery {
@@ -172,10 +196,7 @@ pub async fn list_entries(
         before: q.cursor.as_deref().map(decode_cursor).transpose()?,
         // One extra row tells whether another page exists.
         limit: limit + 1,
-        // The All timelines (everything, or one view) leave out feeds hidden
-        // from them; a feed or folder shows all of its own.
-        // History lists everything read, hidden from All or not.
-        skip_hidden_from_all: q.feed_id.is_none() && q.folder_id.is_none() && !q.history,
+        hidden: hidden_scope(q.hidden_feeds),
     };
     let mut entries = s.store.entries(me.id, &query).await?;
     let more = entries.len() as i64 > limit;
@@ -197,7 +218,8 @@ pub async fn list_entries(
 }
 
 /// One entry with its content, for the reader. Hidden entries open too
-/// (`hidden_at` is set).
+/// (`hidden_at` is set); an entry of a hidden feed only while hidden feeds
+/// are unlocked (404 otherwise).
 #[utoipa::path(get, path = "/api/v1/entries/{id}", tag = "entries",
     params(("id" = i64, Path)),
     responses((status = 200, body = Entry), (status = 404, body = ErrorBody)))]
@@ -206,6 +228,7 @@ pub async fn get_entry(
     me: CurrentUser,
     Path(id): Path<i64>,
 ) -> ApiResult<Json<Entry>> {
+    ensure_entry_visible(&s, &me, id).await?;
     let mut entry = s.store.entry(me.id, id).await?;
     rewrite_entry(&s, me.id, &mut entry).await?;
     Ok(Json(entry))
@@ -227,7 +250,10 @@ pub async fn set_state(
         starred: body.starred,
         read_later: body.read_later,
     };
-    let mut ids = s.store.set_entry_state(me.id, &body.ids, patch).await?;
+    let mut ids = s
+        .store
+        .set_entry_state(me.id, &body.ids, patch, me.hidden_unlocked)
+        .await?;
     if let Some(hidden) = body.hidden {
         ids.extend(s.store.set_hidden(me.id, &body.ids, hidden).await?);
         ids.sort_unstable();
@@ -244,8 +270,8 @@ pub async fn set_state(
 ///
 /// Answers with the ids it changed, so the client can undo exactly those
 /// (`POST /entries/state` with `read: false`). `older_than` / `newer_than`
-/// name an entry you can see (404 otherwise). `all` and `view` leave out
-/// feeds hidden from the All timelines, as those timelines do.
+/// name an entry you can see (404 otherwise). Hidden feeds are left alone
+/// unless `hidden_feeds` asks for them alone, as the timelines do.
 #[utoipa::path(post, path = "/api/v1/entries/mark-read", tag = "entries", request_body = MarkRead,
     responses((status = 200, body = MarkedRead), (status = 404, body = ErrorBody),
         (status = 422, body = ErrorBody)))]
@@ -254,6 +280,9 @@ pub async fn mark_read(
     me: CurrentUser,
     Json(body): Json<MarkRead>,
 ) -> ApiResult<Json<MarkedRead>> {
+    if body.hidden_feeds {
+        require_unlocked(&me)?;
+    }
     let need_id = || {
         body.id
             .ok_or_else(|| ApiError::invalid("this scope needs an id"))
@@ -269,20 +298,23 @@ pub async fn mark_read(
                 .ok_or_else(|| ApiError::invalid("view must be 0 to 5"))?,
         ),
     };
-    let older_than = match body.older_than {
-        Some(id) => Some(s.store.entry_key(me.id, id).await?),
-        None => None,
-    };
-    let newer_than = match body.newer_than {
-        Some(id) => Some(s.store.entry_key(me.id, id).await?),
-        None => None,
-    };
+    let mut keys = [None, None];
+    for (key, id) in keys.iter_mut().zip([body.older_than, body.newer_than]) {
+        if let Some(id) = id {
+            ensure_entry_visible(&s, &me, id).await?;
+            *key = Some(s.store.entry_key(me.id, id).await?);
+        }
+    }
+    let [older_than, newer_than] = keys;
     let bounds = MarkReadBounds {
         until: body.until,
         older_than,
         newer_than,
     };
-    let mut ids = s.store.mark_read(me.id, scope, bounds).await?;
+    let mut ids = s
+        .store
+        .mark_read(me.id, scope, bounds, hidden_scope(body.hidden_feeds))
+        .await?;
     ids.sort_unstable();
     if !ids.is_empty() {
         s.events.send(me.id, Event::EntriesBulkChanged);

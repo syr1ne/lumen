@@ -1,7 +1,7 @@
 //! Finding feeds and moving libraries in and out: discovery, the feed
 //! address rules, and OPML import / export.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use axum::{
     Json,
@@ -24,8 +24,9 @@ use crate::{
     discovery::SCRAPE_SCHEME,
     error::{ApiError, ApiResult, ErrorBody},
     events::Event,
+    hidden::require_unlocked,
     jobs,
-    library::{check_feed_cap, normalize_feed_url},
+    library::{check_feed_cap, load_library, normalize_feed_url},
 };
 
 /// Largest OPML upload accepted.
@@ -145,7 +146,7 @@ pub async fn import_opml(
     me: CurrentUser,
     body: String,
 ) -> ApiResult<Json<ImportReport>> {
-    Ok(Json(import_doc(&s, me.id, parse_opml(&body)?).await?))
+    Ok(Json(import_doc(&s, &me, parse_opml(&body)?).await?))
 }
 
 fn parse_opml(text: &str) -> ApiResult<OpmlDoc> {
@@ -185,32 +186,84 @@ pub async fn import_opml_selected(
         let left = std::cell::RefCell::new(include.into_iter().collect::<HashSet<String>>());
         doc.root = opml::retain_feeds(doc.root, &|u| left.borrow_mut().remove(u));
     }
-    Ok(Json(import_doc(&s, me.id, doc).await?))
+    Ok(Json(import_doc(&s, &me, doc).await?))
 }
 
-async fn import_doc(s: &AppState, user_id: i64, doc: OpmlDoc) -> ApiResult<ImportReport> {
+/// Imports a document. A folder holds one category, so the file's folders
+/// are made per category, as the feeds inside need them: a folder with
+/// articles and videos becomes two folders of the same name. Folders that
+/// hold no feed aren't made.
+async fn import_doc(s: &AppState, me: &CurrentUser, doc: OpmlDoc) -> ApiResult<ImportReport> {
+    let user_id = me.id;
     let mut report = ImportReport::default();
-    let mut stack: Vec<(Vec<OpmlNode>, Option<i64>)> = vec![(doc.root, None)];
-    while let Some((nodes, parent)) = stack.pop() {
+    let hidden = if me.hidden_unlocked {
+        HashSet::new()
+    } else {
+        s.store.hidden_folder_ids(user_id).await?
+    };
+    let mut made: HashMap<(Vec<String>, i16), i64> = HashMap::new();
+    let mut stack: Vec<(Vec<OpmlNode>, Vec<String>)> = vec![(doc.root, Vec::new())];
+    while let Some((nodes, path)) = stack.pop() {
         for node in nodes {
             match node {
                 OpmlNode::Folder { name, children } => {
-                    let folder = s.store.ensure_folder(user_id, parent, &name).await?;
-                    stack.push((children, Some(folder.id)));
+                    let mut inner = path.clone();
+                    inner.push(name);
+                    stack.push((children, inner));
                 }
-                OpmlNode::Feed(feed) => match import_feed(s, user_id, parent, &feed).await {
-                    Ok(true) => report.added += 1,
-                    Ok(false) => report.existing += 1,
-                    Err(e) => report.failed.push(ImportFailure {
-                        url: feed.xml_url.clone(),
-                        reason: e,
-                    }),
-                },
+                OpmlNode::Feed(feed) => {
+                    let view = feed
+                        .view
+                        .map_or(0, |v| i16::try_from(v.as_i64()).unwrap_or(0));
+                    let folder = import_folder(s, user_id, &path, view, &hidden, &mut made).await?;
+                    match import_feed(s, user_id, folder, &feed, view).await {
+                        Ok(true) => report.added += 1,
+                        Ok(false) => report.existing += 1,
+                        Err(e) => report.failed.push(ImportFailure {
+                            url: feed.xml_url.clone(),
+                            reason: e,
+                        }),
+                    }
+                }
             }
         }
     }
     s.events.send(user_id, Event::LibraryChanged);
     Ok(report)
+}
+
+/// The folder at `path` (names from the top) in `category`, made where
+/// missing. A folder this session can't see is never reused.
+async fn import_folder(
+    s: &AppState,
+    user_id: i64,
+    path: &[String],
+    category: i16,
+    hidden: &HashSet<i64>,
+    made: &mut HashMap<(Vec<String>, i16), i64>,
+) -> ApiResult<Option<i64>> {
+    let mut parent = None;
+    for depth in 1..=path.len() {
+        let key = (path[..depth].to_vec(), category);
+        if let Some(&id) = made.get(&key) {
+            parent = Some(id);
+            continue;
+        }
+        let name = &path[depth - 1];
+        let mut folder = s
+            .store
+            .ensure_folder(user_id, parent, name, category)
+            .await?;
+        if hidden.contains(&folder.id) {
+            folder = s
+                .store
+                .create_folder(user_id, parent, name, Some(category))
+                .await?;
+        }
+        made.insert(key, folder.id);
+        parent = Some(folder.id);
+    }
+    Ok(parent)
 }
 
 #[derive(Debug, Deserialize, ToSchema)]
@@ -304,10 +357,9 @@ pub async fn preview_opml(
         (None, None) => return Err(ApiError::invalid("send an OPML file or its address")),
     };
     let doc = parse_opml(&text)?;
-    let followed: HashSet<String> = s
-        .store
-        .subscriptions(me.id)
+    let followed: HashSet<String> = load_library(&s, me.id, me.hidden_unlocked)
         .await?
+        .subscriptions
         .into_iter()
         .map(|sub| sub.url)
         .collect();
@@ -374,6 +426,7 @@ async fn import_feed(
     user_id: i64,
     folder_id: Option<i64>,
     feed: &OpmlFeed,
+    view: i16,
 ) -> Result<bool, String> {
     let url = feed_address(s, &feed.xml_url).map_err(|e| message(&e))?;
     let row = s
@@ -392,9 +445,6 @@ async fn import_feed(
     check_feed_cap(s, user_id, 1)
         .await
         .map_err(|e| message(&e))?;
-    let view = feed
-        .view
-        .map_or(0, |v| i16::try_from(v.as_i64()).unwrap_or(0));
     match s
         .store
         .subscribe(
@@ -431,7 +481,7 @@ pub enum ExportLayout {
     /// Nested folders, as in Lumen.
     #[default]
     Folders,
-    /// One folder per view (Articles, Social, …).
+    /// One folder per category (Articles, Social, …).
     Views,
     /// No folders.
     Flat,
@@ -458,27 +508,33 @@ pub struct OpmlExportQuery {
     pub layout: Option<ExportLayout>,
     #[param(inline)]
     pub rsshub: Option<ExportRsshub>,
+    /// Include hidden feeds and folders; needs hidden feeds unlocked (403
+    /// `hidden_locked` otherwise).
+    #[serde(default)]
+    pub include_hidden: bool,
 }
 
 /// Export your subscriptions as OPML.
 ///
-/// Nested folders by default; `layout` arranges them by view or drops the
+/// Nested folders by default; `layout` arranges them by category or drops the
 /// folders, `folder` exports one folder, and `rsshub=route` keeps
 /// `rsshub://` addresses. Page-to-feed feeds only work in Lumen and are left
-/// out.
+/// out, and hidden feeds are unless `include_hidden` asks for them.
 #[utoipa::path(get, path = "/api/v1/opml", tag = "library", params(OpmlExportQuery),
     responses((status = 200, content_type = "text/x-opml", body = String),
-        (status = 404, body = ErrorBody)))]
+        (status = 403, body = ErrorBody), (status = 404, body = ErrorBody)))]
 pub async fn export_opml(
     State(s): State<AppState>,
     me: CurrentUser,
     Query(q): Query<OpmlExportQuery>,
 ) -> ApiResult<Response> {
-    let folders = s.store.folders(me.id).await?;
-    let subscriptions: Vec<Subscription> = s
-        .store
-        .subscriptions(me.id)
-        .await?
+    if q.include_hidden {
+        require_unlocked(&me)?;
+    }
+    let library = load_library(&s, me.id, q.include_hidden).await?;
+    let folders = library.folders;
+    let subscriptions: Vec<Subscription> = library
+        .subscriptions
         .into_iter()
         .filter(|sub| !sub.url.starts_with(SCRAPE_SCHEME))
         .collect();

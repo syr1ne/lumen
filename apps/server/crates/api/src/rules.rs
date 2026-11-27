@@ -818,12 +818,13 @@ pub async fn test_rule(
     }))
 }
 
-/// Walks the user's newest `limit` visible entries in the rule's scope,
-/// newest first, calling `visit` with each and whether the rule matches.
+/// Walks the user's newest `limit` visible entries in the rule's scope
+/// (hidden feeds' as `hidden` says), newest first, calling `visit` with each and whether the rule matches.
 /// Returns how many were looked at.
 async fn scan_scope(
     s: &AppState,
     user_id: i64,
+    hidden: lumen_store::HiddenFeeds,
     rule: &CompiledRule,
     limit: usize,
     mut visit: impl FnMut(&Entry, bool),
@@ -840,6 +841,7 @@ async fn scan_scope(
         folder_id,
         limit: SCAN_BATCH,
         with_content: rule.conditions().needs_content(),
+        hidden,
         ..Default::default()
     };
     let mut checked = 0;
@@ -887,7 +889,7 @@ pub async fn preview_rule(
     s.limits.take_rule_preview(me.id)?;
     let mut matched = 0;
     let mut samples = Vec::new();
-    let checked = scan_scope(&s, me.id, &rule, limit, |e, hit| {
+    let checked = scan_scope(&s, me.id, me.hidden_listing(), &rule, limit, |e, hit| {
         if hit {
             matched += 1;
             if samples.len() < PREVIEW_SAMPLES {
@@ -1048,17 +1050,24 @@ pub async fn run_rule(
     }
     let o = outcome([&rule]);
     let mut effects = Vec::new();
-    let checked = scan_scope(&s, me.id, &rule, RUN_LIMIT, |e, hit| {
-        if hit {
-            effects.push(RuleEffect {
-                entry_id: e.summary.id,
-                read: o.mark_read,
-                star: o.star,
-                read_later: o.read_later,
-                hide: o.hide,
-            });
-        }
-    })
+    let checked = scan_scope(
+        &s,
+        me.id,
+        me.hidden_listing(),
+        &rule,
+        RUN_LIMIT,
+        |e, hit| {
+            if hit {
+                effects.push(RuleEffect {
+                    entry_id: e.summary.id,
+                    read: o.mark_read,
+                    star: o.star,
+                    read_later: o.read_later,
+                    hide: o.hide,
+                });
+            }
+        },
+    )
     .await?;
     let matched = effects.len();
     if !s

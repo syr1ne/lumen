@@ -809,14 +809,14 @@ async fn refetch_ignores_caches_and_reports(pool: sqlx::PgPool) {
 }
 
 #[sqlx::test(migrator = "lumen_store::MIGRATOR")]
-async fn notify_rules_push_except_for_muted_feeds(pool: sqlx::PgPool) {
+async fn notify_rules_push_except_for_muted_and_hidden_feeds(pool: sqlx::PgPool) {
     use lumen_api::push::{Push, PushConfig};
     use lumen_core::webpush::EndpointPolicy;
     use lumen_store::{NewPushSubscription, SessionKind, SubscriptionPatch};
 
     let mut s = setup(pool).await;
     let server = MockServer::start().await;
-    for p in ["/a.xml", "/b.xml"] {
+    for p in ["/a.xml", "/b.xml", "/c.xml"] {
         Mock::given(method("GET"))
             .and(path(p))
             .respond_with(
@@ -883,6 +883,28 @@ async fn notify_rules_push_except_for_muted_feeds(pool: sqlx::PgPool) {
             sub_b.id,
             &SubscriptionPatch {
                 mute_notifications: Some(true),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+    // A hidden feed is silent too.
+    let c = s
+        .store
+        .upsert_feed(&format!("{}/c.xml", server.uri()))
+        .await
+        .unwrap();
+    let sub_c = s
+        .store
+        .subscribe(s.user, c.id, &NewSubscription::default())
+        .await
+        .unwrap();
+    s.store
+        .update_subscription(
+            s.user,
+            sub_c.id,
+            &SubscriptionPatch {
+                hidden: Some(true),
                 ..Default::default()
             },
         )
@@ -960,6 +982,20 @@ async fn notify_rules_push_except_for_muted_feeds(pool: sqlx::PgPool) {
     );
     assert!(matches!(events.next().await, Some(Event::FeedUpdated { feed_id }) if feed_id == b.id));
     tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+    assert_eq!(pushes().await, 1);
+
+    // The hidden feed: entries arrive, no notification, no push.
+    s.refresher.refresh(c.id).await.unwrap();
+    assert!(
+        matches!(events.next().await, Some(Event::EntriesAdded { feed_id, .. }) if feed_id == c.id)
+    );
+    assert!(matches!(events.next().await, Some(Event::FeedUpdated { feed_id }) if feed_id == c.id));
+    assert!(
+        tokio::time::timeout(std::time::Duration::from_millis(200), events.next())
+            .await
+            .is_err(),
+        "no notification for a hidden feed"
+    );
     assert_eq!(pushes().await, 1);
     let devices = s.store.push_devices(s.user, session.id).await.unwrap();
     assert!(devices[0].last_sent_at.is_some());

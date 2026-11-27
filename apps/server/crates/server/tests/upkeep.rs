@@ -64,6 +64,7 @@ async fn retention_follows_the_live_setting(pool: sqlx::PgPool) {
                 read: Some(true),
                 ..Default::default()
             },
+            true,
         )
         .await
         .unwrap();
@@ -76,6 +77,7 @@ async fn retention_follows_the_live_setting(pool: sqlx::PgPool) {
                 starred: Some(true),
                 ..Default::default()
             },
+            true,
         )
         .await
         .unwrap();

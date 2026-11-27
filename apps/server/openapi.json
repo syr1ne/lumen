@@ -165,8 +165,19 @@
           "account"
         ],
         "summary": "Download everything in your account as one JSON file.",
-        "description": "Subscriptions (also as OPML), folders, starred and read-later entries,\nrules, preferences and highlights. Limited to a few exports an hour.",
+        "description": "Subscriptions (also as OPML), folders, starred and read-later entries,\nrules, preferences and highlights; hidden feeds and what they hold only\nwith `include_hidden`. Limited to a few exports an hour.",
         "operationId": "export",
+        "parameters": [
+          {
+            "name": "include_hidden",
+            "in": "query",
+            "description": "Include hidden feeds and folders, and what they hold. Needs hidden\nfeeds unlocked (403 `hidden_locked` otherwise).",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "description": "A JSON attachment",
@@ -174,6 +185,154 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/DataExport"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/account/hidden": {
+      "get": {
+        "tags": [
+          "account"
+        ],
+        "summary": "Whether hidden feeds are unlocked for this session.",
+        "operationId": "hidden_status",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HiddenStatus"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/account/hidden/lock": {
+      "post": {
+        "tags": [
+          "account"
+        ],
+        "summary": "Lock hidden feeds again for this session.",
+        "operationId": "lock_hidden",
+        "responses": {
+          "204": {}
+        }
+      }
+    },
+    "/api/v1/account/hidden/password": {
+      "put": {
+        "tags": [
+          "account"
+        ],
+        "summary": "Set, change or remove the separate password for hidden feeds.",
+        "description": "Needs the password that unlocks them now. Without a separate password\nthe account password unlocks hidden feeds. Hidden feeds lock in every\nother session.",
+        "operationId": "set_hidden_password",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/HiddenPasswordChange"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HiddenStatus"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/account/hidden/unlock": {
+      "post": {
+        "tags": [
+          "account"
+        ],
+        "summary": "Unlock hidden feeds for this session.",
+        "description": "With the separate password for hidden feeds when one is set, else the\naccount password. They stay unlocked until `POST\n/api/v1/account/hidden/lock`, sign-out, or ten minutes without a\nrequest. Wrong passwords count against the sign-in limits.",
+        "operationId": "unlock_hidden",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/HiddenUnlock"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HiddenStatus"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
                 }
               }
             }
@@ -1135,11 +1294,20 @@
           {
             "name": "view",
             "in": "query",
-            "description": "Only subscriptions with this view (0 to 5).",
+            "description": "Only subscriptions of this category (`view_type`, 0 to 5).",
             "required": false,
             "schema": {
               "type": "integer",
               "format": "int32"
+            }
+          },
+          {
+            "name": "hidden_feeds",
+            "in": "query",
+            "description": "Only hidden feeds' entries (the Hidden tab). Needs hidden feeds\nunlocked (403 `hidden_locked` otherwise). Without it, hidden feeds'\nentries are always left out, unlocked or not.",
+            "required": false,
+            "schema": {
+              "type": "boolean"
             }
           },
           {
@@ -1247,7 +1415,7 @@
           "entries"
         ],
         "summary": "Mark everything in a scope as read, or everything above or below an entry.",
-        "description": "Answers with the ids it changed, so the client can undo exactly those\n(`POST /entries/state` with `read: false`). `older_than` / `newer_than`\nname an entry you can see (404 otherwise). `all` and `view` leave out\nfeeds hidden from the All timelines, as those timelines do.",
+        "description": "Answers with the ids it changed, so the client can undo exactly those\n(`POST /entries/state` with `read: false`). `older_than` / `newer_than`\nname an entry you can see (404 otherwise). Hidden feeds are left alone\nunless `hidden_feeds` asks for them alone, as the timelines do.",
         "operationId": "mark_read",
         "requestBody": {
           "content": {
@@ -1334,7 +1502,7 @@
         "tags": [
           "entries"
         ],
-        "summary": "One entry with its content, for the reader. Hidden entries open too\n(`hidden_at` is set).",
+        "summary": "One entry with its content, for the reader. Hidden entries open too\n(`hidden_at` is set); an entry of a hidden feed only while hidden feeds\nare unlocked (404 otherwise).",
         "operationId": "get_entry",
         "parameters": [
           {
@@ -2057,13 +2225,35 @@
         "tags": [
           "library"
         ],
+        "summary": "Your folders and subscriptions, with unread counts.",
+        "description": "Hidden feeds and folders are left out unless `include_hidden` is set on\na session that unlocked them.",
         "operationId": "library",
+        "parameters": [
+          {
+            "name": "include_hidden",
+            "in": "query",
+            "description": "Include hidden feeds and folders (each says `hidden`; a hidden\nfolder hides everything inside it). Needs hidden feeds unlocked\n(403 `hidden_locked` otherwise); without it they are left out.",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "content": {
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/Library"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
                 }
               }
             }
@@ -2096,7 +2286,7 @@
           "library"
         ],
         "summary": "Export your subscriptions as OPML.",
-        "description": "Nested folders by default; `layout` arranges them by view or drops the\nfolders, `folder` exports one folder, and `rsshub=route` keeps\n`rsshub://` addresses. Page-to-feed feeds only work in Lumen and are left\nout.",
+        "description": "Nested folders by default; `layout` arranges them by category or drops the\nfolders, `folder` exports one folder, and `rsshub=route` keeps\n`rsshub://` addresses. Page-to-feed feeds only work in Lumen and are left\nout, and hidden feeds are unless `include_hidden` asks for them.",
         "operationId": "export_opml",
         "parameters": [
           {
@@ -2135,6 +2325,15 @@
                 "route"
               ]
             }
+          },
+          {
+            "name": "include_hidden",
+            "in": "query",
+            "description": "Include hidden feeds and folders; needs hidden feeds unlocked (403\n`hidden_locked` otherwise).",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
           }
         ],
         "responses": {
@@ -2143,6 +2342,15 @@
               "text/x-opml": {
                 "schema": {
                   "type": "string"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
                 }
               }
             }
@@ -3285,7 +3493,7 @@
           "library"
         ],
         "summary": "Change many subscriptions at once.",
-        "description": "One action for every id, all or nothing. Moving, changing the view,\ninterval, pause, full text and \"hide from All\" answer with how many\nsubscriptions changed; `refresh` with how many feeds were queued;\n`mark_read` with how many entries were marked.",
+        "description": "One action for every id, all or nothing. Moving, changing the category,\ninterval, pause, full text and hiding answer with how many subscriptions\nchanged; `refresh` with how many feeds were queued; `mark_read` with how\nmany entries were marked. While hidden feeds are locked, a hidden\nsubscription's id is a 404 like any unknown one.",
         "operationId": "bulk",
         "requestBody": {
           "content": {
@@ -3388,7 +3596,7 @@
           "library"
         ],
         "summary": "How active each of your feeds is (for the feed manager).",
-        "description": "Entries in the last 30 days and the newest entry's time, per\nsubscription.",
+        "description": "Entries in the last 30 days and the newest entry's time, per\nsubscription (hidden ones only while unlocked).",
         "operationId": "stats",
         "responses": {
           "200": {
@@ -3759,7 +3967,7 @@
         "oneOf": [
           {
             "type": "object",
-            "description": "Move to a folder, or to the top level with `folder_id: null`.",
+            "description": "Move to a folder, or to the top level with `folder_id: null`. The\nfolder must hold the feeds' category (422 otherwise).",
             "required": [
               "op"
             ],
@@ -3781,7 +3989,7 @@
           },
           {
             "type": "object",
-            "description": "Show in another view (0 to 5).",
+            "description": "Change the category (0 to 5). Feeds in a folder of another category\nmove to the top level.",
             "required": [
               "view_type",
               "op"
@@ -3863,21 +4071,19 @@
           },
           {
             "type": "object",
-            "description": "Leave out of the All timelines; `null` follows the folder.",
+            "description": "Hide, or show again (feeds in a hidden folder stay hidden).",
             "required": [
+              "hidden",
               "op"
             ],
             "properties": {
-              "hide_from_all": {
-                "type": [
-                  "boolean",
-                  "null"
-                ]
+              "hidden": {
+                "type": "boolean"
               },
               "op": {
                 "type": "string",
                 "enum": [
-                  "set_hide_from_all"
+                  "set_hidden"
                 ]
               }
             }
@@ -4665,6 +4871,21 @@
           },
           {
             "type": "object",
+            "description": "Hidden feeds were unlocked or locked, or their password changed\n(possibly in another tab or device): check `GET\n/api/v1/account/hidden` again.",
+            "required": [
+              "type"
+            ],
+            "properties": {
+              "type": {
+                "type": "string",
+                "enum": [
+                  "hidden_changed"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
             "description": "The stream fell behind and dropped events: refetch everything.",
             "required": [
               "type"
@@ -4973,9 +5194,16 @@
           "id",
           "name",
           "sort_order",
-          "created_at"
+          "created_at",
+          "category",
+          "hidden"
         ],
         "properties": {
+          "category": {
+            "type": "integer",
+            "format": "int32",
+            "description": "The category of every feed inside: 0 articles, 1 social, 2 pictures,\n3 videos, 4 audio, 5 notifications. Subfolders have their parent's."
+          },
           "color": {
             "type": [
               "string",
@@ -4986,14 +5214,6 @@
           "created_at": {
             "type": "string",
             "format": "date-time"
-          },
-          "default_view": {
-            "type": [
-              "integer",
-              "null"
-            ],
-            "format": "int32",
-            "description": "The view new subscriptions here get; `None` follows the parent."
           },
           "entry_order": {
             "type": [
@@ -5009,12 +5229,9 @@
             ],
             "description": "Fetch full text for new entries of the feeds inside; `None` follows\nthe parent."
           },
-          "hide_from_all": {
-            "type": [
-              "boolean",
-              "null"
-            ],
-            "description": "Leave the feeds inside out of the All timelines; `None` follows the\nparent."
+          "hidden": {
+            "type": "boolean",
+            "description": "Hidden: the folder, its subfolders and every feed inside are left\nout of every answer unless the session unlocked hidden feeds."
           },
           "icon": {
             "type": [
@@ -5062,20 +5279,20 @@
         "type": "object",
         "description": "A partial update. Send `\"parent_id\": null` to move a folder to the top\nlevel; leave the field out to keep it where it is. The same goes for the\nother nullable fields: `null` clears a setting (the folder then follows\nits parent), a missing field keeps it.",
         "properties": {
+          "category": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "A top-level folder's category (0 to 5): its subfolders and every\nfeed inside change with it. A subfolder has its parent's."
+          },
           "color": {
             "type": [
               "string",
               "null"
             ],
             "description": "red, orange, yellow, green, teal, blue, purple or grey."
-          },
-          "default_view": {
-            "type": [
-              "integer",
-              "null"
-            ],
-            "format": "int32",
-            "description": "The view new subscriptions in this folder get (0 to 5)."
           },
           "entry_order": {
             "type": [
@@ -5091,12 +5308,12 @@
             ],
             "description": "Fetch the full article for new entries of the feeds inside."
           },
-          "hide_from_all": {
+          "hidden": {
             "type": [
               "boolean",
               "null"
             ],
-            "description": "Leave the feeds inside out of the All timelines."
+            "description": "Hide the folder, its subfolders and every feed inside (shown again\nonly while hidden feeds are unlocked)."
           },
           "icon": {
             "type": [
@@ -5150,18 +5367,16 @@
           "name"
         ],
         "properties": {
+          "category": {
+            "type": "integer",
+            "format": "int32",
+            "description": "The category (a subfolder restored inside an existing folder takes\nthat folder's)."
+          },
           "color": {
             "type": [
               "string",
               "null"
             ]
-          },
-          "default_view": {
-            "type": [
-              "integer",
-              "null"
-            ],
-            "format": "int32"
           },
           "entry_order": {
             "type": [
@@ -5175,11 +5390,8 @@
               "null"
             ]
           },
-          "hide_from_all": {
-            "type": [
-              "boolean",
-              "null"
-            ]
+          "hidden": {
+            "type": "boolean"
           },
           "icon": {
             "type": [
@@ -5231,6 +5443,69 @@
         "properties": {
           "status": {
             "type": "string"
+          }
+        }
+      },
+      "HiddenPasswordChange": {
+        "type": "object",
+        "required": [
+          "current"
+        ],
+        "properties": {
+          "current": {
+            "type": "string",
+            "description": "The password that unlocks hidden feeds now (the separate one, else\nthe account password)."
+          },
+          "new": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The new separate password (at least 10 characters); `null` removes\nit, so the account password unlocks hidden feeds again."
+          }
+        }
+      },
+      "HiddenStatus": {
+        "type": "object",
+        "description": "Whether this session sees hidden feeds.",
+        "required": [
+          "unlocked",
+          "separate_password",
+          "idle_secs"
+        ],
+        "properties": {
+          "expires_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "When they lock by themselves unless the session is used before."
+          },
+          "idle_secs": {
+            "type": "integer",
+            "format": "int32",
+            "description": "How long they stay unlocked without a request, in seconds."
+          },
+          "separate_password": {
+            "type": "boolean",
+            "description": "Hidden feeds have a password of their own (otherwise the account\npassword unlocks them)."
+          },
+          "unlocked": {
+            "type": "boolean",
+            "description": "Hidden feeds are unlocked for this session."
+          }
+        }
+      },
+      "HiddenUnlock": {
+        "type": "object",
+        "required": [
+          "password"
+        ],
+        "properties": {
+          "password": {
+            "type": "string",
+            "description": "The separate password for hidden feeds, else the account password."
           }
         }
       },
@@ -5638,6 +5913,10 @@
           "scope"
         ],
         "properties": {
+          "hidden_feeds": {
+            "type": "boolean",
+            "description": "Hidden feeds' entries only (the Hidden tab; needs hidden feeds\nunlocked). Without it they are left alone."
+          },
           "id": {
             "type": [
               "integer",
@@ -5754,6 +6033,14 @@
           "name"
         ],
         "properties": {
+          "category": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "The category of the feeds it will hold (0 to 5). A subfolder has\nits parent's (leave it out, or it must match); a top-level folder\nwithout one holds Articles."
+          },
           "name": {
             "type": "string"
           },
@@ -5796,12 +6083,9 @@
             ],
             "format": "int64"
           },
-          "hide_from_all": {
-            "type": [
-              "boolean",
-              "null"
-            ],
-            "description": "Leave the feed out of the All timelines (it still shows when you\nopen it). Absent: follow the folder."
+          "hidden": {
+            "type": "boolean",
+            "description": "Hide the feed (shown again only while hidden feeds are unlocked)."
           },
           "title": {
             "type": [
@@ -5819,7 +6103,7 @@
               "null"
             ],
             "format": "int32",
-            "description": "0 articles, 1 social, 2 pictures, 3 videos, 4 audio, 5 notifications.\nAbsent: the folder's default view, else articles."
+            "description": "The category: 0 articles, 1 social, 2 pictures, 3 videos, 4 audio,\n5 notifications. Absent: the folder's, else articles. A folder\nholds only feeds of its own category (422 otherwise)."
           }
         }
       },
@@ -7469,12 +7753,9 @@
             ],
             "format": "int64"
           },
-          "hide_from_all": {
-            "type": [
-              "boolean",
-              "null"
-            ],
-            "description": "Leave the feed out of the All timelines."
+          "hidden": {
+            "type": "boolean",
+            "description": "Hide the feed (shown again only while hidden feeds are unlocked)."
           },
           "title": {
             "type": [
@@ -7493,7 +7774,7 @@
               "null"
             ],
             "format": "int32",
-            "description": "0 to 5; absent: the folder's default view, else articles."
+            "description": "The category, 0 to 5; absent: the folder's, else articles."
           }
         }
       },
@@ -7726,6 +8007,7 @@
           "unread_count",
           "error_count",
           "paused",
+          "hidden",
           "mute_notifications"
         ],
         "properties": {
@@ -7769,12 +8051,9 @@
             ],
             "description": "Fetch the article from the website for new entries; `None` follows\nthe folder."
           },
-          "hide_from_all": {
-            "type": [
-              "boolean",
-              "null"
-            ],
-            "description": "Leave the feed out of the All timelines; `None` follows the folder."
+          "hidden": {
+            "type": "boolean",
+            "description": "Hidden (its own setting; a hidden folder hides it too): left out of\nevery answer unless the session unlocked hidden feeds."
           },
           "id": {
             "type": "integer",
@@ -7869,12 +8148,12 @@
             ],
             "description": "Fetch the full article for new entries; `null` follows the folder."
           },
-          "hide_from_all": {
+          "hidden": {
             "type": [
               "boolean",
               "null"
             ],
-            "description": "Leave the feed out of the All timelines; `null` follows the folder."
+            "description": "Hide the feed, or show it again (a feed in a hidden folder stays\nhidden)."
           },
           "mute_notifications": {
             "type": [
@@ -7961,11 +8240,8 @@
               "null"
             ]
           },
-          "hide_from_all": {
-            "type": [
-              "boolean",
-              "null"
-            ]
+          "hidden": {
+            "type": "boolean"
           },
           "mute_notifications": {
             "type": "boolean"

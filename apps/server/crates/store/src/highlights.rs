@@ -11,7 +11,7 @@ use chrono::{DateTime, Utc};
 use serde::Serialize;
 use sqlx::{Postgres, QueryBuilder};
 
-use crate::{Store, StoreError, StoreResult};
+use crate::{HiddenFeeds, Store, StoreError, StoreResult};
 
 /// The colours a highlight can have; the first is the default.
 pub const HIGHLIGHT_COLORS: [&str; 5] = ["yellow", "green", "blue", "pink", "purple"];
@@ -133,6 +133,8 @@ pub struct HighlightQuery {
     /// Only highlights older than this one (the cursor).
     pub before_id: Option<i64>,
     pub limit: i64,
+    /// Highlights in hidden feeds' entries (left out unless unlocked).
+    pub hidden: HiddenFeeds,
 }
 
 const COLUMNS: &str = "h.id, h.entry_id, h.body, h.quote, h.prefix, h.suffix, h.start_offset,
@@ -266,6 +268,7 @@ impl Store {
              WHERE h.user_id = ",
         );
         qb.push_bind(user_id);
+        q.hidden.push(&mut qb, user_id);
         if let Some(feed_id) = q.feed_id {
             qb.push(" AND e.feed_id = ").push_bind(feed_id);
         }
@@ -629,6 +632,7 @@ mod tests {
                     read: Some(true),
                     ..Default::default()
                 },
+                true,
             )
             .await
             .unwrap();

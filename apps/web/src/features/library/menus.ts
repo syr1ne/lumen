@@ -26,6 +26,8 @@ import {
   refetchSubscription,
   refreshFeeds,
   refreshSubscription,
+  setFolderHidden,
+  setSubscriptionsHidden,
   unsubscribeWithUndo,
 } from "./actions";
 import {
@@ -45,10 +47,16 @@ import { folderSubtree, SUBSCRIPTION_SORTS, type SubscriptionSort } from "./tree
 
 export interface MenuContext {
   qc: QueryClient;
+  /** What the sidebar lists from (the hidden feeds in the Hidden tab). */
   library: () => Library | undefined;
+  /** The menus are for rows of the Hidden tab. */
+  hidden: boolean;
   /** Leaves the timeline of something that was just removed. */
   leave: (path: string) => void;
 }
+
+/** A feed's or folder's address in the sidebar's tab. */
+const pathIn = (ctx: MenuContext, path: string) => (ctx.hidden ? `/hidden${path}` : path);
 
 const SORT_KEYS: Record<SubscriptionSort, Parameters<typeof t>[0]> = {
   manual: "sort.manual",
@@ -132,12 +140,36 @@ export function feedMenu(ctx: MenuContext, sub: Subscription): MenuSpec {
     { label: t("feed.copy_url"), icon: "copy", run: () => void copyText(sub.url, t("feed.copied_url")) },
     { label: t("feed.copy_id"), run: () => void copyText(String(sub.feed_id), t("feed.copied_id")) },
   );
-  items.push(SEP, {
-    label: t("feed.unsubscribe"),
-    icon: "trash",
-    danger: true,
-    run: () => void unsubscribeWithUndo(ctx.qc, [sub]).then((ok) => ok && ctx.leave(`/feed/${sub.feed_id}`)),
-  });
+  items.push(
+    SEP,
+    // Hiding works any time; showing again only while unlocked (the Hidden tab).
+    ctx.hidden
+      ? {
+          label: t("hidden.unhide"),
+          icon: "eye",
+          run: () =>
+            void setSubscriptionsHidden(ctx.qc, ctx.library(), [sub], false).then(
+              (ok) => ok && ctx.leave(pathIn(ctx, `/feed/${sub.feed_id}`)),
+            ),
+        }
+      : {
+          label: t("hidden.hide"),
+          icon: "eye-off",
+          run: () =>
+            void setSubscriptionsHidden(ctx.qc, ctx.library(), [sub], true).then(
+              (ok) => ok && ctx.leave(`/feed/${sub.feed_id}`),
+            ),
+        },
+    {
+      label: t("feed.unsubscribe"),
+      icon: "trash",
+      danger: true,
+      run: () =>
+        void unsubscribeWithUndo(ctx.qc, [sub]).then(
+          (ok) => ok && ctx.leave(pathIn(ctx, `/feed/${sub.feed_id}`)),
+        ),
+    },
+  );
   return { label: sub.title, items };
 }
 
@@ -146,9 +178,28 @@ export function folderMenu(ctx: MenuContext, folder: Folder): MenuSpec {
     const library = ctx.library();
     if (!library) return;
     void deleteFolderWithUndo(ctx.qc, library, folder, withFeeds).then(
-      (ok) => ok && ctx.leave(`/folder/${folder.id}`),
+      (ok) => ok && ctx.leave(pathIn(ctx, `/folder/${folder.id}`)),
     );
   };
+  // In the Hidden tab, folders that only hold hidden feeds can be hidden too.
+  const hideItem: MenuEntry =
+    ctx.hidden && folder.hidden
+      ? {
+          label: t("hidden.unhide"),
+          icon: "eye",
+          run: () =>
+            void setFolderHidden(ctx.qc, ctx.library(), folder, false).then(
+              (ok) => ok && ctx.leave(pathIn(ctx, `/folder/${folder.id}`)),
+            ),
+        }
+      : {
+          label: t("hidden.hide"),
+          icon: "eye-off",
+          run: () =>
+            void setFolderHidden(ctx.qc, ctx.library(), folder, true).then(
+              (ok) => ok && !ctx.hidden && ctx.leave(`/folder/${folder.id}`),
+            ),
+        };
   return {
     label: folder.name,
     items: [
@@ -183,6 +234,7 @@ export function folderMenu(ctx: MenuContext, folder: Folder): MenuSpec {
         run: () => void downloadOpml({ folder: folder.id, layout: "folders", rsshub: "url" }),
       },
       SEP,
+      hideItem,
       { label: t("folder.delete"), icon: "trash", danger: true, run: () => remove(false) },
       {
         label: t("folder.delete_with_feeds"),
@@ -243,6 +295,16 @@ export function selectionMenu(ctx: MenuContext): MenuSpec {
       icon: "play",
       run: () => void bulkWithToast(ctx.qc, all(), { op: "set_paused", paused: false }, t("feed.resumed")),
     },
+    {
+      label: ctx.hidden ? t("hidden.unhide") : t("hidden.hide"),
+      icon: ctx.hidden ? "eye" : "eye-off",
+      run: () => {
+        const chosen = selectedSubscriptions(ctx.library());
+        void setSubscriptionsHidden(ctx.qc, ctx.library(), chosen, !ctx.hidden).then(
+          (ok) => ok && clearSelection(),
+        );
+      },
+    },
   ];
   if (subs.length > 0) {
     items.push(SEP, {
@@ -300,7 +362,7 @@ export function sidebarOptionsMenu(ctx: MenuContext): MenuSpec {
         run: () => setShowUnreadCounts(!showUnreadCounts()),
       },
       SEP,
-      { label: t("library.expand_all"), icon: "chevron-down", run: expandAll },
+      { label: t("library.expand_all"), icon: "chevron-down", run: () => expandAll() },
       {
         label: t("library.collapse_all"),
         icon: "chevron-up",

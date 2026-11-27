@@ -29,6 +29,9 @@ use crate::{
 
 /// The session cookie's name.
 pub const COOKIE: &str = "lumen_session";
+/// Set on every answer to a session that unlocked hidden feeds: the web
+/// client's service worker never keeps such answers offline.
+pub const HIDDEN_HEADER: &str = "x-lumen-hidden";
 /// A browser session ends after this long without use.
 pub const BROWSER_IDLE: Duration = Duration::from_secs(30 * 86_400);
 /// Shortest accepted password, in characters.
@@ -42,6 +45,21 @@ pub struct CurrentUser {
     pub id: i64,
     pub is_admin: bool,
     pub session_id: i64,
+    /// This session unlocked hidden feeds (ADR 0018): answers may include
+    /// them. While false, they are left out everywhere.
+    pub hidden_unlocked: bool,
+}
+
+impl CurrentUser {
+    /// What listings that aren't timelines include: everything while
+    /// unlocked, else nothing hidden.
+    pub fn hidden_listing(&self) -> lumen_store::HiddenFeeds {
+        if self.hidden_unlocked {
+            lumen_store::HiddenFeeds::Include
+        } else {
+            lumen_store::HiddenFeeds::Exclude
+        }
+    }
 }
 
 impl<S: Send + Sync> FromRequestParts<S> for CurrentUser {
@@ -310,6 +328,7 @@ pub async fn resolve(s: &AppState, headers: &HeaderMap) -> ApiResult<Option<Reso
                 id: auth.user.id,
                 is_admin: auth.user.is_admin,
                 session_id: auth.session.id,
+                hidden_unlocked: auth.hidden_unlocked,
             },
             renew_cookie: (via_cookie && auth.renewed).then(|| token.to_owned()),
             user: auth.user,
@@ -373,8 +392,13 @@ pub async fn require_auth(State(s): State<AppState>, mut req: Request, next: Nex
                 .renew_cookie
                 .as_deref()
                 .map(|token| session_cookie(&s, req.headers(), token));
+            let unlocked = found.current.hidden_unlocked;
             req.extensions_mut().insert(found.current);
             let mut resp = next.run(req).await;
+            if unlocked {
+                resp.headers_mut()
+                    .insert(HIDDEN_HEADER, HeaderValue::from_static("unlocked"));
+            }
             if let Some(cookie) = renewal
                 && !resp.headers().contains_key(header::SET_COOKIE)
             {

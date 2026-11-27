@@ -9,11 +9,16 @@ import { quickLook } from "./peek";
 const QuickLook = lazy(() => import("./QuickLook"));
 const LinkWarning = lazy(() => import("./LinkWarning"));
 
-export function ReaderHosts(props: { entries: () => readonly EntrySummary[]; onOpen: (id: number) => void }) {
+export function ReaderHosts(props: {
+  entries: () => readonly EntrySummary[];
+  onOpen: (id: number) => void;
+  /** Pictures and Videos: there is no reader to open the entry in. */
+  media?: boolean;
+}) {
   return (
     <>
       <Show when={quickLook() !== undefined}>
-        <QuickLook entries={props.entries} onOpen={props.onOpen} />
+        <QuickLook entries={props.entries} onOpen={props.onOpen} media={props.media ?? false} />
       </Show>
       <Show when={pendingLink()}>
         <LinkWarning />

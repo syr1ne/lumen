@@ -24,6 +24,7 @@ import {
   type CachedItem,
   evictions,
   isServerDown,
+  mayKeep,
   notificationPath,
   OWNER_KEY,
   routeFor,
@@ -149,7 +150,7 @@ async function apiNetworkFirst(event: FetchEvent): Promise<Response> {
       // Signed out on the server (expired, revoked, password changed):
       // forget this account's data. The page keeps its queued changes.
       event.waitUntil(caches.delete(API_CACHE));
-    } else if (response.status === 200) {
+    } else if (response.status === 200 && mayKeep(new URL(req.url), response.headers)) {
       event.waitUntil(
         putSized(cache, req, response.clone(), API_LIMITS.itemBytes).then(() =>
           trimSoon(API_CACHE, API_LIMITS),

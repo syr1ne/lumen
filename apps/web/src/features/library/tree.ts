@@ -1,5 +1,7 @@
 // Builds the sidebar tree from the flat library (folders by parent_id,
 // subscriptions by folder_id), with unread counts rolled up into folders.
+// Every folder belongs to one category and holds only that category's
+// feeds (ADR 0018), so the sidebar builds one tree per category group.
 
 import type { Folder, Library, Subscription } from "../../api/client";
 
@@ -15,7 +17,7 @@ export interface Tree {
   folders: FolderNode[];
   /** Subscriptions at the top level. */
   subscriptions: Subscription[];
-  /** Unread entries the All timeline shows (feeds hidden from All left out). */
+  /** Unread entries in the library given. */
   unread: number;
 }
 
@@ -146,28 +148,25 @@ export function flattenFolders(tree: Tree): { folder: Folder; depth: number }[] 
 export function folderChoices(
   library: Library | undefined,
   exclude?: number,
-): { id: number; label: string; depth: number; name: string }[] {
+  category?: number,
+): { id: number; label: string; depth: number; name: string; category: number }[] {
   if (!library) return [];
   const skip = exclude === undefined ? new Set<number>() : folderSubtree(library, exclude);
-  return flattenFolders(buildTree(library))
+  const scoped = category === undefined ? library : categoryLibrary(library, category);
+  return flattenFolders(buildTree(scoped))
     .filter((o) => !skip.has(o.folder.id))
     .map((o) => ({
       id: o.folder.id,
       label: `${"\u00a0\u00a0".repeat(o.depth)}${o.folder.name}`,
       depth: o.depth,
       name: o.folder.name,
+      category: o.folder.category,
     }));
 }
 
 /** The nearest folder's value of an inherited setting (itself, then its parents). */
 export function inherited<
-  K extends
-    | "refresh_interval_secs"
-    | "full_text"
-    | "hide_from_all"
-    | "default_view"
-    | "entry_order"
-    | "pictures_layout",
+  K extends "refresh_interval_secs" | "full_text" | "entry_order" | "pictures_layout",
 >(
   library: Pick<Library, "folders">,
   folderId: number | null | undefined,
@@ -202,21 +201,74 @@ export function scopeFolderSetting<K extends "entry_order" | "pictures_layout">(
   return undefined;
 }
 
-/** Whether the All timelines leave this subscription out (its own setting, else its folder's). */
-export function hiddenFromAll(library: Pick<Library, "folders">, sub: Subscription): boolean {
-  return sub.hide_from_all ?? inherited(library, sub.folder_id, "hide_from_all") ?? false;
-}
-
-/** Unread counts the All timelines show: in total and per view. */
-export function allUnread(library: Library): { total: number; byView: number[] } {
+/** Unread counts of a library's feeds: in total and per category. */
+export function allUnread(library: Pick<Library, "subscriptions">): { total: number; byView: number[] } {
   const byView = [0, 0, 0, 0, 0, 0];
   let total = 0;
   for (const s of library.subscriptions) {
-    if (hiddenFromAll(library, s)) continue;
     total += s.unread_count;
     byView[s.view_type] = (byView[s.view_type] ?? 0) + s.unread_count;
   }
   return { total, byView };
+}
+
+/** Whether a folder is hidden: marked so, or inside a hidden folder. */
+export function isHiddenFolder(library: Pick<Library, "folders">, id: number | null | undefined): boolean {
+  const byId = new Map(library.folders.map((f) => [f.id, f]));
+  let at = id == null ? undefined : byId.get(id);
+  for (let depth = 0; at && depth < 70; depth++) {
+    if (at.hidden) return true;
+    at = at.parent_id == null ? undefined : byId.get(at.parent_id);
+  }
+  return false;
+}
+
+/** Whether a feed is hidden: marked so, or in a hidden folder. */
+export function isHiddenSub(library: Pick<Library, "folders">, sub: Subscription): boolean {
+  return sub.hidden || isHiddenFolder(library, sub.folder_id);
+}
+
+/**
+ * The library without hidden feeds and folders. While hidden feeds are
+ * locked the server already leaves them out; while unlocked they appear
+ * only in the Hidden tab.
+ */
+export function visibleLibrary(library: Library): Library {
+  if (!library.folders.some((f) => f.hidden) && !library.subscriptions.some((s) => s.hidden)) return library;
+  return {
+    ...library,
+    folders: library.folders.filter((f) => !isHiddenFolder(library, f.id)),
+    subscriptions: library.subscriptions.filter((s) => !isHiddenSub(library, s)),
+  };
+}
+
+/**
+ * What the Hidden tab shows: the hidden feeds, the hidden folders, and the
+ * folders that hold them (so they appear where they are).
+ */
+export function hiddenLibrary(library: Library): Library {
+  const subscriptions = library.subscriptions.filter((s) => isHiddenSub(library, s));
+  const byId = new Map(library.folders.map((f) => [f.id, f]));
+  const keep = new Set<number>();
+  const withParents = (id: number | null | undefined) => {
+    let at = id == null ? undefined : byId.get(id);
+    for (let depth = 0; at && depth < 70 && !keep.has(at.id); depth++) {
+      keep.add(at.id);
+      at = at.parent_id == null ? undefined : byId.get(at.parent_id);
+    }
+  };
+  for (const f of library.folders) if (isHiddenFolder(library, f.id)) withParents(f.id);
+  for (const s of subscriptions) withParents(s.folder_id);
+  return { ...library, folders: library.folders.filter((f) => keep.has(f.id)), subscriptions };
+}
+
+/** One category's folders and feeds. */
+export function categoryLibrary(library: Library, category: number): Library {
+  return {
+    ...library,
+    folders: library.folders.filter((f) => f.category === category),
+    subscriptions: library.subscriptions.filter((s) => s.view_type === category),
+  };
 }
 
 /** A folder and every folder inside it, at any depth. */

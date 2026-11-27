@@ -20,6 +20,7 @@ const BY_CODE: Record<string, Key> = {
   not_found: "error.not_found",
   unauthorized: "error.unauthorized",
   forbidden: "error.forbidden",
+  hidden_locked: "error.hidden_locked",
   internal: "error.internal",
 };
 

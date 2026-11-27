@@ -1,14 +1,17 @@
 import { A, useLocation, useNavigate } from "@solidjs/router";
 import { useQueryClient } from "@tanstack/solid-query";
 import { createMemo, createSignal, For, type JSX, Show } from "solid-js";
-import { api, type Folder, type Subscription, unwrap } from "../../api/client";
-import { keys, useLibrary } from "../../api/queries";
+import { api, type Folder, type Library, type Subscription, unwrap } from "../../api/client";
+import { keys, useFullLibrary, useLibrary } from "../../api/queries";
 import { Icon, type IconName } from "../../components/Icon";
 import { type MenuSpec, menuTrigger, openMenu } from "../../components/Menu";
 import { toastError } from "../../components/Toasts";
 import { t } from "../../i18n";
 import { isDark, setSidebarSide, showUnreadCounts, sidebarSide, toggleTheme } from "../../lib/prefs";
 import { displayKeys } from "../../lib/shortcuts";
+import { hiddenUnlocked } from "../hidden/lock";
+import { CATEGORY_ICONS, CATEGORY_KEYS, visibleCategories } from "../layout/categories";
+import type { ReaderState } from "../layout/state";
 import {
   setAddFeedOpen,
   setDrawerOpen,
@@ -21,9 +24,11 @@ import { imageSrc } from "../media/media";
 import { feedMenu, folderMenu, type MenuContext, selectionMenu, sidebarOptionsMenu } from "./menus";
 import {
   clearSelection,
+  closedGroups,
   collapseAll,
   collapsed,
   expandAll,
+  groupKey,
   groupSites,
   hideReadFeeds,
   openGroups,
@@ -33,11 +38,21 @@ import {
   selectRange,
   setRenaming,
   subscriptionSort,
+  toggleCategoryGroup,
   toggleFolder,
   toggleGroup,
   toggleSelected,
 } from "./sidebarState";
-import { buildTree, type FolderNode, groupBySite, isSiteGroup, type SiteGroup } from "./tree";
+import {
+  buildTree,
+  categoryLibrary,
+  type FolderNode,
+  groupBySite,
+  hiddenLibrary,
+  isSiteGroup,
+  type SiteGroup,
+  type Tree,
+} from "./tree";
 
 function Count(props: { n: number }) {
   return (
@@ -126,6 +141,9 @@ interface RowProps {
   order: () => RowKey[];
 }
 
+/** Where a feed or folder row leads: under /hidden in the Hidden tab. */
+const rowPath = (ctx: MenuContext, path: string) => (ctx.hidden ? `/hidden${path}` : path);
+
 /** Plain click navigates; ⌘/Ctrl-click and Shift-click select instead. */
 function selectOnClick(e: MouseEvent, key: RowKey, order: () => RowKey[]): boolean {
   if (e.metaKey || e.ctrlKey) {
@@ -174,7 +192,7 @@ function FeedItem(props: RowProps & { sub: Subscription }) {
         />
       </Show>
       <A
-        href={`/feed/${props.sub.feed_id}`}
+        href={rowPath(props.ctx, `/feed/${props.sub.feed_id}`)}
         class="nav-item feed"
         activeClass="active"
         hidden={renaming() === key()}
@@ -319,7 +337,7 @@ function FolderItem(props: RowProps & { node: FolderNode }): JSX.Element {
           />
         </Show>
         <A
-          href={`/folder/${props.node.folder.id}`}
+          href={rowPath(props.ctx, `/folder/${props.node.folder.id}`)}
           class="nav-item folder"
           activeClass="active"
           hidden={renaming() === key()}
@@ -331,6 +349,12 @@ function FolderItem(props: RowProps & { node: FolderNode }): JSX.Element {
         >
           <FolderIcon folder={props.node.folder} />
           <span class="nav-label">{props.node.folder.name}</span>
+          <Show when={props.ctx.hidden && props.node.folder.hidden}>
+            <span class="feed-paused" title={t("hidden.is_hidden")}>
+              <Icon name="eye-off" size={12} />
+              <span class="visually-hidden">{t("hidden.is_hidden")}</span>
+            </span>
+          </Show>
           <Show when={selection().has(key())}>
             <span class="visually-hidden">{t("library.is_selected")}</span>
           </Show>
@@ -362,8 +386,15 @@ function FolderItem(props: RowProps & { node: FolderNode }): JSX.Element {
   );
 }
 
-/** Visible rows top to bottom (open folders, open site groups), for range selection. */
-function visibleRows(folders: FolderNode[], subs: Subscription[]): RowKey[] {
+/** One category's folders and feeds, under its group header. */
+interface Group {
+  category: number;
+  key: string;
+  tree: Tree;
+}
+
+/** Visible rows top to bottom (open groups, folders and site groups), for range selection. */
+function visibleRows(groups: readonly Group[]): RowKey[] {
   const out: RowKey[] = [];
   const addSubs = (list: Subscription[], scope: string) => {
     const rows = groupSites() ? groupBySite(list, scope) : list;
@@ -380,45 +411,125 @@ function visibleRows(folders: FolderNode[], subs: Subscription[]): RowKey[] {
       addSubs(n.subscriptions, `f${n.folder.id}`);
     }
   };
-  walk(folders);
-  addSubs(subs, "top");
+  for (const g of groups) {
+    if (closedGroups().has(g.key)) continue;
+    walk(g.tree.folders);
+    addSubs(g.tree.subscriptions, g.key);
+  }
   return out;
 }
 
-export function Sidebar() {
+/**
+ * A category's group (styled like a sidebar section): it opens and closes
+ * like a folder and shows the category's unread count; its name opens the
+ * category. Groups can't be renamed or deleted, only hidden in Settings ›
+ * Appearance.
+ */
+function CategoryGroup(props: RowProps & { group: Group }) {
+  const open = () => !closedGroups().has(props.group.key);
+  const label = () => t(CATEGORY_KEYS[props.group.category] ?? "category.articles");
+  return (
+    <li class="category-group" data-category={props.group.category}>
+      <div class="sidebar-section category-head">
+        <button
+          type="button"
+          class="twisty"
+          aria-expanded={open()}
+          aria-label={
+            open() ? t("category.collapse", { name: label() }) : t("category.expand", { name: label() })
+          }
+          onClick={() => toggleCategoryGroup(props.group.key)}
+        >
+          <Icon name="chevron" size={12} />
+        </button>
+        <A
+          href={rowPath(props.ctx, `/view/${props.group.category}`)}
+          class="group-link"
+          activeClass="active"
+          end
+          onClick={() => {
+            clearSelection();
+            setDrawerOpen(false);
+          }}
+        >
+          <Icon name={CATEGORY_ICONS[props.group.category] ?? "article"} size={14} />
+          <span class="group-label">{label()}</span>
+          <Count n={props.group.tree.unread} />
+        </A>
+      </div>
+      <Show when={open()}>
+        <ul class="tree">
+          <For each={props.group.tree.folders}>
+            {(node) => <FolderItem node={node} ctx={props.ctx} order={props.order} />}
+          </For>
+          <Subscriptions
+            subs={props.group.tree.subscriptions}
+            scope={props.group.key}
+            ctx={props.ctx}
+            order={props.order}
+          />
+        </ul>
+      </Show>
+    </li>
+  );
+}
+
+export function Sidebar(props: { state: ReaderState }) {
   const qc = useQueryClient();
   const navigate = useNavigate();
   const location = useLocation();
   const library = useLibrary();
+  const full = useFullLibrary();
+  const inHidden = () => props.state.tab() === "hidden";
+  /** What this tab lists from: the hidden feeds in the Hidden tab, else the rest. */
+  const source = createMemo<Library | undefined>(() => {
+    if (!inHidden()) return library.data;
+    return full.data && hiddenUnlocked() ? hiddenLibrary(full.data) : undefined;
+  });
   const active = createMemo(() => {
-    const m = location.pathname.match(/^\/(feed|folder)\/(\d+)/);
+    const m = location.pathname.match(/^(?:\/hidden)?\/(feed|folder)\/(\d+)/);
     return {
       feed: m?.[1] === "feed" ? Number(m[2]) : undefined,
       folder: m?.[1] === "folder" ? Number(m[2]) : undefined,
     };
   });
-  const tree = createMemo(() =>
-    library.data
-      ? buildTree(library.data, {
-          sort: subscriptionSort(),
-          hideRead: hideReadFeeds(),
-          keepFeedId: active().feed,
-          keepFolderId: active().folder,
-        })
-      : undefined,
-  );
-  const order = createMemo(() => {
-    const tr = tree();
-    return tr ? visibleRows(tr.folders, tr.subscriptions) : [];
+  /** The groups this tab shows: every shown category on All, its own on a category tab. */
+  const groups = createMemo<Group[] | undefined>(() => {
+    const lib = source();
+    if (!lib) return undefined;
+    const tab = props.state.tab();
+    const categories = typeof tab === "number" ? [tab] : visibleCategories();
+    const out = categories.map((category) => ({
+      category,
+      key: groupKey(category, inHidden()),
+      tree: buildTree(categoryLibrary(lib, category), {
+        sort: subscriptionSort(),
+        hideRead: hideReadFeeds(),
+        keepFeedId: active().feed,
+        keepFolderId: active().folder,
+      }),
+    }));
+    // The Hidden tab lists only the categories that hold something.
+    return inHidden() ? out.filter((g) => g.tree.folders.length + g.tree.subscriptions.length > 0) : out;
   });
+  const order = createMemo(() => visibleRows(groups() ?? []));
   const ctx: MenuContext = {
     qc,
-    library: () => library.data,
+    library: source,
+    get hidden() {
+      return inHidden();
+    },
     leave: (path) => {
-      if (location.pathname === path) navigate("/");
+      if (location.pathname === path) navigate(inHidden() ? "/hidden" : "/");
     },
   };
-  const anyOpen = () => (library.data?.folders ?? []).some((f) => !collapsed().has(f.id));
+  const shownFolders = () =>
+    (groups() ?? []).flatMap((g) => categoryLibrary(source() ?? emptyLibrary, g.category).folders);
+  const anyOpen = () => shownFolders().some((f) => !collapsed().has(f.id));
+  const empty = () =>
+    !inHidden() &&
+    (library.data?.subscriptions.length ?? 0) === 0 &&
+    (library.data?.folders.length ?? 0) === 0;
   return (
     <nav
       class="sidebar"
@@ -472,27 +583,27 @@ export function Sidebar() {
         </button>
       </div>
       <div class="sidebar-scroll">
-        <NavLink href="/" end icon="all" label={t("nav.all")} count={tree()?.unread ?? 0} />
         <NavLink href="/starred" icon="star" label={t("nav.starred")} />
         <NavLink href="/later" icon="bookmark" label={t("nav.read_later")} />
         <NavLink href="/history" icon="history" label={t("nav.history")} />
         <NavLink href="/highlights" icon="highlight" label={t("nav.highlights")} />
         <div class="sidebar-section">
-          <span>{t("nav.subscriptions")}</span>
+          <span>{inHidden() ? t("hidden.tab") : t("nav.subscriptions")}</span>
           <span class="section-tools">
-            <Show when={(library.data?.folders.length ?? 0) > 0}>
-              <button
-                type="button"
-                class="icon-button small"
-                aria-label={anyOpen() ? t("library.collapse_all") : t("library.expand_all")}
-                title={anyOpen() ? t("library.collapse_all") : t("library.expand_all")}
-                onClick={() =>
-                  anyOpen() ? collapseAll((library.data?.folders ?? []).map((f) => f.id)) : expandAll()
-                }
-              >
-                <Icon name={anyOpen() ? "chevron-up" : "chevron-down"} size={14} />
-              </button>
-            </Show>
+            <button
+              type="button"
+              class="icon-button small"
+              aria-label={anyOpen() ? t("library.collapse_all") : t("library.expand_all")}
+              title={anyOpen() ? t("library.collapse_all") : t("library.expand_all")}
+              disabled={shownFolders().length === 0}
+              onClick={() =>
+                anyOpen()
+                  ? collapseAll(shownFolders().map((f) => f.id))
+                  : expandAll((groups() ?? []).map((g) => g.key))
+              }
+            >
+              <Icon name={anyOpen() ? "chevron-up" : "chevron-down"} size={14} />
+            </button>
             <button
               type="button"
               class="icon-button small"
@@ -516,18 +627,13 @@ export function Sidebar() {
             </button>
           </span>
         </div>
-        <Show when={tree()}>
-          {(tr) => (
+        <Show when={groups()}>
+          {(list) => (
             <>
-              <ul class="tree">
-                <For each={tr().folders}>{(node) => <FolderItem node={node} ctx={ctx} order={order} />}</For>
-                <Subscriptions subs={tr().subscriptions} scope="top" ctx={ctx} order={order} />
+              <ul class="tree category-groups">
+                <For each={list()}>{(group) => <CategoryGroup group={group} ctx={ctx} order={order} />}</For>
               </ul>
-              <Show
-                when={
-                  (library.data?.subscriptions.length ?? 0) === 0 && (library.data?.folders.length ?? 0) === 0
-                }
-              >
+              <Show when={empty()}>
                 <div class="empty-hint">
                   <p>{t("library.empty")}</p>
                   <button type="button" class="button primary" onClick={() => setAddFeedOpen(true)}>
@@ -536,6 +642,11 @@ export function Sidebar() {
                   <A href="/settings/library" class="button" onClick={() => setDrawerOpen(false)}>
                     {t("settings.opml_import")}
                   </A>
+                </div>
+              </Show>
+              <Show when={inHidden() && list().length === 0}>
+                <div class="empty-hint">
+                  <p>{t("hidden.empty")}</p>
                 </div>
               </Show>
             </>
@@ -618,3 +729,5 @@ export function Sidebar() {
     </nav>
   );
 }
+
+const emptyLibrary: Library = { folders: [], subscriptions: [] };

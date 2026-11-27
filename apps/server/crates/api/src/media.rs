@@ -20,6 +20,7 @@ use crate::{
     AppState,
     auth::CurrentUser,
     error::{ApiError, ApiResult, ErrorBody},
+    hidden::ensure_entry_visible,
 };
 
 /// Pages larger than this aren't read for full text.
@@ -49,6 +50,7 @@ pub async fn full_text(
     me: CurrentUser,
     Path(id): Path<i64>,
 ) -> ApiResult<Json<Entry>> {
+    ensure_entry_visible(&s, &me, id).await?;
     let entry = s.store.entry(me.id, id).await?;
     if entry.content_full.is_some() {
         let mut entry = entry;
@@ -134,6 +136,7 @@ pub async fn transcript(
     me: CurrentUser,
     Path(id): Path<i64>,
 ) -> ApiResult<Json<Transcript>> {
+    ensure_entry_visible(&s, &me, id).await?;
     let entry = s.store.entry(me.id, id).await?;
     let attachments: Vec<Attachment> =
         serde_json::from_value(entry.attachments.clone()).unwrap_or_default();

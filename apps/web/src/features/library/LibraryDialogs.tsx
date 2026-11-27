@@ -2,7 +2,7 @@ import { useLocation, useNavigate } from "@solidjs/router";
 import { useQueryClient } from "@tanstack/solid-query";
 import { createEffect, createMemo, createSignal, For, on, Show } from "solid-js";
 import { api, type Folder, type Library, type Subscription, unwrap } from "../../api/client";
-import { keys, markRead, useLibrary } from "../../api/queries";
+import { keys, markRead, useFullLibrary, useLibrary } from "../../api/queries";
 import { confirmAction } from "../../components/Confirm";
 import { Dialog } from "../../components/Dialog";
 import { FormStatus } from "../../components/FormStatus";
@@ -11,7 +11,9 @@ import { dateTime, type Key, relativeTime, t } from "../../i18n";
 import { errorText } from "../../lib/errors";
 import { safeUrl } from "../../lib/html";
 import { picturesMasonry, sortOrder } from "../../lib/prefs";
-import { VIEW_KEYS } from "../layout/state";
+import { readPref, writePref } from "../../lib/storage";
+import { CATEGORY, CATEGORY_KEYS } from "../layout/categories";
+import { currentTab } from "../layout/state";
 import {
   editing,
   newFolderOpen,
@@ -28,18 +30,35 @@ import {
   refreshSubscription,
   unsubscribeWithUndo,
 } from "./actions";
-import { expandFolder } from "./sidebarState";
-import { folderChoices, inherited } from "./tree";
+import { expandCategoryGroup, expandFolder, groupKey } from "./sidebarState";
+import { folderChoices, hiddenLibrary, inherited, isHiddenFolder, isHiddenSub } from "./tree";
 
-/** A folder picker; `exclude` leaves out a folder and everything inside it. */
+/**
+ * A folder picker: one category's folders (a folder holds only its
+ * category's feeds), or every folder grouped by category. `exclude` leaves
+ * out a folder and everything inside it; `library` replaces the visible
+ * library (the Hidden tab's folders).
+ */
 export function FolderSelect(props: {
   name: string;
   value?: number | null | undefined;
   exclude?: number;
+  category?: number | undefined;
+  library?: Library | undefined;
   onChange?: (id: number | null) => void;
 }) {
-  const library = useLibrary();
-  const options = createMemo(() => folderChoices(library.data, props.exclude));
+  const visible = useLibrary();
+  const library = () => props.library ?? visible.data;
+  const options = createMemo(() => folderChoices(library(), props.exclude, props.category));
+  /** With every category: the folders of each, under its name. */
+  const groups = createMemo(() =>
+    props.category === undefined
+      ? CATEGORY_KEYS.map((key, category) => ({
+          key,
+          items: options().filter((o) => o.category === category),
+        })).filter((g) => g.items.length > 0)
+      : [],
+  );
   return (
     <select
       name={props.name}
@@ -48,15 +67,62 @@ export function FolderSelect(props: {
       <option value="" selected={props.value == null}>
         {t("folder.none")}
       </option>
-      <For each={options()}>
-        {(o) => (
-          <option value={o.id} selected={o.id === props.value}>
-            {o.label}
+      <Show
+        when={props.category === undefined}
+        fallback={
+          <For each={options()}>
+            {(o) => (
+              <option value={o.id} selected={o.id === props.value}>
+                {o.label}
+              </option>
+            )}
+          </For>
+        }
+      >
+        <For each={groups()}>
+          {(g) => (
+            <optgroup label={t(g.key)}>
+              <For each={g.items}>
+                {(o) => (
+                  <option value={o.id} selected={o.id === props.value}>
+                    {o.label}
+                  </option>
+                )}
+              </For>
+            </optgroup>
+          )}
+        </For>
+      </Show>
+    </select>
+  );
+}
+
+/** A category picker (the six categories). */
+function CategorySelect(props: {
+  name: string;
+  value: number;
+  onChange?: (category: number) => void;
+  /** A note after a category's name (the feed's suggestion). */
+  note?: (category: number) => string | undefined;
+}) {
+  return (
+    <select name={props.name} onChange={(e) => props.onChange?.(Number(e.currentTarget.value))}>
+      <For each={CATEGORY_KEYS}>
+        {(key, i) => (
+          <option value={i()} selected={i() === props.value}>
+            {t(key)}
+            {props.note?.(i()) ? ` · ${props.note(i())}` : ""}
           </option>
         )}
       </For>
     </select>
   );
+}
+
+/** The category a new folder got last on the All tab (offered first next time). */
+function lastFolderCategory(): number {
+  const saved = readPref("newFolderCategory");
+  return typeof saved === "number" && saved >= 0 && saved <= 5 ? saved : CATEGORY.articles;
 }
 
 /** "Inherit / On / Off" for a setting a folder can hand down; the inherit choice says what it inherits. */
@@ -138,9 +204,29 @@ function folderValue(form: FormData, name: string): number | null {
   return raw ? Number(raw) : null;
 }
 
+/**
+ * A new folder, in the current tab's category; on the All and Hidden tabs
+ * the dialog asks which (the last one chosen first). A subfolder has its
+ * parent's category; in the Hidden tab the folder is hidden.
+ */
 export function NewFolderDialog() {
   const qc = useQueryClient();
+  const full = useFullLibrary();
   const [error, setError] = createSignal<string>();
+  const inHidden = () => currentTab() === "hidden";
+  const parentFolder = () => full.data?.folders.find((f) => f.id === newFolderParent());
+  /** The category the tab or the parent decides, if they do. */
+  const fixed = () => {
+    const parent = parentFolder();
+    if (parent) return parent.category;
+    const tab = currentTab();
+    return typeof tab === "number" ? tab : undefined;
+  };
+  const [chosen, setChosen] = createSignal(lastFolderCategory());
+  const category = () => fixed() ?? chosen();
+  const [parent, setParent] = createSignal<number | null>(null);
+  createEffect(on(newFolderOpen, (open) => open && setParent(newFolderParent() ?? null)));
+  const parents = () => (inHidden() && full.data ? hiddenLibrary(full.data) : undefined);
   const close = () => {
     setNewFolderOpen(false);
     setNewFolderParent(undefined);
@@ -149,16 +235,22 @@ export function NewFolderDialog() {
   const submit = async (e: SubmitEvent) => {
     e.preventDefault();
     const form = new FormData(e.currentTarget as HTMLFormElement);
-    const parent = folderValue(form, "parent");
+    const parentId = folderValue(form, "parent");
     try {
-      await unwrap(
+      const folder = await unwrap(
         api.POST("/api/v1/folders", {
-          body: { name: String(form.get("name")), parent_id: parent },
+          body: { name: String(form.get("name")), parent_id: parentId, category: category() },
         }),
       );
+      if (inHidden())
+        await unwrap(
+          api.PATCH("/api/v1/folders/{id}", { params: { path: { id: folder.id } }, body: { hidden: true } }),
+        );
+      if (fixed() === undefined) writePref("newFolderCategory", category());
       await qc.invalidateQueries({ queryKey: keys.library });
       // Show the new folder where it went.
-      if (parent != null) expandFolder(parent);
+      expandCategoryGroup(groupKey(folder.category, inHidden()));
+      if (parentId != null) expandFolder(parentId);
       close();
     } catch (err) {
       setError(errorText(err));
@@ -171,9 +263,35 @@ export function NewFolderDialog() {
           {t("folder.name")}
           <input name="name" required maxLength={200} autofocus />
         </label>
+        <Show
+          when={fixed() === undefined}
+          fallback={
+            <p class="muted small" data-testid="new-folder-category">
+              {t("folder.in_category", { category: t(CATEGORY_KEYS[category()] ?? "category.articles") })}
+            </p>
+          }
+        >
+          <label>
+            {t("category.label")}
+            <CategorySelect
+              name="category"
+              value={chosen()}
+              onChange={(c) => {
+                setChosen(c);
+                setParent(null);
+              }}
+            />
+          </label>
+        </Show>
         <label>
           {t("folder.parent")}
-          <FolderSelect name="parent" value={newFolderParent()} />
+          <FolderSelect
+            name="parent"
+            value={parent()}
+            category={category()}
+            library={parents()}
+            onChange={setParent}
+          />
         </label>
         <FormStatus error={error()} />
         <button class="button primary" type="submit">
@@ -228,16 +346,32 @@ export function EditSubscriptionDialog() {
   const qc = useQueryClient();
   const navigate = useNavigate();
   const location = useLocation();
-  const library = useLibrary();
+  // Hidden feeds are edited from the Hidden tab too.
+  const library = useFullLibrary();
   const [error, setError] = createSignal<string>();
   const [busy, setBusy] = createSignal(false);
   const sub = createMemo(() => {
     const e = editing();
     return e?.kind === "subscription" ? library.data?.subscriptions.find((s) => s.id === e.id) : undefined;
   });
-  // The folder chosen in the form decides what "inherit" means.
+  const subId = createMemo(() => sub()?.id);
+  // The folder chosen in the form decides what "inherit" means; the
+  // category chosen decides which folders it can go into.
   const [folder, setFolder] = createSignal<number | null>(null);
-  createEffect(on(sub, (s) => setFolder(s?.folder_id ?? null)));
+  const [category, setCategory] = createSignal(0);
+  createEffect(
+    on(subId, () => {
+      const s = sub();
+      setFolder(s?.folder_id ?? null);
+      setCategory(s?.view_type ?? 0);
+    }),
+  );
+  /** A hidden feed may go into hidden folders too; other feeds only into shown ones. */
+  const folders = () => {
+    const s = sub();
+    const data = library.data;
+    return s && data && isHiddenSub(data, s) ? data : undefined;
+  };
   const lib = (): Library => library.data ?? { folders: [], subscriptions: [] };
   const close = () => {
     setEditing(undefined);
@@ -258,13 +392,10 @@ export function EditSubscriptionDialog() {
           body: {
             title: title || null,
             folder_id: folderValue(form, "folder"),
-            view_type: Number(form.get("view")),
+            view_type: Number(form.get("category")),
             refresh_interval_secs: numberOrNull(form, "interval"),
             paused: form.get("paused") === "on",
             full_text: triValue(form, "full_text"),
-            hide_from_all: triValue(form, "hide_from_all"),
-            entry_order: String(form.get("entry_order") ?? "") || null,
-            pictures_layout: String(form.get("pictures_layout") ?? "") || null,
             mute_notifications: form.get("mute") === "on",
           },
         }),
@@ -291,20 +422,27 @@ export function EditSubscriptionDialog() {
               <input name="title" value={s().custom_title ?? ""} placeholder={s().title} maxLength={300} />
             </label>
             <label>
-              {t("folder.label")}
-              <FolderSelect name="folder" value={s().folder_id} onChange={setFolder} />
+              {t("category.label")}
+              <CategorySelect
+                name="category"
+                value={category()}
+                onChange={(c) => {
+                  setCategory(c);
+                  // A folder holds one category: another one means the top level.
+                  const f = library.data?.folders.find((x) => x.id === folder());
+                  if (f && f.category !== c) setFolder(null);
+                }}
+              />
             </label>
             <label>
-              {t("view.label")}
-              <select name="view">
-                <For each={VIEW_KEYS}>
-                  {(key, i) => (
-                    <option value={i()} selected={i() === s().view_type}>
-                      {t(key)}
-                    </option>
-                  )}
-                </For>
-              </select>
+              {t("folder.label")}
+              <FolderSelect
+                name="folder"
+                value={folder()}
+                category={category()}
+                library={folders()}
+                onChange={setFolder}
+              />
             </label>
             <IntervalSelect
               name="interval"
@@ -317,13 +455,6 @@ export function EditSubscriptionDialog() {
               hint={t("setting.full_text_hint")}
               value={s().full_text}
               inherits={inherited(lib(), folder(), "full_text")}
-            />
-            <TriState
-              name="hide_from_all"
-              label={t("setting.hide_from_all")}
-              hint={t("setting.hide_from_all_feed_hint")}
-              value={s().hide_from_all}
-              inherits={inherited(lib(), folder(), "hide_from_all")}
             />
             <label class="check">
               <input type="checkbox" name="mute" checked={s().mute_notifications} />
@@ -363,9 +494,9 @@ export function EditSubscriptionDialog() {
                   close();
                   if (
                     (await unsubscribeWithUndo(qc, [current])) &&
-                    location.pathname === `/feed/${current.feed_id}`
+                    location.pathname.endsWith(`/feed/${current.feed_id}`)
                   )
-                    navigate("/");
+                    navigate(location.pathname.startsWith("/hidden") ? "/hidden" : "/");
                 }}
               >
                 {t("feed.unsubscribe")}
@@ -455,15 +586,28 @@ export function EditFolderDialog() {
   const qc = useQueryClient();
   const navigate = useNavigate();
   const location = useLocation();
-  const library = useLibrary();
+  const library = useFullLibrary();
   const [error, setError] = createSignal<string>();
   const [busy, setBusy] = createSignal(false);
   const folder = createMemo(() => {
     const e = editing();
     return e?.kind === "folder" ? library.data?.folders.find((f) => f.id === e.id) : undefined;
   });
+  const folderId = createMemo(() => folder()?.id);
   const [parent, setParent] = createSignal<number | null>(null);
-  createEffect(on(folder, (f) => setParent(f?.parent_id ?? null)));
+  const [category, setCategory] = createSignal(0);
+  createEffect(
+    on(folderId, () => {
+      setParent(folder()?.parent_id ?? null);
+      setCategory(folder()?.category ?? 0);
+    }),
+  );
+  /** Folders it can move into: the hidden ones too when it is hidden. */
+  const parents = () => {
+    const f = folder();
+    const data = library.data;
+    return f && data && isHiddenFolder(data, f.id) ? data : undefined;
+  };
   const lib = (): Library => library.data ?? { folders: [], subscriptions: [] };
   const close = () => {
     setEditing(undefined);
@@ -475,7 +619,7 @@ export function EditFolderDialog() {
     if (!f || busy()) return;
     const form = new FormData(e.currentTarget as HTMLFormElement);
     const icon = String(form.get("icon") ?? "").trim();
-    const view = String(form.get("default_view") ?? "");
+    const chosenCategory = form.get("category");
     setBusy(true);
     setError(undefined);
     try {
@@ -487,10 +631,9 @@ export function EditFolderDialog() {
             parent_id: folderValue(form, "parent"),
             icon: icon || null,
             color: String(form.get("color") ?? "") || null,
-            default_view: view ? Number(view) : null,
+            ...(chosenCategory !== null && { category: Number(chosenCategory) }),
             refresh_interval_secs: numberOrNull(form, "interval"),
             full_text: triValue(form, "full_text"),
-            hide_from_all: triValue(form, "hide_from_all"),
             entry_order: String(form.get("entry_order") ?? "") || null,
             pictures_layout: String(form.get("pictures_layout") ?? "") || null,
           },
@@ -516,8 +659,8 @@ export function EditFolderDialog() {
     )
       return;
     close();
-    if ((await deleteFolderWithUndo(qc, data, f, withFeeds)) && location.pathname === `/folder/${f.id}`)
-      navigate("/");
+    if ((await deleteFolderWithUndo(qc, data, f, withFeeds)) && location.pathname.endsWith(`/folder/${f.id}`))
+      navigate(location.pathname.startsWith("/hidden") ? "/hidden" : "/");
   };
   return (
     <Dialog open={folder() !== undefined} onClose={close} title={t("folder.edit_title")}>
@@ -539,33 +682,43 @@ export function EditFolderDialog() {
                 />
               </label>
             </div>
+            <Show
+              when={f().parent_id == null}
+              fallback={
+                <p class="muted small">
+                  {t("folder.category_of_parent", {
+                    category: t(CATEGORY_KEYS[f().category] ?? "category.articles"),
+                  })}
+                </p>
+              }
+            >
+              <label>
+                {t("category.label")}
+                <CategorySelect
+                  name="category"
+                  value={category()}
+                  onChange={(c) => {
+                    setCategory(c);
+                    const p = library.data?.folders.find((x) => x.id === parent());
+                    if (p && p.category !== c) setParent(null);
+                  }}
+                />
+                <small class="muted">{t("folder.category_hint")}</small>
+              </label>
+            </Show>
             <label>
               {t("folder.parent")}
-              <FolderSelect name="parent" value={f().parent_id} exclude={f().id} onChange={setParent} />
+              <FolderSelect
+                name="parent"
+                value={parent()}
+                exclude={f().id}
+                category={category()}
+                library={parents()}
+                onChange={setParent}
+              />
             </label>
             <ColorSwatches value={f().color} />
             <p class="label muted">{t("folder.inherit_note")}</p>
-            <label>
-              {t("folder.default_view")}
-              <select name="default_view">
-                <option value="" selected={f().default_view == null}>
-                  {inherited(lib(), parent(), "default_view") === undefined
-                    ? t("folder.default_view_guess")
-                    : t("folder.default_view_inherit", {
-                        view: t(
-                          VIEW_KEYS[inherited(lib(), parent(), "default_view") ?? 0] ?? "view.articles",
-                        ),
-                      })}
-                </option>
-                <For each={VIEW_KEYS}>
-                  {(key, i) => (
-                    <option value={i()} selected={i() === f().default_view}>
-                      {t(key)}
-                    </option>
-                  )}
-                </For>
-              </select>
-            </label>
             <IntervalSelect
               name="interval"
               value={f().refresh_interval_secs}
@@ -593,13 +746,6 @@ export function EditFolderDialog() {
               hint={t("setting.full_text_hint")}
               value={f().full_text}
               inherits={inherited(lib(), parent(), "full_text")}
-            />
-            <TriState
-              name="hide_from_all"
-              label={t("setting.hide_from_all")}
-              hint={t("setting.hide_from_all_folder_hint")}
-              value={f().hide_from_all}
-              inherits={inherited(lib(), parent(), "hide_from_all")}
             />
             <FormStatus error={error()} />
             <div class="row">

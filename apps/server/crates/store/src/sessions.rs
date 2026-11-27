@@ -57,6 +57,9 @@ pub struct SessionAuth {
     pub session: Session,
     pub user: User,
     pub renewed: bool,
+    /// Hidden feeds are unlocked for this session (and this request moved
+    /// the end of the idle window).
+    pub hidden_unlocked: bool,
 }
 
 #[derive(sqlx::FromRow)]
@@ -70,6 +73,8 @@ struct AuthRow {
     expires_at: Option<DateTime<Utc>>,
     idle_timeout_secs: Option<i32>,
     stale: bool,
+    hidden_unlocked: bool,
+    hidden_stale: bool,
     u_id: i64,
     u_email: String,
     u_name: String,
@@ -140,12 +145,20 @@ impl Store {
     /// Resolves a token hash to its session and enabled, unexpired account.
     /// One read; a write only when the session was last refreshed over a
     /// minute ago (then `last_used_at` moves, and so does the expiry of a
-    /// session with an idle timeout: [`SessionAuth::renewed`]).
+    /// session with an idle timeout: [`SessionAuth::renewed`]), or when
+    /// hidden feeds are unlocked and their idle window last moved over 30
+    /// seconds ago (it then starts again: [`HIDDEN_IDLE_SECS`]).
+    ///
+    /// [`HIDDEN_IDLE_SECS`]: crate::HIDDEN_IDLE_SECS
     pub async fn session_user(&self, token_hash: &[u8]) -> StoreResult<Option<SessionAuth>> {
         let row: Option<AuthRow> = sqlx::query_as(
             "SELECT s.id, s.kind, s.name, s.user_agent, s.created_at, s.last_used_at,
                     s.expires_at, s.idle_timeout_secs,
                     s.last_used_at < now() - interval '1 minute' AS stale,
+                    COALESCE(s.hidden_until > now(), false) AS hidden_unlocked,
+                    COALESCE(s.hidden_until > now()
+                             AND s.hidden_until < now() + make_interval(secs => $2 - 30),
+                             false) AS hidden_stale,
                     u.id AS u_id, u.email AS u_email, u.name AS u_name, u.is_admin AS u_is_admin,
                     u.disabled AS u_disabled, u.created_at AS u_created_at,
                     u.last_login_at AS u_last_login_at
@@ -154,24 +167,29 @@ impl Store {
                AND (s.expires_at IS NULL OR s.expires_at > now())",
         )
         .bind(token_hash)
+        .bind(crate::HIDDEN_IDLE_SECS)
         .fetch_optional(&self.pool)
         .await?;
         let Some(row) = row else {
             return Ok(None);
         };
-        if row.stale {
+        if row.stale || row.hidden_stale {
             sqlx::query(
                 "UPDATE sessions SET last_used_at = now(),
                      expires_at = CASE WHEN idle_timeout_secs IS NOT NULL
                                        THEN now() + make_interval(secs => idle_timeout_secs)
-                                       ELSE expires_at END
+                                       ELSE expires_at END,
+                     hidden_until = CASE WHEN hidden_until > now()
+                                         THEN now() + make_interval(secs => $2)
+                                         END
                  WHERE id = $1",
             )
             .bind(row.id)
+            .bind(crate::HIDDEN_IDLE_SECS)
             .execute(&self.pool)
             .await?;
         }
-        let renewed = row.stale && row.idle_timeout_secs.is_some();
+        let renewed = (row.stale || row.hidden_stale) && row.idle_timeout_secs.is_some();
         Ok(Some(SessionAuth {
             session: SessionRow {
                 id: row.id,
@@ -193,6 +211,7 @@ impl Store {
                 last_login_at: row.u_last_login_at,
             },
             renewed,
+            hidden_unlocked: row.hidden_unlocked,
         }))
     }
 

@@ -16,9 +16,10 @@ import {
   ShortcutMatcher,
   unbindKey,
 } from "../../lib/shortcuts";
+import { stepTab } from "../layout/categories";
 import { buildTree } from "../library/tree";
 import { shortcutsFor } from "./bindings";
-import { stepRow, stepView, visibleRows } from "./nav";
+import { stepRow, visibleRows } from "./nav";
 import { fuzzyScore } from "./Palette";
 import { COMMAND_DEFS, type Pane } from "./registry";
 
@@ -267,14 +268,13 @@ describe("navigation helpers", () => {
     expect(toggledTheme("light", false)).toBe("dark");
   });
 
-  it("cycles views", () => {
-    expect(stepView({ kind: "view", view: 5 }, 1)).toBe(0);
-    expect(stepView({ kind: "view", view: 0 }, -1)).toBe(5);
-    expect(stepView({ kind: "all" }, 1)).toBe(0);
-    expect(stepView({ kind: "starred" }, -1)).toBe(5);
-    // Follows the strip's order and skips hidden views.
-    expect(stepView({ kind: "view", view: 2 }, 1, [0, 2, 4])).toBe(4);
-    expect(stepView({ kind: "view", view: 0 }, -1, [0, 2, 4])).toBe(4);
+  it("cycles tabs", () => {
+    const tabs = ["all", 0, 2, 4] as const;
+    expect(stepTab(tabs, 4, 1)).toBe("all");
+    expect(stepTab(tabs, "all", -1)).toBe(4);
+    // Follows the strip's order (hidden categories skipped).
+    expect(stepTab(tabs, 2, 1)).toBe(4);
+    expect(stepTab([...tabs, "hidden"], 4, 1)).toBe("hidden");
   });
 
   it("steps through the visible sidebar rows", () => {

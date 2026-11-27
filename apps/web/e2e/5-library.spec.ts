@@ -50,8 +50,9 @@ test.beforeEach(async ({ page }) => {
 });
 
 test("the feed manager moves two feeds into a folder at once", async ({ page }) => {
+  // Both Articles: a folder holds one category's feeds.
   const blog = await follow(page, "/blog.xml");
-  const photos = await follow(page, "/photos.xml");
+  const photos = await follow(page, "/many.xml");
   const folder = await (await page.request.post("/api/v1/folders", { data: { name: "Bulk e2e" } })).json();
 
   await page.goto("/");
@@ -60,7 +61,7 @@ test("the feed manager moves two feeds into a folder at once", async ({ page }) 
   const manager = page.getByRole("dialog", { name: "Feed manager" });
   await expect(manager.getByRole("button", { name: "E2E Blog" })).toBeVisible();
   await manager.getByRole("checkbox", { name: "Select E2E Blog" }).check();
-  await manager.getByRole("checkbox", { name: "Select E2E Photos" }).check();
+  await manager.getByRole("checkbox", { name: "Select E2E Many" }).check();
   await expect(manager.getByText("2 selected")).toBeVisible();
   await manager.getByRole("combobox", { name: "Move to…" }).selectOption({ label: "Bulk e2e" });
   await expect(page.getByText("Moved: 2 feeds")).toBeVisible();

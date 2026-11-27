@@ -3,15 +3,15 @@
 // today's routes, so links people saved still land on the same timeline,
 // search and entry. Anything else goes to All.
 
-import { VIEW } from "./state";
+import { CATEGORY } from "./categories";
 
 const VIEW_NAMES: Record<string, number> = {
-  articles: VIEW.articles,
-  social: VIEW.social,
-  pictures: VIEW.pictures,
-  videos: VIEW.videos,
-  audio: VIEW.audio,
-  notifications: VIEW.notifications,
+  articles: CATEGORY.articles,
+  social: CATEGORY.social,
+  pictures: CATEGORY.pictures,
+  videos: CATEGORY.videos,
+  audio: CATEGORY.audio,
+  notifications: CATEGORY.notifications,
 };
 
 /** Legacy capped searches at this many characters. */

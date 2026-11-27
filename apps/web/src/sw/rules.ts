@@ -29,6 +29,16 @@ export function isCacheableApi(pathname: string): boolean {
   return CACHEABLE.some((r) => r.test(pathname));
 }
 
+/**
+ * Whether an answer may be kept on the device. Never one that may hold
+ * hidden feeds (ADR 0018): asked for them (`hidden_feeds`, `include_hidden`),
+ * or answered to a session that unlocked them (`x-lumen-hidden`).
+ */
+export function mayKeep(url: URL, headers: Headers): boolean {
+  if (headers.has("x-lumen-hidden")) return false;
+  return !url.searchParams.has("hidden_feeds") && !url.searchParams.has("include_hidden");
+}
+
 /** How the worker handles a same-origin request. */
 type Route = "api-cache" | "pass" | "navigate" | "asset";
 

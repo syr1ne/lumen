@@ -357,9 +357,9 @@ mod tests {
         let store = Store::from_pool(pool);
         let a = user(&store, "a@example.com").await.id;
         let b = user(&store, "b@example.com").await.id;
-        let folder = store.create_folder(a, None, "Tech").await.unwrap();
+        let folder = store.create_folder(a, None, "Tech", None).await.unwrap();
         let child = store
-            .create_folder(a, Some(folder.id), "Rust")
+            .create_folder(a, Some(folder.id), "Rust", None)
             .await
             .unwrap();
         let feed = store.upsert_feed("https://example.com/feed").await.unwrap();

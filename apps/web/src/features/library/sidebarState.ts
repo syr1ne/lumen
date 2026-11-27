@@ -1,6 +1,6 @@
-// The sidebar's own state: which folders are open, how subscriptions are
-// sorted and grouped (per device, in localStorage), and the multi-selection
-// (in memory).
+// The sidebar's own state: which folders and category groups are open, how
+// subscriptions are sorted and grouped (per device, in localStorage), and
+// the multi-selection (in memory).
 
 import { createSignal } from "solid-js";
 import { readPref, writePref } from "../../lib/storage";
@@ -40,14 +40,46 @@ export function expandFolder(id: number) {
   saveCollapsed(next);
 }
 
-/** Opens every folder. */
-export function expandAll() {
-  saveCollapsed(new Set());
+/**
+ * Category groups that are closed: `c<n>` in the normal tabs, `h<n>` in
+ * the Hidden tab.
+ */
+const [closedGroups, setClosedGroups] = createSignal(stringSet("closedCategories"));
+
+export { closedGroups };
+
+function saveClosedGroups(next: Set<string>) {
+  setClosedGroups(next);
+  writePref("closedCategories", [...next]);
 }
 
-/** Closes every folder in `ids`. */
+/** The key of a category group in the normal tabs or the Hidden tab. */
+export const groupKey = (category: number, hidden: boolean) => `${hidden ? "h" : "c"}${category}`;
+
+export function toggleCategoryGroup(key: string) {
+  const next = new Set(closedGroups());
+  if (next.has(key)) next.delete(key);
+  else next.add(key);
+  saveClosedGroups(next);
+}
+
+/** Opens a category group (to show something just put inside it). */
+export function expandCategoryGroup(key: string) {
+  if (!closedGroups().has(key)) return;
+  const next = new Set(closedGroups());
+  next.delete(key);
+  saveClosedGroups(next);
+}
+
+/** Opens every folder (and, given their keys, category groups). */
+export function expandAll(groups: readonly string[] = []) {
+  saveCollapsed(new Set());
+  if (groups.length > 0) saveClosedGroups(new Set([...closedGroups()].filter((g) => !groups.includes(g))));
+}
+
+/** Closes every folder in `ids`, keeping other folders as they are. */
 export function collapseAll(ids: number[]) {
-  saveCollapsed(new Set(ids));
+  saveCollapsed(new Set([...collapsed(), ...ids]));
 }
 
 /** Site groups ("3 feeds from example.com") start closed; these are open. */

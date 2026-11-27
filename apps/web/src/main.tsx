@@ -23,6 +23,7 @@ import "./styles/reader.css";
 import "./styles/rules.css";
 import "./styles/misc.css";
 import "./styles/offline.css";
+import "./styles/categories.css";
 
 const root = document.getElementById("root");
 if (!root) throw new Error("missing #root");

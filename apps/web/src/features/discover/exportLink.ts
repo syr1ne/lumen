@@ -8,6 +8,8 @@ export interface ExportOptions {
   folder?: number | undefined;
   layout: ExportLayout;
   rsshub: ExportRsshub;
+  /** Hidden feeds too (only while they are unlocked). */
+  includeHidden?: boolean | undefined;
 }
 
 /** The query for `GET /api/v1/opml` (only what differs from the defaults). */
@@ -16,6 +18,7 @@ export function exportQuery(o: ExportOptions): Record<string, string> {
   if (o.folder != null) q.folder = String(o.folder);
   if (o.layout !== "folders") q.layout = o.layout;
   if (o.rsshub !== "url") q.rsshub = o.rsshub;
+  if (o.includeHidden) q.include_hidden = "true";
   return q;
 }
 

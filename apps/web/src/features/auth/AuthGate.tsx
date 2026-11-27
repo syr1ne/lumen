@@ -22,6 +22,7 @@ import { showSystemNotification } from "../../lib/notify";
 import { flushStateQueue, startStateQueue } from "../../lib/offline/sync";
 import { claimCache, onWorkerNavigate } from "../../lib/offline/worker";
 import { pullPrefs, startPrefSync } from "../../lib/prefsync";
+import { refreshHiddenStatus, startHidden } from "../hidden/state";
 import { noteArrival } from "../layout/ui";
 import { onPlaybackChanged } from "../media/playback";
 import { episode } from "../media/player";
@@ -79,10 +80,14 @@ function Live(props: { user: number }) {
   const qc = useQueryClient();
   const navigate = useNavigate();
   onMount(() => onCleanup(startPrefSync(props.user)));
+  // Hidden feeds: locked when the app starts (unless this tab unlocked
+  // them), locked again after ten idle minutes.
+  onMount(() => onCleanup(startHidden(qc)));
   onMount(() =>
     onCleanup(
       connectLiveEvents(qc, {
         onPreferences: pullPrefs,
+        onHidden: () => void refreshHiddenStatus(),
         // Not our own saves of the episode playing here.
         onPlayback: (id) => {
           if (id === undefined || episode()?.entryId !== id) onPlaybackChanged(id);

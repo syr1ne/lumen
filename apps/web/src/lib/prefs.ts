@@ -205,8 +205,8 @@ export const [readerTools, setReaderTools] = pref<CellChoice<string>>(
   noChoice,
   isCellChoice((v): v is string => typeof v === "string"),
 );
-/** View strip cells: order and hidden views (Articles stays first). */
-export const [viewTabs, setViewTabs] = pref<CellChoice<number>>(
+/** The tab strip's categories: order and hidden ones (All stays first; saved as `viewTabs`). */
+export const [categoryTabs, setCategoryTabs] = pref<CellChoice<number>>(
   "viewTabs",
   noChoice,
   isCellChoice((v): v is number => Number.isInteger(v)),

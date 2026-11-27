@@ -632,6 +632,7 @@ async fn export_is_scoped_and_limited(pool: sqlx::PgPool) {
                 starred: Some(true),
                 ..Default::default()
             },
+            true,
         )
         .await
         .unwrap();
@@ -656,7 +657,7 @@ async fn export_is_scoped_and_limited(pool: sqlx::PgPool) {
     assert!(disposition.starts_with("attachment; filename=\"lumen-export-"));
     let b = &r.body;
     assert_eq!(b["format"], "lumen-export");
-    assert_eq!(b["version"], 2);
+    assert_eq!(b["version"], 3);
     assert_eq!(b["account"]["email"], "alice@example.com");
     assert_eq!(b["subscriptions"].as_array().unwrap().len(), 1);
     assert!(

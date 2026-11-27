@@ -13,6 +13,7 @@ import { AuthGate } from "./features/auth/AuthGate";
 import { SignIn, SignUp } from "./features/auth/AuthPages";
 import { ConnectPage, NeedsServer } from "./features/auth/ConnectPage";
 import { listenShellCommands } from "./features/commands/shellCommands";
+import { UnlockHost } from "./features/hidden/UnlockHost";
 import { legacyPath } from "./features/layout/legacy";
 import { ReaderLayout } from "./features/layout/ReaderLayout";
 import { setAddFeedInput, setAddFeedOpen } from "./features/layout/ui";
@@ -63,7 +64,7 @@ const GuardedSignUp = () => (
 );
 
 /** Reader paths: a deep link to an entry opens it over the current one. */
-const READER_PATH = /^\/($|feed\/|folder\/|view\/|starred$|later$|history$|highlights$)/;
+const READER_PATH = /^\/($|feed\/|folder\/|view\/|hidden|starred$|later$|history$|highlights$)/;
 
 /**
  * Desktop: `feed:` and `lumen://` links that opened the app. Listened for
@@ -133,6 +134,7 @@ function Shell(props: RouteSectionProps) {
       {props.children}
       <Toasts />
       <ConfirmHost />
+      <UnlockHost />
       <SafeModeBanner />
       {isDesktop() && <DeepLinks />}
       {isDesktop() && <MenuCommands />}
@@ -175,6 +177,11 @@ export function App(props: { client?: QueryClient }) {
             <Route path="/feed/:feedId" component={ReaderLayout} />
             <Route path="/folder/:folderId" component={ReaderLayout} />
             <Route path="/view/:view" component={ReaderLayout} />
+            {/* The Hidden tab (hidden feeds, while unlocked). */}
+            <Route path="/hidden" component={ReaderLayout} />
+            <Route path="/hidden/feed/:feedId" component={ReaderLayout} />
+            <Route path="/hidden/folder/:folderId" component={ReaderLayout} />
+            <Route path="/hidden/view/:view" component={ReaderLayout} />
             <Route path="/starred" component={ReaderLayout} />
             <Route path="/later" component={ReaderLayout} />
             <Route path="/history" component={ReaderLayout} />

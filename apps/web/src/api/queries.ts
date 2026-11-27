@@ -3,9 +3,11 @@
 
 import { createQuery, type InfiniteData, type QueryClient } from "@tanstack/solid-query";
 import { toast } from "../components/Toasts";
+import { hiddenUnlocked, noteHiddenLocked } from "../features/hidden/lock";
+import { visibleLibrary } from "../features/library/tree";
 import { t } from "../i18n";
 import { queueStateChange } from "../lib/offline/sync";
-import { api, type Entry, type EntryPage, type EntrySummary, type Library, unwrap } from "./client";
+import { ApiError, api, type Entry, type EntryPage, type EntrySummary, type Library, unwrap } from "./client";
 
 /** What the timeline shows. All fields optional; empty means everything. */
 export interface TimelineFilter {
@@ -21,6 +23,8 @@ export interface TimelineFilter {
   order?: "oldest";
   /** Entries you have read, most recently read first. */
   history?: boolean;
+  /** Only hidden feeds' entries (the Hidden tab; needs them unlocked). */
+  hidden?: boolean;
 }
 
 export const keys = {
@@ -78,16 +82,56 @@ export function withProvisionalTitles(library: Library): Library {
   };
 }
 
-const fetchLibrary = () => unwrap(api.GET("/api/v1/library")).then(withProvisionalTitles);
+/**
+ * The library; while hidden feeds are unlocked, with them (each says
+ * `hidden`). The server leaves them out otherwise.
+ */
+async function fetchLibrary(): Promise<Library> {
+  const include = hiddenUnlocked();
+  try {
+    const library = await unwrap(
+      api.GET("/api/v1/library", { params: { query: include ? { include_hidden: true } : {} } }),
+    );
+    return withProvisionalTitles(library);
+  } catch (e) {
+    // Locked on the server meanwhile (idle, another tab): load without them.
+    if (include && isHiddenLocked(e)) {
+      noteHiddenLocked();
+      return withProvisionalTitles(await unwrap(api.GET("/api/v1/library")));
+    }
+    throw e;
+  }
+}
+
+/** The server refused because hidden feeds are locked for this session. */
+function isHiddenLocked(e: unknown): boolean {
+  return e instanceof ApiError && e.status === 403 && e.code === "hidden_locked";
+}
 
 // Shared queries: one definition, so every user gets the same options.
 
 /** The server's public description; it rarely changes. */
 export const useMeta = () =>
   createQuery(() => ({ queryKey: keys.meta, queryFn: fetchMeta, staleTime: 300_000 }));
-export const useLibrary = () => createQuery(() => ({ queryKey: keys.library, queryFn: fetchLibrary }));
+/**
+ * The library without hidden feeds and folders: what every list, picker
+ * and count uses (hidden feeds appear only in the Hidden tab).
+ */
+export const useLibrary = () =>
+  createQuery(() => ({ queryKey: keys.library, queryFn: fetchLibrary, select: visibleLibrary }));
+/** The whole library, hidden feeds included while they are unlocked (the Hidden tab). */
+export const useFullLibrary = () => createQuery(() => ({ queryKey: keys.library, queryFn: fetchLibrary }));
 
-export function fetchEntries(f: TimelineFilter, cursor: string | undefined): Promise<EntryPage> {
+export async function fetchEntries(f: TimelineFilter, cursor: string | undefined): Promise<EntryPage> {
+  try {
+    return await fetchEntryPage(f, cursor);
+  } catch (e) {
+    if (f.hidden && isHiddenLocked(e)) noteHiddenLocked();
+    throw e;
+  }
+}
+
+function fetchEntryPage(f: TimelineFilter, cursor: string | undefined): Promise<EntryPage> {
   return unwrap(
     api.GET("/api/v1/entries", {
       params: {
@@ -101,6 +145,7 @@ export function fetchEntries(f: TimelineFilter, cursor: string | undefined): Pro
           ...(f.q && { q: f.q }),
           ...(f.order && { order: f.order }),
           ...(f.history && { history: true }),
+          ...(f.hidden && { hidden_feeds: true }),
           ...(cursor !== undefined && { cursor }),
           limit: PAGE_SIZE,
         },
@@ -218,11 +263,15 @@ export async function setEntryState(
   }
 }
 
-export type MarkReadScope =
+export type MarkReadScope = (
   | { scope: "all" }
   | { scope: "feed"; id: number }
   | { scope: "folder"; id: number }
-  | { scope: "view"; id: number };
+  | { scope: "view"; id: number }
+) & {
+  /** Only hidden feeds' entries (the Hidden tab). */
+  hidden_feeds?: boolean;
+};
 
 /** Limits on a mark-read: load time, and an entry above or below which to mark. */
 interface MarkReadBounds {

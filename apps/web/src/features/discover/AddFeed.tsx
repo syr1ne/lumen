@@ -1,6 +1,6 @@
 // Add a feed: address → the feeds found there → a preview (title, site,
-// entry count, posting rate, latest entries) → name, folder, view and "hide
-// from All" → follow. A plain word searches RSSHub routes instead. Loaded on
+// entry count, posting rate, latest entries) → name, category, folder and
+// Hide → follow. A plain word searches RSSHub routes instead. Loaded on
 // first use.
 
 import { useNavigate, useParams } from "@solidjs/router";
@@ -14,12 +14,11 @@ import { toast } from "../../components/Toasts";
 import { relativeTime, t } from "../../i18n";
 import { errorText } from "../../lib/errors";
 import { safeUrl } from "../../lib/html";
-import { VIEW_KEYS } from "../layout/state";
+import { hiddenUnlocked } from "../hidden/lock";
 import { addFeedInput, setAddFeedInput, setAddFeedOpen, setDiscover } from "../layout/ui";
-import { FolderSelect } from "../library/LibraryDialogs";
 import { perWeekLabel } from "../library/manager";
-import { inherited } from "../library/tree";
 import { imageSrc } from "../media/media";
+import { createFollowState, FollowFields } from "./FollowFields";
 import { isSearchWord } from "./logic";
 
 type Preview = Schemas["FeedPreview"];
@@ -51,22 +50,12 @@ export default function AddFeed() {
     const feedId = Number(params.feedId);
     return library.data?.subscriptions.find((s) => s.feed_id === feedId)?.folder_id ?? null;
   };
-  const [folder, setFolder] = createSignal<number | null>(openFolder());
-  const [view, setView] = createSignal(0);
-  const [viewTouched, setViewTouched] = createSignal(false);
+  const follow_ = createFollowState(openFolder(), () => preview()?.suggested_view);
   const [name, setName] = createSignal("");
-  const [hide, setHide] = createSignal(false);
 
   const close = () => {
     setAddFeedOpen(false);
     setAddFeedInput("");
-  };
-  /** The view for a folder: its default, else what the feed suggests. */
-  const viewFor = (id: number | null) =>
-    (library.data && inherited(library.data, id, "default_view")) ?? preview()?.suggested_view ?? 0;
-  const folderChanged = (id: number | null) => {
-    setFolder(id);
-    if (!viewTouched()) setView(viewFor(id));
   };
 
   const run = async (work: () => Promise<void>) => {
@@ -85,7 +74,6 @@ export default function AddFeed() {
       const p = await unwrap(api.POST("/api/v1/discover/preview", { body: { url } }));
       setName("");
       setPreview(p);
-      if (!viewTouched()) setView(viewFor(folder()));
     });
   const find = async () => {
     const value = input().trim();
@@ -111,22 +99,21 @@ export default function AddFeed() {
     run(async () => {
       const sub = await unwrap(
         api.POST("/api/v1/subscriptions", {
-          body: {
-            url: p.url,
-            folder_id: folder(),
-            view_type: view(),
-            title: name().trim() || null,
-            hide_from_all: hide() ? true : null,
-          },
+          body: { url: p.url, title: name().trim() || null, ...follow_.body() },
         }),
       );
       // The preview's title until the first fetch names the feed (lu-chd).
       rememberFeedTitle(sub.feed_id, p.title);
       await qc.invalidateQueries({ queryKey: keys.library });
       close();
-      navigate(`/feed/${sub.feed_id}`);
+      // A hidden feed opens in the Hidden tab, or not at all while locked.
+      if (!sub.hidden) navigate(`/feed/${sub.feed_id}`);
+      else if (hiddenUnlocked()) navigate(`/hidden/feed/${sub.feed_id}`);
+      const shownName = sub.title === sub.url ? p.title || sub.title : sub.title;
       toast({
-        title: t("feed.following", { name: sub.title === sub.url ? p.title || sub.title : sub.title }),
+        title: sub.hidden
+          ? t("hidden.following", { name: shownName })
+          : t("feed.following", { name: shownName }),
       });
     });
 
@@ -288,40 +275,7 @@ export default function AddFeed() {
                     onInput={(e) => setName(e.currentTarget.value)}
                   />
                 </label>
-                <label>
-                  {t("folder.label")}
-                  <FolderSelect name="folder" value={folder()} onChange={folderChanged} />
-                </label>
-                <label>
-                  {t("view.label")}
-                  <select
-                    name="view"
-                    onChange={(e) => {
-                      setViewTouched(true);
-                      setView(Number(e.currentTarget.value));
-                    }}
-                  >
-                    <For each={VIEW_KEYS}>
-                      {(key, i) => (
-                        <option value={i()} selected={i() === view()}>
-                          {t(key)}
-                          {i() === p().suggested_view ? ` · ${t("feed.suggested")}` : ""}
-                        </option>
-                      )}
-                    </For>
-                  </select>
-                </label>
-                <label class="check">
-                  <input
-                    type="checkbox"
-                    checked={hide()}
-                    onChange={(e) => setHide(e.currentTarget.checked)}
-                  />
-                  <span>
-                    {t("setting.hide_from_all")}
-                    <small class="muted"> · {t("setting.hide_from_all_feed_hint")}</small>
-                  </span>
-                </label>
+                <FollowFields state={follow_} />
                 <button class="button primary" type="submit" disabled={busy()}>
                   {t("feed.subscribe")}
                 </button>

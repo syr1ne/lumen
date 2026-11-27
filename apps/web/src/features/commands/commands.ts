@@ -36,6 +36,8 @@ import {
   unreadOnly,
 } from "../../lib/prefs";
 import { undoLast } from "../../lib/undo";
+import { hiddenUnlocked } from "../hidden/lock";
+import { stepTab, stripTabs, tabPath, visibleCategories } from "../layout/categories";
 import type { ReaderState } from "../layout/state";
 import {
   drawerOpen,
@@ -54,10 +56,9 @@ import {
   setPane,
   setSearchOpen,
 } from "../layout/ui";
-import { visibleViews } from "../layout/views";
 import { refetchSubscription, refreshFeeds, refreshScope } from "../library/actions";
 import { collapseAll, collapsed, expandAll, selectedIds, toggleFolder } from "../library/sidebarState";
-import { buildTree } from "../library/tree";
+import { buildTree, categoryLibrary, hiddenLibrary, visibleLibrary } from "../library/tree";
 import { rateLabel } from "../media/PlayerBar";
 import {
   episode,
@@ -78,7 +79,7 @@ import { openExternal } from "../reader/links";
 import { pointedEntry, quickLook, setQuickLook } from "../reader/peek";
 import { toggleMasonry, toggleOrder } from "../timeline/display";
 import { runProvided } from "./handlers";
-import { scopeRow, stepRow, stepView, type TreeKey, visibleRows } from "./nav";
+import { scopeRow, stepRow, type TreeKey, visibleRows } from "./nav";
 import { COMMANDS, type CommandDef, type CommandId, type Pane } from "./registry";
 
 export interface Command extends CommandDef {
@@ -99,9 +100,11 @@ export interface TimelineHandle {
 
 const phone = () => typeof matchMedia !== "undefined" && matchMedia("(max-width: 700px)").matches;
 
-/** The sidebar's rows (links), in screen order: the keyboard cursor moves over them. */
+/** The sidebar's rows (links, category groups too), in screen order: the keyboard cursor moves over them. */
 function treeLinks(): HTMLElement[] {
-  return [...document.querySelectorAll<HTMLElement>(".reader-layout .sidebar-scroll .nav-item")];
+  return [
+    ...document.querySelectorAll<HTMLElement>(".reader-layout .sidebar-scroll :is(.nav-item, .group-link)"),
+  ];
 }
 
 /** The sidebar row the keyboard is on: the focused link, else the open list's. */
@@ -114,9 +117,9 @@ function treeCursor(): HTMLElement | undefined {
 /** The feed or folder a sidebar link opens. */
 function linkRow(el: Element | undefined): TreeKey | undefined {
   const href = el?.getAttribute("href") ?? "";
-  const feed = /^\/feed\/(\d+)$/.exec(href);
+  const feed = /^(?:\/hidden)?\/feed\/(\d+)$/.exec(href);
   if (feed) return { kind: "feed", feedId: Number(feed[1]) };
-  const folder = /^\/folder\/(\d+)$/.exec(href);
+  const folder = /^(?:\/hidden)?\/folder\/(\d+)$/.exec(href);
   if (folder) return { kind: "folder", id: Number(folder[1]) };
   return undefined;
 }
@@ -218,12 +221,25 @@ export function useCommands(state: ReaderState, timeline: () => TimelineHandle |
     return row;
   };
   const goRow = (row: TreeKey | undefined) => {
-    if (row) navigate(row.kind === "feed" ? `/feed/${row.feedId}` : `/folder/${row.id}`);
+    const prefix = state.tab() === "hidden" ? "/hidden" : "";
+    if (row) navigate(prefix + (row.kind === "feed" ? `/feed/${row.feedId}` : `/folder/${row.id}`));
+  };
+  /** The sidebar's library for the tab: the hidden feeds in the Hidden tab, else the rest. */
+  const tabLibrary = (): Library | undefined => {
+    const lib = library();
+    if (!lib) return undefined;
+    return state.tab() === "hidden" ? hiddenLibrary(lib) : visibleLibrary(lib);
+  };
+  /** The tab's category groups, in the sidebar's order. */
+  const tabCategories = () => {
+    const tab = state.tab();
+    return typeof tab === "number" ? [tab] : visibleCategories();
   };
   const stepFeed = (delta: number) => {
-    const lib = library();
+    const lib = tabLibrary();
     if (!lib) return;
-    goRow(stepRow(visibleRows(buildTree(lib), collapsed()), scopeRow(state.scope()), delta));
+    const rows = tabCategories().flatMap((c) => visibleRows(buildTree(categoryLibrary(lib, c)), collapsed()));
+    goRow(stepRow(rows, scopeRow(state.scope()), delta));
   };
 
   /** `r`: ask the server to fetch the open feed, folder, or everything now. */
@@ -262,10 +278,16 @@ export function useCommands(state: ReaderState, timeline: () => TimelineHandle |
   };
 
   const view = (n: number) => () => navigate(`/view/${n}`);
-  /** The n-th view in the strip's order (hidden views skipped). */
+  /** The strip's tabs: All, the shown categories, Hidden while unlocked. */
+  const tabs = () => stripTabs(visibleCategories(), hiddenUnlocked());
+  /** The n-th tab in the strip's order. */
   const tab = (n: number) => () => {
-    const v = visibleViews()[n];
-    if (v !== undefined) navigate(`/view/${v}`);
+    const v = tabs()[n];
+    if (v !== undefined) navigate(tabPath(v));
+  };
+  const nextTab = (delta: number) => {
+    const v = stepTab(tabs(), state.tab(), delta);
+    if (v !== undefined) navigate(tabPath(v));
   };
 
   /** Runs `work` with the episode loaded in the player, or says nothing is. */
@@ -306,8 +328,8 @@ export function useCommands(state: ReaderState, timeline: () => TimelineHandle |
     },
     "sub.next": () => stepFeed(1),
     "sub.prev": () => stepFeed(-1),
-    "view.next": () => navigate(`/view/${stepView(state.scope(), 1, visibleViews())}`),
-    "view.prev": () => navigate(`/view/${stepView(state.scope(), -1, visibleViews())}`),
+    "view.next": () => nextTab(1),
+    "view.prev": () => nextTab(-1),
     "go.all": () => navigate("/"),
     "go.starred": () => navigate("/starred"),
     "go.later": () => navigate("/later"),
@@ -325,6 +347,8 @@ export function useCommands(state: ReaderState, timeline: () => TimelineHandle |
     "view.tab4": tab(3),
     "view.tab5": tab(4),
     "view.tab6": tab(5),
+    "view.tab7": tab(6),
+    "view.tab8": tab(7),
     "entry.star": () => toggle("starred"),
     "entry.read": () => toggle("read"),
     "entry.later": () => toggle("read_later"),
@@ -422,7 +446,10 @@ export function useCommands(state: ReaderState, timeline: () => TimelineHandle |
       const row = needRow();
       if (row?.kind === "folder") toggleFolder(row.id);
     },
-    "sub.collapse_all": () => collapseAll(library()?.folders.map((f) => f.id) ?? []),
+    "sub.collapse_all": () =>
+      collapseAll(
+        (tabLibrary()?.folders ?? []).filter((f) => tabCategories().includes(f.category)).map((f) => f.id),
+      ),
     "sub.expand_all": () => expandAll(),
     "sub.manager": () => setFeedManagerOpen(true),
     "sub.refetch": () => {

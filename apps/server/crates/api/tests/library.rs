@@ -126,6 +126,20 @@ impl Client {
         r.body["id"].as_i64().unwrap()
     }
 
+    async fn folder_in(&self, who: &str, name: &str, category: i64) -> i64 {
+        let r = self
+            .send(
+                "POST",
+                "/api/v1/folders",
+                who,
+                Some(json!({"name": name, "category": category})),
+            )
+            .await;
+        assert_eq!(r.status, StatusCode::CREATED, "{:?}", r.body);
+        assert_eq!(r.body["category"], category);
+        r.body["id"].as_i64().unwrap()
+    }
+
     async fn library(&self, who: &str) -> Value {
         self.send("GET", "/api/v1/library", who, None).await.body
     }
@@ -196,12 +210,11 @@ async fn bulk_changes_are_scoped_and_capped(pool: sqlx::PgPool) {
         .await;
     assert_eq!(r.status, StatusCode::UNPROCESSABLE_ENTITY);
 
-    // Settings.
+    // Settings. A new category moves the feeds out of the Articles folder.
     for action in [
         json!({"op": "set_interval", "refresh_interval_secs": 900}),
         json!({"op": "set_paused", "paused": true}),
         json!({"op": "set_full_text", "full_text": true}),
-        json!({"op": "set_hide_from_all", "hide_from_all": true}),
         json!({"op": "set_view", "view_type": 3}),
     ] {
         let r = c.bulk(&me, &ids, action).await;
@@ -211,9 +224,15 @@ async fn bulk_changes_are_scoped_and_capped(pool: sqlx::PgPool) {
         assert_eq!(s["refresh_interval_secs"], 900);
         assert_eq!(s["paused"], true);
         assert_eq!(s["full_text"], true);
-        assert_eq!(s["hide_from_all"], true);
+        assert_eq!(s["hidden"], false);
         assert_eq!(s["view_type"], 3);
+        assert_eq!(s["folder_id"], Value::Null);
     }
+    // Moving them back into the Articles folder: refused (422).
+    let r = c
+        .bulk(&me, &ids, json!({"op": "move", "folder_id": folder}))
+        .await;
+    assert_eq!(r.status, StatusCode::UNPROCESSABLE_ENTITY, "{:?}", r.body);
     // The other user's subscription to the same feed is untouched.
     let their_library = c.library(&other).await;
     let theirs_now = &subs(&their_library)[0];
@@ -224,8 +243,17 @@ async fn bulk_changes_are_scoped_and_capped(pool: sqlx::PgPool) {
     let r = c.bulk(&me, &ids, json!({"op": "refresh"})).await;
     assert_eq!(r.body["count"], 0);
 
+    // Hidden: gone from the library, and their ids are unknown while
+    // hidden feeds are locked.
+    let r = c
+        .bulk(&me, &ids[..1], json!({"op": "set_hidden", "hidden": true}))
+        .await;
+    assert_eq!(r.status, StatusCode::OK, "{:?}", r.body);
+    assert_eq!(subs(&c.library(&me).await).len(), 1);
     let r = c.bulk(&me, &ids, json!({"op": "unsubscribe"})).await;
-    assert_eq!(r.body["count"], 2);
+    assert_eq!(r.status, StatusCode::NOT_FOUND);
+    let r = c.bulk(&me, &ids[1..], json!({"op": "unsubscribe"})).await;
+    assert_eq!(r.body["count"], 1);
     assert!(subs(&c.library(&me).await).is_empty());
 }
 
@@ -233,7 +261,7 @@ async fn bulk_changes_are_scoped_and_capped(pool: sqlx::PgPool) {
 async fn unsubscribe_then_restore_keeps_settings_and_state(pool: sqlx::PgPool) {
     let c = Client::new(pool);
     let me = c.signup("me@example.com").await;
-    let folder = c.folder(&me, "Tech", None).await;
+    let folder = c.folder_in(&me, "Tech", 1).await;
     let sub = c
         .follow(
             &me,
@@ -293,7 +321,7 @@ async fn unsubscribe_then_restore_keeps_settings_and_state(pool: sqlx::PgPool) {
                 "sort_order": snapshot["sort_order"],
                 "refresh_interval_secs": snapshot["refresh_interval_secs"],
                 "paused": snapshot["paused"], "full_text": snapshot["full_text"],
-                "hide_from_all": snapshot["hide_from_all"],
+                "hidden": snapshot["hidden"],
             }]})),
         )
         .await;
@@ -342,13 +370,32 @@ async fn folder_settings_delete_and_restore(pool: sqlx::PgPool) {
             "PATCH",
             &format!("/api/v1/folders/{top}"),
             &me,
-            Some(json!({"icon": "🦀", "color": "blue", "default_view": 2,
-                        "hide_from_all": true, "refresh_interval_secs": 1800})),
+            Some(json!({"icon": "🦀", "color": "blue", "category": 2,
+                        "refresh_interval_secs": 1800})),
         )
         .await;
     assert_eq!(r.status, StatusCode::OK, "{:?}", r.body);
     assert_eq!(r.body["icon"], "🦀");
-    assert_eq!(r.body["default_view"], 2);
+    assert_eq!(r.body["category"], 2);
+    // A subfolder has its parent's category, and can't change it alone.
+    let lib = c.library(&me).await;
+    let child_now = lib["folders"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|f| f["id"] == child)
+        .unwrap()
+        .clone();
+    assert_eq!(child_now["category"], 2);
+    let r = c
+        .send(
+            "PATCH",
+            &format!("/api/v1/folders/{child}"),
+            &me,
+            Some(json!({"category": 4})),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::UNPROCESSABLE_ENTITY);
     let r = c
         .send(
             "PATCH",
@@ -400,8 +447,17 @@ async fn folder_settings_delete_and_restore(pool: sqlx::PgPool) {
         .await;
     assert_eq!(r.status, StatusCode::NOT_FOUND);
 
-    // A subscription in the child folder gets the inherited default view
-    // and is hidden from All (but shows in its folder).
+    // A subscription in the child folder gets the folder's category; another
+    // category is refused.
+    let r = c
+        .send(
+            "POST",
+            "/api/v1/subscriptions",
+            &me,
+            Some(json!({"url": "https://b.example/feed", "folder_id": child, "view_type": 0})),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::UNPROCESSABLE_ENTITY, "{:?}", r.body);
     let sub = c
         .follow(&me, "https://a.example/feed", json!({"folder_id": child}))
         .await;
@@ -418,8 +474,8 @@ async fn folder_settings_delete_and_restore(pool: sqlx::PgPool) {
         )
         .await
         .unwrap();
-    let all = c.send("GET", "/api/v1/entries", &me, None).await;
-    assert_eq!(all.body["entries"], json!([]));
+    let all = c.send("GET", "/api/v1/entries?view=2", &me, None).await;
+    assert_eq!(all.body["entries"].as_array().unwrap().len(), 1);
     let inside = c
         .send(
             "GET",
@@ -497,7 +553,8 @@ async fn folder_settings_delete_and_restore(pool: sqlx::PgPool) {
     let new_top = folders.iter().find(|f| f["id"] == map[&top]).unwrap();
     assert_eq!(new_top["icon"], "🦀");
     assert_eq!(new_top["color"], "blue");
-    assert_eq!(new_top["hide_from_all"], true);
+    assert_eq!(new_top["category"], 2);
+    assert_eq!(new_top["hidden"], false);
     let new_child = folders.iter().find(|f| f["id"] == map[&child]).unwrap();
     assert_eq!(new_child["parent_id"], map[&top]);
 

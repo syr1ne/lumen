@@ -178,4 +178,14 @@ describe("new entries pill", () => {
     expect(newCount({ kind: "starred" }, library, arrivals, 0)).toBe(0);
     expect(newCount({ kind: "all" }, library, arrivals, 500)).toBe(0);
   });
+
+  it("leaves out feeds the list can't show (a hidden feed's arrivals on All)", () => {
+    const withHidden = [...arrivals, { feedId: 9, count: 4, at: 300 }];
+    expect(newCount({ kind: "all" }, library, withHidden, 0)).toBe(5);
+    const hidden = {
+      folders: [],
+      subscriptions: [{ feed_id: 9, view_type: 0, folder_id: null }],
+    } as unknown as Library;
+    expect(newCount({ kind: "hidden" }, hidden, withHidden, 0)).toBe(4);
+  });
 });

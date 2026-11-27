@@ -17,6 +17,7 @@ use crate::{
     error::{ApiError, ApiResult, ErrorBody},
     events::Event,
     feeds::feed_address,
+    hidden::{ensure_folder_visible, ensure_subscriptions_visible, require_unlocked},
     jobs,
     settings::ServerSettings,
 };
@@ -28,10 +29,24 @@ pub struct Library {
     pub subscriptions: Vec<Subscription>,
 }
 
+#[derive(Debug, Default, Deserialize, IntoParams)]
+#[into_params(parameter_in = Query)]
+pub struct LibraryQuery {
+    /// Include hidden feeds and folders (each says `hidden`; a hidden
+    /// folder hides everything inside it). Needs hidden feeds unlocked
+    /// (403 `hidden_locked` otherwise); without it they are left out.
+    #[serde(default)]
+    pub include_hidden: bool,
+}
+
 #[derive(Debug, Deserialize, ToSchema)]
 pub struct NewFolder {
     pub name: String,
     pub parent_id: Option<i64>,
+    /// The category of the feeds it will hold (0 to 5). A subfolder has
+    /// its parent's (leave it out, or it must match); a top-level folder
+    /// without one holds Articles.
+    pub category: Option<i16>,
 }
 
 /// A partial update. Send `"parent_id": null` to move a folder to the top
@@ -53,10 +68,9 @@ pub struct FolderPatch {
     #[serde(default, deserialize_with = "double_option")]
     #[schema(value_type = Option<String>, nullable)]
     pub color: Option<Option<String>>,
-    /// The view new subscriptions in this folder get (0 to 5).
-    #[serde(default, deserialize_with = "double_option")]
-    #[schema(value_type = Option<i16>, nullable)]
-    pub default_view: Option<Option<i16>>,
+    /// A top-level folder's category (0 to 5): its subfolders and every
+    /// feed inside change with it. A subfolder has its parent's.
+    pub category: Option<i16>,
     /// Seconds between checks for the feeds inside (60 to 604800).
     #[serde(default, deserialize_with = "double_option")]
     #[schema(value_type = Option<i32>, nullable)]
@@ -65,10 +79,9 @@ pub struct FolderPatch {
     #[serde(default, deserialize_with = "double_option")]
     #[schema(value_type = Option<bool>, nullable)]
     pub full_text: Option<Option<bool>>,
-    /// Leave the feeds inside out of the All timelines.
-    #[serde(default, deserialize_with = "double_option")]
-    #[schema(value_type = Option<bool>, nullable)]
-    pub hide_from_all: Option<Option<bool>>,
+    /// Hide the folder, its subfolders and every feed inside (shown again
+    /// only while hidden feeds are unlocked).
+    pub hidden: Option<bool>,
     /// The order of the entries inside: `newest` or `oldest` (null follows
     /// the parent folder, then the account).
     #[serde(default, deserialize_with = "double_option")]
@@ -86,10 +99,10 @@ impl FolderPatch {
         FolderSettingsPatch {
             icon: self.icon.clone(),
             color: self.color.clone(),
-            default_view: self.default_view,
+            category: self.category,
             refresh_interval_secs: self.refresh_interval_secs,
             full_text: self.full_text,
-            hide_from_all: self.hide_from_all,
+            hidden: self.hidden,
             entry_order: self.entry_order.clone(),
             pictures_layout: self.pictures_layout.clone(),
         }
@@ -113,12 +126,13 @@ pub struct NewSubscriptionBody {
     pub url: String,
     pub folder_id: Option<i64>,
     pub title: Option<String>,
-    /// 0 articles, 1 social, 2 pictures, 3 videos, 4 audio, 5 notifications.
-    /// Absent: the folder's default view, else articles.
+    /// The category: 0 articles, 1 social, 2 pictures, 3 videos, 4 audio,
+    /// 5 notifications. Absent: the folder's, else articles. A folder
+    /// holds only feeds of its own category (422 otherwise).
     pub view_type: Option<i16>,
-    /// Leave the feed out of the All timelines (it still shows when you
-    /// open it). Absent: follow the folder.
-    pub hide_from_all: Option<bool>,
+    /// Hide the feed (shown again only while hidden feeds are unlocked).
+    #[serde(default)]
+    pub hidden: bool,
 }
 
 /// A partial update. `null` clears `title` (back to the feed's own) or
@@ -144,10 +158,9 @@ pub struct SubscriptionPatchBody {
     #[serde(default, deserialize_with = "double_option")]
     #[schema(value_type = Option<bool>, nullable)]
     pub full_text: Option<Option<bool>>,
-    /// Leave the feed out of the All timelines; `null` follows the folder.
-    #[serde(default, deserialize_with = "double_option")]
-    #[schema(value_type = Option<bool>, nullable)]
-    pub hide_from_all: Option<Option<bool>>,
+    /// Hide the feed, or show it again (a feed in a hidden folder stays
+    /// hidden).
+    pub hidden: Option<bool>,
     /// Keep rules' "notify me" silent for this feed (no live notification,
     /// no push).
     pub mute_notifications: Option<bool>,
@@ -166,7 +179,7 @@ impl SubscriptionPatchBody {
             refresh_interval_secs: self.refresh_interval_secs,
             paused: self.paused,
             full_text: self.full_text,
-            hide_from_all: self.hide_from_all,
+            hidden: self.hidden,
             mute_notifications: self.mute_notifications,
         }
     }
@@ -183,10 +196,10 @@ where
 }
 
 pub(crate) fn check_view(view: i16) -> ApiResult<()> {
-    if (0..=5).contains(&view) {
+    if lumen_store::CATEGORIES.contains(&view) {
         Ok(())
     } else {
-        Err(ApiError::invalid("view_type must be 0 to 5"))
+        Err(ApiError::invalid("the category (view_type) must be 0 to 5"))
     }
 }
 
@@ -241,13 +254,42 @@ pub async fn check_feed_cap(s: &AppState, user_id: i64, adding: i64) -> ApiResul
     Ok(())
 }
 
-#[utoipa::path(get, path = "/api/v1/library", tag = "library",
-    responses((status = 200, body = Library)))]
-pub async fn library(State(s): State<AppState>, me: CurrentUser) -> ApiResult<Json<Library>> {
-    Ok(Json(Library {
-        folders: s.store.folders(me.id).await?,
-        subscriptions: s.store.subscriptions(me.id).await?,
-    }))
+/// Your folders and subscriptions, with unread counts.
+///
+/// Hidden feeds and folders are left out unless `include_hidden` is set on
+/// a session that unlocked them.
+#[utoipa::path(get, path = "/api/v1/library", tag = "library", params(LibraryQuery),
+    responses((status = 200, body = Library), (status = 403, body = ErrorBody)))]
+pub async fn library(
+    State(s): State<AppState>,
+    me: CurrentUser,
+    Query(q): Query<LibraryQuery>,
+) -> ApiResult<Json<Library>> {
+    if q.include_hidden {
+        require_unlocked(&me)?;
+    }
+    Ok(Json(load_library(&s, me.id, q.include_hidden).await?))
+}
+
+/// The user's folders and subscriptions; hidden ones only with
+/// `include_hidden`.
+pub(crate) async fn load_library(
+    s: &AppState,
+    user_id: i64,
+    include_hidden: bool,
+) -> ApiResult<Library> {
+    let mut folders = s.store.folders(user_id).await?;
+    let mut subscriptions = s.store.subscriptions(user_id).await?;
+    if !include_hidden {
+        let hidden_folders = s.store.hidden_folder_ids(user_id).await?;
+        let hidden_subs = s.store.hidden_subscription_ids(user_id).await?;
+        folders.retain(|f| !hidden_folders.contains(&f.id));
+        subscriptions.retain(|x| !hidden_subs.contains(&x.id));
+    }
+    Ok(Library {
+        folders,
+        subscriptions,
+    })
 }
 
 #[utoipa::path(post, path = "/api/v1/folders", tag = "library", request_body = NewFolder,
@@ -257,9 +299,10 @@ pub async fn create_folder(
     me: CurrentUser,
     Json(body): Json<NewFolder>,
 ) -> ApiResult<(StatusCode, Json<Folder>)> {
+    ensure_folder_visible(&s, &me, body.parent_id).await?;
     let folder = s
         .store
-        .create_folder(me.id, body.parent_id, &body.name)
+        .create_folder(me.id, body.parent_id, &body.name, body.category)
         .await?;
     s.events.send(me.id, Event::LibraryChanged);
     Ok((StatusCode::CREATED, Json(folder)))
@@ -274,6 +317,8 @@ pub async fn update_folder(
     Path(id): Path<i64>,
     Json(body): Json<FolderPatch>,
 ) -> ApiResult<Json<Folder>> {
+    ensure_folder_visible(&s, &me, Some(id)).await?;
+    ensure_folder_visible(&s, &me, body.parent_id.flatten()).await?;
     let settings = body.settings();
     if !settings.is_empty() {
         s.store.update_folder_settings(me.id, id, &settings).await?;
@@ -310,8 +355,11 @@ pub async fn delete_folder(
     Path(id): Path<i64>,
     Query(q): Query<DeleteFolderQuery>,
 ) -> ApiResult<StatusCode> {
+    ensure_folder_visible(&s, &me, Some(id)).await?;
     if q.unsubscribe {
-        s.store.delete_folder_and_feeds(me.id, id).await?;
+        s.store
+            .delete_folder_and_feeds(me.id, id, me.hidden_unlocked)
+            .await?;
         s.events.send(me.id, Event::EntriesBulkChanged);
     } else {
         s.store.delete_folder(me.id, id).await?;
@@ -334,9 +382,14 @@ pub async fn subscribe(
     me: CurrentUser,
     Json(body): Json<NewSubscriptionBody>,
 ) -> ApiResult<(StatusCode, Json<Subscription>)> {
+    ensure_folder_visible(&s, &me, body.folder_id).await?;
     let view_type = match body.view_type {
         Some(view) => view,
-        None => s.store.default_view_in(me.id, body.folder_id).await?,
+        None => s
+            .store
+            .folder_category(me.id, body.folder_id)
+            .await?
+            .unwrap_or(0),
     };
     check_view(view_type)?;
     let url = feed_address(&s, &body.url)?;
@@ -351,21 +404,21 @@ pub async fn subscribe(
             custom_title: body.title.map(|t| t.trim().chars().take(300).collect()),
             view_type,
         },
-        body.hide_from_all,
+        body.hidden,
     )
     .await?;
     Ok((StatusCode::CREATED, Json(subscription)))
 }
 
-/// Subscribes the user to a stored feed: "already subscribed" is a 409, a
-/// feed nobody fetched yet is queued for its first fetch, and the user's
-/// other devices hear about it.
+/// Subscribes the user to a stored feed (hidden with `hidden`): "already
+/// subscribed" is a 409, a feed nobody fetched yet is queued for its first
+/// fetch, and the user's other devices hear about it.
 pub(crate) async fn follow_feed(
     s: &AppState,
     user_id: i64,
     feed: &lumen_store::Feed,
     new: &NewSubscription,
-    hide_from_all: Option<bool>,
+    hidden: bool,
 ) -> ApiResult<Subscription> {
     let mut subscription = s
         .store
@@ -379,14 +432,14 @@ pub(crate) async fn follow_feed(
             ),
             other => other.into(),
         })?;
-    if hide_from_all.is_some() {
+    if hidden {
         subscription = s
             .store
             .update_subscription(
                 user_id,
                 subscription.id,
                 &SubscriptionPatch {
-                    hide_from_all: Some(hide_from_all),
+                    hidden: Some(true),
                     ..Default::default()
                 },
             )
@@ -411,6 +464,8 @@ pub async fn update_subscription(
     if let Some(view) = body.view_type {
         check_view(view)?;
     }
+    ensure_subscriptions_visible(&s, &me, &[id]).await?;
+    ensure_folder_visible(&s, &me, body.folder_id.flatten()).await?;
     let patch = body.to_patch();
     let subscription = s.store.update_subscription(me.id, id, &patch).await?;
     s.events.send(me.id, Event::LibraryChanged);
@@ -425,6 +480,7 @@ pub async fn unsubscribe(
     me: CurrentUser,
     Path(id): Path<i64>,
 ) -> ApiResult<StatusCode> {
+    ensure_subscriptions_visible(&s, &me, &[id]).await?;
     s.store.unsubscribe(me.id, id).await?;
     s.events.send(me.id, Event::LibraryChanged);
     Ok(StatusCode::NO_CONTENT)
@@ -456,6 +512,7 @@ pub async fn refresh_subscription(
     Path(id): Path<i64>,
     Query(options): Query<RefreshOptions>,
 ) -> ApiResult<StatusCode> {
+    ensure_subscriptions_visible(&s, &me, &[id]).await?;
     let subscription = s.store.subscription(me.id, id).await?;
     let feed = s.store.feed(subscription.feed_id).await?;
     let since_check = feed.last_checked_at.map(|t| chrono::Utc::now() - t);

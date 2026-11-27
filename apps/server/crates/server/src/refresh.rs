@@ -414,13 +414,16 @@ impl Refresher {
             return Ok(applied);
         }
         let users: Vec<i64> = sets.iter().map(|(u, _)| *u).collect();
-        // Subscribers who muted this feed get no notifications from it.
-        let muted: std::collections::HashSet<i64> = self
+        // Subscribers who muted or hid this feed get no notifications from
+        // it (neither live nor push: a notification would show a hidden
+        // feed's entry whether or not hidden feeds are unlocked).
+        let mut muted: std::collections::HashSet<i64> = self
             .store
             .muted_subscribers(feed_id, &users)
             .await?
             .into_iter()
             .collect();
+        muted.extend(self.store.hiding_subscribers(feed_id, &users).await?);
         let sources: HashMap<i64, _> = self
             .store
             .rule_sources_for_feed(feed_id, &users)

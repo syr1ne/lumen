@@ -81,8 +81,8 @@ test("a rule's inputs follow its fields, and it previews what it matches", async
   const op = page.getByLabel("Comparison");
   const value = page.getByLabel("Value");
 
-  // A view is picked from a list, with only "is" and "isn't".
-  await field.selectOption({ label: "View" });
+  // A category is picked from a list, with only "is" and "isn't".
+  await field.selectOption({ label: "Category" });
   await expect(op.locator("option")).toHaveText(["is", "isn't"]);
   await expect(value.locator("option", { hasText: "Pictures" })).toHaveCount(1);
   // A status takes only "is".

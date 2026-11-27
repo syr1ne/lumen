@@ -152,6 +152,49 @@ const DOCS = `<?xml version="1.0"?>
     <pubDate>Wed, 25 Nov 2026 02:00:00 GMT</pubDate></item>
 </channel></rss>`;
 
+// Categories and hidden feeds (9-categories, 9-hidden): videos, a second
+// pictures feed and a feed to hide.
+const CLIPS = `<?xml version="1.0"?>
+<rss version="2.0" xmlns:media="http://search.yahoo.com/mrss/"><channel>
+  <title>E2E Clips</title><link>${BASE}/</link>
+${[1, 2]
+  .map(
+    (n) => `  <item><guid>clip${n}</guid><title>Clip ${n}</title><link>${BASE}/clip${n}</link>
+    <media:content url="${BASE}/clip.mp4" medium="video" type="video/mp4"/>
+    <media:thumbnail url="${BASE}/p1.png"/>
+    <pubDate>Wed, 25 Nov 2026 0${n}:30:00 GMT</pubDate></item>`,
+  )
+  .join("\n")}
+</channel></rss>`;
+
+const GALLERY = `<?xml version="1.0"?>
+<rss version="2.0" xmlns:media="http://search.yahoo.com/mrss/"><channel>
+  <title>E2E Gallery</title><link>${BASE}/</link>
+  <item><guid>g1</guid><title>Mountain</title><link>${BASE}/g1</link>
+    <description>A mountain at dawn.</description>
+    <media:content url="${BASE}/p1.png" medium="image" type="image/png"/>
+    <pubDate>Wed, 25 Nov 2026 01:00:00 GMT</pubDate></item>
+  <item><guid>g2</guid><title>Lake</title><link>${BASE}/g2</link>
+    <media:content url="${BASE}/p2.png" medium="image" type="image/png"/>
+    <pubDate>Wed, 25 Nov 2026 00:30:00 GMT</pubDate></item>
+</channel></rss>`;
+
+const SECRETS = `<?xml version="1.0"?>
+<rss version="2.0"><channel>
+  <title>E2E Secrets</title><link>${BASE}/</link>
+  <item><guid>sec1</guid><title>Secret one</title><link>${BASE}/sec1</link>
+    <description>Nobody should see this while locked.</description>
+    <pubDate>Wed, 25 Nov 2026 11:00:00 GMT</pubDate></item>
+</channel></rss>`;
+
+// Followed and unfollowed again by the add-feed test (9-categories).
+const FRESH = `<?xml version="1.0"?>
+<rss version="2.0"><channel>
+  <title>E2E Fresh</title><link>${BASE}/</link>
+  <item><guid>fr1</guid><title>Fresh news</title><link>${BASE}/fr1</link>
+    <pubDate>Wed, 25 Nov 2026 12:00:00 GMT</pubDate></item>
+</channel></rss>`;
+
 const PAGE = `<!doctype html><html><head><title>E2E Gazette</title>
 <link rel="alternate" type="application/rss+xml" title="E2E Gazette" href="/feed.xml"></head>
 <body>The gazette.</body></html>`;
@@ -190,6 +233,11 @@ export default async function globalSetup() {
       "/long": ["text/html", LONG],
       "/weekly.xml": ["application/rss+xml", WEEKLY],
       "/notices.html": ["text/html; charset=utf-8", NOTICES],
+      "/clips.xml": ["application/rss+xml", CLIPS],
+      "/gallery.xml": ["application/rss+xml", GALLERY],
+      "/secrets.xml": ["application/rss+xml", SECRETS],
+      "/fresh.xml": ["application/rss+xml", FRESH],
+      "/clip.mp4": ["video/mp4", Buffer.alloc(0)],
       "/ep1.vtt": ["text/vtt", TRANSCRIPT],
       "/p1.png": ["image/png", PNG],
       "/p2.png": ["image/png", PNG],

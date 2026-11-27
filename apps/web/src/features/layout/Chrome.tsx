@@ -1,9 +1,9 @@
-// The frame around the panes: the brand cell, the view strip across the
+// The frame around the panes: the brand cell, the tab strip across the
 // top, and the phone's bottom bar. All of them mirror with the sidebar side.
 
-import { A } from "@solidjs/router";
+import { A, useNavigate } from "@solidjs/router";
 import { type Accessor, createMemo, For, Show } from "solid-js";
-import { useLibrary } from "../../api/queries";
+import { useFullLibrary, useLibrary } from "../../api/queries";
 import { Icon, type IconName } from "../../components/Icon";
 import { toast } from "../../components/Toasts";
 import { t } from "../../i18n";
@@ -11,18 +11,12 @@ import { offline } from "../../lib/offline/network";
 import { changesWaiting } from "../../lib/offline/sync";
 import { showUnreadCounts } from "../../lib/prefs";
 import type { Command } from "../commands/commands";
-import { allUnread } from "../library/tree";
-import { type ReaderState, VIEW_KEYS } from "./state";
+import { hiddenUnlocked } from "../hidden/lock";
+import { lockHidden, setUnlockDialog } from "../hidden/state";
+import { allUnread, hiddenLibrary } from "../library/tree";
+import { CATEGORY_ICONS, CATEGORY_KEYS, type Tab, tabPath, visibleCategories } from "./categories";
+import type { ReaderState } from "./state";
 import { setDrawerOpen } from "./ui";
-import { visibleViews } from "./views";
-
-export const VIEW_ICONS: IconName[] = ["article", "social", "image", "video", "audio", "bell"];
-
-/** Unread entries per view, from the library's counts (feeds hidden from All left out). */
-function useViewUnread() {
-  const library = useLibrary();
-  return createMemo(() => (library.data ? allUnread(library.data).byView : [0, 0, 0, 0, 0, 0]));
-}
 
 export function BrandCell() {
   return (
@@ -51,27 +45,108 @@ export function BrandCell() {
   );
 }
 
-/** Articles, Social, Pictures, Videos, Audio, Notifications (as chosen in Settings): one thin row of cells. */
-export function ViewStrip() {
-  const unread = useViewUnread();
+/** One tab of the strip; active while its list (or a feed or folder in it) is open. */
+function TabCell(props: {
+  tab: Tab;
+  active: Tab;
+  index: number;
+  icon: IconName;
+  label: string;
+  count: number;
+}) {
+  const current = () => props.active === props.tab;
   return (
-    <nav class="view-strip" aria-label={t("nav.views")}>
-      <For each={visibleViews()}>
-        {(view, i) => (
-          <A
-            href={`/view/${view}`}
-            class="cell"
-            activeClass="active"
-            title={`${t(VIEW_KEYS[view] ?? "view.articles")} (${i() + 1})`}
-          >
-            <Icon name={VIEW_ICONS[view] ?? "article"} size={16} />
-            <span class="label-text">{t(VIEW_KEYS[view] ?? "view.articles")}</span>
-            <Show when={(unread()[view] ?? 0) > 0 && showUnreadCounts()}>
-              <span class="count">{unread()[view]}</span>
-            </Show>
-          </A>
+    <A
+      href={tabPath(props.tab)}
+      class="cell"
+      activeClass="route-current"
+      end
+      classList={{ active: current() }}
+      aria-current={current() ? "page" : undefined}
+      // On narrow screens only the active tab shows its name: keep it for screen readers.
+      aria-label={props.label}
+      title={`${props.label} (${props.index + 1})`}
+    >
+      <Icon name={props.icon} size={16} />
+      <span class="label-text">{props.label}</span>
+      <Show when={props.count > 0 && showUnreadCounts()}>
+        <span class="count">{props.count}</span>
+      </Show>
+    </A>
+  );
+}
+
+/**
+ * All, then the categories (as chosen in Settings), then Hidden while hidden
+ * feeds are unlocked: one thin row of cells. While locked, a lock cell at the
+ * end unlocks them.
+ */
+export function TabStrip(props: { state: ReaderState }) {
+  const navigate = useNavigate();
+  const library = useLibrary();
+  const full = useFullLibrary();
+  const unread = createMemo(() => (library.data ? allUnread(library.data) : { total: 0, byView: [] }));
+  const hiddenUnread = createMemo(() =>
+    hiddenUnlocked() && full.data ? allUnread(hiddenLibrary(full.data)).total : 0,
+  );
+  const categories = () => visibleCategories();
+  return (
+    <nav class="view-strip" aria-label={t("nav.tabs")}>
+      <TabCell
+        tab="all"
+        active={props.state.tab()}
+        index={0}
+        icon="all"
+        label={t("nav.all")}
+        count={unread().total}
+      />
+      <For each={categories()}>
+        {(category, i) => (
+          <TabCell
+            tab={category}
+            active={props.state.tab()}
+            index={i() + 1}
+            icon={CATEGORY_ICONS[category] ?? "article"}
+            label={t(CATEGORY_KEYS[category] ?? "category.articles")}
+            count={unread().byView[category] ?? 0}
+          />
         )}
       </For>
+      <Show
+        when={hiddenUnlocked()}
+        fallback={
+          <button
+            type="button"
+            class="cell lock-cell"
+            aria-label={t("hidden.unlock_title")}
+            title={t("hidden.unlock_title")}
+            onClick={() => setUnlockDialog({ go: true })}
+          >
+            <Icon name="lock" size={16} />
+          </button>
+        }
+      >
+        <TabCell
+          tab="hidden"
+          active={props.state.tab()}
+          index={categories().length + 1}
+          icon="eye-off"
+          label={t("hidden.tab")}
+          count={hiddenUnread()}
+        />
+        <button
+          type="button"
+          class="cell lock-cell"
+          aria-label={t("hidden.lock")}
+          title={t("hidden.lock")}
+          onClick={() => {
+            if (props.state.tab() === "hidden") navigate("/");
+            void lockHidden();
+          }}
+        >
+          <Icon name="unlock" size={16} />
+        </button>
+      </Show>
     </nav>
   );
 }
