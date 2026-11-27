@@ -1389,6 +1389,105 @@
         }
       }
     },
+    "/api/v1/entries/{id}/playback": {
+      "get": {
+        "tags": [
+          "entries"
+        ],
+        "summary": "Where you stopped an entry's audio or video.",
+        "description": "An entry never played answers position 0 with `updated_at` null.",
+        "operationId": "get_playback",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Playback"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "tags": [
+          "entries"
+        ],
+        "summary": "Save where you are in an entry's audio or video.",
+        "description": "`completed` marks it played (the first completion time is kept); a save\nwithout it clears an earlier completion. Position 0 without `completed`\nforgets the entry. Your other open clients get a `playback_changed` event.",
+        "operationId": "put_playback",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PlaybackPut"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Playback"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/entries/{id}/transcript": {
       "get": {
         "tags": [
@@ -2137,12 +2236,85 @@
         }
       }
     },
+    "/api/v1/playback": {
+      "get": {
+        "tags": [
+          "entries"
+        ],
+        "summary": "Your most recently played entries, with where you stopped.",
+        "description": "Lists use it to mark episodes played or started.",
+        "operationId": "recent_playback",
+        "parameters": [
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "How many, 1 to 1000 (default 500).",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PlaybackList"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/playback/import": {
+      "post": {
+        "tags": [
+          "entries"
+        ],
+        "summary": "Add positions a device saved before playback synced to the account.",
+        "description": "Entries that already have playback on the account keep it; unknown\nentries and positions of 0 are skipped.",
+        "operationId": "import_playback",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PlaybackImport"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PlaybackImported"
+                }
+              }
+            }
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/proxy/image": {
       "get": {
         "tags": [
           "entries"
         ],
-        "summary": "Load an image through the server: for `http:` images on an `https:`\npage, and for people who don't want image hosts to see their address.\nSigned-in only; raster images only; at most 12 MB.",
+        "summary": "Load an image through the server: for `http:` images on an `https:`\npage, and for people who don't want image hosts to see their address.\nSigned-in only; raster images only; at most 12 MB. With `download`, the\nimage comes as a file to save (the lightbox's download button).",
         "operationId": "image",
         "parameters": [
           {
@@ -2152,6 +2324,15 @@
             "required": true,
             "schema": {
               "type": "string"
+            }
+          },
+          {
+            "name": "download",
+            "in": "query",
+            "description": "Answer as a file to save (`Content-Disposition: attachment`), named\nafter the address.",
+            "required": false,
+            "schema": {
+              "type": "boolean"
             }
           }
         ],
@@ -4206,6 +4387,41 @@
           },
           {
             "type": "object",
+            "description": "Where the user is in an entry's audio or video changed (possibly on\nanother device): load that entry's playback again.",
+            "required": [
+              "entry_id",
+              "type"
+            ],
+            "properties": {
+              "entry_id": {
+                "type": "integer",
+                "format": "int64"
+              },
+              "type": {
+                "type": "string",
+                "enum": [
+                  "playback_changed"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "Many entries' playback changed at once: load recent playback again.",
+            "required": [
+              "type"
+            ],
+            "properties": {
+              "type": {
+                "type": "string",
+                "enum": [
+                  "playback_bulk_changed"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
             "description": "A rule with a \"notify\" action matched a new entry. There is no push\nchannel yet; clients show it while they are open.",
             "required": [
               "entry_id",
@@ -4767,6 +4983,23 @@
           }
         }
       },
+      "ImportItem": {
+        "type": "object",
+        "required": [
+          "entry_id",
+          "position_secs"
+        ],
+        "properties": {
+          "entry_id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "position_secs": {
+            "type": "number",
+            "format": "double"
+          }
+        }
+      },
       "ImportReport": {
         "type": "object",
         "required": [
@@ -5298,6 +5531,123 @@
           "password": {
             "type": "string",
             "description": "A new random password for the account, shown once. The user's\nsessions and devices were signed out."
+          }
+        }
+      },
+      "Playback": {
+        "type": "object",
+        "description": "Where the user is in an entry's audio or video.",
+        "required": [
+          "entry_id",
+          "position_secs",
+          "completed"
+        ],
+        "properties": {
+          "completed": {
+            "type": "boolean",
+            "description": "Played to the end (or nearly). Lists show it as \"Played\"."
+          },
+          "completed_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "When it was first played to the end."
+          },
+          "duration_secs": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double",
+            "description": "The length the player reported, in seconds, when known."
+          },
+          "entry_id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "position_secs": {
+            "type": "number",
+            "format": "double",
+            "description": "Where playback stopped, in seconds (0 when never played)."
+          },
+          "updated_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "When it was last saved; `null` when never played."
+          }
+        }
+      },
+      "PlaybackImport": {
+        "type": "object",
+        "required": [
+          "items"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ImportItem"
+            },
+            "description": "At most 500 positions."
+          }
+        }
+      },
+      "PlaybackImported": {
+        "type": "object",
+        "required": [
+          "imported"
+        ],
+        "properties": {
+          "imported": {
+            "type": "integer",
+            "format": "int64",
+            "description": "How many positions were added.",
+            "minimum": 0
+          }
+        }
+      },
+      "PlaybackList": {
+        "type": "object",
+        "required": [
+          "items"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Playback"
+            },
+            "description": "Most recently saved first."
+          }
+        }
+      },
+      "PlaybackPut": {
+        "type": "object",
+        "required": [
+          "position_secs"
+        ],
+        "properties": {
+          "completed": {
+            "type": "boolean",
+            "description": "Played to the end. `false` (the default) clears an earlier\ncompletion: the episode is being played again."
+          },
+          "duration_secs": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double",
+            "description": "The length in seconds, when the player knows it."
+          },
+          "position_secs": {
+            "type": "number",
+            "format": "double",
+            "description": "Seconds from the start, 0 to a week."
           }
         }
       },

@@ -380,7 +380,7 @@ fn from_visible(qb: &mut QueryBuilder<Postgres>, user_id: i64, subscribed_only: 
 }
 
 /// The entry is one `user_id` can see: a subscribed feed's, or saved.
-const VISIBLE_TO_USER_1: &str = "(EXISTS (SELECT 1 FROM subscriptions s
+pub(crate) const VISIBLE_TO_USER_1: &str = "(EXISTS (SELECT 1 FROM subscriptions s
                   WHERE s.feed_id = e.feed_id AND s.user_id = $1)
          OR EXISTS (SELECT 1 FROM entry_states x
                     WHERE x.entry_id = e.id AND x.user_id = $1

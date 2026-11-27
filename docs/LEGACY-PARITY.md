@@ -5,7 +5,7 @@ Every user-facing feature of the legacy frontend (`main`, tag `legacy-v0`) and i
 - **Legacy** = `origin/main`: `crates/web/src/**` (Leptos), `crates/web/sw.js`, `crates/desktop/**` (Tauri desktop + iOS), with `crates/web/src/api.rs` and the legacy server used only to understand behaviour.
 - **Rebuild** = branch `rebuild` at commit `e947e77`: `apps/web/src/**`, `apps/desktop/src/**`, `apps/server/openapi.json`, `apps/web/locales/en.json`.
 - **Batch B8 (accounts and admin)** moved the accounts/auth rows and most admin rows, including the Phase 6 user management, to present; the whole-database backup is excluded by the owner decision (`pg_dump` plus the per-user export).
-- **Since this inventory:** the grid redesign (`f22183e`) added the view strip with per-view counts, the live/offline mark and the sidebar side toggle, so those three rows are now present. Batch B1 (keyboard and commands) moved 56 rows to present and updated the counts below. Batch B2 (timeline and views) moved 32 more to present (timeline, the commands that waited for its features, History, undo).
+- **Since this inventory:** the grid redesign (`f22183e`) added the view strip with per-view counts, the live/offline mark and the sidebar side toggle, so those three rows are now present. Batch B1 (keyboard and commands) moved 56 rows to present and updated the counts below. Batch B2 (timeline and views) moved 32 more to present (timeline, the commands that waited for its features, History, undo). Batch B4 (media) moved 44 rows to present (the player, transcripts, video, the lightbox, and their keys).
 - **Statuses:**
   - **present**: the rebuild does it.
   - **partial**: the rebuild does part of it (the row says what's missing).
@@ -22,32 +22,32 @@ Every user-facing feature of the legacy frontend (`main`, tag `legacy-v0`) and i
 
 | Status | Rows |
 |---|---|
-| present | 382 |
-| partial | 98 |
-| missing | 149 |
+| present | 426 |
+| partial | 81 |
+| missing | 122 |
 | excluded | 28 |
 | later (Phase 5) | 94 |
 | later (Phase 6) | 22 |
 | later (unscheduled: drag-and-drop) | 4 |
 | **total** | **777** |
 
-Leaving out excluded and later rows, the Phase 2-4 surface (plus the Phase 6 admin rows B8 ported) is 629 rows: 382 present (61%), 98 partial (16%) and 149 missing (24%).
+Leaving out excluded and later rows, the Phase 2-4 surface (plus the Phase 6 admin rows B8 ported) is 629 rows: 426 present (68%), 81 partial (13%) and 122 missing (19%).
 
 | Area | present | partial | missing | excluded | later |
 |---|---|---|---|---|---|
 | accounts/auth | 14 | – | – | – | – |
 | sidebar/library (incl. feed manager, menus, edit dialogs) | 76 | 9 | 5 | 1 | 7 (5: 2, 6: 1, unsched: 4) |
 | subscribing & discovery | 10 | 8 | 17 | 1 | – |
-| timeline/views | 46 | 12 | 5 | – | – |
-| reader | 11 | 12 | 19 | – | – |
-| media/player | 9 | 12 | 22 | – | – |
+| timeline/views | 49 | 10 | 4 | – | – |
+| reader | 13 | 10 | 19 | – | – |
+| media/player | 38 | 5 | – | – | – |
 | search | 4 | – | 1 | – | – |
 | rules/smart folders/collections | 42 | 9 | 20 | 9 | 3 (5: 2, 6: 1) |
 | highlights/annotations | – | – | 7 | – | – |
 | AI | – | – | 1 | 1 | 80 (5) |
 | notifications/push/offline (incl. live updates) | 7 | 4 | 6 | 2 | 19 (5: 2, 6: 17) |
 | settings/appearance | 30 | 2 | – | – | – |
-| keyboard/commands/palette | 75 | 15 | 16 | 4 | 6 (5) |
+| keyboard/commands/palette | 85 | 9 | 12 | 4 | 6 (5) |
 | desktop shell | 19 | 2 | 10 | 2 | 2 (5: 1, 6: 1) |
 | integrations | – | – | – | 6 | – |
 | admin | 17 | 3 | 2 | 1 | 2 (6) |
@@ -113,15 +113,10 @@ These are legacy features that are neither kept nor dropped by the blueprint or 
   - no categories and no attachment list (the attachment data is fetched but never shown);
   - no selection toolbar (copy, passage link, quote card);
   - no quick look.
-- **Media:**
-  - **Podcast resume is per device (localStorage).** Legacy synced it through `PUT /api/entries/{id}/playback`.
-  - no played state, Media Session (OS media keys), volume/mute, full-screen player, download or error/buffering feedback;
-  - no player keys;
-  - no Vimeo or Bilibili embeds, even though the desktop CSP and the sanitizer allow them;
-  - **The lightbox is a bare zoom toggle:** no pinch/wheel zoom, swipe, caption, download/copy/share, or video slides.
+- **Media (batch B4 closed most of this):** left are the list play cover with artwork, blurhash placeholders (the server never fills `blurhash`), the "+N" image grid, merging media items into an entry's gallery and hiding broken list images.
 - **Settings:** the 24 appearance and reading settings landed with the preferences sync (batch B7). Left: the theme command's system-aware toggle and number keys following the view tab order (both in the keyboard batch's files) and the feed health list.
 - **Keyboard (batch B1 closed most of this):**
-  - the commands still missing wait for their features: copy link / title, share, print, find, website view, quick look, gallery key, player keys, feed manager, discover, move to folder, refresh all (no endpoint);
+  - the commands still missing wait for their features: copy link / title, share, print, find, website view, quick look, gallery key, feed manager, discover, move to folder, refresh all (no endpoint);
   - `r` asks the server to fetch only in a feed or folder (no refresh-all endpoint).
 - **Desktop:**
   - no native app menu (Settings `⌘,`, Add Feed `⌘N`, Refresh All, Reload, Always on Top, Help);
@@ -203,8 +198,8 @@ Places where the legacy feature was weak and the port can do better. Most items 
     - **Browser history:** opening an entry pushes a history step (`state.ts:168`), so 20 presses of `j` need 20 presses of Back. Legacy replaced the step (`router.rs:182-190`). **Fixed (B1).**
     - **Theme toggle:** it flips only dark and light, so the first press does nothing for "system" users on a dark device (`commands.ts:79-83`; legacy `state.rs:162-175`). **Fixed (B1).**
     - **Palette and help keys:** `⌘K` and `?` can't close the dialogs they open, because `shortcuts.ts:87` drops every key while a dialog is open. **Fixed (B1):** a dialog's own toggle key gets through.
-    - **Podcast position:** it is saved on a `% 5 === 0` check and never on pause or tab close, resume is set before metadata loads, and there is no audio `error` listener (`player.ts:44-76`).
-    - **Video:** an entry whose body already embeds a video gets a second player (`Reader.tsx:248-273`).
+    - **Podcast position:** it is saved on a `% 5 === 0` check and never on pause or tab close, resume is set before metadata loads, and there is no audio `error` listener (`player.ts:44-76`). **Fixed (B4):** saved to the account on pause, seek, every 10 s and page hide; resume after `loadedmetadata`; error and buffering shown.
+    - **Video:** an entry whose body already embeds a video gets a second player (`Reader.tsx:248-273`). **Fixed (B4):** `bodyHasVideo` (media.ts) skips the top player.
     - **Devices list:** it isn't refreshed after a password change signs the other devices out (`Account.tsx:57-67`). **Fixed (B8).**
     - **Smart folders:** edits made on another device don't refresh the smart-folder list, although the server sends `library_changed` (`events.ts:60-67`).
     - **New-entries pill:** it shows for a new entry in any feed, without a count, even though the event carries `feed_id` and `count` (`events.ts:72`). **Fixed (B2):** the pill counts arrivals for the list on screen since it loaded.
@@ -412,7 +407,7 @@ Rows: excluded 1, missing 17, partial 8, present 10
 
 ### timeline/views
 
-Rows: missing 5, partial 12, present 46
+Rows: missing 4, partial 10, present 49
 
 #### Timeline and views
 
@@ -458,15 +453,15 @@ Rows: missing 5, partial 12, present 46
 | Mark read once fully on screen in Social/Pictures (`mark_read_on_render`) | timeline.rs:510-575 | **present** | Same sweep (`markReadOnRender`) | |
 | Click opens the entry in the reader | state.rs:885-895 | **present** | `state.open` → `?entry=` (Timeline.tsx:294; state.ts:168) |  |
 | Audio row: play button on cover, duration, starred flag | views.rs:82-136 | **present** | Cards.tsx:38-94 |  |
-| Audio row: "Played", progress bar, "{time} left" | views.rs:95-103, 125-131 | **missing** |  | no endpoint (no playback position in EntrySummary) |
+| Audio row: "Played", progress bar, "{time} left" | views.rs:95-103, 125-131 | **present** | timeline/Cards.tsx `Row` (from media/playback.ts `playbackOf`, loaded with `GET /api/v1/playback`) |  |
 | Notification row: compact, feed icon or bell, time on the right | views.rs:140-179 | **partial** | Standard article row | n/a |
 | Picture tile: first image, multi-image count badge, unread dot, caption (title, feed, time) | views.rs:186-246 | **partial** | Image, count badge, unread class (Cards.tsx:140-168); no caption | n/a |
-| Picture click opens the lightbox over the whole list's pictures; each slide marks its entry read | views.rs:206-215; state.rs:897-925 | **partial** | Lightbox of this entry's images only; marks it read on open (Cards.tsx:144-151) | n/a |
+| Picture click opens the lightbox over the whole list's pictures; each slide marks its entry read | views.rs:206-215; state.rs:897-925 | **present** | `openStream` (media/gallery.tsx) from `PictureTile`; `LightboxHost` marks each slide's entry read |  |
 | Picture tile buttons: star, quick look (P) | views.rs:236-243 | **partial** | Star, read later, read on the tile (EntryActions.tsx); no quick look (reader batch) | `POST /api/v1/entries/state` |
 | Blurhash placeholders while images load | views.rs:198-203, 224 | **missing** |  | not in schema (media items are untyped objects) |
 | Video card: poster, play badge, duration badge, unread dot, star flag, title, feed, time | views.rs:253-321 | **partial** | Poster, play badge, title, feed, time (Cards.tsx:171-194); no duration, no star flag | n/a |
 | Video hover preview for direct files (`autoplay_video`, 450 ms delay) | views.rs:296-308 | **missing** |  | n/a |
-| Video thumbnail plays in the lightbox video stream; card body opens the entry | views.rs:279-295 | **partial** | Tile opens the reader, which plays (Cards.tsx:170-178) | n/a |
+| Video thumbnail plays in the lightbox video stream; card body opens the entry | views.rs:279-295 | **present** | `VideoTile`: the poster opens the list's videos in the lightbox (`openStream`), the title opens the entry |  |
 | Social card: avatar (author, else feed image) with initial fallback, author, feed name, time, unread dot | views.rs:360-440 | **present** | Cards.tsx:97-118 |  |
 | Social: links inside posts open in a new tab instead of opening the entry | views.rs:342-358, 443 | **present** | `feedHtmlClick` (Cards.tsx:122) |  |
 | Social: long posts clamped with Show more / Show less; auto-expand setting | views.rs:325-340, 397-399, 441, 447-451 | **present** | features/timeline/Cards.tsx `SocialCard` (Show more / Show less, kept while scrolling); `expandSocial` setting | |
@@ -489,7 +484,7 @@ Rows: missing 5, partial 12, present 46
 
 ### reader
 
-Rows: missing 19, partial 12, present 11
+Rows: missing 19, partial 10, present 13
 
 #### Reader
 
@@ -531,79 +526,79 @@ Rows: missing 19, partial 12, present 11
 | Selection toolbar: copy the selected text | reader.rs:861-907 | **missing** | No selection toolbar | client-only |
 | Selection toolbar: copy a link to the passage (`#:~:text=`) | reader.rs:950-962 | **missing** | — | client-only |
 | Selection toolbar: quote card (themed PNG, downloaded) | reader.rs:908-917; reader_extras.rs:475-554 | **missing** | — | client-only |
-| Video at the top of the article (embed iframe or `<video>`), skipped when the body already embeds a video | reader.rs:440-443,526,767-786 | **partial** | Reader.tsx:241-273 shows it, but doesn't skip when the body already has an iframe or video, so there can be two players. No autoplay | client-only |
+| Video at the top of the article (embed iframe or `<video>`), skipped when the body already embeds a video | reader.rs:440-443,526,767-786 | **present** | Reader.tsx `EntryMedia` (skipped when `bodyHasVideo`; autoplay setting) |  |
 | Pictures entries: gallery grid at the top, body images hidden | reader.rs:444-455,527 | **partial** | Picture tiles open the lightbox directly (Cards.tsx:140-151). The reader has no gallery grid | client-only |
 | Social entries: grid of the images the post body doesn't already show | reader.rs:446-451,591 | **partial** | Timeline SocialCard shows the grid only when inline_html has no `<img>` at all (Cards.tsx:123-133). The reader shows none | client-only |
-| Podcast episode card: artwork with play cover, title, feed, date, duration, "Played" badge; Play / Pause / Resume / "Resume from m:ss" | reader.rs:788-836 | **partial** | One Play/Pause button (Reader.tsx:274-279). No artwork, duration, played badge or resume label | resume and played data have no endpoint (see player) |
+| Podcast episode card: artwork with play cover, title, feed, date, duration, "Played" badge; Play / Pause / Resume / "Resume from m:ss" | reader.rs:788-836 | **present** | Reader.tsx `EpisodeCard` (artwork, duration, Played, Play / Pause / Resume / "Resume from m:ss"); title, feed and date are the article's own |  |
 | Podcast tabs: "Show notes" / "Transcript" | reader.rs:125,570-575,583-592 | **partial** | The transcript is always rendered under the article (Reader.tsx:224-226). No tabs | `GET /api/v1/entries/{id}/transcript` exists |
 | Attachments list (name, MIME type, size, duration; play audio in the player, play video in the lightbox, download) | media.rs:428-506; reader.rs:593 | **missing** | Entry.attachments is fetched but never shown | `attachments` in `GET /api/v1/entries/{id}` |
 
 ### media/player
 
-Rows: missing 22, partial 12, present 9
+Rows: partial 5, present 38
 
 #### Podcast player
 
 | Feature | Legacy ref | Status | Rebuild ref / what is missing | Server on rebuild |
 |---|---|---|---|---|
-| One app-wide `<audio>`, so playback continues while browsing | player.rs:1-3,42-48,65-172 | **present** | media/player.ts:23-60 |  |
-| Resume position saved on the server (resume on any device) | player.rs:294-341 (PUT `/api/entries/{id}/playback`) | **partial** | Saved in localStorage on this device only, capped at 200 episodes (player.ts:25-38) | no endpoint; Entry has no play_position |
-| Save the position on pause, tab close (pagehide), episode switch and every 15 s | player.rs:86-88,125,171,198 | **partial** | player.ts:44-50 saves when `floor(t) % 5 == 0`, and on switch/stop. Not on pause or pagehide | no endpoint |
-| Played / completed state (ended or <5 s left); finished episodes start over | player.rs:305-314,362 | **partial** | When an episode ends, its position resets to 0 (player.ts:54-58). No completed state, no "Played" badge | no endpoint |
-| Playing an episode marks it read (mark-read-on-open setting) | player.rs:214-216 | **missing** | player.ts `play()` doesn't mark the entry read | `POST /api/v1/entries/state` exists |
-| OS media controls (Media Session: play/pause, seek back/forward, seekto, metadata + artwork, playback state) | player.rs:404-492 | **missing** | — | client-only |
-| "Couldn't play this episode" error toast | player.rs:138-149 | **missing** | No `error` listener | client-only |
-| Buffering indicator on the play button | player.rs:128-130; media.rs:673 | **missing** | — | client-only |
-| Play/pause, back 10 s, forward 30 s | media.rs:664-680 | **present** | features/media/PlayerBar.tsx:15-40 (back is 15 s) |  |
-| Seek bar with elapsed and remaining time | media.rs:642-662 | **present** | PlayerBar.tsx:45-55 (shows the total, not the time remaining) |  |
-| Playback speed cycle 1→1.25→1.5→1.75→2→0.75, saved to account settings | media.rs:631-640,697-700; player.rs:16,161-169,209-210 | **partial** | Same cycle (PlayerBar.tsx:7,56-64), but kept in memory only (player.ts:19). It resets on reload | client pref (no endpoint for account UI settings) |
-| Volume slider and mute, saved | media.rs:686-696; player.rs:150-157,161-169,272-276 | **missing** | — | client-only |
-| Download the episode | media.rs:701-705 | **missing** | — | client-only |
-| Corner mini player: artwork; title and art open the episode; feed name | media.rs:710-761 | **partial** | Docked bar (PlayerBar.tsx:10-72) shows title and feed. No artwork, and the title doesn't open the entry | client-only |
-| Full-screen player (artwork, big controls, transcript side panel, "Show notes") | media.rs:763-798 | **missing** | — | client-only |
-| Close the player (saves the position, clears the media session) | player.rs:278-292 | **present** | PlayerBar.tsx:65-67; player.ts:100-107 |  |
-| Play cover (artwork with a play/pause badge) in lists and the reader; cover is the first image or the feed logo | media.rs:800-828 | **partial** | Row play button without artwork (timeline/Cards.tsx:45-63); thumbnail shown separately | feed logo is `image` in `GET /api/v1/library` subscriptions |
+| One app-wide `<audio>`, so playback continues while browsing | player.rs:1-3,42-48,65-172 | **present** | media/player.ts |  |
+| Resume position saved on the server (resume on any device) | player.rs:294-341 (PUT `/api/entries/{id}/playback`) | **present** | media/playback.ts (`savePlayback`, `fetchPlayback`; a device copy for offline, sent again when back online); the per-device `positions` are imported once | `GET/PUT /api/v1/entries/{id}/playback`, `GET /api/v1/playback`, `POST /api/v1/playback/import` |
+| Save the position on pause, tab close (pagehide), episode switch and every 15 s | player.rs:86-88,125,171,198 | **present** | player.ts: pause, seek, episode switch, every 10 s while playing (`SaveThrottle`), `pagehide` / hidden `visibilitychange` with `fetch` keepalive (the desktop shell uses its own transport) |  |
+| Played / completed state (ended or <5 s left); finished episodes start over | player.rs:305-314,362 | **present** | player.ts `save` (ended or <5 s left), playback.ts `resumeAt`; "Played" in the reader and the Audio list |  |
+| Playing an episode marks it read (mark-read-on-open setting) | player.rs:214-216 | **present** | player.ts `playEntry` |  |
+| OS media controls (Media Session: play/pause, seek back/forward, seekto, metadata + artwork, playback state) | player.rs:404-492 | **present** | player.ts (also `stop` and the position state) |  |
+| "Couldn't play this episode" error toast | player.rs:138-149 | **present** | player.ts `error` listener: a toast that opens the file, and the bar says so |  |
+| Buffering indicator on the play button | player.rs:128-130; media.rs:673 | **present** | PlayerBar.tsx `Transport` (`waiting` / `playing`), and "Loading…" in the bar |  |
+| Play/pause, back 10 s, forward 30 s | media.rs:664-680 | **present** | PlayerBar.tsx `Transport`; the amounts are settings (Settings → Appearance → Audio and video) |  |
+| Seek bar with elapsed and remaining time | media.rs:642-662 | **present** | PlayerBar.tsx `Scrubber` |  |
+| Playback speed cycle 1→1.25→1.5→1.75→2→0.75, saved to account settings | media.rs:631-640,697-700; player.rs:16,161-169,209-210 | **present** | `playerRate` (lib/prefs.ts, synced to the account) |  |
+| Volume slider and mute, saved | media.rs:686-696; player.rs:150-157,161-169,272-276 | **present** | PlayerBar.tsx `PlayerExtras`; `playerVolume` synced (mute is per session, as legacy) |  |
+| Download the episode | media.rs:701-705 | **present** | PlayerBar.tsx (`safeUrl`) |  |
+| Corner mini player: artwork; title and art open the episode; feed name | media.rs:710-761 | **present** | The docked bar (PlayerBar.tsx): artwork, title and feed; a click opens the episode |  |
+| Full-screen player (artwork, big controls, transcript side panel, "Show notes") | media.rs:763-798 | **present** | media/ExpandedPlayer.tsx (lazy, a modal `<dialog>`) |  |
+| Close the player (saves the position, clears the media session) | player.rs:278-292 | **present** | player.ts `stop` |  |
+| Play cover (artwork with a play/pause badge) in lists and the reader; cover is the first image or the feed logo | media.rs:800-828 | **partial** | Audio rows have a play button (it loads the entry for its enclosure) and the reader's episode card shows the artwork; no artwork under the list's play button, and the feed logo is used only by the player | feed logo is `image` in `GET /api/v1/library` subscriptions |
 
 #### Transcripts
 
 | Feature | Legacy ref | Status | Rebuild ref / what is missing | Server on rebuild |
 |---|---|---|---|---|
-| Timed transcript: click a line to play from there; current line highlighted and kept in view | media.rs:508-627 | **present** | features/media/Transcript.tsx:15-81 |  |
-| "Current line" vs "Full transcript" modes (saved setting); line mode shows "Line n of N", "Play to follow along" | media.rs:539-597 | **missing** | Full list only | client-only |
-| Speaker name shown once per turn; 0.25 s lead so the line changes as the words start | media.rs:512-514,599-604 | **partial** | Speaker repeated on every cue (Transcript.tsx:66); no lead (Transcript.tsx:28-31) | client-only |
-| Paragraph-only transcript fallback; error message | media.rs:560-562,621-623 | **present** | Transcript.tsx:45-49,75-77 |  |
+| Timed transcript: click a line to play from there; current line highlighted and kept in view | media.rs:508-627 | **present** | media/Transcript.tsx (lazy), with a Follow toggle, search within and Copy |  |
+| "Current line" vs "Full transcript" modes (saved setting); line mode shows "Line n of N", "Play to follow along" | media.rs:539-597 | **present** | Transcript.tsx `LineView`; `transcriptMode` (synced; default Full) |  |
+| Speaker name shown once per turn; 0.25 s lead so the line changes as the words start | media.rs:512-514,599-604 | **present** | Transcript.tsx `speakerTurns`, `cueAt` |  |
+| Paragraph-only transcript fallback; error message | media.rs:560-562,621-623 | **present** | Transcript.tsx |  |
 
 #### Video and embeds
 
 | Feature | Legacy ref | Status | Rebuild ref / what is missing | Server on rebuild |
 |---|---|---|---|---|
-| YouTube embed via youtube-nocookie (watch, youtu.be, shorts, embed, live, `/v/`) | media.rs(lib):44-66 | **present** | media/media.ts:47-63,79 (the `/v/` form isn't parsed) |  |
-| Vimeo embed (`dnt=1`) | media.rs(lib):67-74 | **missing** | Allowed by the desktop EMBED_HOSTS (apps/desktop/src/main.rs:510) and the server sanitizer, but not detected in media.ts | client-only |
-| Bilibili embed | media.rs(lib):75-80 | **missing** | Allowed by apps/desktop/src/main.rs:511, not detected | client-only |
-| Video files detected by MIME type or extension (.mp4 .webm .mov .m4v .ogv), including attachments | media.rs(lib):84-137 | **partial** | media.ts:80: media items by extension only. No MIME check, no attachments, no .ogv | client-only |
-| Autoplay video setting (embed `autoplay=` param, `<video autoplay>`) | media.rs(lib):51; reader.rs:770-782 | **missing** | — | client-only |
-| Video poster image | media.rs(lib):106-113 | **present** | media.ts:81; Reader.tsx:269 |  |
-| Videos view: poster with a play badge opens a lightbox player; browse every video in the list in the lightbox | media.rs:25-51,414-426 | **partial** | VideoTile opens the reader, which plays the video inline (Cards.tsx:171-193). Can't browse the list's videos | client-only |
+| YouTube embed via youtube-nocookie (watch, youtu.be, shorts, embed, live, `/v/`) | media.rs(lib):44-66 | **present** | media/media.ts `youtubeId`, `embedUrl` |  |
+| Vimeo embed (`dnt=1`) | media.rs(lib):67-74 | **present** | media.ts `embedUrl` |  |
+| Bilibili embed | media.rs(lib):75-80 | **present** | media.ts `embedUrl` (BV and av ids) |  |
+| Video files detected by MIME type or extension (.mp4 .webm .mov .m4v .ogv), including attachments | media.rs(lib):84-137 | **present** | media.ts `isDirectVideo`, `videoOf` |  |
+| Autoplay video setting (embed `autoplay=` param, `<video autoplay>`) | media.rs(lib):51; reader.rs:770-782 | **present** | `autoplayVideo` (Settings → Appearance → Audio and video) |  |
+| Video poster image | media.rs(lib):106-113 | **present** | media.ts `videoOf`; Reader.tsx, Lightbox.tsx |  |
+| Videos view: poster with a play badge opens a lightbox player; browse every video in the list in the lightbox | media.rs:25-51,414-426 | **present** | Cards.tsx `VideoTile` → `openStream(…, "videos")` (media/gallery.tsx) |  |
 
 #### Lightbox and galleries
 
 | Feature | Legacy ref | Status | Rebuild ref / what is missing | Server on rebuild |
 |---|---|---|---|---|
-| Lightbox: counter, prev/next buttons, ← / →, Esc; zoom resets per slide | media.rs:64-160 | **present** | features/media/Lightbox.tsx:17-90 (modal `<dialog>`, focus handled) |  |
-| Touch swipe to the next/previous slide | media.rs:90-100 | **missing** | — | client-only |
-| Caption (alt text / entry title) | media.rs:83,103; reader.rs:80 | **missing** | — | client-only |
-| Zoom buttons (in, out, fit, % level) and + / − / 0 keys, up to 8×, 1.5× steps | media.rs:105-121,330-342; media.rs(lib):384-466 | **partial** | One click toggles between fitted and natural size (Lightbox.tsx:75-83; app.css:1214-1236). No buttons, keys or levels | client-only |
-| Gesture zoom: wheel/trackpad pinch at the pointer, touch pinch, double-click, drag to pan | media.rs:179-261,302-328 | **missing** | Zoomed images can only be panned by scrolling (overflow:auto) | client-only |
-| Open the entry from the lightbox (quick look) | media.rs:122-127 | **missing** | Images only; the lightbox doesn't know their entry | client-only |
-| Open the original image | media.rs:128-130 | **missing** | — | client-only |
-| Download the image (through the proxy with `download=1`) | media.rs:53-60,131-135 | **missing** | — | `GET /api/v1/proxy/image` has only `url`; no download/Content-Disposition option |
-| Copy the image link / share the image | media.rs:136-142 | **missing** | — | client-only |
-| Low-resolution preview first, then full size; blurhash placeholder; space reserved for the aspect ratio | media.rs:168-178,262-275; media.rs(lib):240-382 | **missing** | The client Media type has no blurhash (media.ts:8-16) | the server media item has a `blurhash` field but never fills it (apps/server/crates/core/src/parse.rs:106,120) |
-| Load error with Retry (falls back to the preview) | media.rs:276-281 | **missing** | — | client-only |
-| Video and embed slides in the lightbox | media.rs:285-298 | **missing** | Images only | client-only |
-| Entry gallery = article images + media items; skips tracking pixels (<48 px); de-duplicates | reader.rs:46-96 | **partial** | article.ts:57-60 takes every `<img>` in the block. No pixel filter, no de-duplication, media items not merged | client-only |
-| Multi-image grid (≤4 tiles, "+N" on the last, aspect ratio) | media.rs:379-412 | **partial** | SocialCard grid of ≤4 with no "+N" (Cards.tsx:124-131); PictureTile count badge (Cards.tsx:163-165) | client-only |
-| Broken images hide themselves | media.rs:361-377 | **missing** | No `onError` on images | client-only |
+| Lightbox: counter, prev/next buttons, ← / →, Esc; zoom resets per slide | media.rs:64-160 | **present** | media/Lightbox.tsx (lazy; modal `<dialog>`, focus handled), hosted by gallery.tsx |  |
+| Touch swipe to the next/previous slide | media.rs:90-100 | **present** | Lightbox.tsx pointer handlers, zoom.ts `swipeStep` |  |
+| Caption (alt text / entry title) | media.rs:83,103; reader.rs:80 | **present** | article.ts `articleSlides` (alt, figure caption or title); entry titles for list slides |  |
+| Zoom buttons (in, out, fit, % level) and + / − / 0 keys, up to 8×, 1.5× steps | media.rs:105-121,330-342; media.rs(lib):384-466 | **present** | Lightbox.tsx, zoom.ts |  |
+| Gesture zoom: wheel/trackpad pinch at the pointer, touch pinch, double-click, drag to pan | media.rs:179-261,302-328 | **present** | Lightbox.tsx, zoom.ts `zoomAt`, `pan`, `wheelFactor` |  |
+| Open the entry from the lightbox (quick look) | media.rs:122-127 | **present** | "Open entry" opens it in the reader (there is no quick look) |  |
+| Open the original image | media.rs:128-130 | **present** | Lightbox.tsx |  |
+| Download the image (through the proxy with `download=1`) | media.rs:53-60,131-135 | **present** | Lightbox.tsx (browsers; the desktop app opens the original) | `GET /api/v1/proxy/image?download=true` (Content-Disposition with a safe name) |
+| Copy the image link / share the image | media.rs:136-142 | **present** | media/share.ts (Web Share, else copy) |  |
+| Low-resolution preview first, then full size; blurhash placeholder; space reserved for the aspect ratio | media.rs:168-178,262-275; media.rs(lib):240-382 | **partial** | The preview (`preview_url`) shows first. No blurhash, no reserved aspect ratio | the server media item has a `blurhash` field but never fills it (apps/server/crates/core/src/parse.rs:106,120) |
+| Load error with Retry (falls back to the preview) | media.rs:276-281 | **present** | Lightbox.tsx `ImageSlide` |  |
+| Video and embed slides in the lightbox | media.rs:285-298 | **present** | Lightbox.tsx; gallery.tsx `videoSlides` |  |
+| Entry gallery = article images + media items; skips tracking pixels (<48 px); de-duplicates | reader.rs:46-96 | **partial** | article.ts `articleSlides` skips pixels and repeats; media items aren't merged in | client-only |
+| Multi-image grid (≤4 tiles, "+N" on the last, aspect ratio) | media.rs:379-412 | **partial** | SocialCard grid of ≤4 with no "+N" (Cards.tsx); PictureTile count badge | client-only |
+| Broken images hide themselves | media.rs:361-377 | **partial** | Video posters and player / episode artwork hide; list thumbnails and social images don't | client-only |
 
 ### search
 
@@ -948,7 +943,7 @@ Rows: partial 2, present 30
 
 ### keyboard/commands/palette
 
-Rows: excluded 4, later-5 6, missing 16, partial 15, present 75
+Rows: excluded 4, later-5 6, missing 12, partial 9, present 85
 
 #### Command registry (one row per legacy command, with its default keys)
 
@@ -1009,14 +1004,14 @@ Rows: excluded 4, later-5 6, missing 16, partial 15, present 75
 | Quick look `p` (reader in a window over the list) | commands.rs:551-560; keys.rs:266; main.rs:204-217 | **missing** | No overlay reader. The "wide" layout swaps the timeline for the reader instead (app.css:290-312). | n/a |
 | Save to… `Shift+S` (integrations menu) | commands.rs:561-566; keys.rs:265 | **excluded** | "send to" integrations dropped: REBUILD-BLUEPRINT.md §4 Drop; ADR 0014:53-54 |  |
 | Image gallery `i` (toast when an entry has no images) | commands.rs:567-594; keys.rs:264 | **partial** | The lightbox opens by clicking images (Cards.tsx:128,149; article.ts:60). No key. |  |
-| Play / pause `Space` (else plays the selected entry's audio) | commands.rs:595-602, 885-894; keys.rs:195 | **partial** | Button only (PlayerBar.tsx:24-31). No key. |  |
-| Player: back 10 seconds `Shift+←` | commands.rs:603-610; keys.rs:165-176 | **partial** | Button skips back 15 s (PlayerBar.tsx:15-23). No key. |  |
-| Player: forward 30 seconds `Shift+→` | commands.rs:611-618 | **partial** | Button (PlayerBar.tsx:32-40). No key. |  |
-| Player: mute / unmute (palette) | commands.rs:619-626 | **missing** | No mute control in PlayerBar. | n/a |
-| Player: change speed (palette; toast "Speed N×") | commands.rs:627-646 | **partial** | Speed button cycles rates (PlayerBar.tsx:56-64). Not a command. |  |
-| Player: full screen (palette) | commands.rs:647-660 | **missing** | No expanded player. | n/a |
-| Player: open the episode (palette) | commands.rs:661-683 | **missing** | The PlayerBar title isn't a link. | n/a |
-| Player: close (palette) | commands.rs:684-686 | **partial** | Close button (PlayerBar.tsx:65-67). Not a command. |  |
+| Play / pause `Space` (else plays the selected entry's audio) | commands.rs:595-602, 885-894; keys.rs:195 | **present** | `player.toggle` (registry.ts), `Space` in the list (in the reader it scrolls, as legacy) |  |
+| Player: back 10 seconds `Shift+←` | commands.rs:603-610; keys.rs:165-176 | **present** | `player.back` (the amount is a setting, 10 s by default) |  |
+| Player: forward 30 seconds `Shift+→` | commands.rs:611-618 | **present** | `player.forward` |  |
+| Player: mute / unmute (palette) | commands.rs:619-626 | **present** | `player.mute` |  |
+| Player: change speed (palette; toast "Speed N×") | commands.rs:627-646 | **present** | `player.speed` |  |
+| Player: full screen (palette) | commands.rs:647-660 | **present** | `player.expand` |  |
+| Player: open the episode (palette) | commands.rs:661-683 | **present** | `player.open_entry` |  |
+| Player: close (palette) | commands.rs:684-686 | **present** | `player.close` |  |
 | Pictures: switch masonry / grid (warns when a folder overrides it) | commands.rs:687-694, 896-905 | **partial** | `timeline.masonry`; no folder overrides, so no warning | |
 | Pictures: images only | commands.rs:695-702 | **missing** |  | n/a |
 | Videos: show or hide YouTube Shorts | commands.rs:703-710 | **present** | `timeline.shorts` in the palette, plus the header toggle. |  |
@@ -1055,8 +1050,8 @@ Rows: excluded 4, later-5 6, missing 16, partial 15, present 75
 | Sidebar keyboard navigation while it has focus: `j`/`k`/`↑`/`↓` move the cursor, `←`/`→` collapse/expand a folder, `l`/`Enter` open and move focus to the list | keys.rs:206-231, 288-302 | **present** | `tree.*` commands in the sidebar pane (features/commands/registry.ts): the cursor is the focused sidebar link; `j`/`k`/`↑`/`↓` move it, `←`/`→` collapse or expand, `l`/`Enter` open and give the list the keyboard. |  |
 | `h` moves focus left (reader → list → sidebar), for phones and keyboards | keys.rs:236-243 | **present** | `focus.left` (features/commands/registry.ts). |  |
 | Quick-look keys: list navigation keeps working, `Space` scrolls quick look, `←`/`→` change entry | keys.rs:19-21,196-202 | **missing** | No quick look. | n/a |
-| Lightbox keys: Esc closes; `←`/`k`/`h` previous; `→`/`j`/`l`/`Space` next; `+`/`=` zoom in, `-`/`_` zoom out, `0` reset | keys.rs:25-37 | **partial** | Arrows and Esc only (Lightbox.tsx:35-40, native dialog Esc). Zoom is a click toggle with no steps. | n/a |
-| Expanded player: Esc collapses it | keys.rs:38-41 | **missing** | No expanded player. | n/a |
+| Lightbox keys: Esc closes; `←`/`k`/`h` previous; `→`/`j`/`l`/`Space` next; `+`/`=` zoom in, `-`/`_` zoom out, `0` reset | keys.rs:25-37 | **present** | Lightbox.tsx `onKey` (the dialog owns its keys) |  |
+| Expanded player: Esc collapses it | keys.rs:38-41 | **present** | ExpandedPlayer.tsx (a modal `<dialog>`) |  |
 | Shortcut help sheet: grouped by category (Navigate, Entry, Timeline, Subscriptions, Media, Layout, App), every alternative key, sequences as separate keys, overrides shown | settings.rs:942-962 (via overlays.rs:323-330); commands.rs:16-48 | **present** | Palette.tsx `HelpSheet`: grouped by category, every key of each command (custom ones included, marked Custom), sequences as separate keys, the platform's modifier. |  |
 | Rebind any command (Settings › Shortcuts: click, press the new keys, Esc cancels; stored per device) | shortcuts.rs:17-46, 78-113, 160-230 | **present** | features/settings/Shortcuts.tsx (lazy): click a key, press the new keys (Esc cancels; a sequence's second key within a second); add or remove keys. Stored as one preference, `shortcuts` (commands/bindings.ts, `readPref`/`writePref`). |  |
 | Conflict warning when a new binding is already used ("{keys} is also used by …") | shortcuts.rs:145-158, 175-185 | **present** | Better than legacy: a clash is never saved. The row says which command uses the key and offers Swap keys, Use it here (takes it away from the other) or Cancel (lib/shortcuts.ts `bindKeys`). |  |

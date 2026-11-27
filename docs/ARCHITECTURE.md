@@ -179,6 +179,21 @@ that names an older version is refused with 409 `stale`, so two devices
 never overwrite each other silently. The web client syncs it from
 `lib/prefsync.ts` (see the client section).
 
+### Playback
+
+`GET/PUT /api/v1/entries/{id}/playback` holds where each user stopped an
+entry's audio or video (`entry_playback`, migration 0010): position,
+length, and when it was first played to the end ("Played"; a save without
+`completed` clears it, position 0 forgets the entry). Saves are scoped to
+entries the user can see and checked (finite, 0 to a week).
+`GET /api/v1/playback` lists the most recently played (lists use it for
+their marks), and `POST /api/v1/playback/import` adds positions a device
+kept before sync without overwriting the account's. Each save sends
+`playback_changed` to the user's other clients. The web player saves on
+pause, seek, every 10 s while playing and on page hide (`fetch` keepalive),
+and keeps a device copy (`device.playback`) whose unsent saves go out when
+the network is back (`features/media/playback.ts`).
+
 ### Live updates
 
 `GET /api/v1/events` is a per-user Server-Sent Events stream. Events name what
@@ -188,6 +203,8 @@ changed, carry no data, and clients refetch:
 - `library_changed`, `feed_updated`
 - `preferences_changed` (with the new `version`): the account's UI
   preferences were saved, possibly on another device
+- `playback_changed` (with the `entry_id`), `playback_bulk_changed`: where
+  the user is in an episode changed, possibly on another device
 - `resync`, sent when a client fell behind
 
 The hub is an in-process broadcast channel. Multiple replicas would need
@@ -234,7 +251,7 @@ gzip. It is the only UI: browsers load it from the server
 | Folder | Holds |
 |---|---|
 | `src/api` | `schema.d.ts` (generated from `openapi.json`: `pnpm gen:api`; `scripts/check.sh` checks it), the openapi-fetch client, the transport, query keys, shared queries and mutations (`queries.ts`), live events, the desktop shell's commands and state (`desktop.ts`) |
-| `src/features` | `auth` (sign-in, setup, the desktop connect page), `layout` (the three panes and URL state), `library` (sidebar with context menus and multi-select, feed, folder, list and move dialogs, the lazy-loaded feed manager, undo actions), `timeline`, `reader`, `media` (players, lightbox, transcripts, feed HTML preparation), `rules` (rules, conditions, smart folders), `public` (a shared list's page), `settings` (one file per tab), `commands` (shortcuts, palette, help) |
+| `src/features` | `auth` (sign-in, setup, the desktop connect page), `layout` (the three panes and URL state), `library` (sidebar with context menus and multi-select, feed, folder, list and move dialogs, the lazy-loaded feed manager, undo actions), `timeline`, `reader`, `media` (the podcast player with Media Session and synced playback, the lazy full-screen player, lightbox and transcript, video embeds, feed HTML preparation), `rules` (rules, conditions, smart folders), `public` (a shared list's page), `settings` (one file per tab), `commands` (shortcuts, palette, help) |
 | `src/components` | Shared UI: dialog, confirmation, context menu (`Menu.tsx`: right-click, long-press, menu key; roving focus; mirror-safe placement), form status, toasts, icons, spinner |
 | `src/lib` | Preferences (`prefs.ts`) and their storage and account sync (`storage.ts`, `prefsync.ts`), appearance (`appearance.ts`), Spotlight, reorderable cell rows (`cells.ts`), shortcut matching and rebinding rules (conflicts, swap, replace), error text, HTML escaping and safe links |
 | `src/i18n`, `locales/` | `t()` and the English, Simplified Chinese and Japanese strings (`pnpm check:locales` checks the keys match) |
@@ -258,7 +275,8 @@ gzip. It is the only UI: browsers load it from the server
     offline) and synced to the account: everything written through
     `writePref` syncs except the per-device list in `storage.ts` (theme
     override, pane layout, the sidebar side chosen on a phone, custom CSS,
-    playback positions, `device.*`). On sign-in, on `preferences_changed` /
+    `device.*`, which holds the device copy of playback positions; those
+    sync through their own endpoint). On sign-in, on `preferences_changed` /
     `resync` and when back online the client loads the account document and
     merges it per key against the last document it saw: the account wins,
     except for keys only this device changed, which it then saves with the

@@ -2,7 +2,7 @@
 // the account except what is marked "this device only"; every change
 // applies at once.
 
-import { createUniqueId, For, Match, Show, Switch } from "solid-js";
+import { createUniqueId, For, lazy, Match, Show, Switch } from "solid-js";
 import { isDesktop } from "../../api/transport";
 import { confirmAction } from "../../components/Confirm";
 import { Icon } from "../../components/Icon";
@@ -81,6 +81,9 @@ import { TimelineSettings } from "../timeline/TimelineSettings";
 import { ReaderToolbarSettings, ViewTabSettings } from "./CellSettings";
 import { Choice, RadioCell, Setting, SwitchRow } from "./controls";
 import { SpotlightSettings } from "./SpotlightSettings";
+
+// Audio and video settings (features/media), loaded with the page.
+const PlaybackSettings = lazy(() => import("../media/PlaybackSettings"));
 
 const FONT_KINDS = ["", "sans", "serif", "mono"] as const;
 type FontKind = (typeof FONT_KINDS)[number] | "custom";
@@ -457,6 +460,7 @@ export function Appearance() {
         </div>
       </section>
 
+      <PlaybackSettings />
       <ReaderToolbarSettings />
       <ViewTabSettings />
       <SpotlightSettings />
