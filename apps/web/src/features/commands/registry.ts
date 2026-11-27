@@ -224,6 +224,9 @@ export const COMMANDS = [
   { id: "sub.collapse_all", label: "command.collapse_all", category: "subscriptions", keys: ["shift+c"] },
   { id: "sub.expand_all", label: "command.expand_all", category: "subscriptions", keys: ["shift+e"] },
   { id: "sub.manager", label: "command.feed_manager", category: "subscriptions", keys: [] },
+  // No default key: browsers keep Mod+Shift+R for a hard reload. The
+  // desktop app's File menu gives it Mod+Shift+R.
+  { id: "app.refresh_all", label: "command.refresh_all", category: "subscriptions", keys: [] },
   { id: "app.new_folder", label: "command.new_folder", category: "subscriptions", keys: [] },
   // Media (the podcast player). Space plays from the list; in the reader
   // it scrolls, as legacy.

@@ -14,6 +14,15 @@ export function DesktopSettings() {
   const status = useFormStatus();
   const [update, setUpdate] = createSignal<{ version: string } | null>();
   const refresh = () => qc.invalidateQueries({ queryKey: keys.desktop });
+  const save = async (change: () => Promise<void>) => {
+    try {
+      await change();
+      await refresh();
+      status.succeed(t("status.saved"));
+    } catch (err) {
+      status.fail(t("error.invalid", { detail: shellMessage(err) }));
+    }
+  };
   return (
     <Show when={state.data}>
       {(s) => (
@@ -75,6 +84,22 @@ export function DesktopSettings() {
                 }}
               />
               {t("desktop.close_to_tray")}
+            </label>
+            <label class="check">
+              <input
+                type="checkbox"
+                checked={s().dock_badge}
+                onChange={(e) => void save(() => desktop.setDockBadge(e.currentTarget.checked))}
+              />
+              {t("desktop.dock_badge")}
+            </label>
+            <label class="check">
+              <input
+                type="checkbox"
+                checked={s().notifications}
+                onChange={(e) => void save(() => desktop.setNotifications(e.currentTarget.checked))}
+              />
+              {t("desktop.notifications")}
             </label>
           </section>
           <section class="settings-section stack">

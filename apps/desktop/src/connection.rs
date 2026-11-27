@@ -281,6 +281,45 @@ impl Connection {
             .map_err(|e| without_url(&e))
     }
 
+    /// `POST` JSON to an API path with the token (the tray's "Refresh all").
+    pub async fn post_json(
+        &self,
+        path: &str,
+        body: &serde_json::Value,
+    ) -> Result<reqwest::Response, String> {
+        let token = self.bearer().await.ok_or("not signed in")?;
+        let url = api_url(&self.base, path)?;
+        let resp = self
+            .http
+            .post(url)
+            .bearer_auth(token)
+            .json(body)
+            .timeout(GET_TIMEOUT)
+            .send()
+            .await
+            .map_err(|e| without_url(&e))?;
+        if resp.status() == StatusCode::UNAUTHORIZED {
+            self.forget_token().await;
+            return Err("signed out".into());
+        }
+        Ok(resp)
+    }
+
+    /// Asks the server to fetch every feed now (`POST /api/v1/refresh`);
+    /// returns how many it queued. New entries arrive as live events.
+    pub async fn refresh_all(&self) -> Result<u64, String> {
+        let resp = self
+            .post_json("/api/v1/refresh", &serde_json::json!({}))
+            .await?;
+        if !resp.status().is_success() {
+            return Err(format!("the server answered {}", resp.status()));
+        }
+        let v: serde_json::Value = resp.json().await.map_err(|e| without_url(&e))?;
+        Ok(v.get("queued")
+            .and_then(serde_json::Value::as_u64)
+            .unwrap_or(0))
+    }
+
     /// The live event stream (no overall timeout: it stays open).
     pub async fn open_events(&self) -> Result<reqwest::Response, String> {
         let token = self.bearer().await.ok_or("not signed in")?;
@@ -618,6 +657,26 @@ mod tests {
         assert_eq!(resp.status, 204);
         assert_eq!(change, AuthChange::SignedOut);
         assert!(store.get(&origin(conn.base())).is_none());
+    }
+
+    #[tokio::test]
+    async fn refresh_all_posts_with_the_token() {
+        let (server, conn, store) = setup().await;
+        store.set(&origin(conn.base()), "lmn_kept").unwrap();
+        let conn = Connection::new(conn.base().clone(), http_client(), store.clone());
+        Mock::given(method("POST"))
+            .and(path("/api/v1/refresh"))
+            .and(header("authorization", "Bearer lmn_kept"))
+            .and(body_partial_json(json!({})))
+            .respond_with(ResponseTemplate::new(202).set_body_json(json!({"queued": 12})))
+            .expect(1)
+            .mount(&server)
+            .await;
+        assert_eq!(conn.refresh_all().await.unwrap(), 12);
+
+        // Signed out: nothing is sent.
+        conn.forget_token().await;
+        assert!(conn.refresh_all().await.is_err());
     }
 
     #[tokio::test]

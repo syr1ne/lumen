@@ -394,7 +394,9 @@ server. See [apps/desktop/README.md](../apps/desktop/README.md).
  openapi-fetch → transport ── invoke("api_request") ──▶ path guard, + Bearer token ──▶ /api/v1/…
                  ◀───────────── body (token blanked) ◀──────────────────────────────
  listen("lumen://event")   ◀── emit ◀── SSE reader ◀──────────────── /api/v1/events
-                                         └─ unread total ─▶ tray tooltip, Dock/taskbar badge
+                                         ├─ unread total ─▶ tray tooltip, Dock/taskbar badge
+                                         └─ `notify` ─▶ system notification (window hidden)
+ listen("lumen://command") ◀── emit ◀── native menu item (menu.rs) → command registry
                                          OS keychain: one device token per server origin
 ```
 
@@ -403,5 +405,8 @@ server. See [apps/desktop/README.md](../apps/desktop/README.md).
   and no `Authorization` header (Rust drops it).
 - **The window shows only the bundled UI**, and only `/api/v1` paths can be
   called. Links open in the system browser.
-- **Capabilities:** core events plus the shell's own eleven commands, each
-  declared in `build.rs` so Tauri requires a permission for it.
+- **Capabilities:** core events plus the shell's own fifteen commands, each
+  declared in `build.rs` so Tauri requires a permission for it. The page
+  gets no plugin permissions: notifications, the menu and the updater are
+  driven from Rust, and files reach the disk only through `export_opml` and
+  `save_export` (Downloads, allowed types, never over an existing file).

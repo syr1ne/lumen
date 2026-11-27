@@ -14,6 +14,10 @@ fn main() {
             "export_opml",
             "check_update",
             "install_update",
+            "set_dock_badge",
+            "set_notifications",
+            "set_menu_labels",
+            "save_export",
         ]),
     ))
     .expect("tauri build configuration");

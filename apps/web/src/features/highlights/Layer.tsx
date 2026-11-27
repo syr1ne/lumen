@@ -21,10 +21,10 @@ import { Icon } from "../../components/Icon";
 import { toast, toastError } from "../../components/Toasts";
 import { t } from "../../i18n";
 import { setHighlightColor } from "../../lib/prefs";
+import { saveBlob } from "../../lib/save";
 import { offerUndo } from "../../lib/undo";
 import { copyLink } from "../media/share";
 import { barPosition } from "../reader/extras";
-import { saveBlob } from "../settings/forms";
 import { type Found, indexText, locate, markAll, marksOf, type Placed, unmarkAll } from "./anchor";
 import {
   COLORS,
@@ -214,7 +214,10 @@ export default function Layer(props: LayerProps) {
         onDelete={(h) => void remove(h).catch(toastError)}
         onCopy={() => void copyLink(markdown(), t("highlights.markdown_copied"))}
         onDownload={() =>
-          saveBlob(new Blob([markdown()], { type: "text/markdown" }), `lumen-highlights-${props.entry.id}.md`)
+          void saveBlob(
+            new Blob([markdown()], { type: "text/markdown" }),
+            `lumen-highlights-${props.entry.id}.md`,
+          ).catch(toastError)
         }
       />
     </>
