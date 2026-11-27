@@ -1,7 +1,21 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
-  "description": "The bundled web client in the main window. Kept minimal; each command the UI needs is granted here explicitly.",
+  "description": "The bundled web client in the main window: core events (to receive live updates and deep links) and the shell's own commands. No filesystem, shell or HTTP plugins: the page reaches the server only through api_request.",
   "windows": ["main"],
-  "permissions": ["core:default"]
+  "local": true,
+  "permissions": [
+    "core:default",
+    "allow-desktop-state",
+    "allow-connect-server",
+    "allow-disconnect-server",
+    "allow-api-request",
+    "allow-set-close-to-tray",
+    "allow-set-start-at-login",
+    "allow-set-tray-labels",
+    "allow-take-deep-links",
+    "allow-export-opml",
+    "allow-check-update",
+    "allow-install-update"
+  ]
 }

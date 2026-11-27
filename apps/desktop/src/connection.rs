@@ -1,0 +1,504 @@
+//! The connection to the Lumen server. The web view sends every API call
+//! through the `api_request` command; this module performs it with the
+//! device token, which only Rust ever holds:
+//!
+//! - Only `/api/v1/…` paths, standard methods and content headers pass;
+//!   cookies or `Authorization` from the page are dropped.
+//! - Sign-in and sign-up get a `device_name`, and the token in the reply is
+//!   moved to the keychain and blanked before the page sees the body.
+//! - Signing out, or a 401 on a request that carried the token (revoked
+//!   elsewhere), forgets the token.
+
+use std::{collections::HashMap, sync::Arc, time::Duration};
+
+use reqwest::{Client, Method, StatusCode, header};
+use serde::{Deserialize, Serialize};
+use tokio::sync::RwLock;
+
+use crate::keychain::TokenStore;
+
+/// Largest response passed to the page.
+const MAX_BODY: usize = 32 * 1024 * 1024;
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct ShellRequest {
+    pub method: String,
+    pub path: String,
+    #[serde(default)]
+    pub headers: HashMap<String, String>,
+    pub body: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+pub struct ShellResponse {
+    pub status: u16,
+    pub headers: HashMap<String, String>,
+    pub body: String,
+}
+
+/// What a request changed about the sign-in state.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AuthChange {
+    None,
+    SignedIn,
+    SignedOut,
+}
+
+pub struct Connection {
+    base: url::Url,
+    http: Client,
+    store: Arc<dyn TokenStore>,
+    token: RwLock<Option<String>>,
+}
+
+/// A client with sane timeouts; redirects aren't followed (an API never
+/// redirects, and following one could carry the token elsewhere).
+pub fn http_client() -> Client {
+    Client::builder()
+        .user_agent(concat!("Lumen-Desktop/", env!("CARGO_PKG_VERSION")))
+        .connect_timeout(Duration::from_secs(10))
+        .redirect(reqwest::redirect::Policy::none())
+        .build()
+        .expect("the HTTP client builds")
+}
+
+/// Checks a server answers like Lumen (`GET /api/v1/meta`, API version 1)
+/// and returns its meta document.
+pub async fn check_server(http: &Client, base: &url::Url) -> Result<serde_json::Value, String> {
+    let url = base.join("api/v1/meta").expect("static path");
+    let resp = http
+        .get(url)
+        .timeout(Duration::from_secs(15))
+        .send()
+        .await
+        .map_err(|e| format!("couldn't reach the server: {}", without_url(&e)))?;
+    if !resp.status().is_success() {
+        return Err(format!(
+            "that address isn't a Lumen server (it answered {})",
+            resp.status()
+        ));
+    }
+    let meta: serde_json::Value = resp
+        .json()
+        .await
+        .map_err(|_| "that address isn't a Lumen server".to_string())?;
+    match meta.get("api_version").and_then(serde_json::Value::as_u64) {
+        Some(1) => Ok(meta),
+        Some(v) => Err(format!(
+            "this app speaks API v1 but the server speaks v{v}; update the app"
+        )),
+        None => Err("that address isn't a Lumen server".into()),
+    }
+}
+
+fn without_url(e: &reqwest::Error) -> String {
+    let e = e.to_string();
+    // reqwest appends " for url (…)"; the address is already on screen.
+    e.split(" for url").next().unwrap_or(&e).to_owned()
+}
+
+/// Is this a path the page may call?
+pub fn allowed_path(path: &str) -> bool {
+    path.starts_with("/api/v1/")
+        && !path.contains("..")
+        && !path.contains("//")
+        && !path.contains('\\')
+        && !path.contains('#')
+        && path.chars().all(|c| c.is_ascii_graphic())
+}
+
+fn is_sign_in(method: &Method, path: &str) -> bool {
+    method == Method::POST && (path == "/api/v1/auth/login" || path == "/api/v1/auth/signup")
+}
+
+impl Connection {
+    pub fn new(base: url::Url, http: Client, store: Arc<dyn TokenStore>) -> Self {
+        let token = store.get(&origin(&base));
+        Self {
+            base,
+            http,
+            store,
+            token: RwLock::new(token),
+        }
+    }
+
+    #[cfg(test)]
+    pub fn base(&self) -> &url::Url {
+        &self.base
+    }
+
+    pub async fn signed_in(&self) -> bool {
+        self.token.read().await.is_some()
+    }
+
+    pub async fn forget_token(&self) {
+        *self.token.write().await = None;
+        self.store.delete(&origin(&self.base));
+    }
+
+    async fn bearer(&self) -> Option<String> {
+        self.token.read().await.clone()
+    }
+
+    /// Performs a request for the page.
+    pub async fn request(
+        &self,
+        req: ShellRequest,
+        device_name: &str,
+    ) -> Result<(ShellResponse, AuthChange), String> {
+        if !allowed_path(&req.path) {
+            return Err("the app only talks to /api/v1 on your server".into());
+        }
+        let method = match req.method.to_ascii_uppercase().as_str() {
+            "GET" => Method::GET,
+            "POST" => Method::POST,
+            "PUT" => Method::PUT,
+            "PATCH" => Method::PATCH,
+            "DELETE" => Method::DELETE,
+            other => return Err(format!("method {other} isn't allowed")),
+        };
+        let sign_in = is_sign_in(&method, &req.path);
+        let mut body = req.body;
+        if sign_in {
+            body = Some(with_device_name(body.as_deref(), device_name)?);
+        }
+        let url = self
+            .base
+            .join(req.path.trim_start_matches('/'))
+            .map_err(|_| "bad path".to_string())?;
+        let mut builder = self.http.request(method.clone(), url);
+        for (name, value) in &req.headers {
+            let lower = name.to_ascii_lowercase();
+            if matches!(
+                lower.as_str(),
+                "content-type" | "accept" | "accept-language"
+            ) {
+                builder = builder.header(lower, value);
+            }
+        }
+        let token = if sign_in { None } else { self.bearer().await };
+        if let Some(t) = &token {
+            builder = builder.bearer_auth(t);
+        }
+        if let Some(b) = body {
+            builder = builder.body(b);
+        }
+        // Event streams go through `events.rs`, not here.
+        let resp = builder
+            .timeout(Duration::from_secs(120))
+            .send()
+            .await
+            .map_err(|e| format!("couldn't reach the server: {}", without_url(&e)))?;
+        let status = resp.status();
+        let mut headers = HashMap::new();
+        for name in [header::CONTENT_TYPE, header::CONTENT_DISPOSITION] {
+            if let Some(v) = resp.headers().get(&name).and_then(|v| v.to_str().ok()) {
+                headers.insert(name.as_str().to_owned(), v.to_owned());
+            }
+        }
+        let bytes = resp
+            .bytes()
+            .await
+            .map_err(|e| format!("the server's answer broke off: {}", without_url(&e)))?;
+        if bytes.len() > MAX_BODY {
+            return Err("the server's answer is too large".into());
+        }
+        let mut text = String::from_utf8_lossy(&bytes).into_owned();
+        let mut change = AuthChange::None;
+
+        if sign_in && status.is_success() {
+            let mut json: serde_json::Value =
+                serde_json::from_str(&text).map_err(|_| "unexpected sign-in answer".to_string())?;
+            let new_token = json
+                .get("token")
+                .and_then(serde_json::Value::as_str)
+                .map(str::to_owned)
+                .ok_or("the server didn't issue a device token")?;
+            self.store.set(&origin(&self.base), &new_token)?;
+            *self.token.write().await = Some(new_token);
+            json["token"] = serde_json::Value::Null;
+            text = json.to_string();
+            change = AuthChange::SignedIn;
+        } else if req.path == "/api/v1/auth/logout" && method == Method::POST {
+            self.forget_token().await;
+            change = AuthChange::SignedOut;
+        } else if status == StatusCode::UNAUTHORIZED && token.is_some() {
+            // Revoked from another device, or the account was disabled.
+            self.forget_token().await;
+            change = AuthChange::SignedOut;
+        }
+        Ok((
+            ShellResponse {
+                status: status.as_u16(),
+                headers,
+                body: text,
+            },
+            change,
+        ))
+    }
+
+    /// `GET` an API path with the token (used by the shell itself).
+    pub async fn get(&self, path: &str) -> Result<reqwest::Response, String> {
+        let token = self.bearer().await.ok_or("not signed in")?;
+        let url = self
+            .base
+            .join(path.trim_start_matches('/'))
+            .map_err(|_| "bad path".to_string())?;
+        self.http
+            .get(url)
+            .bearer_auth(token)
+            .send()
+            .await
+            .map_err(|e| without_url(&e))
+    }
+
+    /// The live event stream (no overall timeout: it stays open).
+    pub async fn open_events(&self) -> Result<reqwest::Response, String> {
+        let token = self.bearer().await.ok_or("not signed in")?;
+        let url = self.base.join("api/v1/events").expect("static path");
+        let resp = self
+            .http
+            .get(url)
+            .bearer_auth(token)
+            .header(header::ACCEPT, "text/event-stream")
+            .send()
+            .await
+            .map_err(|e| without_url(&e))?;
+        if resp.status() == StatusCode::UNAUTHORIZED {
+            self.forget_token().await;
+            return Err("signed out".into());
+        }
+        if !resp.status().is_success() {
+            return Err(format!("the server answered {}", resp.status()));
+        }
+        Ok(resp)
+    }
+
+    /// Total unread entries across the library (for the tray and badge).
+    pub async fn unread_total(&self) -> Result<u32, String> {
+        #[derive(Deserialize)]
+        struct Sub {
+            unread_count: u64,
+        }
+        #[derive(Deserialize)]
+        struct Library {
+            subscriptions: Vec<Sub>,
+        }
+        let resp = self.get("/api/v1/library").await?;
+        if resp.status() == StatusCode::UNAUTHORIZED {
+            self.forget_token().await;
+            return Err("signed out".into());
+        }
+        let lib: Library = resp.json().await.map_err(|e| without_url(&e))?;
+        let total: u64 = lib.subscriptions.iter().map(|s| s.unread_count).sum();
+        Ok(u32::try_from(total).unwrap_or(u32::MAX))
+    }
+}
+
+/// The server's origin as the keychain account name.
+pub fn origin(base: &url::Url) -> String {
+    base.origin().ascii_serialization()
+}
+
+fn with_device_name(body: Option<&str>, device_name: &str) -> Result<String, String> {
+    let mut json: serde_json::Value = serde_json::from_str(body.unwrap_or("{}"))
+        .map_err(|_| "the sign-in form was malformed".to_string())?;
+    let obj = json
+        .as_object_mut()
+        .ok_or("the sign-in form was malformed")?;
+    obj.insert("device_name".into(), device_name.into());
+    Ok(json.to_string())
+}
+
+/// What this computer is called in the account's device list.
+pub fn device_name() -> String {
+    let os = match std::env::consts::OS {
+        "macos" => "macOS",
+        "windows" => "Windows",
+        "linux" => "Linux",
+        other => other,
+    };
+    format!("Lumen desktop ({os})")
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+    use wiremock::{
+        Mock, MockServer, ResponseTemplate,
+        matchers::{body_partial_json, header, header_exists, method, path},
+    };
+
+    use super::*;
+    use crate::keychain::MemoryStore;
+
+    fn req(m: &str, p: &str, body: Option<serde_json::Value>) -> ShellRequest {
+        ShellRequest {
+            method: m.into(),
+            path: p.into(),
+            headers: HashMap::from([
+                ("content-type".into(), "application/json".into()),
+                ("cookie".into(), "lumen_session=stolen".into()),
+                ("authorization".into(), "Bearer from-page".into()),
+            ]),
+            body: body.map(|b| b.to_string()),
+        }
+    }
+
+    async fn setup() -> (MockServer, Connection, Arc<MemoryStore>) {
+        let server = MockServer::start().await;
+        let base = url::Url::parse(&format!("{}/", server.uri())).unwrap();
+        let store = Arc::new(MemoryStore::default());
+        let conn = Connection::new(base, http_client(), store.clone());
+        (server, conn, store)
+    }
+
+    #[test]
+    fn path_guard() {
+        assert!(allowed_path("/api/v1/entries?unread=true"));
+        for bad in [
+            "/api/v2/x",
+            "/api/v1/../admin",
+            "https://evil.example/api/v1/x",
+            "//evil.example/api/v1/",
+            "/api/v1/x\\y",
+            "/api/v1/x y",
+            "/other",
+        ] {
+            assert!(!allowed_path(bad), "{bad}");
+        }
+    }
+
+    #[tokio::test]
+    async fn sign_in_keeps_the_token_out_of_the_page() {
+        let (server, conn, store) = setup().await;
+        Mock::given(method("POST"))
+            .and(path("/api/v1/auth/login"))
+            .and(body_partial_json(
+                json!({"device_name": device_name(), "email": "a@b.c"}),
+            ))
+            .respond_with(
+                ResponseTemplate::new(200)
+                    .set_body_json(json!({"user": {"id": 1}, "token": "lmn_secret"})),
+            )
+            .mount(&server)
+            .await;
+        let (resp, change) = conn
+            .request(
+                req(
+                    "POST",
+                    "/api/v1/auth/login",
+                    Some(json!({"email": "a@b.c", "password": "x"})),
+                ),
+                &device_name(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(change, AuthChange::SignedIn);
+        assert!(!resp.body.contains("lmn_secret"));
+        let body: serde_json::Value = serde_json::from_str(&resp.body).unwrap();
+        assert!(body["token"].is_null());
+        assert_eq!(body["user"]["id"], 1);
+        assert_eq!(
+            store.get(&origin(conn.base())).as_deref(),
+            Some("lmn_secret")
+        );
+        assert!(conn.signed_in().await);
+    }
+
+    #[tokio::test]
+    async fn requests_carry_the_token_not_the_pages_credentials() {
+        let (server, conn, store) = setup().await;
+        store.set(&origin(conn.base()), "lmn_kept").unwrap();
+        let conn = Connection::new(conn.base().clone(), http_client(), store.clone());
+        Mock::given(method("GET"))
+            .and(path("/api/v1/library"))
+            .and(header("authorization", "Bearer lmn_kept"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(
+                json!({"folders": [], "subscriptions": [{"unread_count": 3}, {"unread_count": 4}]}),
+            ))
+            .mount(&server)
+            .await;
+        // A cookie from the page would show up here; there must be none.
+        Mock::given(header_exists("cookie"))
+            .respond_with(ResponseTemplate::new(500))
+            .mount(&server)
+            .await;
+        let (resp, change) = conn
+            .request(req("GET", "/api/v1/library", None), "d")
+            .await
+            .unwrap();
+        assert_eq!(resp.status, 200, "{}", resp.body);
+        assert_eq!(change, AuthChange::None);
+        assert_eq!(conn.unread_total().await.unwrap(), 7);
+    }
+
+    #[tokio::test]
+    async fn revoked_tokens_and_sign_out_are_forgotten() {
+        let (server, conn, store) = setup().await;
+        store.set(&origin(conn.base()), "lmn_old").unwrap();
+        let conn = Connection::new(conn.base().clone(), http_client(), store.clone());
+        Mock::given(path("/api/v1/entries"))
+            .respond_with(
+                ResponseTemplate::new(401).set_body_json(json!({"error": "unauthorized"})),
+            )
+            .mount(&server)
+            .await;
+        let (_, change) = conn
+            .request(req("GET", "/api/v1/entries", None), "d")
+            .await
+            .unwrap();
+        assert_eq!(change, AuthChange::SignedOut);
+        assert!(!conn.signed_in().await);
+        assert!(store.get(&origin(conn.base())).is_none());
+
+        store.set(&origin(conn.base()), "lmn_new").unwrap();
+        let conn = Connection::new(conn.base().clone(), http_client(), store.clone());
+        Mock::given(path("/api/v1/auth/logout"))
+            .respond_with(ResponseTemplate::new(204))
+            .mount(&server)
+            .await;
+        let (resp, change) = conn
+            .request(req("POST", "/api/v1/auth/logout", None), "d")
+            .await
+            .unwrap();
+        assert_eq!(resp.status, 204);
+        assert_eq!(change, AuthChange::SignedOut);
+        assert!(store.get(&origin(conn.base())).is_none());
+    }
+
+    #[tokio::test]
+    async fn refuses_other_paths_and_methods() {
+        let (_server, conn, _) = setup().await;
+        assert!(conn.request(req("GET", "/admin", None), "d").await.is_err());
+        assert!(
+            conn.request(req("TRACE", "/api/v1/meta", None), "d")
+                .await
+                .is_err()
+        );
+    }
+
+    #[tokio::test]
+    async fn checks_the_server() {
+        let server = MockServer::start().await;
+        Mock::given(path("/api/v1/meta"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({"api_version": 1})))
+            .mount(&server)
+            .await;
+        let base = url::Url::parse(&format!("{}/", server.uri())).unwrap();
+        assert!(check_server(&http_client(), &base).await.is_ok());
+
+        let other = MockServer::start().await;
+        Mock::given(path("/api/v1/meta"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({"api_version": 2})))
+            .mount(&other)
+            .await;
+        let base = url::Url::parse(&format!("{}/", other.uri())).unwrap();
+        assert!(
+            check_server(&http_client(), &base)
+                .await
+                .unwrap_err()
+                .contains("v2")
+        );
+    }
+}
