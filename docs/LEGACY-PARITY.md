@@ -22,16 +22,16 @@ Every user-facing feature of the legacy frontend (`main`, tag `legacy-v0`) and i
 
 | Status | Rows |
 |---|---|
-| present | 382 |
-| partial | 98 |
-| missing | 149 |
+| present | 409 |
+| partial | 89 |
+| missing | 131 |
 | excluded | 28 |
 | later (Phase 5) | 94 |
 | later (Phase 6) | 22 |
 | later (unscheduled: drag-and-drop) | 4 |
 | **total** | **777** |
 
-Leaving out excluded and later rows, the Phase 2-4 surface (plus the Phase 6 admin rows B8 ported) is 629 rows: 382 present (61%), 98 partial (16%) and 149 missing (24%).
+Leaving out excluded and later rows, the Phase 2-4 surface (plus the Phase 6 admin rows B8 ported) is 629 rows: 409 present (65%), 89 partial (14%) and 131 missing (21%).
 
 | Area | present | partial | missing | excluded | later |
 |---|---|---|---|---|---|
@@ -42,7 +42,7 @@ Leaving out excluded and later rows, the Phase 2-4 surface (plus the Phase 6 adm
 | reader | 11 | 12 | 19 | – | – |
 | media/player | 9 | 12 | 22 | – | – |
 | search | 4 | – | 1 | – | – |
-| rules/smart folders/collections | 42 | 9 | 20 | 9 | 3 (5: 2, 6: 1) |
+| rules/smart folders/collections | 69 | – | 2 | 9 | 3 (5: 2, 6: 1) |
 | highlights/annotations | – | – | 7 | – | – |
 | AI | – | – | 1 | 1 | 80 (5) |
 | notifications/push/offline (incl. live updates) | 7 | 4 | 6 | 2 | 19 (5: 2, 6: 17) |
@@ -158,11 +158,11 @@ Grouped from the "Server on rebuild" column; none of these exist in `apps/server
   - highlights CRUD;
   - a download option on the image proxy;
   - filling the `blurhash` that `parse.rs` declares but never sets;
-  - list image and JSON Feed;
-  - smart-folder search words;
-  - rule actions "fetch full text" and "open website instead";
-  - a rule test over recent entries ("matches N of the last M");
-  - rules import and export (or the client can loop `POST /rules`).
+  - ~~list image and JSON Feed;~~
+  - ~~smart-folder search words;~~
+  - ~~rule actions "fetch full text" and "open website instead";~~
+  - ~~a rule test over recent entries ("matches N of the last M");~~
+  - ~~rules import and export~~ (done in B9: `POST /rules/preview`, `GET /rules/export`, `POST /rules/import`, `PUT /lists/{id}/address`, `/public/lists/{slug}/feed.json`).
 - **Notifications (if kept):** channel CRUD and a notifications history.
 
 ## 5. Improvement opportunities
@@ -181,8 +181,8 @@ Places where the legacy feature was weak and the port can do better. Most items 
    - `rules.rs` (×6) and `collections.rs` (×3);
    - the admin password prompt shows the new password as plain text (`auth.rs:480`). **Fixed (B8):** the server makes the password and it is shown once (`features/settings/Users.tsx`).
 
-   The rebuild's `confirmAction` is the right replacement. It should also cover "run on existing" and "discard unsaved rule edits", which the rebuild currently skips.
-6. **The condition editor needs typed inputs.** Legacy offered dropdowns for view and status, number inputs, and only the operators that apply to each field (`rules.rs:627-662`). The rebuild offers all 7 operators and a text box for every field (`ConditionEditor.tsx:78-90`), so mistakes only show up as a 422 on save. Port the typed inputs.
+   The rebuild's `confirmAction` is the right replacement. It should also cover "run on existing" and "discard unsaved rule edits", which the rebuild currently skips. **Done for rules (B9):** run on existing and discarding rule edits ask with `confirmAction`.
+6. **The condition editor needs typed inputs.** Legacy offered dropdowns for view and status, number inputs, and only the operators that apply to each field (`rules.rs:627-662`). The rebuild offers all 7 operators and a text box for every field (`ConditionEditor.tsx:78-90`), so mistakes only show up as a 422 on save. Port the typed inputs. **Done (B9):** per-field operators and inputs (`features/rules/conditions.ts`), and the live preview shows the server's reason (regexes are checked by Rust's engine) next to the row.
 7. **Highlight anchoring is O(H·N·M)** (`highlights.rs:62-124`). If highlights return, build the normalized text buffer once.
 8. **The selection toolbar only reacts to `mouseup`** (`reader.rs:866`), so keyboard and touch selections never get it. Copy toasts also claim success without awaiting the clipboard (`util.rs:143-147`).
 9. **The external-link warning has gaps.** It only covers links in the article body (`reader.rs:254-266`), not the title, author or "Original post" links. Its state lives in a `thread_local`.
@@ -614,22 +614,22 @@ Rows: missing 1, present 4
 | Feature | Legacy ref | Status | Rebuild ref / what is missing | Server on rebuild |
 |---|---|---|---|---|
 | Search box over the list (`/`; placeholder "Search in {list}" / "Search everything"; Esc clears and returns to the list) | timeline.rs:96-102, 675-694; state.rs:1077-1098 | **present** | Timeline.tsx:332-383 (debounced live search, generic placeholder, clear button) |  |
-| Search follows the list on screen (ADR 0013) | state.rs:927-949, 975-979 | **present** | state.ts:146-153 (smart folders don't combine with words; legacy did) |  |
+| Search follows the list on screen (ADR 0013) | state.rs:927-949, 975-979 | **present** | state.ts (a search narrows smart folders too, as legacy did; B9) | `GET /api/v1/entries?smart_folder_id=…&q=` |
 | Search words trimmed and capped | state.rs:2005-2010 | **present** | state.ts:145, 167; `maxLength={200}` |  |
 | Result snippets with highlighted matches | state.rs:996-1000; timeline.rs:803-805, 877-878 | **missing** |  | no endpoint (EntrySummary has no snippet) |
 | Changing view/list ends the search and clears the selection | state.rs:1084-1121 | **present** | Navigation drops `?q`/`?entry` (state.ts:167-170) |  |
 
 ### rules/smart folders/collections
 
-Rows: excluded 9, later-5 2, later-6 1, missing 20, partial 9, present 42
+Rows: excluded 9, later-5 2, later-6 1, missing 2, present 69
 
 #### Rules, smart folders, lists
 
 | Feature | Legacy ref | Status | Rebuild ref / what is missing | Server on rebuild |
 |---|---|---|---|---|
-| Rules list with summary ("N actions · new entries", "Off · …"), select a rule | rules.rs:54-66, 333-348 | **partial** | features/rules/RulesSettings.tsx:291-305 shows name + On/Off only, no action count | `GET /api/v1/rules` |
+| Rules list with summary ("N actions · new entries", "Off · …"), select a rule | rules.rs:54-66, 333-348 | **present** | features/rules/RulesSettings.tsx `RuleRow`: name, "Actions: N · new entries", "Off · …" (B9) | `GET /api/v1/rules` |
 | Empty state explaining rules | rules.rs:350-352 | **present** | RulesSettings.tsx:306-308 (`rules.none`), :282 (`rules.hint`) | — |
-| New rule (defaults to "mark as read") | rules.rs:18-25, 331 | **present** | RulesSettings.tsx:309-311 (no default action; save asks for one, :111-114) | `POST /api/v1/rules` |
+| New rule (defaults to "mark as read") | rules.rs:18-25, 331 | **present** | features/rules/RuleEditor.tsx `draftOf`: a new rule starts with Mark as read (B9) | `POST /api/v1/rules` |
 | Rule name, on/off switch | rules.rs:435-440 | **present** | RulesSettings.tsx:145-161 | — |
 | Trigger "a new entry arrives" | rules.rs:443-449 | **present** | Implicit (rules run on new entries, ADR 0015:29-31) | — |
 | Trigger "I star an entry" | rules.rs:63, 449 | **excluded** | ADR 0015:39-40 drops the "when starred" trigger | — |
@@ -643,64 +643,64 @@ Rows: excluded 9, later-5 2, later-6 1, missing 20, partial 9, present 42
 | Condition field: Feed URL | types/rules.rs:70 | **present** | ConditionEditor.tsx:17 | — |
 | Condition field: Site URL | types/rules.rs:71 | **present** | ConditionEditor.tsx:18 | — |
 | Condition field: Folder (any depth) | types/rules.rs:72 | **present** | ConditionEditor.tsx:19 | — |
-| Condition field: View (dropdown of views) | rules.rs:628-632 | **partial** | ConditionEditor.tsx:20, but value is free text (must type `articles` or `0`-`5`) | — |
-| Condition field: Status (Unread / Read / Starred / Not starred dropdown) | rules.rs:633-638 | **partial** | ConditionEditor.tsx:21, value is free text | — |
-| Condition field: Number of media items (number input) | rules.rs:639-642 | **partial** | ConditionEditor.tsx:22, text input | — |
-| Condition field: Audio/video length in seconds (number input) | types/rules.rs:76 | **partial** | ConditionEditor.tsx:23, text input | — |
-| Operators per field kind (text: contains, not contains, is, is not, regex; number: is, is not, >, <; view: is, is not; status: is) and reset on field change | types/rules.rs:105-140; rules.rs:650-662 | **partial** | ConditionEditor.tsx:26-34, 78-84: all 7 operators offered for every field, nothing resets; server 422 is the only check | — |
-| Value placeholder "regular expression" / "text" | rules.rs:644 | **missing** | ConditionEditor.tsx:85-90 has no placeholder | — |
+| Condition field: View (dropdown of views) | rules.rs:628-632 | **present** | features/rules/ConditionEditor.tsx `ValueInput`: list of views (B9) | — |
+| Condition field: Status (Unread / Read / Starred / Not starred dropdown) | rules.rs:633-638 | **present** | features/rules/ConditionEditor.tsx `ValueInput`: Unread / Read / Starred / Not starred (B9) | — |
+| Condition field: Number of media items (number input) | rules.rs:639-642 | **present** | features/rules/ConditionEditor.tsx: number input, checked before save (`conditions.ts` `rowProblem`) (B9) | — |
+| Condition field: Audio/video length in seconds (number input) | types/rules.rs:76 | **present** | features/rules/ConditionEditor.tsx: number input with a "seconds" placeholder (B9) | — |
+| Operators per field kind (text: contains, not contains, is, is not, regex; number: is, is not, >, <; view: is, is not; status: is) and reset on field change | types/rules.rs:105-140; rules.rs:650-662 | **present** | features/rules/conditions.ts `KIND_OPS`/`withField`: only the field's operators, operator and value reset when the kind changes; folder and feed fields suggest names and addresses from the library (B9) | — |
+| Value placeholder "regular expression" / "text" | rules.rs:644 | **present** | features/rules/conditions.ts `placeholderFor` (regex, text, seconds, a number) (B9) | — |
 | Action: Mark as read (silence) | rules.rs:44 | **present** | RulesSettings.tsx:32 | — |
 | Action: Star | rules.rs:45 | **present** | RulesSettings.tsx:33 | — |
 | Action: Add to Read later | rules.rs:46 | **present** | RulesSettings.tsx:34 | — |
 | Action: Hide from every list | rules.rs:47 | **present** | RulesSettings.tsx:35 | — |
 | Action: Notify me | rules.rs:50 | **present** | RulesSettings.tsx:36 (in-app toast only, see notifications) | — |
-| Action: Fetch the full article | rules.rs:48 | **missing** | No such action in RulesSettings.tsx or the `Action` schema | no endpoint (Action schema has no `full_text`; `POST /api/v1/entries/{id}/fulltext` exists per entry) |
-| Action: Open the website instead (source content) | rules.rs:49 | **missing** | Not in RulesSettings.tsx or `Action` | no endpoint |
+| Action: Fetch the full article | rules.rs:48 | **present** | features/rules/RuleEditor.tsx; queued on arrival by the refresh worker (server/src/refresh.rs `queue_full_text`), and the reader opens it in full text (`Entry.open_mode`) (B9) | `Action` `full_text` |
+| Action: Open the website instead (source content) | rules.rs:49 | **present** | features/rules/RuleEditor.tsx; `Entry.open_mode = website` when served, and the reader shows "Open the website" / "Read here" first (features/rules/openMode.tsx; no in-reader frame, see the website-view row) (B9) | `Action` `open_website` |
 | Action: Summarize with AI | rules.rs:51 | **later (5)** | — | no endpoint |
 | Action: Translate with AI (target language) | rules.rs:514-537 | **later (5)** | — | no endpoint |
 | Action: Send to webhooks (URLs, JSON POST) | rules.rs:538-561 | **excluded** | ADR 0015:39-40 drops webhooks and integration actions | — |
 | Action: Rewrite text: where (title & body / title / body), find, replace (empty removes), regex with `$1` | rules.rs:498-513, 674-716 | **present** | RulesSettings.tsx:179-235 (applied at serve time, ADR 0015:21-26) | — |
-| Remove one rewrite row | rules.rs:709-713 | **missing** | RulesSettings.tsx has no remove button (an empty "Find" is dropped on save, :109) | — |
+| Remove one rewrite row | rules.rs:709-713 | **present** | features/rules/RuleEditor.tsx (× per rewrite) (B9) | — |
 | Notification-permission hint and "Allow" in the rule editor when Notify is on | rules.rs:432, 486-497 | **later (6)** | Rebuild never asks for permission | no endpoint needed |
-| Test on recent entries: "Matches N of the last M entries" + sample titles | rules.rs:194-202, 372-380, 385 | **missing** | RulesSettings.tsx never calls the test endpoint | `POST /api/v1/rules/test` exists but tests one entry (`entry_id`), not recent entries |
-| Run on existing (newest 5,000), with confirm, disabled until saved; "Applied to N of M" toast; reload tree and list | rules.rs:204-230, 386-387 | **partial** | RulesSettings.tsx:132-142, 241-244 runs without a confirmation and while the form has unsaved edits | `POST /api/v1/rules/{id}/run` |
+| Test on recent entries: "Matches N of the last M entries" + sample titles | rules.rs:194-202, 372-380, 385 | **present** | features/rules/RuleEditor.tsx `usePreview`: live while editing (debounced), with up to five matching titles; the server's regex errors are shown next to their row (B9) | `POST /api/v1/rules/preview` (newest 1–1,000 in scope, 60 a minute) |
+| Run on existing (newest 5,000), with confirm, disabled until saved; "Applied to N of M" toast; reload tree and list | rules.rs:204-230, 386-387 | **present** | features/rules/RuleEditor.tsx `run`: confirmAction first, disabled while there are unsaved changes, "Checked N; M matched" toast, reloads lists and counts (B9) | `POST /api/v1/rules/{id}/run` |
 | Save rule | rules.rs:163-192 | **present** | RulesSettings.tsx:104-131 | `POST /api/v1/rules`, `PUT /api/v1/rules/{id}` |
-| Edit conflict (409): "Load the latest" / "Save mine anyway" | rules.rs:167-169, 188, 364-370 | **partial** | RulesSettings.tsx:129 only shows `rules.stale` | `PUT /api/v1/rules/{id}` (409 via `updated_at`) |
+| Edit conflict (409): "Load the latest" / "Save mine anyway" | rules.rs:167-169, 188, 364-370 | **present** | features/rules/RuleEditor.tsx: "Load the latest" / "Save mine anyway" (B9) | `PUT /api/v1/rules/{id}` (409 via `updated_at`) |
 | Delete rule with confirm; "Discard" for an unsaved new rule | rules.rs:232-252, 382 | **present** | RulesSettings.tsx:245-266, Cancel :268 | `DELETE /api/v1/rules/{id}` |
-| Confirm before discarding unsaved changes (switching rule, Esc, close, backdrop) | rules.rs:138-151, 311-326 | **missing** | RulesSettings.tsx Cancel (:268) drops edits silently | no endpoint needed |
-| Import rules from a JSON file (one rule or an array) | rules.rs:254-291, 354 | **missing** | — | no import endpoint (could loop `POST /api/v1/rules`) |
-| Import rules by pasting from the clipboard | rules.rs:292-300, 355 | **missing** | — | no import endpoint |
-| Export all rules (download `lumen-rules.json`) | rules.rs:356 | **missing** | — | no export endpoint (client could serialise `GET /api/v1/rules`) |
-| Copy one rule as JSON | rules.rs:301-308, 383 | **missing** | — | no endpoint needed |
+| Confirm before discarding unsaved changes (switching rule, Esc, close, backdrop) | rules.rs:138-151, 311-326 | **present** | features/rules/RuleEditor.tsx `leave`: Cancel, Discard, Esc and leaving the page (`useBeforeLeave`) ask with confirmAction (B9) | no endpoint needed |
+| Import rules from a JSON file (one rule or an array) | rules.rs:254-291, 354 | **present** | features/rules/RulesSettings.tsx: every rule checked, per-rule problems listed, nothing imported until all are valid or you import the valid ones (B9) | `POST /api/v1/rules/import` |
+| Import rules by pasting from the clipboard | rules.rs:292-300, 355 | **present** | features/rules/RulesSettings.tsx "Paste" (B9) | `POST /api/v1/rules/import` |
+| Export all rules (download `lumen-rules.json`) | rules.rs:356 | **present** | features/rules/RulesSettings.tsx "Export all" (B9) | `GET /api/v1/rules/export` |
+| Copy one rule as JSON | rules.rs:301-308, 383 | **present** | features/rules/RuleEditor.tsx "Copy as JSON" (B9) | no endpoint needed |
 | Settings › Collections tab (lists, inboxes, smart folders with an explanation) | collections.rs:140-150 | **present** | Lists and smart folders live in the sidebar instead: features/library/Sidebar.tsx:214-262 | `GET /api/v1/library`, `GET /api/v1/smart-folders` |
 | Collapsible Lists / Inboxes / Smart folders sections, state remembered | collections.rs:74-100 | **missing** | Sidebar.tsx:214-251 section heads are not collapsible | no endpoint needed |
 | Collection row: icon by view, title, unread count, click opens it | collections.rs:102-130, 157-163 | **present** | Sidebar.tsx:252-262 (lists), :225-238 (smart folders) | — |
 | Smart folder unread count | collections.rs:174 (always 0) | **present** | Sidebar.tsx:227-234, approximate counts marked (`atLeast`) | `GET /api/v1/smart-folders/counts` |
-| Context menu per list / smart folder (right-click or "More actions") | collections.rs:123-126, 178-218 | **partial** | Sidebar.tsx:236, 260 have an edit button only (edit, delete and copy link live in the dialog) | — |
-| Copy list ID | collections.rs:187 | **missing** | — | no endpoint needed |
+| Context menu per list / smart folder (right-click or "More actions") | collections.rs:123-126, 178-218 | **present** | features/library/menus.ts `listMenu` (mark read, edit, copy ID, copy link, open page, delete) and `smartFolderMenu` (B5, B9) | — |
+| Copy list ID | collections.rs:187 | **present** | features/library/menus.ts `listMenu` (B9; the palette has it too) | no endpoint needed |
 | Copy public link | collections.rs:189 | **present** | features/library/ListDialog.tsx:141-149 | — |
-| Open public page | collections.rs:190 | **missing** | ListDialog.tsx:139 shows the URL as `<code>`, not a link | no endpoint needed |
+| Open public page | collections.rs:190 | **present** | features/library/ListDialog.tsx and menus.ts `listMenu` (B9) | no endpoint needed |
 | Delete list (confirm: feeds stay subscribed); leave it if open | collections.rs:223-242 | **present** | ListDialog.tsx:172-195 | `DELETE /api/v1/lists/{id}` |
 | New / edit list dialog: title, description, layout (view) | collections.rs:323-405 | **present** | ListDialog.tsx:95-114 | `POST /api/v1/lists`, `PATCH /api/v1/lists/{id}` |
-| List image URL | collections.rs:340-345, 405 | **missing** | — | no endpoint (no `image` in `List` / `ListPatchBody`) |
+| List image URL | collections.rs:340-345, 405 | **present** | features/library/ListDialog.tsx (https only, preview); shown on the public page, RSS `<image>` and JSON Feed `icon` (B9) | `image_url` on lists (migration 0012) |
 | Make list public (toggle) | collections.rs:407-411 | **present** | ListDialog.tsx:131-134 | `PATCH /api/v1/lists/{id}` (`is_public`) |
-| Custom public address (slug) with live URL preview | collections.rs:412-418 | **missing** | Rebuild gives an unguessable slug with "New link" (features/library/ListDialog.tsx:150-162); docs/ARCHITECTURE.md:100 describes the link as unguessable, but no ADR/blueprint line drops custom slugs, so this needs a decision rather than counting as excluded | `POST /api/v1/lists/{id}/slug` |
-| Pick the list's feeds (checkbox per subscription), count in heading | collections.rs:419, 434-447 | **present** | ListDialog.tsx:115-130 (no count) | `POST /api/v1/lists/{id}/feeds`, `DELETE /api/v1/lists/{id}/feeds/{feed_id}` |
-| Filter feeds in the picker | collections.rs:421, 440 | **missing** | — | no endpoint needed |
-| Add a whole folder's feeds to a list | collections.rs:48-70, 422-432 | **missing** | — | `POST /api/v1/lists/{id}/feeds` takes many ids |
+| Custom public address (slug) with live URL preview | collections.rs:412-418 | **present** | features/library/ListDialog.tsx: `/l/<address>` with live preview and a suggestion from the title, checked as you type (features/library/share.ts); a change asks first; the random link keeps working (owner decision: port) (B9) | `PUT /api/v1/lists/{id}/address` (shape, reserved words, unique; migration 0012) |
+| Pick the list's feeds (checkbox per subscription), count in heading | collections.rs:419, 434-447 | **present** | features/library/ListDialog.tsx (count in the heading) (B9) | `POST /api/v1/lists/{id}/feeds`, `DELETE /api/v1/lists/{id}/feeds/{feed_id}` |
+| Filter feeds in the picker | collections.rs:421, 440 | **present** | features/library/ListDialog.tsx (B9) | no endpoint needed |
+| Add a whole folder's feeds to a list | collections.rs:48-70, 422-432 | **present** | features/library/ListDialog.tsx "Add a folder's feeds…" (subfolders included) (B9) | `POST /api/v1/lists/{id}/feeds` takes many ids |
 | Add / remove the feed to a list from the feed's context menu ("Added to “list”") | collections.rs:282-311 | **missing** | Only ListDialog.tsx edits membership | `POST /api/v1/lists/{id}/feeds`, `DELETE /api/v1/lists/{id}/feeds/{feed_id}` |
-| Open the list after save, "List saved/created" toast | collections.rs:383-391 | **present** | ListDialog.tsx:80-82 (no toast) | — |
+| Open the list after save, "List saved/created" toast | collections.rs:383-391 | **present** | features/library/ListDialog.tsx ("List saved" / "List created") (B9) | — |
 | Public list page (feeds, recent entries) | collections.rs:27-29, 409; crates/api/src/collections.rs:340 | **present** | features/public/PublicList.tsx:14-159, route `/l/:slug` (App.tsx:125); adds paging and "Follow all" | `GET /api/v1/public/lists/{slug}`, `POST …/subscribe` |
 | Public list as RSS | collections.rs:409 | **present** | PublicList.tsx:84-86 | `GET /api/v1/public/lists/{slug}/feed.xml` |
-| Public list as JSON Feed | collections.rs:409; crates/api/src/collections.rs:340 | **missing** | — | no endpoint |
+| Public list as JSON Feed | collections.rs:409; crates/api/src/collections.rs:340 | **present** | features/public/PublicList.tsx "JSON Feed" (B9) | `GET /api/v1/public/lists/{slug}/feed.json` (JSON Feed 1.1); short links `/l/{slug}/feed.json`, `/feed.xml`, `/opml` |
 | Public list as OPML | collections.rs:409 | **present** | PublicList.tsx:87-89 | `GET /api/v1/public/lists/{slug}/opml` |
 | New / edit smart folder: name | collections.rs:594-648 | **present** | features/rules/SmartFolderDialog.tsx:76-79 (adds "Show inside" parent folder, :80-83) | `POST /api/v1/smart-folders`, `PUT /api/v1/smart-folders/{id}` |
-| Smart folder: search words | collections.rs:649-650 | **missing** | — | no endpoint (`SmartQuery` has no search field; a "content contains" condition is the workaround) |
+| Smart folder: search words | collections.rs:649-650 | **present** | features/rules/SmartFolderDialog.tsx "Search words" (B9) | `SmartQuery.search` |
 | Smart folder: from the last N days | collections.rs:651-652 | **present** | SmartFolderDialog.tsx:107-110 | — |
 | Smart folder: view | collections.rs:653-656 | **present** | SmartFolderDialog.tsx:90-102 | — |
 | Smart folder: in folder | collections.rs:657-662 | **present** | SmartFolderDialog.tsx:103-106 | — |
-| Smart folder: unread only (default on for new) | collections.rs:608-611, 664-665 | **present** | SmartFolderDialog.tsx:86-89 (default off) | — |
-| Smart folder: rule conditions ("And matching") | collections.rs:666-667 | **present** | SmartFolderDialog.tsx:112 (same ConditionEditor gaps as above) | — |
+| Smart folder: unread only (default on for new) | collections.rs:608-611, 664-665 | **present** | features/rules/SmartFolderDialog.tsx (on for new ones) (B9) | — |
+| Smart folder: rule conditions ("And matching") | collections.rs:666-667 | **present** | features/rules/SmartFolderDialog.tsx (typed ConditionEditor) (B9) | — |
 | Open smart folder after save | collections.rs:635-638 | **present** | SmartFolderDialog.tsx:63 | — |
 | Delete smart folder | collections.rs:267-280 | **present** | SmartFolderDialog.tsx:118-143 (adds a confirm) | `DELETE /api/v1/smart-folders/{id}` |
 | Inboxes section, new inbox, open inbox | collections.rs:164-170 | **excluded** | ADR 0015:39-40 drops inboxes; blueprint §4 drops inbox webhooks | — |

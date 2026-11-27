@@ -63,8 +63,9 @@ phase).
 | Reader toolbar and view tab editors (show, hide, reorder); Spotlight keyword and regex highlighting; custom CSS with safe mode (`?safe`); reset this device | | ✅ |
 | Views: Articles, Social, Pictures, Videos (Shorts filter), Audio | ✅ | ✅ (grids, social cards, lightbox, video players, podcast player, transcripts) |
 | Search (Postgres full text; Chinese and Japanese by substring), following the list on screen | ✅ | ✅ |
-| Rules (mark read, star, later, hide, notify, rewrite), smart folders | ✅ | ✅ |
-| Lists with public share links, RSS and OPML; follow a shared list | ✅ | ✅ |
+| Rules (mark read, star, later, hide, notify, rewrite, fetch full text, open the website), smart folders with search words | ✅ | ✅ |
+| Rule editor: typed condition inputs, live "matches N of the last M entries" preview, import / export / copy as JSON, confirmations for run-on-existing and unsaved changes | ✅ | ✅ |
+| Lists with public share links and an address of the owner's choosing (`/l/<address>`), a picture, RSS, JSON Feed and OPML; follow a shared list | ✅ | ✅ |
 
 ## Later
 

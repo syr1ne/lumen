@@ -158,15 +158,30 @@ reclaimed after ten minutes.
   user: read, star, read later and hide write that user's `entry_states`
   (`hidden_at` keeps an entry out of lists and counts but still opens by
   id); rewrites are applied when the entry is served to that user and are
-  never stored (so search sees the original); notify sends a live event.
+  never stored (so search sees the original); notify sends a live event;
+  "fetch full text" queues the shared article fetch on arrival, and with
+  "open the website" it sets the entry's `open_mode` when served to that
+  user (the reader then opens full text, or offers the website first).
+  The editor previews conditions on the user's newest entries in scope
+  (`POST /rules/preview`: at most 1,000 entries, 60 previews a minute per
+  account), and rules move between accounts as JSON (`GET /rules/export`,
+  `POST /rules/import`, every rule checked and reported on its own).
   See [ADR 0015](ADR/0015-rules-and-lists-on-shared-feeds.md).
-- **Smart folders** are saved queries: simple parts narrow in SQL, rule
-  conditions are checked by the rules engine scanning at most 5,000 rows a
-  page; counts are bounded and say when they are approximate.
+- **Smart folders** are saved queries: simple parts and search words
+  narrow in SQL (the same search as the search box), rule conditions are
+  checked by the rules engine scanning at most 5,000 rows a page; counts
+  are bounded and say when they are approximate. A search typed in a smart
+  folder narrows it further.
 - **Lists** are a user's sets of feeds with their own timeline. A public
-  list has an unguessable link (`/l/{slug}`) to a read-only page, an RSS
-  feed and OPML; it shows no owner data, answers unknown and private links
-  alike, is rate-limited per address and cacheable for five minutes.
+  list has an unguessable link (`/l/{slug}`) and, if its owner chooses one,
+  an address of their own (`/l/{address}`: 3-40 lower-case letters, digits
+  and single hyphens, reserved words refused, unique across lists' chosen
+  and random addresses; changing it retires the old one; migration 0012).
+  Either leads to a read-only page, an RSS feed, a JSON Feed 1.1 and OPML
+  (`/api/v1/public/lists/{slug}/…`; `/l/{slug}/feed.xml`, `/feed.json` and
+  `/opml` redirect there), with the list's https picture. It shows no owner
+  data, answers unknown and private links alike, is rate-limited per
+  address and cacheable for five minutes.
 
 ### UI preferences
 
