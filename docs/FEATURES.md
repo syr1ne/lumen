@@ -30,7 +30,8 @@ phase).
 | Shared feeds (fetched once for all followers) | ✅ | |
 | Adaptive refresh, ETag / Last-Modified, backoff, per-host limits | ✅ | |
 | Manual refresh | ✅ | ✅ |
-| Full-text extraction, image proxy | ⏳ 4 | ⏳ 4 |
+| Full-text extraction (fetched once, shared), image proxy | ✅ | ✅ |
+| Entries update in place when a feed edits them | ✅ | |
 
 ## Reading
 
@@ -40,10 +41,10 @@ phase).
 | Reader, read / star / read later, mark all read | ✅ | ✅ |
 | Live updates (SSE) | ✅ | ✅ |
 | Keyboard shortcuts, command palette, themes, layouts (three-pane, wide, phone; sidebar side) | | ✅ |
-| Views: Articles, Social, Pictures, Videos (Shorts filter), Audio | ⏳ 4 | ⏳ 4 |
-| Search (Postgres full text) | ⏳ 4 | ⏳ 4 |
-| Rules / actions, smart folders | ⏳ 4 | ⏳ 4 |
-| Lists with public share links | ⏳ 4 | ⏳ 4 |
+| Views: Articles, Social, Pictures, Videos (Shorts filter), Audio | ✅ | ✅ (grids, social cards, lightbox, video players, podcast player, transcripts) |
+| Search (Postgres full text; Chinese and Japanese by substring), following the list on screen | ✅ | ✅ |
+| Rules (mark read, star, later, hide, notify, rewrite), smart folders | ✅ | ✅ |
+| Lists with public share links, RSS and OPML; follow a shared list | ✅ | ✅ |
 
 ## Later
 

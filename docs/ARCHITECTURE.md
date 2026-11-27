@@ -77,6 +77,30 @@ reclaimed after ten minutes.
     refused.
 - **Housekeeping** (hourly): removes expired sessions and feeds nobody follows.
 
+### Search, rules, smart folders, lists (Phase 4)
+
+- **Search**: a generated `tsvector` ('simple' configuration: title A,
+  author and summary B, content text C) with a GIN index, queried with
+  `websearch_to_tsquery`. Chinese, Japanese and Korean have no spaces, so
+  queries with those characters also match substrings of title and summary
+  (`pg_trgm` GIN indexes). A search narrows the list on screen (ADR 0013)
+  and keeps its order, so keyset paging still works.
+- **Rules** belong to a user and run when a refresh stores new entries
+  (`refresh.rs`): one pass per subscriber that has rules, with compiled
+  rules cached per user. Because entries are shared, rule effects are per
+  user: read, star, read later and hide write that user's `entry_states`
+  (`hidden_at` keeps an entry out of lists and counts but still opens by
+  id); rewrites are applied when the entry is served to that user and are
+  never stored (so search sees the original); notify sends a live event.
+  See [ADR 0015](ADR/0015-rules-and-lists-on-shared-feeds.md).
+- **Smart folders** are saved queries: simple parts narrow in SQL, rule
+  conditions are checked by the rules engine scanning at most 5,000 rows a
+  page; counts are bounded and say when they are approximate.
+- **Lists** are a user's sets of feeds with their own timeline. A public
+  list has an unguessable link (`/l/{slug}`) to a read-only page, an RSS
+  feed and OPML; it shows no owner data, answers unknown and private links
+  alike, is rate-limited per address and cacheable for five minutes.
+
 ### Live updates
 
 `GET /api/v1/events` is a per-user Server-Sent Events stream. Events name what

@@ -7,7 +7,8 @@
 > [blueprint](docs/REBUILD-BLUEPRINT.md), [ARCHITECTURE](docs/ARCHITECTURE.md)
 > and [FEATURES](docs/FEATURES.md).
 >
-> **Status:** Phases 1 to 3 are in place. `apps/server` runs accounts,
+> **Status:** Phases 1 to 4 are in place (views and media, search, rules,
+> smart folders, lists and public sharing included). `apps/server` runs accounts,
 > feeds, folders, entries, refresh, SSE and the OpenAPI contract (see
 > [apps/server/README.md](apps/server/README.md)); `apps/web` is the core
 > reader (sign-in, sidebar, timeline, reader, settings, OPML, shortcuts,
