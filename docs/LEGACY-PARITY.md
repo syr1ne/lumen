@@ -6,6 +6,7 @@ Every user-facing feature of the legacy frontend (`main`, tag `legacy-v0`) and i
 - **Rebuild** = branch `rebuild` at commit `e947e77`: `apps/web/src/**`, `apps/desktop/src/**`, `apps/server/openapi.json`, `apps/web/locales/en.json`.
 - **Batch B8 (accounts and admin)** moved the accounts/auth rows and most admin rows, including the Phase 6 user management, to present; the whole-database backup is excluded by the owner decision (`pg_dump` plus the per-user export).
 - **Since this inventory:** the grid redesign (`f22183e`) added the view strip with per-view counts, the live/offline mark and the sidebar side toggle, so those three rows are now present. Batch B1 (keyboard and commands) moved 56 rows to present and updated the counts below. Batch B2 (timeline and views) moved 32 more to present (timeline, the commands that waited for its features, History, undo). Batch B4 (media) moved 44 rows to present (the player, transcripts, video, the lightbox, and their keys). Batch B3 (reader) moved 35 more (the reader's extras, quick look, the selection toolbar, the link warning, and their keys); the website view (`w`) is partial: it opens the browser, because both CSPs frame only video players.
+- **Batch B13 (misc and the sweep)** moved 68 rows to present: legacy URL redirects, the crash screen, first-run hints, Settings › About, resizable panes, the reconnecting banner, error toasts, the entry right-click menu, lists in the feed menu, inline rename, re-fetch with a result, per-folder order and Pictures layout (migration 0015), compact notifications, card details, the reader's picture grid and the feed health list. Rows left are listed with their reasons in the rows themselves.
 - **Statuses:**
   - **present**: the rebuild does it.
   - **partial**: the rebuild does part of it (the row says what's missing).
@@ -22,36 +23,36 @@ Every user-facing feature of the legacy frontend (`main`, tag `legacy-v0`) and i
 
 | Status | Rows |
 |---|---|
-| present | 534 |
-| partial | 56 |
-| missing | 41 |
+| present | 602 |
+| partial | 17 |
+| missing | 12 |
 | excluded | 28 |
 | later (Phase 5) | 94 |
 | later (Phase 6) | 20 |
 | later (unscheduled: drag-and-drop) | 4 |
 | **total** | **777** |
 
-Leaving out excluded and later rows, the Phase 2-4 surface (plus the Phase 6 admin rows B8 ported) is 631 rows: 534 present (85%), 56 partial (9%) and 41 missing (6%).
+Leaving out excluded and later rows, the Phase 2-4 surface (plus the Phase 6 admin rows B8 ported) is 631 rows: 602 present (95%), 17 partial (3%) and 12 missing (2%).
 
 | Area | present | partial | missing | excluded | later |
 |---|---|---|---|---|---|
 | accounts/auth | 14 | – | – | – | – |
-| sidebar/library (incl. feed manager, menus, edit dialogs) | 77 | 9 | 4 | 1 | 7 (5: 2, 6: 1, unsched: 4) |
+| sidebar/library (incl. feed manager, menus, edit dialogs) | 88 | 1 | 1 | 1 | 7 (5: 2, 6: 1, unsched: 4) |
 | subscribing & discovery | 35 | – | – | 1 | – |
-| timeline/views | 50 | 9 | 4 | – | – |
-| reader | 38 | 4 | – | – | – |
-| media/player | 38 | 5 | – | – | – |
+| timeline/views | 62 | – | 1 | – | – |
+| reader | 40 | 2 | – | – | – |
+| media/player | 41 | 2 | – | – | – |
 | search | 4 | – | 1 | – | – |
-| rules/smart folders/collections | 69 | – | 2 | 9 | 3 (5: 2, 6: 1) |
+| rules/smart folders/collections | 71 | – | – | 9 | 3 (5: 2, 6: 1) |
 | highlights/annotations | 7 | – | – | – | – |
 | AI | – | – | 1 | 1 | 80 (5) |
 | notifications/push/offline (incl. live updates) | 8 | 4 | 6 | 2 | 18 (5: 2, 6: 16) |
-| settings/appearance | 30 | 2 | – | – | – |
-| keyboard/commands/palette | 94 | 9 | 3 | 4 | 6 (5) |
+| settings/appearance | 32 | – | – | – | – |
+| keyboard/commands/palette | 103 | 3 | – | 4 | 6 (5) |
 | desktop shell | 31 | 1 | – | 2 | 1 (5) |
 | integrations | – | – | – | 6 | – |
 | admin | 17 | 3 | 2 | 1 | 2 (6) |
-| misc (app shell, routing, onboarding, about, toasts) | 22 | 10 | 18 | 1 | 1 (5) |
+| misc (app shell, routing, onboarding, about, toasts) | 49 | 1 | – | 1 | 1 (5) |
 
 **Server side of the 421 missing or partial rows (approximate, from the "Server on rebuild" column):**
 - **About 104 need new API.** They are listed below.
@@ -128,11 +129,9 @@ Grouped from the "Server on rebuild" column; none of these exist in `apps/server
   - ~~a sort parameter; a read-history scope; `mark-read` returning ids with a list scope and above / below bounds~~ (done in B2: `order`, `history`, `ids`, `list`, `older_than` / `newer_than`);
   - search snippets;
   - playback position and played state.
-- **Refresh:**
-  - refresh for a folder or for everything;
-  - a cache-bypassing re-fetch that returns a result ("N new entries").
+- **Refresh (done in B5 and B13):** ~~refresh for a folder or for everything~~ (`POST /refresh`); ~~a cache-bypassing re-fetch that returns a result~~ (`?force=true` and the `feed_refreshed` event).
 - **Subscription fields:** refresh interval, paused, fetch full text on arrival, hide from All. Mute notifications is Phase 6, and per-feed AI is Phase 5.
-- **Folder fields:** icon, colour, default view, sort, interval, full text, hide from All, pictures layout. Also a delete-folder-and-feeds mode, and (optionally) a server-side collapsed state.
+- **Folder fields:** icon, colour, default view, sort, interval, full text, hide from All, pictures layout (sort and pictures layout done in B13, migration 0015). Also a delete-folder-and-feeds mode, and (optionally) a server-side collapsed state.
 - **Library:** feed stats (posts per week, latest entry) and bulk subscription operations.
 - **Discovery (done in batch B6):** `POST /discover/preview`, `GET /rsshub/routes`, `POST /opml/preview` (file or URL) and `POST /opml/import` (include list), `GET /opml` options (folder, layout, rsshub), `POST /scrape/preview` and `/scrape/subscribe`.
 - **Account:** ~~change email, delete own account, create an API token~~ (done, B8); account language is the synced UI language (B7). (The UI-settings resource exists now: `GET/PUT /api/v1/account/preferences`.)
@@ -171,7 +170,7 @@ Places where the legacy feature was weak and the port can do better. Most items 
 9. **The external-link warning has gaps.** It only covers links in the article body (`reader.rs:254-266`), not the title, author or "Original post" links. Its state lives in a `thread_local`. **Fixed (B3):** one check (`features/reader/links.ts`) covers the body, title, author, the toolbar's and quick look's "Open the original" and `v` / `w`; the pending link is a signal.
 10. **The offline queue loses data.** A 401 wipes queued read/star changes (`sw.js:106-108`), and any 4xx during replay drops the change (`sw.js:162`). The worker only serves the cached shell when `navigator.onLine` is false (`sw.js:216`). It should fall back to the cache whenever a fetch fails. Fix all three in Phase 6.
 11. **Scheduled AI tasks store a fixed UTC offset** (`ai_settings.rs:721-724`), so they shift by an hour at DST. Store an IANA time zone. AI provider extra headers are stored in plain text, while MCP headers are encrypted (`ai_settings.rs:374` vs `:670`).
-12. **Old bookmarks break.** Legacy URLs (`/pictures`, `/articles/feed/3/entry/42`, `…/search/x`; `router.rs:4-7`) now redirect to `/`. Add a small redirect for the legacy path forms.
+12. **Old bookmarks break.** Legacy URLs (`/pictures`, `/articles/feed/3/entry/42`, `…/search/x`; `router.rs:4-7`) now redirect to `/`. Add a small redirect for the legacy path forms. **Done (B13):** `features/layout/legacy.ts` maps them (with their search and open entry) to today's routes.
 13. **Shortcut matching was hard-wired.**
     - `Shift+E` was advertised but never mapped (`commands.rs:498` vs `keys.rs`).
     - The palette listed every feed twice (`palette.rs:186-216, 405-424`).
@@ -193,7 +192,7 @@ Places where the legacy feature was weak and the port can do better. Most items 
     - **New-entries pill:** it shows for a new entry in any feed, without a count, even though the event carries `feed_id` and `count` (`events.ts:72`). **Fixed (B2):** the pill counts arrivals for the list on screen since it loaded.
     - **Images:** favicons skip the image-proxy preference and have no `onError` fallback (`Sidebar.tsx:92-100`).
     - **Folder picker:** it offers a folder's own subfolders as its parent (`LibraryDialogs.tsx:389`).
-    - **Crashes:** there is no ErrorBoundary or crash screen; legacy had one (`about.rs:257-288`).
+    - **Crashes:** there is no ErrorBoundary or crash screen; legacy had one (`about.rs:257-288`). **Fixed (B13):** `components/CrashScreen.tsx` (Reload, Copy details, safe mode, Report).
 18. **Improvements the rebuild already made; keep them:**
     - images are proxied before insertion (legacy contacted the original hosts first, `reader.rs:167-190`);
     - the reader body isn't re-rendered when an entry is starred or read;
@@ -233,7 +232,7 @@ Rows: present 14
 
 ### sidebar/library
 
-Rows: excluded 1, later-5 2, later-6 1, later-unscheduled 4, missing 4, partial 9, present 77
+Rows: excluded 1, later-5 2, later-6 1, later-unscheduled 4, missing 1, partial 1, present 88
 
 #### Tree, folders, feeds
 
@@ -241,7 +240,7 @@ Rows: excluded 1, later-5 2, later-6 1, later-unscheduled 4, missing 4, partial 
 |---|---|---|---|---|
 | Add-feed button in sidebar header (⌘N) | sidebar.rs:62-65 | **present** | features/library/Sidebar.tsx (button); keys `⌘N` and `n` (registry `app.add`) |  |
 | Search/commands button in sidebar header (opens palette, ⌘K) | sidebar.rs:58-61 | **present** | Sidebar.tsx tool row: palette cell (grid redesign) | n/a (client) |
-| View switcher (6 view tabs, icon, active state, view name label, number key in tooltip) | sidebar.rs:69-87; state.rs:1100-1121 `set_view` | **partial** | Views are plain nav links `/view/N` (Sidebar.tsx:201-213); no tab strip, no number-key switching; switching a view does not re-filter the tree | n/a |
+| View switcher (6 view tabs, icon, active state, view name label, number key in tooltip) | sidebar.rs:69-87; state.rs:1100-1121 `set_view` | **present** | The view strip (`features/layout/Chrome.tsx` ViewStrip: icon, label, active state, count, the number key in the tooltip); `1`-`6` follow the strip's order (registry `view.tab1`…`view.tab6`, B13). Filtering the tree by view is its own row (below) | n/a |
 | Per-view unread indicator on view tabs | sidebar.rs:72-81; state.rs:1974-1990 `unread_by_view` | **present** | Sidebar.tsx:176-181, 210 (shown as counts) |  |
 | "All" = all entries of the current view, with view unread count | sidebar.rs:90-91; state.rs:934 | **present** | `/view/N` links with counts (Sidebar.tsx:204-213) |  |
 | Starred / Read later collections | sidebar.rs:92-93; state.rs:940-941 | **present** | Sidebar.tsx:199-200; state.ts:59-62 |  |
@@ -253,18 +252,18 @@ Rows: excluded 1, later-5 2, later-6 1, later-unscheduled 4, missing 4, partial 
 | New folder (creates "New folder" and starts inline rename) | sidebar.rs:36-51, 102-104 | **present** | Different UX: NewFolderDialog with name + parent (Sidebar.tsx:264-273; LibraryDialogs.tsx:162-202) |  |
 | Expand all / collapse all folders toggle (icon names next action; Shift+E / Shift+C) | sidebar.rs:105-122; state.rs:788-813 | **present** | features/library/Sidebar.tsx (Subscriptions header toggle names the next action) and the options menu (menus.ts `sidebarOptionsMenu`); `Shift+E`/`Shift+C` keys belong to the keyboard batch | n/a |
 | Nested tree: folders, subfolders, feeds, indentation, ARIA tree roles/levels | sidebar.rs:126-135, 313-371 | **present** | Nested `<ul class="tree">` (Sidebar.tsx:121-168, 275-287); no `role=tree`/`treeitem`/`aria-level` semantics |  |
-| Folder expand/collapse, saved on the server (follows you across devices) | state.rs:764-786 | **partial** | Saved per device in localStorage (Sidebar.tsx:19-29) | no endpoint (`FolderPatch` has no `collapsed`) |
+| Folder expand/collapse, saved on the server (follows you across devices) | state.rs:764-786 | **present** | `collapsedFolders` is a synced preference (lib/storage.ts `writePref`; B7 sync), so it follows you to other devices | `/api/v1/account/preferences` |
 | Folder unread roll-up | state.rs:734-762, 1777-1784 | **present** | tree.ts:44-45 |  |
 | View-filtered tree: only feeds of the current view, folders without such feeds hidden (empty folders shown), per-view folder counts | state.rs:1760-1784, 1876-1882, 1943-1955 | **missing** | Tree always shows every subscription regardless of view (tree.ts:24-52) | n/a (client-side; `view_type` is on Subscription) |
 | Feed favicon, proxied, with RSS-glyph fallback when it fails to load | sidebar.rs:227-229, 413-428 | **present** | features/library/Sidebar.tsx `Favicon`: `imageSrc()` (proxy preference) with an `onError` fallback to the RSS glyph | `GET /api/v1/proxy/image` exists |
 | Failing-feed marker and tooltip ("Failing since {time} ago: {error}" / "Last refresh failed") | sidebar.rs:216-226, 326, 361 | **present** | Sidebar.tsx:89, 102-106 ("Last update failed: {error}"; no "since") |  |
-| Unread count badges; setting to hide them (`show_unread_counts`) | sidebar.rs:194, 362, 402 | **partial** | Counts always shown (999+ cap, Sidebar.tsx:31-40); no toggle | n/a (local pref possible) |
+| Unread count badges; setting to hide them (`show_unread_counts`) | sidebar.rs:194, 362, 402 | **present** | Sidebar options menu › Show unread counts (`showUnreadCounts`, synced; Sidebar.tsx `Count`, Chrome.tsx ViewStrip) (B13) | n/a |
 | Subscription sort: manual, name A–Z / Z–A, most / fewest unread (folders and feeds) | state.rs:1786-1795, 1844-1867 | **present** | features/library/tree.ts `buildTree({sort})`: manual, name A–Z / Z–A, most / fewest unread, recently added; options menu, per device (sidebarState.ts) | n/a |
 | Group feeds from the same website inside a folder (collapsible virtual group, "{n} feeds from {host}", summed unread) | state.rs:1894-1934; sidebar.rs:373-411 | **present** | features/library/tree.ts `groupBySite`, Sidebar.tsx `SiteGroupItem` (closed by default, summed unread) | n/a |
 | Hide subscriptions/folders with nothing unread while "Unread" is on | state.rs:1791, 1830, 1881, 1950 | **present** | features/library/tree.ts `buildTree({hideRead})`: an options-menu toggle (not tied to the Unread filter); the open feed or folder stays visible | n/a |
 | Click feed/folder opens its timeline; on phones it then shows the list | sidebar.rs:243-258; state.rs:1073-1075 | **present** | `<A href>` + `setDrawerOpen(false)` (Sidebar.tsx:85-91, 135-140) |  |
 | Cmd/Ctrl-click multi-select of feeds/folders | sidebar.rs:244-251, 324 | **present** | features/library/Sidebar.tsx `selectOnClick` (⌘/Ctrl toggles, Shift selects a range), sidebarState.ts; a selection bar with Actions and Clear; Escape clears | `POST /api/v1/subscriptions/bulk` |
-| Inline rename by double-click (Enter saves, Esc cancels, blur saves; empty feed name restores the feed's own title) | sidebar.rs:330, 356-360, 430-495 | **partial** | Rename only via edit dialogs (LibraryDialogs.tsx:228-247 empty → `null`; 360-377 folders); no inline/double-click rename | `PATCH /api/v1/subscriptions/{id}` (`title`), `PATCH /api/v1/folders/{id}` |
+| Inline rename by double-click (Enter saves, Esc cancels, blur saves; empty feed name restores the feed's own title) | sidebar.rs:330, 356-360, 430-495 | **present** | Double-click a feed or folder (or Rename in its menu): Enter or leaving saves, Escape cancels, an empty feed name restores its own title (Sidebar.tsx `RenameField`, sidebarState `renaming`) (B13) | `PATCH /api/v1/subscriptions/{id}` (`title`), `PATCH /api/v1/folders/{id}` |
 | Right-click context menu on feeds/folders (menu items live in overlays.rs, other slice) | sidebar.rs:296-303 | **present** | components/Menu.tsx (right-click, long-press, menu key / Shift+F10; roving focus; mirror-safe placement); features/library/menus.ts for feeds, folders, smart folders, lists and the selection | n/a |
 | Drag and drop a feed/folder into a folder (middle of a folder row) | sidebar.rs:275-294, 507-525, 551-561 | **later (unscheduled)** | docs/FEATURES.md:29 "reorder by drag: later" (no phase number). Moving works via the edit dialogs' folder select | `PATCH subscriptions/{id}` `folder_id`, `PATCH folders/{id}` `parent_id` |
 | Drag reorder before/after (top/bottom quarter), midpoint sort values | sidebar.rs:562-582, 600-636 | **later (unscheduled)** | docs/FEATURES.md:29 | `sort_order` on both PATCH bodies |
@@ -278,7 +277,7 @@ Rows: excluded 1, later-5 2, later-6 1, later-unscheduled 4, missing 4, partial 
 | Delete folder with 6-second undo; choice "keep feeds" vs "delete feeds too" | state.rs:1636-1663 | **present** | features/library/actions.ts `deleteFolderWithUndo`: "Delete folder" (feeds to the top level) or "Delete folder and its feeds" (confirmed); Undo rebuilds the tree and puts the feeds back | `DELETE /api/v1/folders/{id}?unsubscribe=true`, `POST /api/v1/folders/restore` |
 | Mark a feed or folder as read from the tree, "Marked {n} as read" with Undo | state.rs:1425-1462 | **present** | features/library/menus.ts → `markScopeRead` (features/timeline/actions.ts): "Marked {n} as read" with Undo, which marks exactly the returned ids unread | `POST /api/v1/entries/mark-read` returns `ids` |
 | Refresh current feed / folder / everything, "Refreshing {n} feeds…" toast | state.rs:1464-1488 | **present** | features/library/actions.ts `refreshFeeds` / `refreshSubscription`: folder and feed menus, "Refresh everything" in the options menu, "Refreshing {n} feeds…" toast | `POST /api/v1/refresh` (202 with the count) |
-| Re-fetch ignoring HTTP caches with result ("{n} new entries" / "Feed is up to date" / error) | state.rs:1803-1823 | **partial** | Refresh is fire-and-forget | no endpoint returning a result or bypassing caches |
+| Re-fetch ignoring HTTP caches with result ("{n} new entries" / "Feed is up to date" / error) | state.rs:1803-1823 | **present** | Re-fetch (ignore cache) in the feed menu, the edit dialog, the palette and Settings › Library's feed health: `?force=true`, then a toast from the `feed_refreshed` event (library/actions.ts `refetchSubscription`) (B13) | `POST /api/v1/subscriptions/{id}/refresh?force=true` + `feed_refreshed` event |
 | Coalesce bursts of live events into one tree reload | state.rs:709-723 | **present** | api/events.ts:58-75 (300 ms) |  |
 | Library load failure reported (toast; offline flag) | state.rs:700-705 | **present** | features/library/Sidebar.tsx: an error line with Try again | n/a |
 
@@ -309,13 +308,13 @@ Rows: excluded 1, later-5 2, later-6 1, later-unscheduled 4, missing 4, partial 
 | Folder menu: Mark all as read | overlays.rs:97 | **present** | features/library/menus.ts `folderMenu` | `POST /api/v1/entries/mark-read` (folder) |
 | Folder menu: Refresh (folder's feeds) | overlays.rs:98 | **present** | features/library/menus.ts `folderMenu` | `POST /api/v1/refresh` |
 | Folder menu: Edit folder… | overlays.rs:99 | **present** | Pencil button, EditFolderDialog (LibraryDialogs.tsx:347-422) |  |
-| Folder menu: Rename (inline in the tree) | overlays.rs:100 | **partial** | Name field in the Edit dialog. No inline rename. | `PATCH /api/v1/folders/{id}` |
+| Folder menu: Rename (inline in the tree) | overlays.rs:100 | **present** | menus.ts Rename → inline field (B13) | `PATCH /api/v1/folders/{id}` |
 | Folder menu: New sub-folder (created, expanded, then inline rename) | overlays.rs:101-113 | **present** | features/library/menus.ts: opens New folder with the parent chosen, then expands it (a dialog instead of inline rename) | `POST /api/v1/folders` |
 | Folder menu: Move to… | overlays.rs:114 | **present** | features/library/MoveDialog.tsx | PATCH folders |
 | Feed menu: Mark all as read | overlays.rs:134 | **present** | features/library/menus.ts `feedMenu` |  |
-| Feed menu: Refresh, and Re-fetch (ignore cache) | overlays.rs:135-136 | **partial** | features/library/menus.ts "Refresh now". No cache-bypassing re-fetch with a result | `POST /api/v1/subscriptions/{id}/refresh` |
+| Feed menu: Refresh, and Re-fetch (ignore cache) | overlays.rs:135-136 | **present** | menus.ts "Refresh now" and "Re-fetch (ignore cache)" (with the result as a toast) (B13) | `POST /api/v1/subscriptions/{id}/refresh` (`force`) |
 | Feed menu: Edit feed… | overlays.rs:137 | **present** | Pencil button, EditSubscriptionDialog (LibraryDialogs.tsx:204-345) |  |
-| Feed menu: Rename (inline) | overlays.rs:138 | **partial** | Title field in the Edit dialog. | `PATCH /api/v1/subscriptions/{id}` |
+| Feed menu: Rename (inline) | overlays.rs:138 | **present** | menus.ts Rename → inline field (B13) | `PATCH /api/v1/subscriptions/{id}` |
 | Feed menu: Move to… | overlays.rs:139 | **present** | features/library/MoveDialog.tsx | PATCH subscriptions |
 | Feed menu: Open website | overlays.rs:140 | **present** | features/library/menus.ts (through `safeUrl`) | data present in library |
 | Feed menu: Open feed in browser | overlays.rs:141 | **present** | features/library/menus.ts (through `safeUrl`; not for `rsshub://`) |  |
@@ -323,10 +322,10 @@ Rows: excluded 1, later-5 2, later-6 1, later-unscheduled 4, missing 4, partial 
 | Feed menu: Copy feed ID (toast) | overlays.rs:143 | **present** | features/library/menus.ts | n/a |
 | Feed menu: New list with this feed… (creates the list, then opens its editor) | overlays.rs:151-165 | **present** | features/library/menus.ts `newListWith`: creates the list with the feed, then opens its editor | `POST /api/v1/lists` |
 | Feed menu: Unsubscribe | overlays.rs:167 | **present** | features/library/menus.ts, with Undo |  |
-| Entry right-click menu (Open, Quick look, Play/Pause episode, View images, Star, Read later, Mark read/unread, Save to…, AI Summarize/Translate/custom AI shortcuts, Mark above/below as read, Open in browser, Copy link, Copy title, Go to feed, Delete entry) | overlays.rs:180-273 | **missing** | No entry context menu. Star/read/later/open live on the reader toolbar (Reader.tsx:103-148). AI items are phase 5, Save to is excluded, Delete entry applied to inbox entries only (excluded). | mark-above/below via `POST /api/v1/entries/state` |
+| Entry right-click menu (Open, Quick look, Play/Pause episode, View images, Star, Read later, Mark read/unread, Save to…, AI Summarize/Translate/custom AI shortcuts, Mark above/below as read, Open in browser, Copy link, Copy title, Go to feed, Delete entry) | overlays.rs:180-273 | **present** | features/timeline/entryMenu.ts (B13): Open, Quick look, Play/Pause, View images, Star, Read later, Mark read/unread, Mark above/below as read, Open the original, Copy link, Copy title, Go to the feed. AI items wait for Phase 5; Save to and Delete entry went with inboxes (ADR 0015:39-40) | mark-above/below via `POST /api/v1/entries/state` |
 | Go to feed from an entry | overlays.rs:248-250 | **present** | The reader's breadcrumb links the feed and its folders (reader/Article.tsx) | n/a |
 | Modal shell: title, close button, backdrop click closes | overlays.rs:298-321 | **present** | Dialog.tsx:9-51, native `<dialog>` with focus trap |  |
-| Edit feed: facts header (title, "Powered by RSSHub" chip, "Page to feed" chip, feed URL link, "Checked N ago", "moved from {url}", "Failing since {date}: {error}") | dialogs.rs:117-130 | **partial** | features/library/LibraryDialogs.tsx `FeedFacts`: address, RSSHub chip, "Checked … ago", "Failing since {date}: {error}". No "moved from" or "Page to feed" (no such data) | no previous-url field |
+| Edit feed: facts header (title, "Powered by RSSHub" chip, "Page to feed" chip, feed URL link, "Checked N ago", "moved from {url}", "Failing since {date}: {error}") | dialogs.rs:117-130 | **partial** | features/library/LibraryDialogs.tsx `FeedFacts`: address, RSSHub chip, "Page to feed" chip (B13), "Checked … ago", "Failing since {date}: {error}". No "moved from {url}": the server doesn't keep a feed's previous address | no previous-url field |
 | Edit feed: custom name (placeholder is the feed's title) | dialogs.rs:132 | **present** | LibraryDialogs.tsx:254-257 |  |
 | Edit feed: folder | dialogs.rs:133 | **present** | LibraryDialogs.tsx:258-261 |  |
 | Edit feed: view | dialogs.rs:134-138 | **present** | LibraryDialogs.tsx:262-273 |  |
@@ -341,11 +340,11 @@ Rows: excluded 1, later-5 2, later-6 1, later-unscheduled 4, missing 4, partial 
 | Edit folder: emoji icon | dialogs.rs:243 | **present** | features/library/LibraryDialogs.tsx; shown in the sidebar | `icon` on `PATCH /api/v1/folders/{id}` |
 | Edit folder: colour swatches (8 plus none) | dialogs.rs:165-167, 246-262 | **present** | features/library/LibraryDialogs.tsx `ColorSwatches` (radio inputs; colours are theme tokens in styles/library.css) | `color` |
 | Edit folder: default view for new feeds (sub-folders inherit) | dialogs.rs:265-270 | **present** | features/library/LibraryDialogs.tsx; the add-feed dialog follows it, and the server uses it when `view_type` is left out | `default_view` (inherited) |
-| Edit folder: sort order (inherit / newest / oldest) | dialogs.rs:271-278 | **missing** |  | no endpoint |
+| Edit folder: sort order (inherit / newest / oldest) | dialogs.rs:271-278 | **present** | LibraryDialogs.tsx `DisplaySelect` "Order of entries" (B13) | `entry_order` on folders (migration 0015) |
 | Edit folder: refresh interval (inherits) | dialogs.rs:279-282 | **present** | features/library/LibraryDialogs.tsx | `refresh_interval_secs` (inherited) |
 | Edit folder: fetch full text, hide from All (tri-state, inherited) | dialogs.rs:283, 286 | **present** | features/library/LibraryDialogs.tsx `TriState` | `full_text`, `hide_from_all` (inherited) |
 | Edit folder: AI summary / translation (tri-state) | dialogs.rs:284-285 | **later (5)** | Phase 5 | no endpoint |
-| Edit folder: Pictures layout (inherit / masonry / square grid) | dialogs.rs:287-294 | **missing** |  | no endpoint |
+| Edit folder: Pictures layout (inherit / masonry / square grid) | dialogs.rs:287-294 | **present** | LibraryDialogs.tsx `DisplaySelect` "Pictures layout" (B13) | `pictures_layout` on folders (migration 0015) |
 | "Move to…" picker: filter folders, Top level, hides the moved folder's own sub-folders, moves several items, "Create and move" into a new folder, toast "Moved" | dialogs.rs:303-387 | **present** | features/library/MoveDialog.tsx: filter, top level, hides moved folders' subtrees, several items, "Create and move", "Moved {n}" toast | PATCH subscriptions/folders; `POST /api/v1/folders` |
 
 ### subscribing & discovery
@@ -395,7 +394,7 @@ Rows: excluded 1, present 35
 
 ### timeline/views
 
-Rows: missing 4, partial 9, present 50
+Rows: missing 1, present 62
 
 #### Timeline and views
 
@@ -403,8 +402,8 @@ Rows: missing 4, partial 9, present 50
 |---|---|---|---|---|
 | Pane title: name of the list (per-view "All articles", feed, folder, list, smart folder) | timeline.rs:45-86 | **present** | layout/state.ts:91-110; Timeline.tsx:183-187 |  |
 | Title while searching: "“{query}” in {list}" | timeline.rs:88-94 | **present** | "“{q}” in {list}" (features/timeline/Timeline.tsx header) | |
-| Layout per view: rows (Articles, Audio, Notifications), grid (Videos), grid or masonry (Pictures), flowing posts (Social) | timeline.rs:1-12, 104-119, 380-406 | **partial** | Rows/grids/social cards and masonry Pictures (features/timeline/Timeline.tsx, Cards.tsx); Notifications still use the plain article row | n/a |
-| Which layout: collections/search/Everything use rows; lists use their view; smart folders use their query's view; feeds/folders the current view | state.rs:817-848 | **partial** | Smart folders use their query's view (layout/state.ts `scopeView`); folders always rows | n/a |
+| Layout per view: rows (Articles, Audio, Notifications), grid (Videos), grid or masonry (Pictures), flowing posts (Social) | timeline.rs:1-12, 104-119, 380-406 | **present** | Rows/grids/social cards and masonry Pictures (features/timeline/Timeline.tsx, Cards.tsx); Notifications are compact rows (Cards.tsx `Row compact`, B13) | n/a |
+| Which layout: collections/search/Everything use rows; lists use their view; smart folders use their query's view; feeds/folders the current view | state.rs:817-848 | **present** | layout/state.ts `scopeView`: smart folders their query's view; a folder whose feeds are all one view uses that view, a mixed folder rows (`folderView`, B13). Legacy used the current view mode, which the rebuild's routes don't have | n/a |
 | Virtualised list (only boxes near the viewport rendered) | timeline.rs:7-11, 160-252, 577-594 | **present** | TanStack Virtual (Timeline.tsx:97-110); Social is virtualised too (legacy wasn't) |  |
 | Infinite scroll with keyset pages; duplicates dropped | timeline.rs:490-508; state.rs:1044-1071 | **present** | Timeline.tsx:112-121; queries.ts:64-84 |  |
 | Stale page loads discarded when the list changes | state.rs:266-267, 968-1042 (`list_gen`) | **present** | Query keys per filter (Timeline.tsx:61-66) |  |
@@ -420,40 +419,40 @@ Rows: missing 4, partial 9, present 50
 | All / Unread filter, remembered | timeline.rs:647-651; state.rs:587-591 | **present** | Timeline.tsx:215-223; lib/prefs.ts:31 (per device) |  |
 | Filter, sort, mark-all and refresh hidden in Starred/Read later/History/search | timeline.rs:596-602, 647 | **present** | Timeline.tsx:208-214 |  |
 | Sort newest/oldest toggle (saved) | timeline.rs:603-608, 652-657; state.rs:959-960 | **present** | Header button and `timeline.sort` command; `sortOrder` pref (synced); hidden in collections and search | `GET /api/v1/entries?order=oldest` (keyset cursor both ways, smart folders too) |
-| Per-folder sort override (also for feeds inside) | state.rs:604-620 | **missing** |  | no endpoint (folders have no settings) |
+| Per-folder sort override (also for feeds inside) | state.rs:604-620 | **present** | layout/state.ts `effectiveOrder`: the nearest folder's `entry_order` wins for it, its subfolders and the feeds inside; the sort button and command say when a folder decides (timeline/display.ts) (B13) | `entry_order` on folders (migration 0015) |
 | Mark all as read button (Shift+A) for view/feed/folder/list/inbox | timeline.rs:666-668; state.rs:1123-1133, 1355-1423 | **present** | features/timeline/actions.ts `markAll`: server scope incl. lists, bounded by load time; smart folders and searches mark what is loaded | `POST /api/v1/entries/mark-read` (`list` scope) |
 | Mark all in smart folders / search results marks what's loaded; "Already all read" toast | state.rs:1356-1373, 1392 | **present** | features/timeline/actions.ts `markAll` (loaded entries); "Already all read" toast | |
 | "Marked {n} as read" toast with Undo (restores list and counts) | state.rs:1392-1416, 1572-1593 | **present** | features/timeline/actions.ts + lib/undo.ts: Undo marks exactly the ids the server returned unread (improvement §5.1) | `POST /api/v1/entries/mark-read` returns `ids` |
 | Optimistic mark-all with rollback on failure | state.rs:1379-1384, 1417-1420 | **present** | features/timeline/actions.ts: loaded entries turn read at once; on failure the server's state is refetched | |
 | Mark above / below as read (sort-aware, undo) | state.rs:1535-1600 | **present** | features/timeline/actions.ts `markRelative`, commands `entry.read_above` / `entry.read_below`; by the server's `(sort_at, id)` key, sort-aware (improvement §5.3), with Undo | `POST /api/v1/entries/mark-read` `newer_than` / `older_than` |
-| Refresh button (R) for the current feed/folder/all | timeline.rs:669-671; state.rs:1464-1471 | **partial** | No toolbar button; `r` only refetches client data (commands.ts:72) | only per-subscription `POST subscriptions/{id}/refresh` |
+| Refresh button (R) for the current feed/folder/all | timeline.rs:669-671; state.rs:1464-1471 | **present** | Refresh button in the list's header and `r`: the feed, the folder (with subfolders) or every feed (library/actions.ts `refreshScope`) (B13) | `POST /api/v1/subscriptions/{id}/refresh`, `POST /api/v1/refresh` |
 | "{n} new entries" pill that reloads the list | timeline.rs:696-700; state.rs:268, 1530-1533 | **present** | Counts `entries_added` events for the list on screen since it loaded (features/timeline/grouping.ts `newCount`); smart folders show it without a number | `entries_added` carries `feed_id` and `count` |
-| Pictures: grid vs masonry toggle; folders can override | timeline.rs:627-631; state.rs:861-883 | **partial** | Header toggle, setting and `timeline.masonry` command (virtualised lanes, measured tiles); no per-folder override | folder override: no endpoint |
+| Pictures: grid vs masonry toggle; folders can override | timeline.rs:627-631; state.rs:861-883 | **present** | Header toggle, setting and `timeline.masonry`; a folder's `pictures_layout` wins (timeline/display.ts `effectiveMasonry`) (B13) | `pictures_layout` on folders (migration 0015) |
 | Pictures: images-only toggle (hide captions) | timeline.rs:632-637; views.rs:230-235 | **present** | Captions (title, feed, time) on tiles; "Pictures only" setting hides them (features/timeline/TimelineSettings.tsx) | |
 | Videos: show/hide YouTube Shorts toggle, saved | timeline.rs:639-646; state.rs:593-602, 962-963 | **present** | Timeline.tsx:69-72, 197-207; prefs.ts:35 (client-side filter) |  |
 | Article row: feed name, relative time (full date on hover), title (description fallback), excerpt, thumbnail | timeline.rs:787-895 | **present** | features/timeline/Cards.tsx (full date in the time's tooltip) | |
 | Broken thumbnail hidden | timeline.rs:886-891 | **present** | features/timeline/Cards.tsx `onError` | |
 | Starred and read-later flags on rows | timeline.rs:861-862 | **present** | features/timeline/Cards.tsx `Meta` | |
 | Hover actions on rows: star (S), read later (B), mark read/unread (M) | views.rs:54-71; timeline.rs:892 | **present** | features/timeline/EntryActions.tsx on rows and tiles: shown on hover and keyboard focus, 36 px, labelled toggle buttons | `POST /api/v1/entries/state` |
-| Right-click entry menu (items in overlays.rs, other slice) | views.rs:45-52 | **missing** |  | n/a |
+| Right-click entry menu (items in overlays.rs, other slice) | views.rs:45-52 | **present** | features/timeline/entryMenu.ts on every list card (B13) | n/a |
 | Mark read on hover after a delay (`mark_read_on_hover`, `hover_delay_ms`, real hover only) | timeline.rs:819-839 | **present** | features/timeline/Timeline.tsx (real mouse only; `markReadOnHover`, `hoverDelayMs` prefs) | |
 | Mark read when scrolled past (`mark_read_on_scroll`), batched, counts adjusted | timeline.rs:510-575; state.rs:1490-1528 | **present** | features/timeline/Timeline.tsx sweep + grouping.ts `entriesToMark`, batched, counts adjusted (`markReadOnScroll`) | |
 | Mark read once fully on screen in Social/Pictures (`mark_read_on_render`) | timeline.rs:510-575 | **present** | Same sweep (`markReadOnRender`) | |
 | Click opens the entry in the reader | state.rs:885-895 | **present** | `state.open` → `?entry=` (Timeline.tsx:294; state.ts:168) |  |
 | Audio row: play button on cover, duration, starred flag | views.rs:82-136 | **present** | Cards.tsx:38-94 |  |
 | Audio row: "Played", progress bar, "{time} left" | views.rs:95-103, 125-131 | **present** | timeline/Cards.tsx `Row` (from media/playback.ts `playbackOf`, loaded with `GET /api/v1/playback`) |  |
-| Notification row: compact, feed icon or bell, time on the right | views.rs:140-179 | **partial** | Standard article row | n/a |
-| Picture tile: first image, multi-image count badge, unread dot, caption (title, feed, time) | views.rs:186-246 | **partial** | Image, count badge, unread class (Cards.tsx:140-168); no caption | n/a |
+| Notification row: compact, feed icon or bell, time on the right | views.rs:140-179 | **present** | Cards.tsx `Row compact`: feed icon (or a bell), title, feed, time at the end (B13) | n/a |
+| Picture tile: first image, multi-image count badge, unread dot, caption (title, feed, time) | views.rs:186-246 | **present** | Cards.tsx PictureTile: image, count badge, unread dot, caption (title, feed, time; hidden with "pictures only") | n/a |
 | Picture click opens the lightbox over the whole list's pictures; each slide marks its entry read | views.rs:206-215; state.rs:897-925 | **present** | `openStream` (media/gallery.tsx) from `PictureTile`; `LightboxHost` marks each slide's entry read |  |
 | Picture tile buttons: star, quick look (P) | views.rs:236-243 | **present** | Star, read later, read and quick look on tiles and rows (EntryActions.tsx); `p` | `POST /api/v1/entries/state` |
 | Blurhash placeholders while images load | views.rs:198-203, 224 | **missing** |  | not in schema (media items are untyped objects) |
-| Video card: poster, play badge, duration badge, unread dot, star flag, title, feed, time | views.rs:253-321 | **partial** | Poster, play badge, title, feed, time (Cards.tsx:171-194); no duration, no star flag | n/a |
-| Video hover preview for direct files (`autoplay_video`, 450 ms delay) | views.rs:296-308 | **missing** |  | n/a |
+| Video card: poster, play badge, duration badge, unread dot, star flag, title, feed, time | views.rs:253-321 | **present** | Cards.tsx VideoTile: poster, play badge, duration badge (`videoDurationOf`), star flag, title, feed, time (B13) | n/a |
+| Video hover preview for direct files (`autoplay_video`, 450 ms delay) | views.rs:296-308 | **present** | Cards.tsx VideoTile: a video file plays muted under the mouse after 450 ms when "autoplay videos" is on (`directVideoOf`) (B13) | n/a |
 | Video thumbnail plays in the lightbox video stream; card body opens the entry | views.rs:279-295 | **present** | `VideoTile`: the poster opens the list's videos in the lightbox (`openStream`), the title opens the entry |  |
 | Social card: avatar (author, else feed image) with initial fallback, author, feed name, time, unread dot | views.rs:360-440 | **present** | Cards.tsx:97-118 |  |
 | Social: links inside posts open in a new tab instead of opening the entry | views.rs:342-358, 443 | **present** | `feedHtmlClick` (Cards.tsx:122) |  |
 | Social: long posts clamped with Show more / Show less; auto-expand setting | views.rs:325-340, 397-399, 441, 447-451 | **present** | features/timeline/Cards.tsx `SocialCard` (Show more / Show less, kept while scrolling); `expandSocial` setting | |
-| Social: media grid, or a video poster when there are no images | views.rs:452-455 | **partial** | Up to 4 images with lightbox (Cards.tsx:123-133); no video poster | n/a |
+| Social: media grid, or a video poster when there are no images | views.rs:452-455 | **present** | Cards.tsx SocialCard: up to 4 images ("+N" on the last) with the lightbox, or the video's poster when there are none (B13) | n/a |
 | Social card actions: star, read later, read/unread, open in browser | views.rs:456-471 | **present** | features/timeline/EntryActions.tsx `bar` variant (star, read later, read, open original via `safeUrl`) | |
 | Social card click opens the entry | views.rs:428 | **present** | `social-head` button (Cards.tsx:115-118) |  |
 | Social post without content shows the escaped description | views.rs:383-396 | **present** | `textParagraph(summary)` (Cards.tsx:100-102) |  |
@@ -464,7 +463,7 @@ Rows: missing 4, partial 9, present 50
 |---|---|---|---|---|
 | Optimistic read/unread with rollback and error toast; feed, folder and total unread counts adjusted | state.rs:734-762, 1179-1213 | **present** | queries.ts:109-184 (rollback by refetch) |  |
 | Optimistic star with rollback | state.rs:1215-1235 | **present** | queries.ts:164-184 |  |
-| Read later with rollback; "Saved for later" toast | state.rs:1237-1260 | **partial** | No toast | n/a |
+| Read later with rollback; "Saved for later" toast | state.rs:1237-1260 | **present** | api/queries.ts `toggleEntryFlag`: optimistic, rolled back on error; "Saved for later" / "Removed from Read later" toasts (B13) | n/a |
 | Mark read on open (setting) | state.rs:1268-1270 | **present** | Reader.tsx:70-79; prefs.ts:30; Appearance.tsx:85-92 |  |
 | Prefetch the next entry when one opens | state.rs:1271-1279 | **present** | features/timeline/Timeline.tsx (prefetches the next entry's query) | |
 | j/k next/previous with "Already at the first/last entry" toasts, loading more near the end | state.rs:1310-1347 | **present** | commands.ts `step` (the last-entry toast only when nothing more loads) | |
@@ -472,7 +471,7 @@ Rows: missing 4, partial 9, present 50
 
 ### reader
 
-Rows: partial 4, present 38
+Rows: partial 2, present 40
 
 #### Reader
 
@@ -515,15 +514,15 @@ Rows: partial 4, present 38
 | Selection toolbar: copy a link to the passage (`#:~:text=`) | reader.rs:950-962 | **present** | reader/SelectionBar.tsx; extras.ts `passageLink` (`start,end` for long passages) | client-only |
 | Selection toolbar: quote card (themed PNG, downloaded) | reader.rs:908-917; reader_extras.rs:475-554 | **present** | reader/quoteCard.ts (lazy; theme colours from the CSS tokens); also "Quote" copies a Markdown quote with its source | client-only |
 | Video at the top of the article (embed iframe or `<video>`), skipped when the body already embeds a video | reader.rs:440-443,526,767-786 | **present** | Reader.tsx `EntryMedia` (skipped when `bodyHasVideo`; autoplay setting) |  |
-| Pictures entries: gallery grid at the top, body images hidden | reader.rs:444-455,527 | **partial** | Picture tiles open the lightbox directly (Cards.tsx:140-151). The reader has no gallery grid | client-only |
-| Social entries: grid of the images the post body doesn't already show | reader.rs:446-451,591 | **partial** | Timeline SocialCard shows the grid only when inline_html has no `<img>` at all (Cards.tsx:123-133). The reader shows none | client-only |
+| Pictures entries: gallery grid at the top, body images hidden | reader.rs:444-455,527 | **present** | reader/Article.tsx `EntryMedia`: a Pictures feed's entry shows its pictures as a grid on top and hides its text's own (media.ts `readerGallery`) (B13) | client-only |
+| Social entries: grid of the images the post body doesn't already show | reader.rs:446-451,591 | **present** | reader/Article.tsx `EntryMedia`: the pictures the text doesn't already show, as a grid (media.ts `readerGallery`) (B13) | client-only |
 | Podcast episode card: artwork with play cover, title, feed, date, duration, "Played" badge; Play / Pause / Resume / "Resume from m:ss" | reader.rs:788-836 | **present** | Reader.tsx `EpisodeCard` (artwork, duration, Played, Play / Pause / Resume / "Resume from m:ss"); title, feed and date are the article's own |  |
 | Podcast tabs: "Show notes" / "Transcript" | reader.rs:125,570-575,583-592 | **present** | reader/Article.tsx tabs when an episode has a transcript | `GET /api/v1/entries/{id}/transcript` exists |
 | Attachments list (name, MIME type, size, duration; play audio in the player, play video in the lightbox, download) | media.rs:428-506; reader.rs:593 | **present** | reader/Article.tsx `Attachments` (transcripts left out) | `attachments` in `GET /api/v1/entries/{id}` |
 
 ### media/player
 
-Rows: partial 5, present 38
+Rows: partial 2, present 41
 
 #### Podcast player
 
@@ -545,7 +544,7 @@ Rows: partial 5, present 38
 | Corner mini player: artwork; title and art open the episode; feed name | media.rs:710-761 | **present** | The docked bar (PlayerBar.tsx): artwork, title and feed; a click opens the episode |  |
 | Full-screen player (artwork, big controls, transcript side panel, "Show notes") | media.rs:763-798 | **present** | media/ExpandedPlayer.tsx (lazy, a modal `<dialog>`) |  |
 | Close the player (saves the position, clears the media session) | player.rs:278-292 | **present** | player.ts `stop` |  |
-| Play cover (artwork with a play/pause badge) in lists and the reader; cover is the first image or the feed logo | media.rs:800-828 | **partial** | Audio rows have a play button (it loads the entry for its enclosure) and the reader's episode card shows the artwork; no artwork under the list's play button, and the feed logo is used only by the player | feed logo is `image` in `GET /api/v1/library` subscriptions |
+| Play cover (artwork with a play/pause badge) in lists and the reader; cover is the first image or the feed logo | media.rs:800-828 | **present** | Cards.tsx `Row audio`: the play button is the episode's picture, else the feed's logo, with a play/pause badge; the reader's episode card shows the artwork (B13) | feed logo is `image` in `GET /api/v1/library` subscriptions |
 
 #### Transcripts
 
@@ -585,8 +584,8 @@ Rows: partial 5, present 38
 | Load error with Retry (falls back to the preview) | media.rs:276-281 | **present** | Lightbox.tsx `ImageSlide` |  |
 | Video and embed slides in the lightbox | media.rs:285-298 | **present** | Lightbox.tsx; gallery.tsx `videoSlides` |  |
 | Entry gallery = article images + media items; skips tracking pixels (<48 px); de-duplicates | reader.rs:46-96 | **partial** | The `i` gallery merges them (reader/actions.ts `entrySlides`); clicking an article image still opens the article's pictures only (article.ts `articleSlides`) | client-only |
-| Multi-image grid (≤4 tiles, "+N" on the last, aspect ratio) | media.rs:379-412 | **partial** | SocialCard grid of ≤4 with no "+N" (Cards.tsx); PictureTile count badge | client-only |
-| Broken images hide themselves | media.rs:361-377 | **partial** | Video posters and player / episode artwork hide; list thumbnails and social images don't | client-only |
+| Multi-image grid (≤4 tiles, "+N" on the last, aspect ratio) | media.rs:379-412 | **present** | Cards.tsx SocialCard: ≤4 tiles, "+N" over the last; PictureTile count badge; the reader's grid keeps each picture's aspect ratio when the feed gives it (B13) | client-only |
+| Broken images hide themselves | media.rs:361-377 | **present** | List thumbnails, social images, video posters, play covers, the reader's grid and player artwork hide when they fail (Cards.tsx, Article.tsx) (B13) | client-only |
 
 ### search
 
@@ -604,7 +603,7 @@ Rows: missing 1, present 4
 
 ### rules/smart folders/collections
 
-Rows: excluded 9, later-5 2, later-6 1, missing 2, present 69
+Rows: excluded 9, later-5 2, later-6 1, present 71
 
 #### Rules, smart folders, lists
 
@@ -656,7 +655,7 @@ Rows: excluded 9, later-5 2, later-6 1, missing 2, present 69
 | Export all rules (download `lumen-rules.json`) | rules.rs:356 | **present** | features/rules/RulesSettings.tsx "Export all" (B9) | `GET /api/v1/rules/export` |
 | Copy one rule as JSON | rules.rs:301-308, 383 | **present** | features/rules/RuleEditor.tsx "Copy as JSON" (B9) | no endpoint needed |
 | Settings › Collections tab (lists, inboxes, smart folders with an explanation) | collections.rs:140-150 | **present** | Lists and smart folders live in the sidebar instead: features/library/Sidebar.tsx:214-262 | `GET /api/v1/library`, `GET /api/v1/smart-folders` |
-| Collapsible Lists / Inboxes / Smart folders sections, state remembered | collections.rs:74-100 | **missing** | Sidebar.tsx:214-251 section heads are not collapsible | no endpoint needed |
+| Collapsible Lists / Inboxes / Smart folders sections, state remembered | collections.rs:74-100 | **present** | Sidebar.tsx `SectionToggle` for Smart folders and Lists, remembered on the account (`closedSidebarSections`, synced) (B13). Inboxes are excluded (ADR 0015) | no endpoint needed |
 | Collection row: icon by view, title, unread count, click opens it | collections.rs:102-130, 157-163 | **present** | Sidebar.tsx:252-262 (lists), :225-238 (smart folders) | — |
 | Smart folder unread count | collections.rs:174 (always 0) | **present** | Sidebar.tsx:227-234, approximate counts marked (`atLeast`) | `GET /api/v1/smart-folders/counts` |
 | Context menu per list / smart folder (right-click or "More actions") | collections.rs:123-126, 178-218 | **present** | features/library/menus.ts `listMenu` (mark read, edit, copy ID, copy link, open page, delete) and `smartFolderMenu` (B5, B9) | — |
@@ -671,7 +670,7 @@ Rows: excluded 9, later-5 2, later-6 1, missing 2, present 69
 | Pick the list's feeds (checkbox per subscription), count in heading | collections.rs:419, 434-447 | **present** | features/library/ListDialog.tsx (count in the heading) (B9) | `POST /api/v1/lists/{id}/feeds`, `DELETE /api/v1/lists/{id}/feeds/{feed_id}` |
 | Filter feeds in the picker | collections.rs:421, 440 | **present** | features/library/ListDialog.tsx (B9) | no endpoint needed |
 | Add a whole folder's feeds to a list | collections.rs:48-70, 422-432 | **present** | features/library/ListDialog.tsx "Add a folder's feeds…" (subfolders included) (B9) | `POST /api/v1/lists/{id}/feeds` takes many ids |
-| Add / remove the feed to a list from the feed's context menu ("Added to “list”") | collections.rs:282-311 | **missing** | Only ListDialog.tsx edits membership | `POST /api/v1/lists/{id}/feeds`, `DELETE /api/v1/lists/{id}/feeds/{feed_id}` |
+| Add / remove the feed to a list from the feed's context menu ("Added to “list”") | collections.rs:282-311 | **present** | menus.ts `feedMenu`: a Lists heading with a checkbox per list; "Added to “list”" / "Removed from “list”" toasts (`toggleInList`) (B13) | `POST /api/v1/lists/{id}/feeds`, `DELETE /api/v1/lists/{id}/feeds/{feed_id}` |
 | Open the list after save, "List saved/created" toast | collections.rs:383-391 | **present** | features/library/ListDialog.tsx ("List saved" / "List created") (B9) | — |
 | Public list page (feeds, recent entries) | collections.rs:27-29, 409; crates/api/src/collections.rs:340 | **present** | features/public/PublicList.tsx:14-159, route `/l/:slug` (App.tsx:125); adds paging and "Follow all" | `GET /api/v1/public/lists/{slug}`, `POST …/subscribe` |
 | Public list as RSS | collections.rs:409 | **present** | PublicList.tsx:84-86 | `GET /api/v1/public/lists/{slug}/feed.xml` |
@@ -880,7 +879,7 @@ Rows: excluded 2, later-5 2, later-6 16, missing 6, partial 4, present 8
 
 ### settings/appearance
 
-Rows: partial 2, present 30
+Rows: present 32
 
 #### Preferences
 
@@ -923,15 +922,15 @@ Rows: partial 2, present 30
 | Dim the page behind dialogs | settings.rs:326, appearance.rs:141 | **present** | `dimDialogs` pref | client only |
 | Reader toolbar: show/hide each of 15 buttons (still in palette and shortcuts) | settings.rs:328-348, appearance.rs:11-28, 155-161 | **present** | Show, hide and reorder (`features/reader/tools.ts`, `settings/CellSettings.tsx`). Covers the rebuild's six cells; new cells join by adding to `READER_TOOLS` | client only |
 | Custom CSS for the whole app, applied as you type | settings.rs:349-358, appearance.rs:147-167 | **present** | Per device (improvement §5 item 14), with a `?safe` safe mode and a banner (`lib/appearance.ts`, `components/SafeModeBanner.tsx`) | client only |
-| View tabs editor: reorder and hide views (Articles fixed first, number keys follow the order) | settings.rs:569-572, 653-712 | **partial** | Reorder and hide, Articles first (`features/layout/views.ts`, `Chrome.tsx` ViewStrip, `settings/CellSettings.tsx`). Missing: number keys following the order; `visibleViews()` is there for the keyboard batch | client only |
+| View tabs editor: reorder and hide views (Articles fixed first, number keys follow the order) | settings.rs:569-572, 653-712 | **present** | Reorder and hide, Articles first (`features/layout/views.ts`, `Chrome.tsx` ViewStrip, `settings/CellSettings.tsx`); `1`-`6` go to the 1st-6th view in that order (registry `view.tab1`…, B13) | client only |
 | Mark as read when opening | settings.rs:487 | **present** | `Appearance.tsx:85-92`, `lib/prefs.ts:30` |  |
 | Reset reader preferences to defaults | settings.rs:509-517 | **present** | "Reset reading settings" (`READING_PREFS` in `lib/prefs.ts`) | client only |
-| Feed health list (failing since, error, Re-fetch, Edit) | settings.rs:819-841 | **partial** | Per-feed error mark in the sidebar (`Sidebar.tsx:102-104`), plus `last_error` and Refresh in the edit dialog (`features/library/LibraryDialogs.tsx:283-303`). No list of all failing feeds | `GET /api/v1/library` (subscriptions carry `error_count` / `last_error`), `POST /api/v1/subscriptions/{id}/refresh` |
+| Feed health list (failing since, error, Re-fetch, Edit) | settings.rs:819-841 | **present** | Settings › Library › Feed health: each failing feed with "Failing since …: error", Re-fetch (with its result) and Edit (settings/LibrarySettings.tsx) (B13) | `GET /api/v1/library` (subscriptions carry `error_count` / `last_error`), `POST /api/v1/subscriptions/{id}/refresh` |
 | Reset this device (forget local prefs and cached app files, then reload) | settings.rs:1012-1020 | **present** | `Appearance.tsx` `resetDevice`; synced prefs come back from the account | client only |
 
 ### keyboard/commands/palette
 
-Rows: excluded 4, later-5 6, missing 3, partial 9, present 94
+Rows: excluded 4, later-5 6, partial 3, present 103
 
 #### Command registry (one row per legacy command, with its default keys)
 
@@ -974,17 +973,17 @@ Rows: excluded 4, later-5 6, missing 3, partial 9, present 94
 | Mark above as read (palette) | commands.rs:325-332 | **present** | `entry.read_above` | `POST /api/v1/entries/mark-read` `newer_than` / `older_than` |
 | Mark below as read (palette) | commands.rs:333-340 | **present** | `entry.read_below` | `POST /api/v1/entries/mark-read` `newer_than` / `older_than` |
 | Mark all as read `Shift+A` | commands.rs:342-349 | **present** | `timeline.mark_all` runs the header button's function (Timeline.tsx `markAllRead`, shared through `onLoaded`): bounded by load time, and smart folders and lists mark what is loaded. |  |
-| Refresh `r` (server re-fetches the current feed, folder or all; toast "Refreshing N feeds…") | commands.rs:350-351; state.rs:1464-1488 | **partial** | `timeline.refresh`: in a feed or folder (with subfolders) it asks the server to fetch each feed (`POST subscriptions/{id}/refresh`, 4 at a time) with a "Refreshing N feeds…" toast. Elsewhere (All, views, lists) it only reloads lists and counts: there is no refresh-all endpoint. | no folder/all endpoint (the client loops the per-subscription one) |
+| Refresh `r` (server re-fetches the current feed, folder or all; toast "Refreshing N feeds…") | commands.rs:350-351; state.rs:1464-1488 | **present** | `timeline.refresh`: the feed (`POST subscriptions/{id}/refresh`), the folder with subfolders or everything (`POST /refresh`), with a "Refreshing N feeds…" toast (library/actions.ts `refreshScope`) (B13) | `POST /api/v1/refresh` |
 | Toggle unread only `u` | commands.rs:352-359 | **present** | commands.ts:70 |  |
 | Toggle sort newest / oldest (palette) | commands.rs:360-375 | **present** | `timeline.sort` | `GET /api/v1/entries?order=` |
 | Toggle group by date (palette) | commands.rs:376-383 | **present** | `timeline.group_date` | |
 | Search entries `/` (focus the search box) | commands.rs:384-391, 957-966 | **present** | `timeline.search` opens the search box (Timeline.tsx). | `GET /api/v1/entries?q=` |
 | Edit feed or folder… `e` (toast "Select a feed or folder first") | commands.rs:393-404; keys.rs:259 | **present** | `sub.edit`: the sidebar cursor when the sidebar has the keyboard, else the open feed or folder; otherwise the toast. |  |
-| Move to folder… (palette; acts on the multi-selection) | commands.rs:405-424 | **partial** | Only a folder select inside each edit dialog (LibraryDialogs.tsx:258-261, 387-390). No picker and no multi-select. | PATCH endpoints exist |
+| Move to folder… (palette; acts on the multi-selection) | commands.rs:405-424 | **present** | `sub.move`: the sidebar's selection, else the feed or folder at the cursor or on screen, in the Move to… picker (MoveDialog.tsx) (B13) | PATCH endpoints exist |
 | Unsubscribe / delete folder `⌘⌫` | commands.rs:425-437; keys.rs:112 | **present** | `sub.unsubscribe` (same target as `e`), with `confirmAction`. No undo yet (undo is its own row). |  |
 | Open feed URL in browser `o` | commands.rs:438-451; keys.rs:260 | **present** | `sub.open_feed` (through `safeUrl`). |  |
 | Open website in browser `⌘O` | commands.rs:452-465; keys.rs:111 | **present** | `sub.open_site` opens `site_url` (through `safeUrl`). |  |
-| Re-fetch feed, ignoring the cache (palette) | commands.rs:466-477 | **partial** | The edit dialog's "Refresh" (LibraryDialogs.tsx:291-303) is rate-limited and doesn't bypass the cache. | `POST /api/v1/subscriptions/{id}/refresh` (no cache bypass) |
+| Re-fetch feed, ignoring the cache (palette) | commands.rs:466-477 | **present** | `sub.refetch` (B13) | `POST /api/v1/subscriptions/{id}/refresh?force=true` |
 | Collapse / expand folder `z` | commands.rs:478-489; keys.rs:261 | **present** | `sub.toggle_folder` (Sidebar.tsx `toggleFolder`). |  |
 | Collapse all folders `Shift+C` | commands.rs:490-497; keys.rs:248 | **present** | `sub.collapse_all` (Sidebar.tsx `setAllCollapsed`). |  |
 | Expand all folders `Shift+E` | commands.rs:498-505 | **present** | `sub.expand_all`, now mapped (legacy advertised it without wiring it). |  |
@@ -1000,8 +999,8 @@ Rows: excluded 4, later-5 6, missing 3, partial 9, present 94
 | Player: full screen (palette) | commands.rs:647-660 | **present** | `player.expand` |  |
 | Player: open the episode (palette) | commands.rs:661-683 | **present** | `player.open_entry` |  |
 | Player: close (palette) | commands.rs:684-686 | **present** | `player.close` |  |
-| Pictures: switch masonry / grid (warns when a folder overrides it) | commands.rs:687-694, 896-905 | **partial** | `timeline.masonry`; no folder overrides, so no warning | |
-| Pictures: images only | commands.rs:695-702 | **missing** |  | n/a |
+| Pictures: switch masonry / grid (warns when a folder overrides it) | commands.rs:687-694, 896-905 | **present** | `timeline.masonry`; where a folder sets the layout it says so and offers Edit folder (timeline/display.ts) (B13) | |
+| Pictures: images only | commands.rs:695-702 | **present** | `timeline.images_only` (`picturesImageOnly`) (B13) | n/a |
 | Videos: show or hide YouTube Shorts | commands.rs:703-710 | **present** | `timeline.shorts` in the palette, plus the header toggle. |  |
 | Move the sidebar to the other side | commands.rs:712-724 | **present** | `layout.side` in the palette, plus Settings › Appearance. |  |
 | Wide mode (list uses the full width) | commands.rs:725-732 | **present** | `layout.wide` switches the layout between wide and auto. |  |
@@ -1019,11 +1018,11 @@ Rows: excluded 4, later-5 6, missing 3, partial 9, present 94
 | New list… (palette) | commands.rs:791-793 | **present** | `app.new_list`. |  |
 | New inbox… (palette) | commands.rs:794-796 | **excluded** | Inboxes dropped: ADR 0015:39-40; blueprint §4 |  |
 | New smart folder… (palette) | commands.rs:797-799 | **present** | `app.new_smart`. |  |
-| Feed manager… (palette) | commands.rs:800-802 | **missing** | No palette entry. The feed manager itself is covered by the settings slice. |  |
+| Feed manager… (palette) | commands.rs:800-802 | **present** | `sub.manager` |  |
 | Discover feeds (RSSHub, lists, page to feed)… (palette) | commands.rs:803-810 | **present** | `app.discover` (no default key, as in legacy) opens the Discover dialog (`features/discover/Discover.tsx`). | `GET /api/v1/rsshub/routes`, `POST /api/v1/scrape/*` |
 | Rules… (palette) | commands.rs:811-813 | **present** | `app.rules` opens Settings › Rules. |  |
 | Import or export OPML… (palette) | commands.rs:814-816 | **present** | `app.data` opens Settings › Library. |  |
-| Refresh all feeds (palette) | commands.rs:817-818 | **missing** |  | no endpoint (only per subscription) |
+| Refresh all feeds (palette) | commands.rs:817-818 | **present** | `app.refresh_all` (B12); `r` on All does the same (B13) | `POST /api/v1/refresh` |
 | Keyboard shortcuts `?` | commands.rs:819-821; keys.rs:263 | **present** | `app.help` toggles the help sheet (Palette.tsx `HelpSheet`). |  |
 
 #### Global key handling, help sheet, rebinding
@@ -1032,12 +1031,12 @@ Rows: excluded 4, later-5 6, missing 3, partial 9, present 94
 |---|---|---|---|---|
 | Keys ignored while typing in input/textarea/select/contenteditable, except ⌘ chords | keys.rs:22,80-82; overlays.rs:609-621 | **present** | lib/shortcuts.ts `installShortcuts`: in text fields only ⌘ chords that a command marks `anywhere` run (palette, add feed, settings). |  |
 | Open dialogs take the keyboard (quick look excepted) | keys.rs:18-21,80 | **present** | lib/shortcuts.ts: while a dialog is open only its own toggle key runs (`dialog` in the registry), so ⌘K and ? close what they opened. |  |
-| Escape cascade: close context menu, then dialog, then website view, then leave reader focus. Rules editor keeps Esc so unsaved edits aren't lost. | keys.rs:65-79 | **partial** | Native `<dialog>` handles Esc (Dialog.tsx); `entry.close` first takes the keyboard back from the reader, then closes the entry. No context menus or website view exist. |  |
+| Escape cascade: close context menu, then dialog, then website view, then leave reader focus. Rules editor keeps Esc so unsaved edits aren't lost. | keys.rs:65-79 | **present** | Escape closes a context menu (Menu.tsx), then a dialog (Dialog.tsx), then takes the keyboard back from the reader and closes the entry (`entry.close`). There is no in-reader website view (see the reader row) |  |
 | Two-key `g` sequences with a timeout (900 ms) | keys.rs:142-161,178-186 | **present** | Generic sequence matcher, 1000 ms (shortcuts.ts:54-81). |  |
 | Platform-aware modifier (⌘ on Apple, Ctrl elsewhere) in matching and display | keys.rs:16 (meta OR ctrl); commands.rs key strings use a literal ⌘ | **present** | shortcuts.ts:11-47. Better than legacy, which showed ⌘ on every platform. |  |
 | Sidebar keyboard navigation while it has focus: `j`/`k`/`↑`/`↓` move the cursor, `←`/`→` collapse/expand a folder, `l`/`Enter` open and move focus to the list | keys.rs:206-231, 288-302 | **present** | `tree.*` commands in the sidebar pane (features/commands/registry.ts): the cursor is the focused sidebar link; `j`/`k`/`↑`/`↓` move it, `←`/`→` collapse or expand, `l`/`Enter` open and give the list the keyboard. |  |
 | `h` moves focus left (reader → list → sidebar), for phones and keyboards | keys.rs:236-243 | **present** | `focus.left` (features/commands/registry.ts). |  |
-| Quick-look keys: list navigation keeps working, `Space` scrolls quick look, `←`/`→` change entry | keys.rs:19-21,196-202 | **partial** | `←` / `→` change the entry and `Space` scrolls (the window has the focus); `j` / `k` don't reach the list while it's open, since open dialogs take the keyboard | n/a |
+| Quick-look keys: list navigation keeps working, `Space` scrolls quick look, `←`/`→` change entry | keys.rs:19-21,196-202 | **present** | QuickLook.tsx: `j`/`k` and `←`/`→` step through the list, `Space` scrolls (B13) | n/a |
 | Lightbox keys: Esc closes; `←`/`k`/`h` previous; `→`/`j`/`l`/`Space` next; `+`/`=` zoom in, `-`/`_` zoom out, `0` reset | keys.rs:25-37 | **present** | Lightbox.tsx `onKey` (the dialog owns its keys) |  |
 | Expanded player: Esc collapses it | keys.rs:38-41 | **present** | ExpandedPlayer.tsx (a modal `<dialog>`) |  |
 | Shortcut help sheet: grouped by category (Navigate, Entry, Timeline, Subscriptions, Media, Layout, App), every alternative key, sequences as separate keys, overrides shown | settings.rs:942-962 (via overlays.rs:323-330); commands.rs:16-48 | **present** | Palette.tsx `HelpSheet`: grouped by category, every key of each command (custom ones included, marked Custom), sequences as separate keys, the platform's modifier. |  |
@@ -1159,14 +1158,14 @@ Rows: excluded 1, later-6 2, missing 2, partial 3, present 17
 
 ### misc
 
-Rows: excluded 1, later-5 1, missing 18, partial 10, present 22
+Rows: excluded 1, later-5 1, partial 1, present 49
 
 #### Toasts and undo
 
 | Feature | Legacy ref | Status | Rebuild ref / what is missing | Server on rebuild |
 |---|---|---|---|---|
 | Toasts: at most 4, auto-dismiss, close button | state.rs:398-406, 622-645 | **present** | components/Toasts.tsx:16-32 (5 kept, 8 s) |  |
-| Error toasts styled apart and kept longer (7 s) | state.rs:404-406, 639 | **partial** | `toastError` looks like any toast (Toasts.tsx:25-28) | n/a |
+| Error toasts styled apart and kept longer (7 s) | state.rs:404-406, 639 | **present** | Toasts.tsx: `toastError` toasts carry a danger rule and tint, are announced as alerts and stay 12 s (B13) | n/a |
 | Toast with an action button | state.rs:426-434 | **present** | Toasts.tsx:40-47 (whole toast is the action) |  |
 | Undo toasts plus a ⌘Z undo stack (20 deep, each undo runs once, "Nothing to undo") | state.rs:408-424, 469-475 | **present** | lib/undo.ts `offerUndo` (20 deep, each runs once) + components/Toasts.tsx action label | |
 
@@ -1182,17 +1181,17 @@ Rows: excluded 1, later-5 1, missing 18, partial 10, present 22
 | Feature | Legacy ref | Status | Rebuild ref / what is missing | Server on rebuild |
 |---|---|---|---|---|
 | `/` All articles | router.rs:41,81 | **present** | App.tsx:129 |  |
-| `/{view}` (e.g. `/pictures`, `/videos`) | router.rs:42,89 | **partial** | `/view/{0-5}` (numeric) (App.tsx:132; state.ts:137-140). Old `/pictures` links fall through to `/`. |  |
-| `/{view}/feed/{id}` | router.rs:43,90-93 | **partial** | `/feed/:feedId` with no view prefix; the feed's own view picks the layout (state.ts:113-118). |  |
-| `/{view}/folder/{id}` | router.rs:44,94-97 | **partial** | `/folder/:folderId` covers every view; legacy scoped the folder to the current view. |  |
+| `/{view}` (e.g. `/pictures`, `/videos`) | router.rs:42,89 | **present** | `/view/{0-5}`; old `/pictures` links redirect there (features/layout/legacy.ts `legacyPath`, the `*` route in App.tsx) (B13) |  |
+| `/{view}/feed/{id}` | router.rs:43,90-93 | **present** | `/feed/:feedId` (the feed's own view picks the layout); old links redirect (legacy.ts) (B13) |  |
+| `/{view}/folder/{id}` | router.rs:44,94-97 | **present** | `/folder/:folderId` covers every view; old links redirect (legacy.ts) (B13) |  |
 | `/starred`, `/later` | router.rs:45-46,82-83 | **present** | App.tsx:135-136 |  |
 | `/history` | router.rs:47,84 | **present** | App.tsx route | `GET /api/v1/entries?history=true` |
-| `/everything` | router.rs:48,85 | **partial** | `/` is already "everything". |  |
+| `/everything` | router.rs:48,85 | **present** | `/` is everything; `/everything` redirects there (legacy.ts) (B13) |  |
 | `/list/{id}` | router.rs:49,86 | **present** | App.tsx:134 |  |
 | `/inbox/{id}` | router.rs:50,87 | **excluded** | ADR 0015:39-40 |  |
 | `/smart/{id}` | router.rs:51,88 | **present** | App.tsx:133 |  |
-| Search in the address: `…/search/{query}` (searches that list; old `/search/x` links search All) | router.rs:53-55,79,259 | **partial** | `?q=` query param (state.ts:145-152,167). Old path links don't resolve. | `GET /api/v1/entries?q=` |
-| Open entry in the address: `…/entry/{id}` (opens quick look on wide layouts) | router.rs:56-58,78,130-144 | **partial** | `?entry=` (state.ts:157-169). Also the target of desktop deep links (App.tsx:69-93). |  |
+| Search in the address: `…/search/{query}` (searches that list; old `/search/x` links search All) | router.rs:53-55,79,259 | **present** | `?q=` (state.ts); old `…/search/x` links (and `/search/x`, which searches All) redirect to `?q=` (legacy.ts) (B13) | `GET /api/v1/entries?q=` |
+| Open entry in the address: `…/entry/{id}` (opens quick look on wide layouts) | router.rs:56-58,78,130-144 | **present** | `?entry=` (state.ts), also the target of desktop deep links; old `…/entry/42` links redirect to it (legacy.ts) (B13) |  |
 | History behaviour: changing lists pushes, opening entries replaces (Back leaves the list rather than stepping through entries) | router.rs:182-190 | **present** | layout/state.ts `open` / `close` replace the step; lists still push. e2e/4-keyboard.spec.ts checks that Back leaves the list. |  |
 | Back / Forward restore the list, search and open entry | router.rs:195-203 | **present** | @solidjs/router; state derives from the URL (state.ts:1-3) |  |
 | Unknown paths show All | router.rs:62,98 | **present** | App.tsx:138 (`*` redirects to `/`) |  |
@@ -1203,32 +1202,32 @@ Rows: excluded 1, later-5 1, missing 18, partial 10, present 22
 |---|---|---|---|---|
 | Sign-in gate: loading state, then the app or the auth screen | main.rs:52-88 | **present** | AuthGate.tsx:21-55 | `GET /api/v1/auth/session` |
 | "Can't reach Lumen" screen with Try again | main.rs:72-78 | **present** | AuthGate.tsx:40-47 |  |
-| Account language follows you to new devices | about.rs:50-54 | **missing** | Locale is per device (i18n/index.ts:47-49). | no endpoint (account PATCH has name only) |
+| Account language follows you to new devices | about.rs:50-54 | **present** | The language is a synced preference (i18n/index.ts: it follows the account; B7) | `/api/v1/account/preferences` |
 | Follow the OS light/dark switch live | main.rs:107-114 | **present** | CSS `prefers-color-scheme` when the theme is "system" (prefs.ts:43; base.css:23) |  |
 | Three panes (sidebar, list, reader) | main.rs:148-169 | **present** | ReaderLayout.tsx:29-68 |  |
-| Resizable sidebar (200–420 px, drag, double-click reset, arrow keys with Shift for big steps, saved, mirrored for right side) | main.rs:137-141,159,219-277 | **missing** | No resizers. | n/a |
-| Resizable entry list (300–640 px) | main.rs:142-146,163 | **missing** |  | n/a |
-| Hide the sidebar on wide screens (`⌘B`) | main.rs:150 | **missing** |  | n/a |
+| Resizable sidebar (200–420 px, drag, double-click reset, arrow keys with Shift for big steps, saved, mirrored for right side) | main.rs:137-141,159,219-277 | **present** | features/layout/Resizer.tsx: drag, double-click reset, arrow keys (Shift for 40 px), Home/End, mirrored for the right side; saved per device (`device.sidebarWidth`) (B13) | n/a |
+| Resizable entry list (300–640 px) | main.rs:142-146,163 | **present** | features/layout/Resizer.tsx (`device.listWidth`), where the list and the reader sit side by side (B13) | n/a |
+| Hide the sidebar on wide screens (`⌘B`) | main.rs:150 | **present** | `layout.sidebar` (`mod+b`, `sidebarHidden`; keyboard.css) | n/a |
 | Wide mode: list at full width, entries open in a quick-look window over it (backdrop click or Esc closes) | main.rs:161-165,204-217 | **partial** | "wide" layout shows the reader instead of the list (app.css:290-312). No overlay. |  |
 | Medium widths (≤1100 px): two panes, the reader replaces the list | input.css:325-330 | **present** | app.css:263-288 (`data-layout="auto"`) |  |
 | Phone (≤720 px): one pane at a time | input.css:332-341; main.rs:155 | **present** | app.css:314-360. The sidebar is a drawer with a scrim (ReaderLayout.tsx:48-54), plus a menu button (Timeline.tsx:175-182) and a back button (Reader.tsx:93-100). |  |
-| "Reconnecting to the server…" banner while live updates are down | main.rs:166-168 | **missing** | events.ts reconnects silently. | `GET /api/v1/events` |
-| Corner toolbar: Settings, Rules, Import/export OPML, theme toggle (sun/moon), Keyboard shortcuts | main.rs:279-309 | **partial** | Settings link in the sidebar footer (Sidebar.tsx:300-310). No buttons for theme, shortcuts, rules or OPML. |  |
+| "Reconnecting to the server…" banner while live updates are down | main.rs:166-168 | **present** | features/layout/Reconnecting.tsx: after live updates worked and then stayed down 3 s (B13) | `GET /api/v1/events` |
+| Corner toolbar: Settings, Rules, Import/export OPML, theme toggle (sun/moon), Keyboard shortcuts | main.rs:279-309 | **present** | Settings in the sidebar's tools; Rules, Import and export, Keyboard shortcuts and the theme (sun/moon) in the sidebar's foot (Sidebar.tsx `sidebar-foot`) (B13) |  |
 | Save pending UI-settings changes on `pagehide` | main.rs:134-135 | **present** | Prefs are written synchronously to storage on change (prefs.ts:14-17). |  |
-| Crash screen on panic: message, details, Reload, Report the problem | about.rs:257-288; main.rs:47 | **missing** | No ErrorBoundary or crash UI in apps/web/src. | n/a |
-| First-run welcome tour for an empty library (4 steps, Skip, Next, "{n} of 4") | about.rs:38-64, 98-189 | **missing** | Only an empty-library hint with "Add feed" (Sidebar.tsx:288-295). | n/a |
-| Tour step 1: pick a theme (Light, Dark, Match system) | about.rs:139-147 | **missing** |  | n/a |
-| Tour step 2: starter feeds (8 public feeds: HN, NASA IOTD, BBC World, Ars, The Verge, xkcd, Smashing, Rust Blog) or "Import an OPML file instead…" | about.rs:14-36, 148-161, 104-126 | **missing** |  | `POST /api/v1/subscriptions` |
-| Tour step 3: when things count as read (on open / also on scroll / once on screen) | about.rs:128-134, 162-170 | **missing** | Only "mark read on open" exists in settings (Appearance.tsx:85-92). | n/a |
+| Crash screen on panic: message, details, Reload, Report the problem | about.rs:257-288; main.rs:47 | **present** | components/CrashScreen.tsx in an ErrorBoundary around the app: message, Reload, Copy details, Open in safe mode, Report the problem, the details (B13). `?crash` tests it in development or with `lumen.dev` set | n/a |
+| First-run welcome tour for an empty library (4 steps, Skip, Next, "{n} of 4") | about.rs:38-64, 98-189 | **present** | features/layout/Welcome.tsx: not a modal tour but hints in a new account's empty list (add a feed, Discover, OPML, shortcuts, starter feeds, look, when things count as read), dismissed with "Hide these tips" (`welcomeDone`, synced) or by following a first feed (B13) | n/a |
+| Tour step 1: pick a theme (Light, Dark, Match system) | about.rs:139-147 | **present** | Welcome.tsx "Look": Light / Dark / Same as the system (B13) | n/a |
+| Tour step 2: starter feeds (8 public feeds: HN, NASA IOTD, BBC World, Ars, The Verge, xkcd, Smashing, Rust Blog) or "Import an OPML file instead…" | about.rs:14-36, 148-161, 104-126 | **present** | Welcome.tsx "Something to read": the 8 legacy starter feeds, followed one by one, or Import OPML (B13) | `POST /api/v1/subscriptions` |
+| Tour step 3: when things count as read (on open / also on scroll / once on screen) | about.rs:128-134, 162-170 | **present** | Welcome.tsx: When I open them / Also when I scroll past / As soon as they've been on screen (the mark-read preferences) (B13) | n/a |
 | Tour step 4: AI set-up prompt | about.rs:171-175 | **later (5)** | Phase 5 |  |
-| "Show the welcome tour again" | about.rs:252 | **missing** |  | n/a |
-| "Lumen was updated to {version}" toast with a "What's new" link after a server upgrade (remembers the seen version) | about.rs:65-77, 81-96 | **missing** |  | `GET /api/v1/meta` has `server_version`; nothing stores a seen version |
+| "Show the welcome tour again" | about.rs:252 | **present** | Settings › About › Show the welcome tips again (a dialog, Welcome.tsx `WelcomeDialog`) (B13) | n/a |
+| "Lumen was updated to {version}" toast with a "What's new" link after a server upgrade (remembers the seen version) | about.rs:65-77, 81-96 | **present** | features/layout/FirstRun.tsx: compares `server_version` with the synced `seenServerVersion` once preferences settled; the toast's action opens What's new (B13) | `GET /api/v1/meta` |
 | Warn when the client is older than the server supports | (not in legacy) | **present** | Rebuild-only: VersionBanner.tsx:16-28 | `GET /api/v1/meta` (`min_client_version`) |
-| Settings › About: server version, desktop app version, licence line | about.rs:191-234 | **partial** | Desktop version and updates in Settings › Desktop (DesktopSettings.tsx:81-118). No About tab; the web app never shows the server version. | `GET /api/v1/meta` (`server_version`) |
-| About: What's new, Source code, Report a problem links | about.rs:235-238 | **missing** |  | n/a |
-| About: Copy diagnostics (server, desktop, browser, language, screen size) | about.rs:210-228, 239 | **missing** |  | n/a |
-| About: tips list | about.rs:242-251 | **missing** |  | n/a |
+| Settings › About: server version, desktop app version, licence line | about.rs:191-234 | **present** | settings/About.tsx: app, server and desktop versions, licence line, credits (B13) | `GET /api/v1/meta` (`server_version`) |
+| About: What's new, Source code, Report a problem links | about.rs:235-238 | **present** | settings/About.tsx (lib/about.ts `REPO`) (B13) | n/a |
+| About: Copy diagnostics (server, desktop, browser, language, screen size) | about.rs:210-228, 239 | **present** | settings/About.tsx, lib/about.ts `diagnostics` (B13) | n/a |
+| About: tips list | about.rs:242-251 | **present** | settings/About.tsx (B13) | n/a |
 | index.html: viewport-fit=cover, color-scheme | index.html:5-6 | **present** | apps/web/index.html |  |
-| index.html: favicon (inline SVG) | index.html:11,14 | **missing** | apps/web/index.html has no icon link, and there is no public/ dir. | n/a |
-| index.html: theme-color for light and dark | index.html:7-8 | **missing** |  | n/a |
-| index.html: meta description | index.html:9 | **missing** |  | n/a |
+| index.html: favicon (inline SVG) | index.html:11,14 | **present** | apps/web/public/favicon.svg (follows the colour scheme), linked from index.html (B13) | n/a |
+| index.html: theme-color for light and dark | index.html:7-8 | **present** | apps/web/index.html (B13) | n/a |
+| index.html: meta description | index.html:9 | **present** | apps/web/index.html (B13) | n/a |

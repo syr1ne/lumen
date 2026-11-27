@@ -39,12 +39,12 @@ phase).
 | Nested folders, rename, move, reorder | ✅ | ✅ (reorder by drag: later) |
 | Shared feeds (fetched once for all followers) | ✅ | |
 | Adaptive refresh, ETag / Last-Modified, backoff, per-host limits | ✅ | |
-| Manual refresh: a feed, a folder, everything | ✅ | ✅ |
+| Manual refresh: a feed, a folder, everything (list button and `r`); re-fetch ignoring caches with the result ("3 new entries", "up to date" or the error) | ✅ | ✅ |
 | Feed settings: refresh interval, pause, full text on arrival, hide from All (folders hand them down) | ✅ | ✅ |
-| Folder icon, colour and default view for new feeds | ✅ | ✅ |
+| Folder icon, colour and default view for new feeds; the folder's own entry order and Pictures layout (for its subfolders and feeds too) | ✅ | ✅ |
 | Feed manager: stats, filters, sorting, bulk move / view / interval / refresh / pause / unsubscribe | ✅ | ✅ |
-| Context menus (right-click, long-press, menu key), multi-select, "Move to…" | | ✅ |
-| Sidebar: expand / collapse all, sort, group feeds by site, hide read feeds | | ✅ |
+| Context menus (right-click, long-press, menu key) for feeds, folders, lists, smart folders and entries (open, quick look, play, flags, mark above / below, copy, go to the feed); add a feed to a list from its menu; multi-select, "Move to…"; rename in place (double-click) | | ✅ |
+| Sidebar: expand / collapse all, sort, group feeds by site, hide read feeds, hide unread counts, collapsible Smart folders and Lists, a foot with rules, OPML, shortcuts and the theme; feed health (failing feeds) in Settings › Library | | ✅ |
 | Undo for unsubscribe and folder delete (committed at once, restored on undo) | ✅ | ✅ |
 | Full-text extraction (fetched once, shared), image proxy | ✅ | ✅ |
 | Entries update in place when a feed edits them | ✅ | |
@@ -61,7 +61,7 @@ phase).
 | Mark above / below as read (by the timeline's `(sort_at, id)` key); mark read on scroll, hover or once shown (settings) | ✅ | ✅ |
 | Undo (toast button and ⌘Z) for mark read, mark above / below, unsubscribe and folder delete: marks exactly the changed entries unread again | ✅ | ✅ |
 | Star / read later / read buttons on rows, tiles and Social cards; "N new entries" for the list on screen | | ✅ |
-| Live updates (SSE) | ✅ | ✅ |
+| Live updates (SSE), with a "Reconnecting…" note while they're down | ✅ | ✅ |
 | Keyboard shortcuts (one registry of commands, pane focus, rebinding in Settings › Shortcuts with conflict checks), command palette (commands, feeds, folders, smart folders, lists, settings, full-text search), help sheet by category, themes, layouts (three-pane, wide, phone; sidebar side; hide the sidebar) | | ✅ |
 | UI preferences synced to the account (live; theme, phone sidebar side, pane layout and custom CSS stay per device) | ✅ | ✅ |
 | Appearance: accent colour, interface size and font, date format, reduce motion, cursor, dialog dimming, read-entry dimming, thumbnails | | ✅ |
@@ -70,7 +70,7 @@ phase).
 | Reader extras: copy link / title / Markdown, share (Web Share, else copy), print or save as PDF, find in the article (`⌘F`), table of contents, code colouring, image gallery (`i`), quick look (`p`), previous / next and "Next entry", breadcrumb (folder › feed, host, via RSSHub), author link, categories, attachments, "Full text" badge, podcast show notes / transcript tabs, auto-hiding toolbar, the feed's own styles on or off, external-link question with trusted sites | | ✅ |
 | Selection toolbar (mouse, keyboard or touch): highlight, note, copy, link to the passage (`#:~:text=`), Markdown quote, quote card (PNG) | | ✅ |
 | Highlights and notes: five colours, a note on each, found again after the text changes or full text is toggled; edit or delete (with undo) from the mark; notes panel under the article; the Highlights view (`/highlights`, `g n`) with search, a feed filter and jump to the passage; Markdown export per entry and for all; `Shift+H` / `Shift+N`; synced live; kept by retention and in the data export | ✅ | ✅ |
-| Views: Articles, Social, Pictures, Videos (Shorts filter), Audio | ✅ | ✅ (grids, social cards, lightbox, video players, podcast player, transcripts) |
+| Views: Articles, Social, Pictures, Videos (Shorts filter), Audio, Notifications | ✅ | ✅ (grids, social cards with "+N" and video posters, video tiles with length, star and hover preview, play covers, compact notifications, the reader's picture grid, lightbox, video players, podcast player, transcripts) |
 | Podcast player: resume on any device (synced position, "Played"), OS media keys and lock screen (Media Session), speed, volume and mute, skip amounts, download, buffering and error feedback, full-screen player, player commands and keys (`Space`, `Shift+←/→`) | ✅ | ✅ |
 | Transcripts: current line or full text, follow along, search within, copy | ✅ | ✅ |
 | Video: YouTube, Vimeo and Bilibili privacy embeds, video files and attachments, autoplay setting, no second player when the article embeds the video; the Videos view plays in the lightbox | | ✅ |
@@ -79,6 +79,16 @@ phase).
 | Rules (mark read, star, later, hide, notify, rewrite, fetch full text, open the website), smart folders with search words | ✅ | ✅ |
 | Rule editor: typed condition inputs, live "matches N of the last M entries" preview, import / export / copy as JSON, confirmations for run-on-existing and unsaved changes | ✅ | ✅ |
 | Lists with public share links and an address of the owner's choosing (`/l/<address>`), a picture, RSS, JSON Feed and OPML; follow a shared list | ✅ | ✅ |
+
+## App shell
+
+| Feature | Web |
+|---|---|
+| Old (legacy) addresses redirect: `/pictures`, `/articles/feed/3/entry/42`, `…/search/x` | ✅ |
+| Crash screen: Reload, Copy details, safe mode, Report the problem | ✅ |
+| First-run hints for a new account (add a feed, Discover, OPML, shortcuts, starter feeds, look, when things count as read), dismissed for the account | ✅ |
+| Settings › About: versions (app, server, desktop), licence, credits, What's new / Source / Report links, Copy diagnostics, tips; "Lumen was updated" note | ✅ |
+| Resizable sidebar and list (drag or arrow keys; per device); error toasts that stand out; favicon and theme colours | ✅ |
 
 ## Later
 

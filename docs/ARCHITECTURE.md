@@ -42,7 +42,10 @@ One Cargo workspace, five crates, layered so each knows only the ones below:
   three settings. NULL means "as the folder says": the SQL function
   `folder_inherited(folder_id)` walks up the tree to the nearest folder that
   sets each one. Because feeds are shared, the scheduler combines every
-  subscriber's wishes (below).
+  subscriber's wishes (below). Migration 0015 adds how a folder's timeline
+  looks: `entry_order` (newest / oldest) and `pictures_layout` (masonry /
+  grid); the client takes the nearest folder's value, else the account's
+  preference.
 - A starred, saved or highlighted entry stays visible after unsubscribing,
   and its feed survives the hourly sweep of feeds nobody follows.
 - Every store method that acts for a user takes the user id and filters by it
@@ -139,6 +142,10 @@ reclaimed after ten minutes.
 - `POST /refresh`: queue a folder's feeds or all of them, skipping paused
   feeds, feeds checked in the last minute and failing feeds backing off
   (the same rule as refreshing one subscription); answers 202 with the count.
+- `POST /subscriptions/{id}/refresh?force=true`: a re-fetch that ignores
+  the feed's ETag / Last-Modified and its back-off (at most every 10 s per
+  feed, else 429). The job carries `report_to`; when it ends the worker
+  sends that user `feed_refreshed` with the new entries' count or the error.
 - Undo: unsubscribing and deleting a folder commit at once.
   `POST /subscriptions/restore` subscribes again by URL with every setting
   (read state was never removed), and `POST /folders/restore` rebuilds a
@@ -263,6 +270,8 @@ changed, carry no data, and clients refetch:
 
 - `entries_added`, `entries_changed`, `entries_bulk_changed`
 - `library_changed`, `feed_updated`
+- `feed_refreshed` (with `feed_id`, `new_entries`, `error`): a re-fetch the
+  user asked for finished
 - `preferences_changed` (with the new `version`): the account's UI
   preferences were saved, possibly on another device
 - `playback_changed` (with the `entry_id`), `playback_bulk_changed`: where
@@ -315,8 +324,8 @@ gzip. It is the only UI: browsers load it from the server
 | Folder | Holds |
 |---|---|
 | `src/api` | `schema.d.ts` (generated from `openapi.json`: `pnpm gen:api`; `scripts/check.sh` checks it), the openapi-fetch client, the transport, query keys, shared queries and mutations (`queries.ts`), live events, the desktop shell's commands and state (`desktop.ts`) |
-| `src/features` | `auth` (sign-in, setup, the desktop connect page), `layout` (the three panes and URL state), `library` (sidebar with context menus and multi-select, feed, folder, list and move dialogs, the lazy-loaded feed manager, undo actions), `timeline`, `reader` (the article view shared by the reader and the lazy quick look; contents, find, selection toolbar, copy / share / print, the external-link question, the lazy code highlighter), `media` (the podcast player with Media Session and synced playback, the lazy full-screen player, lightbox and transcript, video embeds, feed HTML preparation), `rules` (rules, conditions, smart folders), `highlights` (marks in the reader, the lazy highlight layer with its editor and notes panel, the lazy Highlights view, Markdown export), `public` (a shared list's page), `settings` (one file per tab), `commands` (shortcuts, palette, help) |
-| `src/components` | Shared UI: dialog, confirmation, context menu (`Menu.tsx`: right-click, long-press, menu key; roving focus; mirror-safe placement), form status, toasts, icons, spinner |
+| `src/features` | `auth` (sign-in, setup, the desktop connect page), `layout` (the three panes and URL state, resizers, legacy-address redirects, the first-run hints, the reconnecting note), `library` (sidebar with context menus and multi-select, feed, folder, list and move dialogs, the lazy-loaded feed manager, undo actions), `timeline`, `reader` (the article view shared by the reader and the lazy quick look; contents, find, selection toolbar, copy / share / print, the external-link question, the lazy code highlighter), `media` (the podcast player with Media Session and synced playback, the lazy full-screen player, lightbox and transcript, video embeds, feed HTML preparation), `rules` (rules, conditions, smart folders), `highlights` (marks in the reader, the lazy highlight layer with its editor and notes panel, the lazy Highlights view, Markdown export), `public` (a shared list's page), `settings` (one file per tab), `commands` (shortcuts, palette, help) |
+| `src/components` | Shared UI: dialog, confirmation, the crash screen (`CrashScreen.tsx`, in an ErrorBoundary around the app), context menu (`Menu.tsx`: right-click, long-press, menu key; roving focus; mirror-safe placement), form status, toasts, icons, spinner |
 | `src/lib` | Preferences (`prefs.ts`) and their storage and account sync (`storage.ts`, `prefsync.ts`), appearance (`appearance.ts`), Spotlight, reorderable cell rows (`cells.ts`), shortcut matching and rebinding rules (conflicts, swap, replace), error text, HTML escaping and safe links |
 | `src/i18n`, `locales/` | `t()` and the English, Simplified Chinese and Japanese strings (`pnpm check:locales` checks the keys match) |
 
