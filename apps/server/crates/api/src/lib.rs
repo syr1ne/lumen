@@ -15,6 +15,7 @@ pub mod events;
 pub mod export;
 pub mod feeds;
 pub mod fetch_settings;
+pub mod highlights;
 pub mod image_cache;
 pub mod jobs;
 pub mod library;
@@ -262,6 +263,15 @@ pub fn router(state: AppState) -> Router {
             "/entries/{id}/playback",
             get(playback::get_playback).put(playback::put_playback),
         )
+        .route(
+            "/entries/{id}/highlights",
+            get(highlights::entry_highlights).post(highlights::create_highlight),
+        )
+        .route("/highlights", get(highlights::list_highlights))
+        .route(
+            "/highlights/{id}",
+            patch(highlights::update_highlight).delete(highlights::delete_highlight),
+        )
         .route("/playback", get(playback::recent_playback))
         .route("/playback/import", post(playback::import_playback))
         .route("/proxy/image", get(media::image))
@@ -338,6 +348,8 @@ pub fn router(state: AppState) -> Router {
         media::full_text, media::transcript, media::image,
         playback::get_playback, playback::put_playback, playback::recent_playback,
         playback::import_playback,
+        highlights::entry_highlights, highlights::create_highlight, highlights::update_highlight,
+        highlights::delete_highlight, highlights::list_highlights,
         rules::list_rules, rules::get_rule, rules::create_rule, rules::update_rule,
         rules::delete_rule, rules::test_rule, rules::run_rule,
         smart_folders::list_smart_folders, smart_folders::get_smart_folder,
@@ -354,6 +366,7 @@ pub fn router(state: AppState) -> Router {
         (name = "lists", description = "Your lists of feeds and their public links"),
         (name = "public", description = "Public list pages (no sign-in) and subscribing to a list"),
         (name = "entries", description = "Timeline, reader and entry state"),
+        (name = "highlights", description = "Highlighted passages and their notes"),
         (name = "rules", description = "Automatic actions on new entries, and rewrites"),
         (name = "smart_folders", description = "Saved queries with their own timeline"),
         (name = "events", description = "Live updates (Server-Sent Events)"),
@@ -419,6 +432,9 @@ mod tests {
             "/api/v1/entries/{id}/playback",
             "/api/v1/playback",
             "/api/v1/playback/import",
+            "/api/v1/entries/{id}/highlights",
+            "/api/v1/highlights",
+            "/api/v1/highlights/{id}",
         ] {
             assert!(paths.iter().any(|p| *p == expected), "{expected} missing");
         }

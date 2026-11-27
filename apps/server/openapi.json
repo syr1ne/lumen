@@ -165,7 +165,7 @@
           "account"
         ],
         "summary": "Download everything in your account as one JSON file.",
-        "description": "Subscriptions (also as OPML), folders, starred and read-later entries,\nrules, smart folders, lists and preferences. Limited to a few exports an\nhour.",
+        "description": "Subscriptions (also as OPML), folders, starred and read-later entries,\nrules, smart folders, lists, preferences and highlights. Limited to a few exports an\nhour.",
         "operationId": "export",
         "responses": {
           "200": {
@@ -1389,6 +1389,105 @@
         }
       }
     },
+    "/api/v1/entries/{id}/highlights": {
+      "get": {
+        "tags": [
+          "highlights"
+        ],
+        "summary": "Your highlights in an entry.",
+        "description": "In reading order (by where they start).",
+        "operationId": "entry_highlights",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HighlightList"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "highlights"
+        ],
+        "summary": "Highlight a passage of an entry.",
+        "description": "`prefix` and `suffix` (a little text around the passage) and the offsets\nlet clients find it again when the text changes. At most 500 highlights\nin an entry and 50,000 in all. A highlighted entry stays yours to open\n(and is kept by retention) after you unsubscribe from its feed. Your\nother open clients get a `highlights_changed` event.",
+        "operationId": "create_highlight",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/HighlightCreate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Highlight"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/entries/{id}/playback": {
       "get": {
         "tags": [
@@ -1753,6 +1852,165 @@
             }
           },
           "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/highlights": {
+      "get": {
+        "tags": [
+          "highlights"
+        ],
+        "summary": "All your highlights, newest first, with their entries.",
+        "description": "Search (`q`) and a feed narrow the list; `cursor` pages through it.",
+        "operationId": "list_highlights",
+        "parameters": [
+          {
+            "name": "q",
+            "in": "query",
+            "description": "Words that must all appear in the passage, the note or the entry's\ntitle (any case). Up to 200 characters.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "feed_id",
+            "in": "query",
+            "description": "Only highlights in this feed's entries.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "description": "`next_cursor` from the previous page.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "Page size, 1 to 500 (default 50).",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HighlightPage"
+                }
+              }
+            }
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/highlights/{id}": {
+      "delete": {
+        "tags": [
+          "highlights"
+        ],
+        "summary": "Delete a highlight and its note.",
+        "operationId": "delete_highlight",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "204": {},
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      },
+      "patch": {
+        "tags": [
+          "highlights"
+        ],
+        "summary": "Change a highlight's colour or note.",
+        "operationId": "update_highlight",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/HighlightUpdate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Highlight"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "422": {
             "content": {
               "application/json": {
                 "schema": {
@@ -3957,7 +4215,8 @@
           "rules",
           "smart_folders",
           "lists",
-          "preferences"
+          "preferences",
+          "highlights"
         ],
         "properties": {
           "account": {
@@ -3976,6 +4235,13 @@
           "format": {
             "type": "string",
             "description": "Always `lumen-export`."
+          },
+          "highlights": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ListedHighlight"
+            },
+            "description": "Highlighted passages with their notes and entries, newest first."
           },
           "lists": {
             "type": "array",
@@ -4416,6 +4682,26 @@
                 "type": "string",
                 "enum": [
                   "playback_bulk_changed"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "A highlight in this entry was added, changed or deleted (possibly on\nanother device): load its highlights, and the Highlights view, again.",
+            "required": [
+              "entry_id",
+              "type"
+            ],
+            "properties": {
+              "entry_id": {
+                "type": "integer",
+                "format": "int64"
+              },
+              "type": {
+                "type": "string",
+                "enum": [
+                  "highlights_changed"
                 ]
               }
             }
@@ -4936,6 +5222,196 @@
           }
         }
       },
+      "Highlight": {
+        "type": "object",
+        "description": "One highlight.",
+        "required": [
+          "id",
+          "entry_id",
+          "body",
+          "quote",
+          "prefix",
+          "suffix",
+          "start_offset",
+          "end_offset",
+          "color",
+          "note",
+          "created_at",
+          "updated_at"
+        ],
+        "properties": {
+          "body": {
+            "$ref": "#/components/schemas/HighlightBody",
+            "description": "The text it was made on."
+          },
+          "color": {
+            "type": "string",
+            "description": "`yellow`, `green`, `blue`, `pink` or `purple`."
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "end_offset": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Where it ends (exclusive)."
+          },
+          "entry_id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "note": {
+            "type": "string",
+            "description": "The note; empty when there is none."
+          },
+          "prefix": {
+            "type": "string",
+            "description": "Up to 64 characters of text just before the passage."
+          },
+          "quote": {
+            "type": "string",
+            "description": "The passage, whitespace collapsed."
+          },
+          "start_offset": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Where the passage starts in the article's text (whitespace collapsed,\nUTF-16 units)."
+          },
+          "suffix": {
+            "type": "string",
+            "description": "Up to 64 characters of text just after it."
+          },
+          "updated_at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
+      "HighlightBody": {
+        "type": "string",
+        "description": "Which text of the entry a highlight was made on.",
+        "enum": [
+          "feed",
+          "full"
+        ]
+      },
+      "HighlightCreate": {
+        "type": "object",
+        "required": [
+          "quote",
+          "start_offset",
+          "end_offset"
+        ],
+        "properties": {
+          "body": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/HighlightBody",
+                "description": "The text it was made on (default `feed`)."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "color": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "`yellow` (default), `green`, `blue`, `pink` or `purple`."
+          },
+          "end_offset": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Where it ends (exclusive), after `start_offset`."
+          },
+          "note": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Up to 10,000 characters (trimmed)."
+          },
+          "prefix": {
+            "type": "string",
+            "description": "Text just before it; only the last 64 characters are kept."
+          },
+          "quote": {
+            "type": "string",
+            "description": "The passage, 1 to 5,000 characters (trimmed)."
+          },
+          "start_offset": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Where it starts in the article's text (whitespace collapsed, UTF-16\nunits)."
+          },
+          "suffix": {
+            "type": "string",
+            "description": "Text just after it; only the first 64 characters are kept."
+          }
+        }
+      },
+      "HighlightList": {
+        "type": "object",
+        "required": [
+          "items"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Highlight"
+            },
+            "description": "In reading order."
+          }
+        }
+      },
+      "HighlightPage": {
+        "type": "object",
+        "required": [
+          "items"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ListedHighlight"
+            },
+            "description": "Newest first."
+          },
+          "next_cursor": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Pass as `cursor` for the next (older) page; absent on the last one."
+          }
+        }
+      },
+      "HighlightUpdate": {
+        "type": "object",
+        "properties": {
+          "color": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "note": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Up to 10,000 characters (trimmed); empty removes the note."
+          }
+        }
+      },
       "IdChange": {
         "type": "object",
         "required": [
@@ -5244,6 +5720,50 @@
             "format": "int32"
           }
         }
+      },
+      "ListedHighlight": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/Highlight"
+          },
+          {
+            "type": "object",
+            "required": [
+              "feed_id",
+              "feed_title"
+            ],
+            "properties": {
+              "entry_title": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "entry_url": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "feed_id": {
+                "type": "integer",
+                "format": "int64"
+              },
+              "feed_title": {
+                "type": "string",
+                "description": "Your name for the feed (its own title, or its address)."
+              },
+              "published_at": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "format": "date-time"
+              }
+            }
+          }
+        ],
+        "description": "A highlight with the entry it belongs to (the Highlights view)."
       },
       "MarkRead": {
         "type": "object",
@@ -7247,6 +7767,10 @@
     {
       "name": "entries",
       "description": "Timeline, reader and entry state"
+    },
+    {
+      "name": "highlights",
+      "description": "Highlighted passages and their notes"
     },
     {
       "name": "rules",
