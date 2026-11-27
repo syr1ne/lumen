@@ -19,7 +19,7 @@ use axum::{
     response::{IntoResponse, Response},
 };
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
-use lumen_store::{SessionKind, User};
+use lumen_store::User;
 use sha2::{Digest, Sha256};
 
 use crate::{
@@ -42,7 +42,6 @@ pub struct CurrentUser {
     pub id: i64,
     pub is_admin: bool,
     pub session_id: i64,
-    pub session_kind: SessionKind,
 }
 
 impl<S: Send + Sync> FromRequestParts<S> for CurrentUser {
@@ -184,12 +183,18 @@ fn cookie(headers: &HeaderMap) -> Option<&str> {
 /// Whether a browser request came from another site. Uses `Sec-Fetch-Site`
 /// where the browser sends it, else compares `Origin` (or `Referer`) with the
 /// host. A request with none of these is not a browser acting for a user.
-pub fn cross_site(headers: &HeaderMap) -> bool {
+pub fn cross_site(headers: &HeaderMap, trust_proxy: bool) -> bool {
     let get = |h: &str| headers.get(h).and_then(|v| v.to_str().ok());
     if let Some(site) = get("sec-fetch-site") {
         return !matches!(site, "same-origin" | "none");
     }
-    let host = get("x-forwarded-host")
+    // A proxy's X-Forwarded-Host only counts when the operator trusts it.
+    let forwarded = if trust_proxy {
+        get("x-forwarded-host")
+    } else {
+        None
+    };
+    let host = forwarded
         .or_else(|| get("host"))
         .map(|h| h.split(',').next().unwrap_or(h).trim().to_ascii_lowercase());
     let from = get("origin").or_else(|| get("referer"));
@@ -226,9 +231,25 @@ pub fn client_addr(s: &AppState, headers: &HeaderMap, connect: Option<SocketAddr
             .map(str::trim)
             .filter(|ip| ip.parse::<std::net::IpAddr>().is_ok())
     {
-        return ip.to_owned();
+        return rate_limit_addr(ip.parse().expect("checked above"));
     }
-    connect.map_or_else(|| "unknown".to_owned(), |a| a.ip().to_string())
+    connect.map_or_else(|| "unknown".to_owned(), |a| rate_limit_addr(a.ip()))
+}
+
+/// The address rate limits count against. One IPv6 client usually controls
+/// a whole /64, so IPv6 addresses count per /64 (an IPv4-mapped address
+/// counts as its IPv4 address).
+fn rate_limit_addr(ip: std::net::IpAddr) -> String {
+    match ip {
+        std::net::IpAddr::V4(v4) => v4.to_string(),
+        std::net::IpAddr::V6(v6) => match v6.to_ipv4_mapped() {
+            Some(v4) => v4.to_string(),
+            None => {
+                let s = v6.segments();
+                format!("{:x}:{:x}:{:x}:{:x}::/64", s[0], s[1], s[2], s[3])
+            }
+        },
+    }
 }
 
 /// The connecting socket address, when the server was started with
@@ -275,10 +296,7 @@ pub fn clear_cookie(s: &AppState, headers: &HeaderMap) -> HeaderValue {
 
 /// Resolves the request's token to its account. The bearer token wins over
 /// the cookie. Returns whether the cookie was used.
-pub async fn resolve(
-    s: &AppState,
-    headers: &HeaderMap,
-) -> ApiResult<Option<(CurrentUser, User, bool)>> {
+pub async fn resolve(s: &AppState, headers: &HeaderMap) -> ApiResult<Option<Resolved>> {
     let (token, via_cookie) = match (bearer(headers), cookie(headers)) {
         (Some(t), _) => (t, false),
         (None, Some(t)) => (t, true),
@@ -287,18 +305,27 @@ pub async fn resolve(
     Ok(s.store
         .session_user(&token_hash(token))
         .await?
-        .map(|(session, user)| {
-            (
-                CurrentUser {
-                    id: user.id,
-                    is_admin: user.is_admin,
-                    session_id: session.id,
-                    session_kind: session.kind,
-                },
-                user,
-                via_cookie,
-            )
+        .map(|auth| Resolved {
+            current: CurrentUser {
+                id: auth.user.id,
+                is_admin: auth.user.is_admin,
+                session_id: auth.session.id,
+            },
+            renew_cookie: (via_cookie && auth.renewed).then(|| token.to_owned()),
+            user: auth.user,
+            via_cookie,
         }))
+}
+
+/// A request's signed-in account, from [`resolve`].
+pub struct Resolved {
+    pub current: CurrentUser,
+    pub user: User,
+    /// Authenticated by the session cookie (not a bearer token).
+    pub via_cookie: bool,
+    /// Set when this request extended a browser session: the cookie's token,
+    /// to send again with a fresh `Max-Age`.
+    pub renew_cookie: Option<String>,
 }
 
 /// Where the read-only public pages live. Only `GET` under it is public; a
@@ -342,19 +369,32 @@ pub async fn require_auth(State(s): State<AppState>, mut req: Request, next: Nex
         return next.run(req).await;
     }
     let unsafe_method = is_unsafe(req.method());
+    let trust = s.config.trust_proxy;
     if is_public(req.method(), path) {
-        if unsafe_method && cross_site(req.headers()) {
+        if unsafe_method && cross_site(req.headers(), trust) {
             return cross_site_error().into_response();
         }
         return next.run(req).await;
     }
     match resolve(&s, req.headers()).await {
-        Ok(Some((user, _, via_cookie))) => {
-            if via_cookie && unsafe_method && cross_site(req.headers()) {
+        Ok(Some(found)) => {
+            if found.via_cookie && unsafe_method && cross_site(req.headers(), trust) {
                 return cross_site_error().into_response();
             }
-            req.extensions_mut().insert(user);
-            next.run(req).await
+            // A renewed browser session gets its cookie again, so the
+            // browser's copy lasts as long as the server's (30 days idle).
+            let renewal = found
+                .renew_cookie
+                .as_deref()
+                .map(|token| session_cookie(&s, req.headers(), token));
+            req.extensions_mut().insert(found.current);
+            let mut resp = next.run(req).await;
+            if let Some(cookie) = renewal
+                && !resp.headers().contains_key(header::SET_COOKIE)
+            {
+                resp.headers_mut().insert(header::SET_COOKIE, cookie);
+            }
+            resp
         }
         Ok(None) => ApiError::unauthorized().into_response(),
         Err(e) => e.into_response(),
@@ -375,19 +415,37 @@ mod tests {
 
     #[test]
     fn cross_site_detection() {
-        assert!(!cross_site(&headers(&[])));
-        assert!(!cross_site(&headers(&[("sec-fetch-site", "same-origin")])));
-        assert!(cross_site(&headers(&[("sec-fetch-site", "same-site")])));
-        assert!(cross_site(&headers(&[("sec-fetch-site", "cross-site")])));
-        assert!(!cross_site(&headers(&[
-            ("host", "reader.example:8080"),
-            ("origin", "http://reader.example:8080")
-        ])));
-        assert!(cross_site(&headers(&[
-            ("host", "reader.example"),
-            ("origin", "https://evil.example")
-        ])));
-        assert!(cross_site(&headers(&[("origin", "https://evil.example")])));
+        assert!(!cross_site(&headers(&[]), false));
+        assert!(!cross_site(
+            &headers(&[("sec-fetch-site", "same-origin")]),
+            false
+        ));
+        assert!(cross_site(
+            &headers(&[("sec-fetch-site", "same-site")]),
+            false
+        ));
+        assert!(cross_site(
+            &headers(&[("sec-fetch-site", "cross-site")]),
+            false
+        ));
+        assert!(!cross_site(
+            &headers(&[
+                ("host", "reader.example:8080"),
+                ("origin", "http://reader.example:8080")
+            ]),
+            false
+        ));
+        assert!(cross_site(
+            &headers(&[
+                ("host", "reader.example"),
+                ("origin", "https://evil.example")
+            ]),
+            false
+        ));
+        assert!(cross_site(
+            &headers(&[("origin", "https://evil.example")]),
+            false
+        ));
     }
 
     #[test]
@@ -431,6 +489,20 @@ mod tests {
             assert!(!is_public(&method, "/api/v1/public/lists/abc/subscribe"));
             assert!(!is_public(&method, "/api/v1/public/lists/abc"));
         }
+    }
+
+    #[test]
+    fn ipv6_clients_count_per_64() {
+        let a: std::net::IpAddr = "2001:db8:1:2:aaaa::1".parse().unwrap();
+        let b: std::net::IpAddr = "2001:db8:1:2:ffff::9".parse().unwrap();
+        let c: std::net::IpAddr = "2001:db8:1:3::1".parse().unwrap();
+        assert_eq!(rate_limit_addr(a), rate_limit_addr(b));
+        assert_ne!(rate_limit_addr(a), rate_limit_addr(c));
+        assert_eq!(
+            rate_limit_addr("::ffff:1.2.3.4".parse().unwrap()),
+            "1.2.3.4"
+        );
+        assert_eq!(rate_limit_addr("1.2.3.4".parse().unwrap()), "1.2.3.4");
     }
 
     #[test]

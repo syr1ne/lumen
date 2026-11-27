@@ -45,6 +45,7 @@ async fn env(pool: sqlx::PgPool) -> Env {
             name: String::new(),
             password_hash: "x".into(),
             invite_code_hash: None,
+            first_only: false,
         })
         .await
         .unwrap();

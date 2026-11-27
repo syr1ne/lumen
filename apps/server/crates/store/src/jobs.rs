@@ -47,7 +47,9 @@ impl Store {
     }
 
     /// Claims up to `limit` due jobs for `worker`. Jobs locked longer than
-    /// `stale_after` are reclaimed.
+    /// `stale_after` are reclaimed, unless they used all their attempts (a
+    /// worker that keeps dying on a job, e.g. out of memory, shouldn't get it
+    /// again forever): those are dropped.
     pub async fn claim_jobs(
         &self,
         worker: &str,
@@ -55,6 +57,13 @@ impl Store {
         stale_after: Duration,
     ) -> StoreResult<Vec<Job>> {
         let stale_secs = stale_after.as_secs_f64();
+        sqlx::query(
+            "DELETE FROM jobs WHERE attempts >= max_attempts AND locked_at IS NOT NULL
+               AND locked_at < now() - make_interval(secs => $1)",
+        )
+        .bind(stale_secs)
+        .execute(&self.pool)
+        .await?;
         Ok(sqlx::query_as(
             "UPDATE jobs SET locked_at = now(), locked_by = $1, attempts = attempts + 1
              WHERE id IN (

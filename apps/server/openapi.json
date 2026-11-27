@@ -2574,6 +2574,7 @@
           "library"
         ],
         "summary": "Fetch a subscription's feed now instead of waiting for its schedule.",
+        "description": "At most once a minute, and not while a failing feed is backing off; the\nrequest is accepted either way.",
         "operationId": "refresh_subscription",
         "parameters": [
           {

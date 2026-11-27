@@ -489,7 +489,8 @@ impl Store {
     }
 
     /// Changes read / starred / read-later flags on entries the user can see.
-    /// Returns the ids that were updated (unknown or hidden ids are skipped).
+    /// Returns the ids it wrote, which are all the ids the user can see
+    /// (unknown ones are skipped); hidden entries can be changed too.
     pub async fn set_entry_state(
         &self,
         user_id: i64,
@@ -549,7 +550,9 @@ impl Store {
         qb.push_bind(user_id)
             .push(", e.id, now() FROM entries e JOIN subscriptions s ON s.feed_id = e.feed_id AND s.user_id = ")
             .push_bind(user_id)
-            .push(" WHERE e.sort_at <= COALESCE(")
+            // When stored, not when published: an old item that arrived after
+            // the list was loaded hasn't been seen yet.
+            .push(" WHERE e.inserted_at <= COALESCE(")
             .push_bind(until)
             .push("::TIMESTAMPTZ, now()) AND NOT EXISTS (SELECT 1 FROM entry_states x WHERE x.entry_id = e.id AND x.user_id = ")
             .push_bind(user_id)

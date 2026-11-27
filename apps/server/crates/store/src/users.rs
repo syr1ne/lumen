@@ -28,6 +28,11 @@ pub struct NewUser {
     /// SHA-256 of an invite code. When set, the invite is redeemed in the same
     /// transaction, and creation fails if it is unknown, used or expired.
     pub invite_code_hash: Option<Vec<u8>>,
+    /// Create it only as the server's first account (which needs no invite):
+    /// decided under the table lock, so two sign-ups racing on a new server
+    /// can't both skip registration rules. Fails with
+    /// `Conflict("first_account")` otherwise.
+    pub first_only: bool,
 }
 
 const USER_COLUMNS: &str = "id, email, name, is_admin, disabled, created_at, last_login_at";
@@ -43,6 +48,9 @@ impl Store {
         let existing: i64 = sqlx::query_scalar("SELECT count(*) FROM users")
             .fetch_one(&mut *tx)
             .await?;
+        if new.first_only && existing > 0 {
+            return Err(StoreError::Conflict("first_account".to_owned()));
+        }
         let user: User = sqlx::query_as(sql!(
             "INSERT INTO users (email, name, password_hash, is_admin)
              VALUES ($1, $2, $3, $4) RETURNING {USER_COLUMNS}"
@@ -245,6 +253,7 @@ mod tests {
                 name: String::new(),
                 password_hash: "x".into(),
                 invite_code_hash: None,
+                first_only: false,
             })
             .await
             .unwrap_err();
@@ -289,6 +298,7 @@ mod tests {
             name: String::new(),
             password_hash: "x".into(),
             invite_code_hash: Some(b"code-hash".to_vec()),
+            first_only: false,
         };
         store.create_user(new("b@example.com")).await.unwrap();
         let err = store.create_user(new("c@example.com")).await.unwrap_err();

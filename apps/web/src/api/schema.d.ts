@@ -889,7 +889,11 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Fetch a subscription's feed now instead of waiting for its schedule. */
+        /**
+         * Fetch a subscription's feed now instead of waiting for its schedule.
+         * @description At most once a minute, and not while a failing feed is backing off; the
+         *     request is accepted either way.
+         */
         post: operations["refresh_subscription"];
         delete?: never;
         options?: never;

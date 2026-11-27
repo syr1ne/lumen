@@ -87,6 +87,7 @@ async fn public_list_responses_stay_cacheable(pool: sqlx::PgPool) {
             name: String::new(),
             password_hash: "x".into(),
             invite_code_hash: None,
+            first_only: false,
         })
         .await
         .unwrap();

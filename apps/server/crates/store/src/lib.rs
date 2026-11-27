@@ -44,7 +44,7 @@ pub use invites::Invite;
 pub use jobs::Job;
 pub use lists::{List, ListPatch, NewList, PublicList, PublicListEntry, PublicListFeed};
 pub use rules::{Rule, RuleInput, RuleSource, SmartFolder, SmartFolderInput};
-pub use sessions::{Session, SessionKind};
+pub use sessions::{Session, SessionAuth, SessionKind};
 pub use subscriptions::{NewSubscription, Subscription, SubscriptionPatch};
 pub use users::{NewUser, User};
 
@@ -82,12 +82,22 @@ impl From<sqlx::Error> for StoreError {
             sqlx::Error::Database(db) if db.code().as_deref() == Some("23505") => {
                 StoreError::Conflict(db.constraint().unwrap_or("unique").to_owned())
             }
+            // character_not_in_repertoire / untranslatable_character: a NUL
+            // character in text or JSON, which PostgreSQL can't store.
+            sqlx::Error::Database(db)
+                if matches!(db.code().as_deref(), Some("22021" | "22P05")) =>
+            {
+                StoreError::Invalid("text can't contain NUL characters".into())
+            }
             _ => StoreError::Db(err),
         }
     }
 }
 
 pub type StoreResult<T> = Result<T, StoreError>;
+
+/// The longest any single statement may run.
+const STATEMENT_TIMEOUT: &str = "15s";
 
 /// Connection settings for [`Store::connect`].
 #[derive(Debug, Clone)]
@@ -118,7 +128,13 @@ impl Store {
         let pool = PgPoolOptions::new()
             .max_connections(options.max_connections)
             .acquire_timeout(options.acquire_timeout)
-            .connect_with(connect.application_name("lumen-server"))
+            // No query runs longer than this: a slow one (a huge smart
+            // folder, a search the index can't serve) can't hold the pool.
+            .connect_with(
+                connect
+                    .application_name("lumen-server")
+                    .options([("statement_timeout", STATEMENT_TIMEOUT)]),
+            )
             .await?;
         Ok(Self { pool })
     }
@@ -167,6 +183,7 @@ pub(crate) mod test_support {
                 name: String::new(),
                 password_hash: "x".to_owned(),
                 invite_code_hash: None,
+                first_only: false,
             })
             .await
             .unwrap()

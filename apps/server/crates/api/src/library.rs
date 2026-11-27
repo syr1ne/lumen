@@ -316,6 +316,9 @@ pub async fn unsubscribe(
 }
 
 /// Fetch a subscription's feed now instead of waiting for its schedule.
+///
+/// At most once a minute, and not while a failing feed is backing off; the
+/// request is accepted either way.
 #[utoipa::path(post, path = "/api/v1/subscriptions/{id}/refresh", tag = "library",
     params(("id" = i64, Path)),
     responses((status = 202), (status = 404, body = ErrorBody)))]
@@ -325,7 +328,16 @@ pub async fn refresh_subscription(
     Path(id): Path<i64>,
 ) -> ApiResult<StatusCode> {
     let subscription = s.store.subscription(me.id, id).await?;
-    jobs::enqueue_refresh(&s, subscription.feed_id).await?;
+    let feed = s.store.feed(subscription.feed_id).await?;
+    // Not more than once a minute, and not while a failing feed backs off
+    // (it may have asked us to wait with Retry-After).
+    let just_checked = feed
+        .last_checked_at
+        .is_some_and(|t| chrono::Utc::now() - t < chrono::Duration::seconds(60));
+    let backing_off = feed.error_count > 0 && feed.next_check_at > chrono::Utc::now();
+    if !just_checked && !backing_off {
+        jobs::enqueue_refresh(&s, subscription.feed_id).await?;
+    }
     Ok(StatusCode::ACCEPTED)
 }
 

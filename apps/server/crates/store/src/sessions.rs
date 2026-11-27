@@ -46,6 +46,35 @@ pub struct Session {
     pub expires_at: Option<DateTime<Utc>>,
 }
 
+/// A resolved session: who is signed in, and whether this request renewed
+/// the session's idle expiry (browsers then get a fresh cookie).
+#[derive(Debug, Clone)]
+pub struct SessionAuth {
+    pub session: Session,
+    pub user: User,
+    pub renewed: bool,
+}
+
+#[derive(sqlx::FromRow)]
+struct AuthRow {
+    id: i64,
+    kind: String,
+    name: String,
+    user_agent: Option<String>,
+    created_at: DateTime<Utc>,
+    last_used_at: DateTime<Utc>,
+    expires_at: Option<DateTime<Utc>>,
+    idle_timeout_secs: Option<i32>,
+    stale: bool,
+    u_id: i64,
+    u_email: String,
+    u_name: String,
+    u_is_admin: bool,
+    u_disabled: bool,
+    u_created_at: DateTime<Utc>,
+    u_last_login_at: Option<DateTime<Utc>>,
+}
+
 #[derive(sqlx::FromRow)]
 struct SessionRow {
     id: i64,
@@ -105,34 +134,62 @@ impl Store {
     }
 
     /// Resolves a token hash to its session and enabled, unexpired account.
-    /// Refreshes `last_used_at` (and, for sessions with an idle timeout, the
-    /// expiry) at most once a minute to keep reads cheap.
-    pub async fn session_user(&self, token_hash: &[u8]) -> StoreResult<Option<(Session, User)>> {
-        let row: Option<(i64, i64)> = sqlx::query_as(
-            "UPDATE sessions s SET
-                 last_used_at = CASE WHEN s.last_used_at < now() - interval '1 minute'
-                                     THEN now() ELSE s.last_used_at END,
-                 expires_at = CASE WHEN s.idle_timeout_secs IS NOT NULL
-                                    AND s.last_used_at < now() - interval '1 minute'
-                                   THEN now() + make_interval(secs => s.idle_timeout_secs)
-                                   ELSE s.expires_at END
-             FROM users u
-             WHERE s.token_hash = $1 AND u.id = s.user_id AND NOT u.disabled
-               AND (s.expires_at IS NULL OR s.expires_at > now())
-             RETURNING s.id, s.user_id",
+    /// One read; a write only when the session was last refreshed over a
+    /// minute ago (then `last_used_at` moves, and so does the expiry of a
+    /// session with an idle timeout: [`SessionAuth::renewed`]).
+    pub async fn session_user(&self, token_hash: &[u8]) -> StoreResult<Option<SessionAuth>> {
+        let row: Option<AuthRow> = sqlx::query_as(
+            "SELECT s.id, s.kind, s.name, s.user_agent, s.created_at, s.last_used_at,
+                    s.expires_at, s.idle_timeout_secs,
+                    s.last_used_at < now() - interval '1 minute' AS stale,
+                    u.id AS u_id, u.email AS u_email, u.name AS u_name, u.is_admin AS u_is_admin,
+                    u.disabled AS u_disabled, u.created_at AS u_created_at,
+                    u.last_login_at AS u_last_login_at
+             FROM sessions s JOIN users u ON u.id = s.user_id
+             WHERE s.token_hash = $1 AND NOT u.disabled
+               AND (s.expires_at IS NULL OR s.expires_at > now())",
         )
         .bind(token_hash)
         .fetch_optional(&self.pool)
         .await?;
-        let Some((session_id, user_id)) = row else {
+        let Some(row) = row else {
             return Ok(None);
         };
-        let session: SessionRow =
-            sqlx::query_as(sql!("SELECT {SESSION_COLUMNS} FROM sessions WHERE id = $1"))
-                .bind(session_id)
-                .fetch_one(&self.pool)
-                .await?;
-        Ok(Some((session.into(), self.user(user_id).await?)))
+        if row.stale {
+            sqlx::query(
+                "UPDATE sessions SET last_used_at = now(),
+                     expires_at = CASE WHEN idle_timeout_secs IS NOT NULL
+                                       THEN now() + make_interval(secs => idle_timeout_secs)
+                                       ELSE expires_at END
+                 WHERE id = $1",
+            )
+            .bind(row.id)
+            .execute(&self.pool)
+            .await?;
+        }
+        let renewed = row.stale && row.idle_timeout_secs.is_some();
+        Ok(Some(SessionAuth {
+            session: SessionRow {
+                id: row.id,
+                kind: row.kind,
+                name: row.name,
+                user_agent: row.user_agent,
+                created_at: row.created_at,
+                last_used_at: row.last_used_at,
+                expires_at: row.expires_at,
+            }
+            .into(),
+            user: User {
+                id: row.u_id,
+                email: row.u_email,
+                name: row.u_name,
+                is_admin: row.u_is_admin,
+                disabled: row.u_disabled,
+                created_at: row.u_created_at,
+                last_login_at: row.u_last_login_at,
+            },
+            renewed,
+        }))
     }
 
     /// The account's sessions and device tokens, most recently used first.
@@ -194,7 +251,8 @@ mod tests {
             .create_session(u.id, b"h1", SessionKind::Device, "Laptop", None, None)
             .await
             .unwrap();
-        let (found, owner) = store.session_user(b"h1").await.unwrap().unwrap();
+        let auth = store.session_user(b"h1").await.unwrap().unwrap();
+        let (found, owner) = (auth.session, auth.user);
         assert_eq!(found.id, s.id);
         assert_eq!(found.kind, SessionKind::Device);
         assert_eq!(owner.id, u.id);

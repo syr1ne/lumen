@@ -34,6 +34,20 @@ const PUBLIC_WINDOW: Duration = Duration::from_secs(60);
 /// Most keys remembered; past this the oldest are dropped.
 const MAX_TRACKED: usize = 50_000;
 
+/// A counter key: the kind plus a hash of the value, so keys have a fixed
+/// size however long the value (a client controls emails and addresses).
+fn key(kind: &str, value: &str) -> String {
+    use sha2::{Digest, Sha256};
+    let digest = Sha256::digest(value.as_bytes());
+    let mut out = String::with_capacity(kind.len() + 33);
+    out.push_str(kind);
+    out.push(':');
+    for b in &digest[..16] {
+        out.push_str(&format!("{b:02x}"));
+    }
+    out
+}
+
 /// A fixed-window counter per key.
 #[derive(Debug)]
 struct Counter {
@@ -130,10 +144,10 @@ impl RateLimits {
     pub fn begin_login(&self, email: &str, addr: &str) -> Result<LoginAttempt<'_>, ApiError> {
         let email = email.trim().to_lowercase();
         let email_keys = [
-            format!("email:{email}"),
-            format!("email+addr:{email}|{addr}"),
+            key("email", &email),
+            key("email+addr", &format!("{email}|{addr}")),
         ];
-        let addr_key = format!("addr:{addr}");
+        let addr_key = key("addr", addr);
         let keys = [
             (email_keys[0].clone(), LOGIN_FAILURES_PER_EMAIL),
             (email_keys[1].clone(), LOGIN_FAILURES),
@@ -152,7 +166,7 @@ impl RateLimits {
     }
 
     pub fn take_signup(&self, addr: &str) -> Result<(), ApiError> {
-        if self.signup.try_take(&[(format!("addr:{addr}"), SIGNUPS)]) {
+        if self.signup.try_take(&[(key("addr", addr), SIGNUPS)]) {
             Ok(())
         } else {
             Err(ApiError::too_many(
@@ -168,7 +182,7 @@ impl RateLimits {
     pub fn take_public(&self, addr: &str) -> Result<(), ApiError> {
         if self
             .public
-            .try_take(&[(format!("addr:{addr}"), PUBLIC_REQUESTS)])
+            .try_take(&[(key("addr", addr), PUBLIC_REQUESTS)])
         {
             Ok(())
         } else {

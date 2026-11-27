@@ -16,6 +16,12 @@ pub struct Folder {
     pub created_at: DateTime<Utc>,
 }
 
+/// Deepest nesting allowed (OPML import refuses deeper trees too); keeps
+/// recursive walks over the tree (export) well within the stack.
+pub const MAX_FOLDER_DEPTH: i64 = 64;
+/// Most folders one account may have.
+pub const MAX_FOLDERS: i64 = 2000;
+
 const FOLDER_COLUMNS: &str = "id, parent_id, name, sort_order, created_at";
 
 impl Store {
@@ -27,6 +33,22 @@ impl Store {
     ) -> StoreResult<Folder> {
         let name = folder_name(name)?;
         self.check_folder(user_id, parent_id).await?;
+        let count: i64 = sqlx::query_scalar("SELECT count(*) FROM folders WHERE user_id = $1")
+            .bind(user_id)
+            .fetch_one(&self.pool)
+            .await?;
+        if count >= MAX_FOLDERS {
+            return Err(StoreError::Invalid(format!(
+                "at most {MAX_FOLDERS} folders per account"
+            )));
+        }
+        if let Some(parent) = parent_id
+            && self.folder_depth(parent).await? + 1 > MAX_FOLDER_DEPTH
+        {
+            return Err(StoreError::Invalid(format!(
+                "folders can be nested at most {MAX_FOLDER_DEPTH} deep"
+            )));
+        }
         Ok(sqlx::query_as(sql!(
             "INSERT INTO folders (user_id, parent_id, name, sort_order)
              VALUES ($1, $2, $3,
@@ -105,6 +127,13 @@ impl Store {
                         "a folder can't move into itself or its subfolders".into(),
                     ));
                 }
+                if self.folder_depth(parent).await? + self.subtree_height(id).await?
+                    > MAX_FOLDER_DEPTH
+                {
+                    return Err(StoreError::Invalid(format!(
+                        "folders can be nested at most {MAX_FOLDER_DEPTH} deep"
+                    )));
+                }
             }
         }
         Ok(sqlx::query_as(sql!(
@@ -133,6 +162,41 @@ impl Store {
                 .execute(&self.pool)
                 .await?,
         )
+    }
+}
+
+impl Store {
+    /// How deep a folder is: 1 at the top level.
+    async fn folder_depth(&self, id: i64) -> StoreResult<i64> {
+        Ok(sqlx::query_scalar(
+            "WITH RECURSIVE up(id, parent_id, depth) AS (
+                 SELECT id, parent_id, 1 FROM folders WHERE id = $1
+                 UNION ALL
+                 SELECT f.id, f.parent_id, up.depth + 1 FROM folders f JOIN up ON f.id = up.parent_id
+                 WHERE up.depth <= $2)
+             SELECT COALESCE(max(depth), 0)::BIGINT FROM up",
+        )
+        .bind(id)
+        .bind(MAX_FOLDER_DEPTH + 1)
+        .fetch_one(&self.pool)
+        .await?)
+    }
+
+    /// Levels in a folder's subtree, counting the folder itself (1 when it
+    /// has no subfolders).
+    async fn subtree_height(&self, id: i64) -> StoreResult<i64> {
+        Ok(sqlx::query_scalar(
+            "WITH RECURSIVE down(id, depth) AS (
+                 SELECT id, 1 FROM folders WHERE id = $1
+                 UNION ALL
+                 SELECT f.id, down.depth + 1 FROM folders f JOIN down ON f.parent_id = down.id
+                 WHERE down.depth <= $2)
+             SELECT COALESCE(max(depth), 0)::BIGINT FROM down",
+        )
+        .bind(id)
+        .bind(MAX_FOLDER_DEPTH + 1)
+        .fetch_one(&self.pool)
+        .await?)
     }
 }
 
@@ -189,6 +253,36 @@ mod tests {
             mid.id
         );
         assert!(store.create_folder(u.id, None, "  ").await.is_err());
+    }
+
+    #[sqlx::test(migrator = "crate::MIGRATOR")]
+    async fn nesting_depth_is_capped(pool: sqlx::PgPool) {
+        let store = Store::from_pool(pool);
+        let u = user(&store, "a@example.com").await;
+        let mut parent = None;
+        let mut first = None;
+        for n in 0..MAX_FOLDER_DEPTH {
+            let f = store
+                .create_folder(u.id, parent, &format!("F{n}"))
+                .await
+                .unwrap();
+            first.get_or_insert(f.id);
+            parent = Some(f.id);
+        }
+        assert!(matches!(
+            store.create_folder(u.id, parent, "too deep").await,
+            Err(StoreError::Invalid(_))
+        ));
+        // Moving a two-level subtree under the deepest folder is refused too.
+        let a = store.create_folder(u.id, None, "A").await.unwrap();
+        store.create_folder(u.id, Some(a.id), "B").await.unwrap();
+        assert!(matches!(
+            store
+                .update_folder(u.id, a.id, None, Some(parent), None)
+                .await,
+            Err(StoreError::Invalid(_))
+        ));
+        assert!(first.is_some());
     }
 
     #[sqlx::test(migrator = "crate::MIGRATOR")]

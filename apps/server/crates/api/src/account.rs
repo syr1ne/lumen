@@ -177,9 +177,15 @@ pub async fn signup(
             name: body.name.chars().take(100).collect(),
             password_hash,
             invite_code_hash,
+            first_only: first,
         })
         .await
         .map_err(|e| match e {
+            StoreError::Conflict(what) if what == "first_account" => ApiError::new(
+                StatusCode::CONFLICT,
+                "setup_done",
+                "someone else just set up this server; reload and try again",
+            ),
             StoreError::Conflict(_) => ApiError::new(
                 StatusCode::CONFLICT,
                 "email_taken",
@@ -204,6 +210,15 @@ pub async fn login(
     headers: HeaderMap,
     Json(body): Json<SignIn>,
 ) -> ApiResult<Response> {
+    // Not an address anyone could have signed up with: refuse before it
+    // reaches the rate limiter.
+    if body.email.len() > 254 || body.password.len() > 1024 {
+        return Err(ApiError::new(
+            StatusCode::UNAUTHORIZED,
+            "bad_credentials",
+            "wrong email or password",
+        ));
+    }
     let attempt = s.limits.begin_login(&body.email, &addr)?;
     let found = s.store.user_by_email(&body.email).await?;
     let ok = match &found {
@@ -231,8 +246,10 @@ pub async fn login(
 /// the cookie.
 #[utoipa::path(post, path = "/api/v1/auth/logout", tag = "auth", responses((status = 204)))]
 pub async fn logout(State(s): State<AppState>, headers: HeaderMap) -> ApiResult<Response> {
-    if let Some((user, _, _)) = resolve(&s, &headers).await? {
-        s.store.delete_session(user.id, user.session_id).await?;
+    if let Some(found) = resolve(&s, &headers).await? {
+        s.store
+            .delete_session(found.current.id, found.current.session_id)
+            .await?;
     }
     let mut resp = StatusCode::NO_CONTENT.into_response();
     resp.headers_mut()
