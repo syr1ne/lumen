@@ -19,6 +19,7 @@ import { feedHtmlClick, prepareHtml } from "../media/article";
 import { audioOf, hasTranscript, imageSrc, videoOf } from "../media/media";
 import { episode, play, playing } from "../media/player";
 import { TranscriptView } from "../media/Transcript";
+import { takeOpenMode, WebsiteNotice } from "../rules/openMode";
 import { READER_TOOLS, shownTools } from "./tools";
 
 const WIDE = new Set(READER_TOOLS.filter((x) => x.wide).map((x) => x.id));
@@ -92,6 +93,22 @@ export function Reader(props: { state: ReaderState }) {
     if (showFull()) setShowFull(false);
     else void loadFull(e.id);
   });
+
+  // A rule can ask to open an entry in full text or on its website.
+  const [website, setWebsite] = createSignal(false);
+  createEffect(
+    on(
+      () => query.data?.id,
+      () => {
+        setWebsite(false);
+        const entry = query.data;
+        if (!entry) return;
+        const mode = takeOpenMode(entry);
+        if (mode === "full_text") void loadFull(entry.id);
+        else if (mode === "website") setWebsite(true);
+      },
+    ),
+  );
 
   // Opening an unread entry marks it read (a setting), once per opening.
   createEffect(
@@ -261,6 +278,9 @@ export function Reader(props: { state: ReaderState }) {
                       {t("reader.unhide")}
                     </button>
                   </p>
+                </Show>
+                <Show when={website()}>
+                  <WebsiteNotice url={e().url} onDismiss={() => setWebsite(false)} />
                 </Show>
                 <EntryMedia entry={e()} />
                 <p class="article-byline label">

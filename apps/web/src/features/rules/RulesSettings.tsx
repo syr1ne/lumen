@@ -1,316 +1,210 @@
-// Settings › Rules: what happens to new entries automatically.
+// Settings › Rules: what happens to new entries automatically. The list of
+// rules with what each does, the editor, and rules as files: import (a file
+// or the clipboard, each rule checked and reported) and export.
 
 import { createQuery, useQueryClient } from "@tanstack/solid-query";
-import { createSignal, For, Index, Match, Show, Switch } from "solid-js";
-import {
-  type Action,
-  ApiError,
-  api,
-  type Condition,
-  type Rule,
-  type RuleScope,
-  unwrap,
-} from "../../api/client";
-import { fetchRules, keys, refreshReading, useLibrary } from "../../api/queries";
-import { confirmAction } from "../../components/Confirm";
-import { FormStatus } from "../../components/FormStatus";
+import { createSignal, For, Match, Show, Switch } from "solid-js";
+import { api, type Rule, unwrap } from "../../api/client";
+import { fetchRules, keys } from "../../api/queries";
+import { FormStatus, useFormStatus } from "../../components/FormStatus";
+import { Icon } from "../../components/Icon";
+import { toast } from "../../components/Toasts";
 import { t } from "../../i18n";
-import { errorText } from "../../lib/errors";
-import { folderChoices } from "../library/tree";
-import { ConditionEditor, cleanConditions, groupsOf } from "./ConditionEditor";
+import { FormActions, saveBlob } from "../settings/forms";
+import { parseRulesFile } from "./conditions";
+import { RuleEditor } from "./RuleEditor";
 
-type Simple = "mark_read" | "star" | "read_later" | "hide" | "notify";
-const SIMPLE: {
-  id: Simple;
-  label:
-    | "rules.action.mark_read"
-    | "rules.action.star"
-    | "rules.action.read_later"
-    | "rules.action.hide"
-    | "rules.action.notify";
-}[] = [
-  { id: "mark_read", label: "rules.action.mark_read" },
-  { id: "star", label: "rules.action.star" },
-  { id: "read_later", label: "rules.action.read_later" },
-  { id: "hide", label: "rules.action.hide" },
-  { id: "notify", label: "rules.action.notify" },
-];
+type ImportReport = { rules: unknown[]; errors: { index: number; name?: string | null; message: string }[] };
 
-type Rewrite = Extract<Action, { from: string }>;
-
-interface Draft {
-  id?: number;
-  updatedAt?: string;
-  name: string;
-  enabled: boolean;
-  scope: RuleScope;
-  groups: Condition[][];
-  simple: Simple[];
-  rewrites: Rewrite[];
+/** "3 actions · new entries", "Off · 1 action · new entries". */
+export function ruleSummary(rule: Pick<Rule, "enabled" | "actions">): string {
+  const what = t("rules.summary", { n: rule.actions.length });
+  return rule.enabled ? what : t("rules.summary_off", { summary: what });
 }
 
-function draftOf(rule?: Rule): Draft {
-  const actions = rule?.actions ?? [];
-  return {
-    ...(rule && { id: rule.id, updatedAt: rule.updated_at }),
-    name: rule?.name ?? "",
-    enabled: rule?.enabled ?? true,
-    scope: rule?.scope ?? { kind: "all" },
-    groups: groupsOf(rule?.conditions),
-    simple: actions
-      .filter((a): a is Extract<Action, { type: Simple }> => a.type !== "rewrite")
-      .map((a) => a.type),
-    rewrites: actions.filter((a): a is Rewrite => a.type === "rewrite").map((a) => ({ ...a })),
-  };
-}
-
-function ScopePicker(props: { scope: RuleScope; onChange: (s: RuleScope) => void }) {
-  const library = useLibrary();
-  const value = () => (props.scope.kind === "all" ? "all" : `${props.scope.kind}:${props.scope.id}`);
+function RuleRow(props: { rule: Rule; onEdit: () => void }) {
   return (
-    <label>
-      {t("rules.scope")}
-      <select
-        value={value()}
-        onChange={(e) => {
-          const [kind, id] = e.currentTarget.value.split(":");
-          props.onChange(kind === "folder" || kind === "feed" ? { kind, id: Number(id) } : { kind: "all" });
-        }}
-      >
-        <option value="all">{t("rules.scope_all")}</option>
-        <optgroup label={t("nav.folder")}>
-          <For each={folderChoices(library.data)}>
-            {(f) => <option value={`folder:${f.id}`}>{f.label}</option>}
-          </For>
-        </optgroup>
-        <optgroup label={t("nav.feed")}>
-          <For each={library.data?.subscriptions ?? []}>
-            {(s) => <option value={`feed:${s.feed_id}`}>{s.title}</option>}
-          </For>
-        </optgroup>
-      </select>
-    </label>
-  );
-}
-
-function RuleEditor(props: { rule?: Rule; onDone: () => void }) {
-  const qc = useQueryClient();
-  const [draft, setDraft] = createSignal<Draft>(draftOf(props.rule));
-  const [error, setError] = createSignal<string>();
-  const [note, setNote] = createSignal<string>();
-  const patch = (p: Partial<Draft>) => setDraft({ ...draft(), ...p });
-  const toggle = (id: Simple, on: boolean) =>
-    patch({ simple: on ? [...draft().simple, id] : draft().simple.filter((x) => x !== id) });
-  const save = async (e: SubmitEvent) => {
-    e.preventDefault();
-    const d = draft();
-    const actions: Action[] = [
-      ...d.simple.map((type) => ({ type }) as Action),
-      ...d.rewrites.filter((r) => r.from.trim() !== ""),
-    ];
-    if (actions.length === 0) {
-      setError(t("rules.need_action"));
-      return;
-    }
-    const body = {
-      name: d.name,
-      enabled: d.enabled,
-      scope: d.scope,
-      conditions: cleanConditions(d.groups),
-      actions,
-      ...(d.updatedAt && { updated_at: d.updatedAt }),
-    };
-    try {
-      if (d.id === undefined) await unwrap(api.POST("/api/v1/rules", { body }));
-      else await unwrap(api.PUT("/api/v1/rules/{id}", { params: { path: { id: d.id } }, body }));
-      await qc.invalidateQueries({ queryKey: keys.rules });
-      props.onDone();
-    } catch (err) {
-      setError(err instanceof ApiError && err.status === 409 ? t("rules.stale") : errorText(err));
-    }
-  };
-  const run = async () => {
-    const id = draft().id;
-    if (id === undefined) return;
-    try {
-      const r = await unwrap(api.POST("/api/v1/rules/{id}/run", { params: { path: { id } } }));
-      setNote(t("rules.ran", { matched: r.matched, checked: r.checked }));
-      await refreshReading(qc);
-    } catch (err) {
-      setError(errorText(err));
-    }
-  };
-  return (
-    <form class="stack rule-editor" onSubmit={save}>
-      <label>
-        {t("rules.name")}
-        <input
-          value={draft().name}
-          required
-          maxLength={100}
-          onInput={(e) => patch({ name: e.currentTarget.value })}
-        />
-      </label>
-      <label class="check">
-        <input
-          type="checkbox"
-          checked={draft().enabled}
-          onChange={(e) => patch({ enabled: e.currentTarget.checked })}
-        />
-        {t("rules.enabled")}
-      </label>
-      <ScopePicker scope={draft().scope} onChange={(scope) => patch({ scope })} />
-      <ConditionEditor groups={draft().groups} onChange={(groups) => patch({ groups })} />
-      <fieldset class="choices">
-        <legend>{t("rules.then")}</legend>
-        <For each={SIMPLE}>
-          {(a) => (
-            <label class="check">
-              <input
-                type="checkbox"
-                checked={draft().simple.includes(a.id)}
-                onChange={(e) => toggle(a.id, e.currentTarget.checked)}
-              />
-              {t(a.label)}
-            </label>
-          )}
-        </For>
-      </fieldset>
-      <fieldset class="stack">
-        <legend>{t("rules.rewrites")}</legend>
-        <Index each={draft().rewrites}>
-          {(r, i) => {
-            const set = (p: Partial<Rewrite>) =>
-              patch({ rewrites: draft().rewrites.map((x, j) => (j === i ? { ...x, ...p } : x)) });
-            return (
-              <div class="condition-row">
-                <select
-                  aria-label={t("rules.rewrite_target")}
-                  value={r().target ?? "all"}
-                  onChange={(e) => set({ target: e.currentTarget.value as NonNullable<Rewrite["target"]> })}
-                >
-                  <option value="all">{t("rules.target_all")}</option>
-                  <option value="title">{t("rules.field.entry_title")}</option>
-                  <option value="content">{t("rules.field.entry_content")}</option>
-                </select>
-                <input
-                  aria-label={t("rules.rewrite_from")}
-                  placeholder={t("rules.rewrite_from")}
-                  value={r().from}
-                  onInput={(e) => set({ from: e.currentTarget.value })}
-                />
-                <input
-                  aria-label={t("rules.rewrite_to")}
-                  placeholder={t("rules.rewrite_to")}
-                  value={r().to ?? ""}
-                  onInput={(e) => set({ to: e.currentTarget.value })}
-                />
-                <label class="check small">
-                  <input
-                    type="checkbox"
-                    checked={r().regex ?? false}
-                    onChange={(e) => set({ regex: e.currentTarget.checked })}
-                  />
-                  {t("rules.op.regex")}
-                </label>
-              </div>
-            );
-          }}
-        </Index>
-        <button
-          type="button"
-          class="button small"
-          onClick={() =>
-            patch({
-              rewrites: [
-                ...draft().rewrites,
-                { type: "rewrite", from: "", to: "", regex: false, target: "all" },
-              ],
-            })
-          }
-        >
-          {t("rules.add_rewrite")}
-        </button>
-        <p class="muted small">{t("rules.rewrites_hint")}</p>
-      </fieldset>
-      <FormStatus ok={note()} error={error()} />
-      <div class="row">
-        <button class="button primary" type="submit">
-          {t("action.save")}
-        </button>
-        <Show when={draft().id !== undefined}>
-          <button type="button" class="button" onClick={() => void run()} title={t("rules.run_hint")}>
-            {t("rules.run")}
-          </button>
-          <button
-            type="button"
-            class="button danger"
-            onClick={async () => {
-              const id = draft().id;
-              if (id === undefined) return;
-              if (
-                !(await confirmAction(t("rules.delete_confirm", { name: draft().name }), t("action.delete")))
-              )
-                return;
-              try {
-                await unwrap(api.DELETE("/api/v1/rules/{id}", { params: { path: { id } } }));
-              } catch (err) {
-                setError(errorText(err));
-                return;
-              }
-              await qc.invalidateQueries({ queryKey: keys.rules });
-              props.onDone();
-            }}
-          >
-            {t("action.delete")}
-          </button>
-        </Show>
-        <button type="button" class="button" onClick={() => props.onDone()}>
-          {t("action.cancel")}
-        </button>
+    <li class="device-row rule-row" classList={{ off: !props.rule.enabled }}>
+      <span class="device-icon" aria-hidden="true">
+        <Icon name={props.rule.enabled ? "spark" : "circle"} size={18} />
+      </span>
+      <div class="device-text">
+        <strong>{props.rule.name}</strong>
+        <small>{ruleSummary(props.rule)}</small>
       </div>
-    </form>
+      <button
+        type="button"
+        class="cell"
+        aria-label={t("rules.edit_named", { name: props.rule.name })}
+        onClick={() => props.onEdit()}
+      >
+        <Icon name="edit" size={16} /> {t("action.edit")}
+      </button>
+    </li>
   );
 }
 
 export function RulesSettings() {
+  const qc = useQueryClient();
   const rules = createQuery(() => ({ queryKey: keys.rules, queryFn: fetchRules }));
   const [editing, setEditing] = createSignal<Rule | "new">();
+  const [report, setReport] = createSignal<ImportReport>();
+  const status = useFormStatus();
+
+  const send = async (list: unknown[], skipInvalid: boolean) => {
+    const r = await unwrap(
+      api.POST("/api/v1/rules/import", {
+        body: { rules: list as Record<string, never>[], skip_invalid: skipInvalid },
+      }),
+    );
+    await qc.invalidateQueries({ queryKey: keys.rules });
+    if (r.created.length > 0) toast({ title: t("rules.imported", { n: r.created.length }) });
+    setReport(r.errors.length > 0 ? { rules: list, errors: r.errors } : undefined);
+    if (r.errors.length === 0) status.succeed(t("rules.imported", { n: r.created.length }));
+  };
+  const importText = async (text: string) => {
+    setReport(undefined);
+    const list = parseRulesFile(text);
+    if (!list) {
+      status.fail(t("rules.import_not_rules"));
+      return;
+    }
+    await status.run(() => send(list, false), "");
+  };
+  const fromFile = async (input: HTMLInputElement) => {
+    const file = input.files?.[0];
+    input.value = "";
+    if (!file) return;
+    try {
+      await importText(await file.text());
+    } catch {
+      status.fail(t("rules.import_unreadable"));
+    }
+  };
+  const fromClipboard = async () => {
+    let text: string;
+    try {
+      text = await navigator.clipboard.readText();
+    } catch {
+      status.fail(t("rules.paste_failed"));
+      return;
+    }
+    await importText(text);
+  };
+  const exportAll = async () => {
+    await status.run(async () => {
+      const list = await unwrap(api.GET("/api/v1/rules/export"));
+      saveBlob(
+        new Blob([`${JSON.stringify(list, null, 2)}\n`], { type: "application/json" }),
+        "lumen-rules.json",
+      );
+    }, t("rules.exported"));
+  };
+  const valid = () => {
+    const r = report();
+    return r ? r.rules.length - r.errors.length : 0;
+  };
+
   return (
-    <section class="settings-section stack">
-      <h2>{t("rules.title")}</h2>
-      <p class="muted">{t("rules.hint")}</p>
+    <div class="settings-grid rules-settings">
       <Switch>
-        <Match when={editing() === "new"}>
-          <RuleEditor onDone={() => setEditing(undefined)} />
-        </Match>
         <Match when={editing()}>
-          {(r) => <RuleEditor rule={r() as Rule} onDone={() => setEditing(undefined)} />}
+          {(current) => (
+            <section class="settings-section" aria-labelledby="rule-editor-h">
+              <h2 id="rule-editor-h">{current() === "new" ? t("rules.new") : (current() as Rule).name}</h2>
+              <RuleEditor
+                {...(current() !== "new" && { rule: current() as Rule })}
+                onDone={() => setEditing(undefined)}
+              />
+            </section>
+          )}
         </Match>
         <Match when={true}>
-          <ul class="list">
-            <For each={rules.data}>
+          <section class="settings-section" aria-labelledby="rules-h">
+            <h2 id="rules-h">
+              {t("rules.title")}
+              <span class="count">{rules.data?.length ?? 0}</span>
+            </h2>
+            <p class="section-hint">{t("rules.hint")}</p>
+            <Show
+              when={(rules.data?.length ?? 0) > 0}
+              fallback={
+                <Show when={rules.data}>
+                  <p class="section-hint">{t("rules.none")}</p>
+                </Show>
+              }
+            >
+              <ul class="device-list" data-testid="rule-list">
+                <For each={rules.data}>{(r) => <RuleRow rule={r} onEdit={() => setEditing(r)} />}</For>
+              </ul>
+            </Show>
+            <FormActions>
+              <button type="button" class="cell primary" onClick={() => setEditing("new")}>
+                <Icon name="plus" size={16} /> {t("rules.new")}
+              </button>
+            </FormActions>
+          </section>
+          <section class="settings-section" aria-labelledby="rules-files-h">
+            <h2 id="rules-files-h">{t("rules.files")}</h2>
+            <p class="section-hint">{t("rules.files_hint")}</p>
+            <Show when={report()}>
               {(r) => (
-                <li class="list-row">
-                  <div>
-                    <strong classList={{ muted: !r.enabled }}>{r.name}</strong>
-                    <small class="muted">{r.enabled ? t("rules.on") : t("rules.off")}</small>
-                  </div>
-                  <button type="button" class="button small" onClick={() => setEditing(r)}>
-                    {t("action.edit")}
-                  </button>
-                </li>
+                <div class="import-report" role="alert">
+                  <p>{t("rules.import_problems", { n: r().errors.length, total: r().rules.length })}</p>
+                  <ul>
+                    <For each={r().errors}>
+                      {(e) => (
+                        <li>
+                          <strong>{e.name || t("rules.import_rule_n", { n: e.index + 1 })}</strong>
+                          <small>{e.message}</small>
+                        </li>
+                      )}
+                    </For>
+                  </ul>
+                  <Show when={valid() > 0}>
+                    <div class="cells">
+                      <button
+                        type="button"
+                        class="cell primary"
+                        onClick={() => void status.run(() => send(r().rules, true), "")}
+                      >
+                        {t("rules.import_valid", { n: valid() })}
+                      </button>
+                      <button type="button" class="cell" onClick={() => setReport(undefined)}>
+                        {t("action.cancel")}
+                      </button>
+                    </div>
+                  </Show>
+                </div>
               )}
-            </For>
-          </ul>
-          <Show when={rules.data?.length === 0}>
-            <p class="muted">{t("rules.none")}</p>
-          </Show>
-          <button type="button" class="button primary" onClick={() => setEditing("new")}>
-            {t("rules.new")}
-          </button>
+            </Show>
+            <FormStatus ok={status.ok() || undefined} error={status.error()} />
+            <FormActions>
+              <label class="cell file-button">
+                <Icon name="download" size={16} /> {t("rules.import_file")}
+                <input
+                  type="file"
+                  accept=".json,application/json"
+                  onChange={(e) => void fromFile(e.currentTarget)}
+                />
+              </label>
+              <button type="button" class="cell" onClick={() => void fromClipboard()}>
+                <Icon name="copy" size={16} /> {t("rules.import_paste")}
+              </button>
+              <button
+                type="button"
+                class="cell"
+                disabled={(rules.data?.length ?? 0) === 0}
+                onClick={() => void exportAll()}
+              >
+                <Icon name="share" size={16} /> {t("rules.export")}
+              </button>
+            </FormActions>
+          </section>
         </Match>
       </Switch>
-    </section>
+    </div>
   );
 }
+
+export default RulesSettings;

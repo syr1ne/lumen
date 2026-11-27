@@ -7,7 +7,6 @@ import { Icon } from "../../components/Icon";
 import { MenuHost } from "../../components/Menu";
 import { type Key, t } from "../../i18n";
 import { useUser } from "../auth/AuthGate";
-import { RulesSettings } from "../rules/RulesSettings";
 import { Account } from "./Account";
 import { Appearance } from "./Appearance";
 import { DesktopSettings } from "./DesktopSettings";
@@ -15,6 +14,8 @@ import { Devices } from "./Devices";
 import { LibrarySettings } from "./LibrarySettings";
 
 const Shortcuts = lazy(() => import("./Shortcuts"));
+// The rule editor and its import/export: only opened to change rules.
+const RulesSettings = lazy(() => import("../rules/RulesSettings"));
 // Admin pages: only admins open them, and rarely.
 const ServerAdmin = lazy(() => import("./ServerAdmin"));
 const Users = lazy(() => import("./Users"));

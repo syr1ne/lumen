@@ -11,21 +11,21 @@ import {
   EditSubscriptionDialog,
   NewFolderDialog,
 } from "../library/LibraryDialogs";
-import { ListDialog } from "../library/ListDialog";
 import { MoveDialog } from "../library/MoveDialog";
 import { Sidebar } from "../library/Sidebar";
 import { Lightbox } from "../media/Lightbox";
 import { PlayerBar } from "../media/PlayerBar";
 import { Reader } from "../reader/Reader";
-import { SmartFolderDialog } from "../rules/SmartFolderDialog";
 import { Timeline } from "../timeline/Timeline";
 import { BottomBar, BrandCell, ViewStrip } from "./Chrome";
 import { useReaderState } from "./state";
-import { drawerOpen, feedManagerOpen, pane, setDrawerOpen, setPane } from "./ui";
+import { drawerOpen, feedManagerOpen, listDialog, pane, setDrawerOpen, setPane, smartDialog } from "./ui";
 import { VersionBanner } from "./VersionBanner";
 
 // Rarely open: loaded on first use.
 const FeedManager = lazy(() => import("../library/FeedManager"));
+const ListDialog = lazy(() => import("../library/ListDialog"));
+const SmartFolderDialog = lazy(() => import("../rules/SmartFolderDialog"));
 
 /**
  * Sidebar, timeline and reader. CSS picks the arrangement: three panes on
@@ -84,8 +84,12 @@ export function ReaderLayout() {
       <PlayerBar />
       <BottomBar state={state} commands={commands} />
       <Lightbox />
-      <SmartFolderDialog />
-      <ListDialog />
+      <Show when={smartDialog() !== undefined}>
+        <SmartFolderDialog />
+      </Show>
+      <Show when={listDialog() !== undefined}>
+        <ListDialog />
+      </Show>
       <AddFeedDialog />
       <NewFolderDialog />
       <EditSubscriptionDialog />
