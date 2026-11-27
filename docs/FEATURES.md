@@ -1,0 +1,57 @@
+# Lumen features
+
+Lumen's own feature list for the rebuild (it replaces the old parity
+tracking). Status: ✅ done, 🚧 in progress, ⏳ planned (with the blueprint
+phase).
+
+## Accounts and server
+
+| Feature | Server | Web | Desktop |
+|---|---|---|---|
+| Sign-up (first account is admin), sign-in, sign-out | ✅ | ⏳ 2 | ⏳ 3 |
+| Registration open / invite-only / closed, invites | ✅ | ⏳ 2 | |
+| Per-device tokens, list and revoke sessions | ✅ | ⏳ 2 | ⏳ 3 |
+| Password change (signs out other sessions) | ✅ | ⏳ 2 | |
+| Admin: list, disable, promote, delete, reset password | ✅ | ⏳ 6 | |
+| Per-account feed cap, sign-in and sign-up rate limits | ✅ | | |
+| `GET /meta` (versions, registration, features) | ✅ | ⏳ 2 | ⏳ 3 |
+| Export your data | ⏳ 6 | ⏳ 6 | |
+
+## Feeds
+
+| Feature | Server | Web |
+|---|---|---|
+| Subscribe by URL, discovery from web pages | ✅ | ⏳ 2 |
+| Popular-site mapping (profiles → feed or RSSHub route) | ✅ | ⏳ 2 |
+| `rsshub://` routes on the server's RSSHub instance | ✅ | ⏳ 2 |
+| OPML import / export with nested folders | ✅ | ⏳ 2 |
+| Nested folders, rename, move, reorder | ✅ | ⏳ 2 |
+| Shared feeds (fetched once for all followers) | ✅ | |
+| Adaptive refresh, ETag / Last-Modified, backoff, per-host limits | ✅ | |
+| Manual refresh | ✅ | ⏳ 2 |
+| Full-text extraction, image proxy | ⏳ 4 | ⏳ 4 |
+
+## Reading
+
+| Feature | Server | Web |
+|---|---|---|
+| Timeline (keyset pages; by feed, folder, view; unread, starred, read later) | ✅ | ⏳ 2 |
+| Reader, read / star / read later, mark all read | ✅ | ⏳ 2 |
+| Live updates (SSE) | ✅ | ⏳ 2 |
+| Keyboard shortcuts, command palette, themes, layouts | | ⏳ 2 |
+| Views: Articles, Social, Pictures, Videos (Shorts filter), Audio | ⏳ 4 | ⏳ 4 |
+| Search (Postgres full text) | ⏳ 4 | ⏳ 4 |
+| Rules / actions, smart folders | ⏳ 4 | ⏳ 4 |
+| Lists with public share links | ⏳ 4 | ⏳ 4 |
+
+## Later
+
+| Feature | Phase |
+|---|---|
+| AI: summaries, translation, chat, semantic search (pgvector); then scheduled tasks, MCP, TTS | 5 |
+| Web Push (VAPID), desktop notifications, offline cache | 6 |
+| Desktop: tray badge, deep links, auto-update, start at login | 3 |
+| Native Android and iOS apps | later |
+
+Dropped in the rebuild: email newsletters (IMAP, inbox webhooks), "send to"
+integrations, the CLI, local mode (embedded server), the Tauri iOS app.

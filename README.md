@@ -3,14 +3,20 @@
 > **This is the `rebuild` branch.** Lumen is being rebuilt from a new layout
 > (`apps/server`, `apps/web`, `apps/desktop`): PostgreSQL, a TypeScript +
 > SolidJS web client, a thin Tauri desktop shell, and native mobile apps later.
-> See [ADR 0014](docs/ADR/0014-rebuild-architecture.md) and the
-> [blueprint](docs/REBUILD-BLUEPRINT.md). The new apps are scaffolds for now;
-> the rest of this README describes the legacy build (tag `legacy-v0`), whose
-> code stays under `crates/` as a reference until it is ported.
+> See [ADR 0014](docs/ADR/0014-rebuild-architecture.md), the
+> [blueprint](docs/REBUILD-BLUEPRINT.md), [ARCHITECTURE](docs/ARCHITECTURE.md)
+> and [FEATURES](docs/FEATURES.md).
+>
+> **Status:** Phase 1 (server foundation) is in place. `apps/server` runs:
+> accounts, feeds, folders, entries, refresh, SSE and the OpenAPI contract;
+> see [apps/server/README.md](apps/server/README.md) to run it. The web client
+> and desktop shell are still scaffolds. The rest of this README describes the
+> legacy build (tag `legacy-v0`), whose code stays under `crates/` as a
+> reference until it is ported.
 >
 > | Folder | Checks |
 > |---|---|
-> | `apps/server` | `cargo fmt --check && cargo clippy --all-targets -- -D warnings && cargo test` |
+> | `apps/server` | `cargo fmt --check && cargo clippy --all-targets -- -D warnings && cargo test` (with `DATABASE_URL` pointing at a PostgreSQL server) |
 > | `apps/web` | `pnpm install && pnpm typecheck && pnpm lint && pnpm test && pnpm check:locales && pnpm build && pnpm check:size` |
 > | `apps/desktop` | same as the server (needs `apps/web/dist`: run `pnpm build` in `apps/web` first) |
 
