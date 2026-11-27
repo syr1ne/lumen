@@ -5,13 +5,20 @@
 export interface CellChoice<T> {
   order: T[];
   hidden: T[];
+  /** Items hidden by default that people chose to show. */
+  shown?: T[];
 }
 
 export function isCellChoice<T>(valid: (v: unknown) => v is T) {
   return (v: unknown): v is CellChoice<T> => {
     if (!v || typeof v !== "object") return false;
     const c = v as Partial<CellChoice<unknown>>;
-    return Array.isArray(c.order) && Array.isArray(c.hidden) && [...c.order, ...c.hidden].every(valid);
+    if (c.shown !== undefined && !Array.isArray(c.shown)) return false;
+    return (
+      Array.isArray(c.order) &&
+      Array.isArray(c.hidden) &&
+      [...c.order, ...c.hidden, ...(c.shown ?? [])].every(valid)
+    );
   };
 }
 
@@ -38,9 +45,19 @@ export function orderCells<T>(all: readonly T[], choice: CellChoice<T>, fixed?: 
   return fixed === undefined ? out : [fixed, ...out];
 }
 
+/** Whether an item is hidden: by choice, or by default unless people chose to show it. */
+export function isHiddenCell<T>(choice: CellChoice<T>, item: T, defaultHidden?: readonly T[]): boolean {
+  return choice.hidden.includes(item) || (!!defaultHidden?.includes(item) && !choice.shown?.includes(item));
+}
+
 /** The shown items, in order. */
-export function visibleCells<T>(all: readonly T[], choice: CellChoice<T>, fixed?: T): T[] {
-  return orderCells(all, choice, fixed).filter((x) => x === fixed || !choice.hidden.includes(x));
+export function visibleCells<T>(
+  all: readonly T[],
+  choice: CellChoice<T>,
+  fixed?: T,
+  defaultHidden?: readonly T[],
+): T[] {
+  return orderCells(all, choice, fixed).filter((x) => x === fixed || !isHiddenCell(choice, x, defaultHidden));
 }
 
 /** Moves item `i` by `delta` places (never before `fixed`). */
@@ -53,8 +70,16 @@ export function moveCell<T>(ordered: readonly T[], i: number, delta: number, fix
   return next;
 }
 
-/** Shows or hides one item. */
-export function toggleCell<T>(choice: CellChoice<T>, item: T, show: boolean): CellChoice<T> {
+/** Shows or hides one item (`defaultHidden`: items hidden until people show them). */
+export function toggleCell<T>(
+  choice: CellChoice<T>,
+  item: T,
+  show: boolean,
+  defaultHidden?: readonly T[],
+): CellChoice<T> {
   const hidden = choice.hidden.filter((x) => x !== item);
-  return { order: choice.order, hidden: show ? hidden : [...hidden, item] };
+  const shown = (choice.shown ?? []).filter((x) => x !== item);
+  if (show && defaultHidden?.includes(item)) shown.push(item);
+  const next: CellChoice<T> = { order: choice.order, hidden: show ? hidden : [...hidden, item] };
+  return shown.length > 0 ? { ...next, shown } : next;
 }

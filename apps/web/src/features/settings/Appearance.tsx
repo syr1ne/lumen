@@ -84,6 +84,7 @@ import { SpotlightSettings } from "./SpotlightSettings";
 
 // Audio and video settings (features/media), loaded with the page.
 const PlaybackSettings = lazy(() => import("../media/PlaybackSettings"));
+const ReaderSettings = lazy(() => import("../reader/ReaderSettings"));
 
 const FONT_KINDS = ["", "sans", "serif", "mono"] as const;
 type FontKind = (typeof FONT_KINDS)[number] | "custom";
@@ -460,6 +461,7 @@ export function Appearance() {
         </div>
       </section>
 
+      <ReaderSettings />
       <PlaybackSettings />
       <ReaderToolbarSettings />
       <ViewTabSettings />

@@ -113,6 +113,29 @@ const LONG = `<!doctype html><html><head><title>A long read</title></head><body>
 ${"<p>The whole article continues here with plenty of words so readability keeps it as the main content of the page.</p>".repeat(6)}
 </article><footer>footer</footer></body></html>`;
 
+// A long article for the reader's extras (batch B3): headings for the
+// contents, code to colour, words to find, categories and an attachment.
+const DOC_HTML = `<p>Intro with a needle in it.</p>
+<h2>First part</h2><p>${"Filler words for scrolling. ".repeat(40)}</p>
+<h2>Second part</h2><pre><code class="language-js">const answer = 42; // the needle
+function hello() { return "hi"; }</code></pre><p>${"More filler to read. ".repeat(40)}</p>
+<h3>A detail</h3><p>Another needle here.</p>
+<h2>Third part</h2><p>${"The end is near. ".repeat(60)}</p>`;
+const DOCS = `<?xml version="1.0"?>
+<rss version="2.0" xmlns:content="http://purl.org/rss/1.0/modules/content/"><channel>
+  <title>E2E Docs</title><link>${BASE}/</link>
+  <item><guid>d1</guid><title>A guide with code</title><link>${BASE}/guide</link>
+    <author>docs@example.com (Dana Writer)</author>
+    <category>Guides</category><category>Code</category>
+    <description>A guide.</description>
+    <content:encoded><![CDATA[${DOC_HTML}]]></content:encoded>
+    <enclosure url="${BASE}/manual.pdf" type="application/pdf" length="2048000"/>
+    <pubDate>Wed, 25 Nov 2026 03:00:00 GMT</pubDate></item>
+  <item><guid>d2</guid><title>A short note</title><link>${BASE}/note</link>
+    <description>&lt;p&gt;Just a short note.&lt;/p&gt;</description>
+    <pubDate>Wed, 25 Nov 2026 02:00:00 GMT</pubDate></item>
+</channel></rss>`;
+
 const PAGE = `<!doctype html><html><head><title>E2E Gazette</title>
 <link rel="alternate" type="application/rss+xml" title="E2E Gazette" href="/feed.xml"></head>
 <body>The gazette.</body></html>`;
@@ -127,6 +150,7 @@ export default async function globalSetup() {
       "/blog.xml": ["application/rss+xml", BLOG],
       "/sounds.xml": ["application/rss+xml", SOUNDS],
       "/many.xml": ["application/rss+xml", MANY],
+      "/docs.xml": ["application/rss+xml", DOCS],
       "/long": ["text/html", LONG],
       "/ep1.vtt": ["text/vtt", TRANSCRIPT],
       "/p1.png": ["image/png", PNG],

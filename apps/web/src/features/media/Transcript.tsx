@@ -5,8 +5,8 @@
 
 import { createQuery } from "@tanstack/solid-query";
 import { createEffect, createMemo, createSignal, For, Match, on, Show, Switch } from "solid-js";
-import { api, type Schemas, unwrap } from "../../api/client";
-import { keys } from "../../api/queries";
+import type { Schemas } from "../../api/client";
+import { transcriptQuery } from "../../api/queries";
 import { Icon } from "../../components/Icon";
 import { Spinner } from "../../components/Spinner";
 import { t } from "../../i18n";
@@ -62,12 +62,7 @@ export function searchCues(cues: readonly Pick<Cue, "text" | "speaker">[], query
 }
 
 export function TranscriptView(props: { entryId: number; onPlay: (at?: number) => void }) {
-  const query = createQuery(() => ({
-    queryKey: keys.transcript(props.entryId),
-    queryFn: () =>
-      unwrap(api.GET("/api/v1/entries/{id}/transcript", { params: { path: { id: props.entryId } } })),
-    staleTime: Number.POSITIVE_INFINITY,
-  }));
+  const query = createQuery(() => transcriptQuery(props.entryId));
   const cues = () => query.data?.cues ?? [];
   const thisPlaying = () => episode()?.entryId === props.entryId;
   const current = createMemo(() => (thisPlaying() ? cueAt(cues(), time()) : -1));
