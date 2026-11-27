@@ -12,6 +12,9 @@ static SELECT_IMG: LazyLock<Selector> = LazyLock::new(|| Selector::parse("img[sr
 /// The ammonia policy: a generous set of content tags, inline styles reduced
 /// to [`STYLE_PROPS`], iframes only from [`is_allowed_embed`] hosts, and
 /// relative URLs resolved against `base` when there is one.
+/// The `sandbox` every kept iframe gets: no top-level navigation.
+pub const IFRAME_SANDBOX: &str = "allow-scripts allow-same-origin allow-popups allow-presentation";
+
 fn builder(base: Option<&Url>) -> Builder<'static> {
     let mut b = Builder::default();
     b.add_tags([
@@ -48,6 +51,8 @@ fn builder(base: Option<&Url>) -> Builder<'static> {
         "iframe",
         ["src", "width", "height", "allowfullscreen", "title"],
     )
+    // Embeds run their own scripts but may not navigate the reader's tab.
+    .set_tag_attribute_value("iframe", "sandbox", IFRAME_SANDBOX)
     .add_tag_attributes("time", ["datetime"])
     .add_tag_attributes("code", ["class"])
     .add_tag_attributes("pre", ["class"])
@@ -196,26 +201,29 @@ pub fn filter_style(style: &str) -> Option<String> {
     (!kept.is_empty()).then(|| kept.join("; "))
 }
 
-/// Hosts whose `<iframe>` embeds are kept.
+/// Hosts whose `<iframe>` embeds are kept (https, default port). The web
+/// and desktop CSPs allow exactly these in `frame-src`.
+pub const EMBED_HOSTS: &[&str] = &[
+    "www.youtube.com",
+    "youtube.com",
+    "www.youtube-nocookie.com",
+    "player.vimeo.com",
+    "player.bilibili.com",
+    "w.soundcloud.com",
+    "open.spotify.com",
+    "embed.podcasts.apple.com",
+    "www.dailymotion.com",
+    "player.twitch.tv",
+    "codepen.io",
+    "gist.github.com",
+];
+
+/// Whether an `<iframe src>` is one of the [`EMBED_HOSTS`].
 pub fn is_allowed_embed(src: &str) -> bool {
-    const HOSTS: &[&str] = &[
-        "www.youtube.com",
-        "youtube.com",
-        "www.youtube-nocookie.com",
-        "player.vimeo.com",
-        "player.bilibili.com",
-        "w.soundcloud.com",
-        "open.spotify.com",
-        "embed.podcasts.apple.com",
-        "www.dailymotion.com",
-        "player.twitch.tv",
-        "codepen.io",
-        "gist.github.com",
-    ];
     Url::parse(src)
         .ok()
-        .filter(|u| u.scheme() == "https")
-        .and_then(|u| u.host_str().map(|h| HOSTS.contains(&h)))
+        .filter(|u| u.scheme() == "https" && u.port().is_none())
+        .and_then(|u| u.host_str().map(|h| EMBED_HOSTS.contains(&h)))
         .unwrap_or(false)
 }
 
@@ -333,6 +341,15 @@ mod tests {
             None,
         );
         assert!(ok.contains("youtube.com/embed/x"));
+        assert!(
+            ok.contains(&format!(r#"sandbox="{IFRAME_SANDBOX}""#)),
+            "{ok}"
+        );
+        let forged = sanitize_html(
+            r#"<iframe src="https://www.youtube.com/embed/x" sandbox="allow-top-navigation"></iframe>"#,
+            None,
+        );
+        assert!(!forged.contains("allow-top-navigation"), "{forged}");
         let bad = sanitize_html(r#"<iframe src="https://evil.example/x"></iframe>"#, None);
         assert!(!bad.contains("evil"));
     }

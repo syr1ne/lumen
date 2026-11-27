@@ -26,11 +26,11 @@ use crate::{
 /// The web client's Content Security Policy. The UI is bundled and served
 /// from this origin; images and media come from feeds (any https source);
 /// frames only from the video and audio players the feed sanitiser keeps
-/// (`lumen_core::sanitize::is_allowed_embed`).
+/// (`lumen_core::sanitize::EMBED_HOSTS`; a test keeps the two in step).
 pub const WEB_CSP: &str = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; \
      img-src 'self' https: data: blob:; media-src 'self' https: blob:; connect-src 'self'; \
      font-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'; \
-     frame-ancestors 'none'; frame-src https://www.youtube-nocookie.com https://www.youtube.com https://player.vimeo.com https://player.bilibili.com https://w.soundcloud.com https://open.spotify.com https://embed.podcasts.apple.com https://www.dailymotion.com https://player.twitch.tv https://codepen.io https://gist.github.com";
+     frame-ancestors 'none'; frame-src https://www.youtube.com https://youtube.com https://www.youtube-nocookie.com https://player.vimeo.com https://player.bilibili.com https://w.soundcloud.com https://open.spotify.com https://embed.podcasts.apple.com https://www.dailymotion.com https://player.twitch.tv https://codepen.io https://gist.github.com";
 
 type BoxError = Box<dyn std::error::Error + Send + Sync>;
 
@@ -187,4 +187,24 @@ pub async fn serve(
     let _ = stop_tx.send(true);
     let _ = background.await;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::WEB_CSP;
+
+    #[test]
+    fn csp_frames_match_the_sanitiser() {
+        let frames: Vec<&str> = WEB_CSP
+            .split(';')
+            .find_map(|d| d.trim().strip_prefix("frame-src "))
+            .expect("frame-src")
+            .split_whitespace()
+            .collect();
+        let expected: Vec<String> = lumen_core::sanitize::EMBED_HOSTS
+            .iter()
+            .map(|h| format!("https://{h}"))
+            .collect();
+        assert_eq!(frames, expected);
+    }
 }
