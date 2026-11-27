@@ -24,11 +24,12 @@ use crate::{
 };
 
 /// The web client's Content Security Policy. The UI is bundled and served
-/// from this origin; images and media come from feeds (any https source);
+/// from this origin; images come from feeds (any https source), audio and
+/// video from any web source (many podcast enclosures are still `http:`);
 /// frames only from the video and audio players the feed sanitiser keeps
 /// (`lumen_core::sanitize::EMBED_HOSTS`; a test keeps the two in step).
 pub const WEB_CSP: &str = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; \
-     img-src 'self' https: data: blob:; media-src 'self' https: blob:; connect-src 'self'; \
+     img-src 'self' https: data: blob:; media-src 'self' https: http: blob:; connect-src 'self'; \
      font-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'; \
      frame-ancestors 'none'; frame-src https://www.youtube.com https://youtube.com https://www.youtube-nocookie.com https://player.vimeo.com https://player.bilibili.com https://w.soundcloud.com https://open.spotify.com https://embed.podcasts.apple.com https://www.dailymotion.com https://player.twitch.tv https://codepen.io https://gist.github.com";
 

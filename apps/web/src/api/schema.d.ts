@@ -387,6 +387,32 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/entries/{id}/playback": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Where you stopped an entry's audio or video.
+         * @description An entry never played answers position 0 with `updated_at` null.
+         */
+        get: operations["get_playback"];
+        /**
+         * Save where you are in an entry's audio or video.
+         * @description `completed` marks it played (the first completion time is kept); a save
+         *     without it clears an earlier completion. Position 0 without `completed`
+         *     forgets the entry. Your other open clients get a `playback_changed` event.
+         */
+        put: operations["put_playback"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/entries/{id}/transcript": {
         parameters: {
             query?: never;
@@ -658,6 +684,47 @@ export interface paths {
          *     importing the same file twice adds nothing.
          */
         post: operations["import_opml"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/playback": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Your most recently played entries, with where you stopped.
+         * @description Lists use it to mark episodes played or started.
+         */
+        get: operations["recent_playback"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/playback/import": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Add positions a device saved before playback synced to the account.
+         * @description Entries that already have playback on the account keep it; unknown
+         *     entries and positions of 0 are skipped.
+         */
+        post: operations["import_playback"];
         delete?: never;
         options?: never;
         head?: never;
@@ -1267,6 +1334,14 @@ export interface components {
         } | {
             /** Format: int64 */
             entry_id: number;
+            /** @enum {string} */
+            type: "playback_changed";
+        } | {
+            /** @enum {string} */
+            type: "playback_bulk_changed";
+        } | {
+            /** Format: int64 */
+            entry_id: number;
             /** Format: int64 */
             feed_id: number;
             /** @description The user's title for the feed. */
@@ -1389,6 +1464,12 @@ export interface components {
         ImportFailure: {
             reason: string;
             url: string;
+        };
+        ImportItem: {
+            /** Format: int64 */
+            entry_id: number;
+            /** Format: double */
+            position_secs: number;
         };
         ImportReport: {
             /**
@@ -1579,6 +1660,65 @@ export interface components {
              *     sessions and devices were signed out.
              */
             password: string;
+        };
+        /** @description Where the user is in an entry's audio or video. */
+        Playback: {
+            /** @description Played to the end (or nearly). Lists show it as "Played". */
+            completed: boolean;
+            /**
+             * Format: date-time
+             * @description When it was first played to the end.
+             */
+            completed_at?: string | null;
+            /**
+             * Format: double
+             * @description The length the player reported, in seconds, when known.
+             */
+            duration_secs?: number | null;
+            /** Format: int64 */
+            entry_id: number;
+            /**
+             * Format: double
+             * @description Where playback stopped, in seconds (0 when never played).
+             */
+            position_secs: number;
+            /**
+             * Format: date-time
+             * @description When it was last saved; `null` when never played.
+             */
+            updated_at?: string | null;
+        };
+        PlaybackImport: {
+            /** @description At most 500 positions. */
+            items: components["schemas"]["ImportItem"][];
+        };
+        PlaybackImported: {
+            /**
+             * Format: int64
+             * @description How many positions were added.
+             */
+            imported: number;
+        };
+        PlaybackList: {
+            /** @description Most recently saved first. */
+            items: components["schemas"]["Playback"][];
+        };
+        PlaybackPut: {
+            /**
+             * @description Played to the end. `false` (the default) clears an earlier
+             *     completion: the episode is being played again.
+             */
+            completed?: boolean;
+            /**
+             * Format: double
+             * @description The length in seconds, when the player knows it.
+             */
+            duration_secs?: number | null;
+            /**
+             * Format: double
+             * @description Seconds from the start, 0 to a week.
+             */
+            position_secs: number;
         };
         /** @description The account's preferences. */
         Preferences: {
@@ -2906,6 +3046,76 @@ export interface operations {
             };
         };
     };
+    get_playback: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Playback"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    put_playback: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PlaybackPut"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Playback"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
     transcript: {
         parameters: {
             query?: never;
@@ -3482,6 +3692,59 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ImportReport"];
+                };
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    recent_playback: {
+        parameters: {
+            query?: {
+                /** @description How many, 1 to 1000 (default 500). */
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PlaybackList"];
+                };
+            };
+        };
+    };
+    import_playback: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PlaybackImport"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PlaybackImported"];
                 };
             };
             422: {
