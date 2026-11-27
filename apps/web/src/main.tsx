@@ -19,6 +19,7 @@ import "./styles/media.css";
 import "./styles/discover.css";
 import "./styles/reader.css";
 import "./styles/rules.css";
+import "./styles/misc.css";
 
 const root = document.getElementById("root");
 if (!root) throw new Error("missing #root");

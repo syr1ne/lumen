@@ -7,7 +7,7 @@ import { useNavigate, useParams } from "@solidjs/router";
 import { useQueryClient } from "@tanstack/solid-query";
 import { createSignal, For, onMount, Show } from "solid-js";
 import { api, type Schemas, unwrap } from "../../api/client";
-import { keys, useLibrary, useMeta } from "../../api/queries";
+import { keys, rememberFeedTitle, useLibrary, useMeta } from "../../api/queries";
 import { Dialog } from "../../components/Dialog";
 import { FormStatus } from "../../components/FormStatus";
 import { toast } from "../../components/Toasts";
@@ -120,10 +120,14 @@ export default function AddFeed() {
           },
         }),
       );
+      // The preview's title until the first fetch names the feed (lu-chd).
+      rememberFeedTitle(sub.feed_id, p.title);
       await qc.invalidateQueries({ queryKey: keys.library });
       close();
       navigate(`/feed/${sub.feed_id}`);
-      toast({ title: t("feed.following", { name: sub.title }) });
+      toast({
+        title: t("feed.following", { name: sub.title === sub.url ? p.title || sub.title : sub.title }),
+      });
     });
 
   // Opened with an address (Discover, a `feed:` link): look it up at once.

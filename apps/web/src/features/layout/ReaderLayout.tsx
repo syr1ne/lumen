@@ -15,6 +15,9 @@ import { ReaderHosts } from "../reader/hosts";
 import { Reader } from "../reader/Reader";
 import { Timeline } from "../timeline/Timeline";
 import { BottomBar, BrandCell, ViewStrip } from "./Chrome";
+import { FirstRun } from "./FirstRun";
+import { Reconnecting } from "./Reconnecting";
+import { listWidth, Resizer, setListWidth, setSidebarWidth, sidebarWidth } from "./Resizer";
 import { useReaderState } from "./state";
 import {
   addFeedOpen,
@@ -26,6 +29,7 @@ import {
   setDrawerOpen,
   setPane,
   smartDialog,
+  welcomeOpen,
 } from "./ui";
 import { VersionBanner } from "./VersionBanner";
 
@@ -35,6 +39,8 @@ const ListDialog = lazy(() => import("../library/ListDialog"));
 const SmartFolderDialog = lazy(() => import("../rules/SmartFolderDialog"));
 const AddFeed = lazy(() => import("../discover/AddFeed"));
 const Discover = lazy(() => import("../discover/Discover"));
+// The welcome hints, opened again from Settings › About.
+const WelcomeDialog = lazy(() => import("./Welcome").then((m) => ({ default: m.WelcomeDialog })));
 // The Highlights view takes the timeline's place.
 const HighlightsPane = lazy(() => import("../highlights/HighlightsPane"));
 
@@ -90,12 +96,23 @@ export function ReaderLayout() {
       data-drawer={drawerOpen() ? "" : undefined}
       data-pane={pane() === "list" ? undefined : pane()}
       data-sidebar-hidden={sidebarHidden() ? "" : undefined}
+      style={{
+        // Widths people dragged (the CSS has the defaults; ⌘B's hidden sidebar wins).
+        ...(sidebarWidth() !== undefined && !sidebarHidden() && { "--sidebar-w": `${sidebarWidth()}px` }),
+        ...(listWidth() !== undefined && { "--timeline-w": `${listWidth()}px` }),
+      }}
       onPointerDown={onPointerDown}
     >
       <VersionBanner />
+      <FirstRun />
+      <Reconnecting />
       <BrandCell />
       <ViewStrip />
       <Sidebar />
+      <Show when={!sidebarHidden()}>
+        <Resizer pane="sidebar" side={sidebarSide()} width={sidebarWidth()} onWidth={setSidebarWidth} />
+      </Show>
+      <Resizer pane="list" side={sidebarSide()} width={listWidth()} onWidth={setListWidth} />
       <button
         type="button"
         class="drawer-scrim"
@@ -136,6 +153,9 @@ export function ReaderLayout() {
       <MoveDialog />
       <Show when={feedManagerOpen()}>
         <FeedManager />
+      </Show>
+      <Show when={welcomeOpen()}>
+        <WelcomeDialog />
       </Show>
       <MenuHost />
       <Palette commands={commands} state={state} />

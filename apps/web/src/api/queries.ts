@@ -2,6 +2,8 @@
 // invalidation (live events, mutations) stays in one place.
 
 import { createQuery, type InfiniteData, type QueryClient } from "@tanstack/solid-query";
+import { toast } from "../components/Toasts";
+import { t } from "../i18n";
 import { api, type Entry, type EntryPage, type EntrySummary, type Library, unwrap } from "./client";
 
 /** What the timeline shows. All fields optional; empty means everything. */
@@ -52,7 +54,37 @@ export const fetchRules = () => unwrap(api.GET("/api/v1/rules"));
 
 export const fetchSession = () => unwrap(api.GET("/api/v1/auth/session"));
 
-const fetchLibrary = () => unwrap(api.GET("/api/v1/library"));
+/**
+ * Titles people saw for feeds they just followed (the add-feed preview, the
+ * starter feeds), shown until the feed's first fetch names it. Without them
+ * the sidebar shows the feed's address for a moment (bug lu-chd).
+ */
+const provisionalTitles = new Map<number, string>();
+
+export function rememberFeedTitle(feedId: number, title: string | null | undefined): void {
+  const clean = title?.trim();
+  if (clean) provisionalTitles.set(feedId, clean);
+}
+
+/** The library with provisional titles in place of bare addresses. */
+export function withProvisionalTitles(library: Library): Library {
+  if (provisionalTitles.size === 0) return library;
+  return {
+    ...library,
+    subscriptions: library.subscriptions.map((s) => {
+      const title = provisionalTitles.get(s.feed_id);
+      if (title === undefined) return s;
+      // Named now (by its first fetch, or by the person): done.
+      if (s.title !== s.url) {
+        provisionalTitles.delete(s.feed_id);
+        return s;
+      }
+      return { ...s, title };
+    }),
+  };
+}
+
+const fetchLibrary = () => unwrap(api.GET("/api/v1/library")).then(withProvisionalTitles);
 
 // Shared queries: one definition, so every user gets the same options.
 
@@ -167,10 +199,15 @@ export function patchEntriesInCache(qc: QueryClient, ids: readonly number[], pat
 
 export type EntryFlag = "read" | "starred" | "read_later";
 
-/** Flips one flag of an entry (read, starred, read later). */
-export function toggleEntryFlag(qc: QueryClient, entry: EntrySummary, flag: EntryFlag): Promise<void> {
+/**
+ * Flips one flag of an entry (read, starred, read later). Saving for later
+ * says so, as legacy did (state.rs:1237-1260): the entry doesn't visibly
+ * change in most lists.
+ */
+export async function toggleEntryFlag(qc: QueryClient, entry: EntrySummary, flag: EntryFlag): Promise<void> {
   const on = flag === "read" ? entry.read_at : flag === "starred" ? entry.starred_at : entry.read_later_at;
-  return setEntryState(qc, [entry.id], { [flag]: !on });
+  await setEntryState(qc, [entry.id], { [flag]: !on });
+  if (flag === "read_later") toast({ title: on ? t("entry.later_removed") : t("entry.later_saved") });
 }
 
 export async function setEntryState(

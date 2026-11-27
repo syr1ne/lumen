@@ -6,12 +6,13 @@ import { useLibrary, useSmartCounts, useSmartFolders } from "../../api/queries";
 import { Icon, type IconName } from "../../components/Icon";
 import { type MenuSpec, menuTrigger, openMenu } from "../../components/Menu";
 import { t } from "../../i18n";
-import { setSidebarSide, sidebarSide } from "../../lib/prefs";
+import { isDark, setSidebarSide, sidebarSide, toggleTheme } from "../../lib/prefs";
 import { displayKeys } from "../../lib/shortcuts";
 import {
   setAddFeedOpen,
   setDrawerOpen,
   setEditing,
+  setHelpOpen,
   setListDialog,
   setNewFolderOpen,
   setPaletteOpen,
@@ -559,6 +560,48 @@ export function Sidebar() {
             </button>
           </div>
         </Show>
+      </div>
+      {/* Legacy's corner toolbar: rules, OPML, the keys and the theme a click away. */}
+      <div class="sidebar-foot cells">
+        <A
+          href="/settings/rules"
+          class="cell"
+          aria-label={t("rules.title")}
+          title={t("rules.title")}
+          onClick={() => setDrawerOpen(false)}
+        >
+          <Icon name="sliders" size={18} />
+        </A>
+        <A
+          href="/settings/library"
+          class="cell"
+          aria-label={t("settings.opml")}
+          title={t("settings.opml")}
+          onClick={() => setDrawerOpen(false)}
+        >
+          <Icon name="download" size={18} />
+        </A>
+        <button
+          type="button"
+          class="cell"
+          aria-label={t("command.help")}
+          title={`${t("command.help")} (?)`}
+          onClick={() => {
+            setDrawerOpen(false);
+            setHelpOpen(true);
+          }}
+        >
+          <Icon name="keyboard" size={18} />
+        </button>
+        <button
+          type="button"
+          class="cell"
+          aria-label={t("command.toggle_theme")}
+          title={t("command.toggle_theme")}
+          onClick={toggleTheme}
+        >
+          <Icon name={isDark() ? "sun" : "moon"} size={18} />
+        </button>
       </div>
       <Show when={selection().size > 0}>
         <div class="selection-bar cells" role="status">

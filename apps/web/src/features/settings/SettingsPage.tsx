@@ -19,6 +19,7 @@ const RulesSettings = lazy(() => import("../rules/RulesSettings"));
 // Admin pages: only admins open them, and rarely.
 const ServerAdmin = lazy(() => import("./ServerAdmin"));
 const Users = lazy(() => import("./Users"));
+const About = lazy(() => import("./About"));
 
 export const TABS: { id: string; label: Key; admin?: boolean; desktop?: boolean }[] = [
   { id: "account", label: "settings.account" },
@@ -30,6 +31,7 @@ export const TABS: { id: string; label: Key; admin?: boolean; desktop?: boolean 
   { id: "desktop", label: "desktop.tab", desktop: true },
   { id: "users", label: "users.title", admin: true },
   { id: "server", label: "settings.server", admin: true },
+  { id: "about", label: "about.title" },
 ];
 
 export function SettingsPage() {
@@ -79,6 +81,9 @@ export function SettingsPage() {
           </Match>
           <Match when={tab() === "server" && user().is_admin}>
             <ServerAdmin />
+          </Match>
+          <Match when={tab() === "about"}>
+            <About />
           </Match>
         </Switch>
       </main>

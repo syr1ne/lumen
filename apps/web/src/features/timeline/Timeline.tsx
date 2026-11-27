@@ -7,6 +7,7 @@ import {
   createSignal,
   For,
   type JSX,
+  lazy,
   Match,
   on,
   onCleanup,
@@ -44,6 +45,7 @@ import {
   showShorts,
   sortOrder,
   unreadOnly,
+  welcomeDone,
 } from "../../lib/prefs";
 import type { TimelineHandle } from "../commands/commands";
 import { isCollection, type ReaderState, scopeTitle, scopeView, VIEW } from "../layout/state";
@@ -52,6 +54,9 @@ import { isShort } from "../media/media";
 import { markAll, markRelative } from "./actions";
 import { PictureTile, Row, SocialCard, VideoTile } from "./Cards";
 import { entriesToMark, newCount, type Placed, type TimelineItem, timelineItems } from "./grouping";
+
+// First-run hints: only new accounts see them.
+const WelcomePanel = lazy(() => import("../layout/Welcome").then((m) => ({ default: m.WelcomePanel })));
 
 /** The loaded entries of the current timeline query, for keyboard navigation. */
 export type LoadedEntries = () => EntrySummary[];
@@ -281,6 +286,8 @@ export function Timeline(props: {
     void query.refetch();
   };
   const collection = () => isCollection(scope());
+  // A new account's empty list holds the welcome hints until they're dismissed.
+  const firstRun = () => !welcomeDone() && library.data?.subscriptions.length === 0;
 
   return (
     <section class="timeline" aria-label={t("timeline.label")}>
@@ -383,7 +390,10 @@ export function Timeline(props: {
             </button>
           </div>
         </Show>
-        <Show when={query.isSuccess && entries().length === 0}>
+        <Show when={query.isSuccess && entries().length === 0 && firstRun()}>
+          <WelcomePanel />
+        </Show>
+        <Show when={query.isSuccess && entries().length === 0 && !firstRun()}>
           <div class="pane-center muted">
             <p>{emptyText(props.state, library.data?.subscriptions.length === 0)}</p>
             <Show when={props.state.query() && scope().kind !== "all"}>
