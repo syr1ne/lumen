@@ -94,7 +94,10 @@ test("Spotlight highlights a word in the list and the reader; hidden toolbar cel
   await page.getByRole("button", { name: "Show Star" }).click();
 
   await page.getByRole("link", { name: "Back to reading" }).click();
-  await page.getByRole("link", { name: /E2E Gazette/ }).click();
+  await page
+    .getByRole("navigation", { name: "Library" })
+    .getByRole("link", { name: /E2E Gazette/ })
+    .click();
   const list = page.getByRole("region", { name: "Entries" });
   await expect(list.locator("mark.spot", { hasText: "story" }).first()).toBeVisible();
   await list.getByText("First", { exact: false }).first().click();
