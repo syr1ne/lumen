@@ -1,0 +1,21 @@
+import { defineConfig, devices } from "@playwright/test";
+
+// The server is started outside Playwright (see e2e/README.md): a
+// lumen-server serving the built web client (LUMEN_WEB_DIR=dist) with a fresh
+// database. The tests start their own feed server on FEED_PORT.
+export default defineConfig({
+  testDir: "e2e",
+  globalSetup: "./e2e/global-setup.ts",
+  fullyParallel: false,
+  workers: 1,
+  retries: process.env.CI ? 1 : 0,
+  reporter: process.env.CI ? [["list"], ["html", { open: "never" }]] : "list",
+  use: {
+    baseURL: process.env.LUMEN_E2E_URL ?? "http://127.0.0.1:18080",
+    locale: "en-US",
+    trace: "retain-on-failure",
+  },
+  projects: [
+    { name: "desktop", use: { ...devices["Desktop Chrome"], viewport: { width: 1400, height: 900 } } },
+  ],
+});
