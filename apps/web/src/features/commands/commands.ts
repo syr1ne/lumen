@@ -1,96 +1,374 @@
-// Every action people can take from the keyboard: the shortcuts, the command
-// palette and the help sheet all read this one list.
+// What each command in the registry (registry.ts) does. The shortcuts, the
+// command palette, the help sheet and the phone's bottom bar all run these.
 
 import { useNavigate } from "@solidjs/router";
 import { useQueryClient } from "@tanstack/solid-query";
-import type { Entry, EntrySummary } from "../../api/client";
-import { type EntryFlag, keys, markRead, refreshReading, toggleEntryFlag } from "../../api/queries";
-import { toastError } from "../../components/Toasts";
-import { type Key, t } from "../../i18n";
+import {
+  api,
+  type Entry,
+  type EntrySummary,
+  type Library,
+  type Subscription,
+  unwrap,
+} from "../../api/client";
+import { type EntryFlag, keys, refreshReading, toggleEntryFlag } from "../../api/queries";
+import { confirmAction } from "../../components/Confirm";
+import { toast, toastError } from "../../components/Toasts";
+import { t } from "../../i18n";
 import { safeUrl } from "../../lib/html";
-import { setTheme, setUnreadOnly, theme, unreadOnly } from "../../lib/prefs";
-import { type ReaderState, scopeMarkRead } from "../layout/state";
-import { setAddFeedOpen, setHelpOpen, setNewFolderOpen, setPaletteOpen, setSearchOpen } from "../layout/ui";
+import {
+  layout,
+  setLayout,
+  setShowShorts,
+  setSidebarHidden,
+  setSidebarSide,
+  setTheme,
+  setUnreadOnly,
+  showShorts,
+  sidebarHidden,
+  sidebarSide,
+  theme,
+  unreadOnly,
+} from "../../lib/prefs";
+import type { ReaderState } from "../layout/state";
+import {
+  drawerOpen,
+  helpOpen,
+  paletteOpen,
+  pane,
+  setAddFeedOpen,
+  setDrawerOpen,
+  setEditing,
+  setHelpOpen,
+  setListDialog,
+  setNewFolderOpen,
+  setPaletteOpen,
+  setPane,
+  setSearchOpen,
+  setSmartDialog,
+} from "../layout/ui";
+import { collapsed, setAllCollapsed, toggleFolder } from "../library/Sidebar";
+import { buildTree } from "../library/tree";
+import { runProvided } from "./handlers";
+import { folderAndBelow, scopeRow, stepRow, stepView, type TreeKey, toggledTheme, visibleRows } from "./nav";
+import { COMMANDS, type CommandDef, type CommandId, type Pane } from "./registry";
 
-export interface Command {
-  id: string;
-  label: Key;
-  keys?: string;
-  /** Hidden from the palette (e.g. next / previous make sense only as keys). */
-  keyOnly?: boolean;
+export interface Command extends CommandDef {
   run: () => void;
 }
 
-export function useCommands(state: ReaderState, loaded: () => EntrySummary[]): () => Command[] {
+/** What the timeline on screen shares with the commands. */
+export interface TimelineHandle {
+  /** The loaded entries, in order. */
+  entries: () => EntrySummary[];
+  /** The header's "mark all as read" (the same function, so both behave alike). */
+  markAllRead: () => Promise<void>;
+}
+
+const phone = () => typeof matchMedia !== "undefined" && matchMedia("(max-width: 700px)").matches;
+const systemDark = () =>
+  typeof matchMedia !== "undefined" && matchMedia("(prefers-color-scheme: dark)").matches;
+
+/** The sidebar's rows (links), in screen order: the keyboard cursor moves over them. */
+function treeLinks(): HTMLElement[] {
+  return [...document.querySelectorAll<HTMLElement>(".reader-layout .sidebar-scroll .nav-item")];
+}
+
+/** The sidebar row the keyboard is on: the focused link, else the open list's. */
+function treeCursor(): HTMLElement | undefined {
+  const links = treeLinks();
+  const focused = document.activeElement;
+  return links.find((a) => a === focused) ?? links.find((a) => a.classList.contains("active"));
+}
+
+/** The feed or folder a sidebar link opens. */
+function linkRow(el: Element | undefined): TreeKey | undefined {
+  const href = el?.getAttribute("href") ?? "";
+  const feed = /^\/feed\/(\d+)$/.exec(href);
+  if (feed) return { kind: "feed", feedId: Number(feed[1]) };
+  const folder = /^\/folder\/(\d+)$/.exec(href);
+  if (folder) return { kind: "folder", id: Number(folder[1]) };
+  return undefined;
+}
+
+function openUrl(url: string | null | undefined): void {
+  const safe = safeUrl(url);
+  if (safe) window.open(safe, "_blank", "noopener,noreferrer");
+}
+
+/** Runs `work` over `items`, a few at a time. */
+async function pool<T>(
+  items: readonly T[],
+  size: number,
+  work: (item: T) => Promise<unknown>,
+): Promise<void> {
+  let next = 0;
+  const lane = async () => {
+    while (next < items.length) {
+      const item = items[next++];
+      if (item !== undefined) await work(item);
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(size, items.length) }, lane));
+}
+
+export function useCommands(state: ReaderState, timeline: () => TimelineHandle | undefined): () => Command[] {
   const qc = useQueryClient();
   const navigate = useNavigate();
 
+  const loaded = () => timeline()?.entries() ?? [];
+  const library = () => qc.getQueryData<Library>(keys.library);
   const current = (): EntrySummary | undefined => {
     const id = state.selectedId();
     if (id === undefined) return undefined;
     return qc.getQueryData<Entry>(keys.entry(id)) ?? loaded().find((e) => e.id === id);
   };
+  const needEntry = (): EntrySummary | undefined => {
+    const e = current();
+    if (!e) toast({ title: t("command.select_entry_first") });
+    return e;
+  };
+  const openIndex = (index: number) => {
+    const e = loaded()[index];
+    if (e) state.open(e.id);
+  };
   const step = (delta: number) => {
     const list = loaded();
     if (list.length === 0) return;
     const index = list.findIndex((e) => e.id === state.selectedId());
-    const next = list[index < 0 ? 0 : Math.min(list.length - 1, Math.max(0, index + delta))];
-    if (next) state.open(next.id);
+    openIndex(index < 0 ? 0 : Math.min(list.length - 1, Math.max(0, index + delta)));
   };
   const toggle = (flag: EntryFlag) => {
-    const e = current();
+    const e = needEntry();
     if (e) void toggleEntryFlag(qc, e, flag).catch(toastError);
   };
 
-  const list: Command[] = [
-    { id: "next", label: "command.next", keys: "j", keyOnly: true, run: () => step(1) },
-    { id: "prev", label: "command.prev", keys: "k", keyOnly: true, run: () => step(-1) },
-    { id: "close", label: "command.close", keys: "escape", keyOnly: true, run: () => state.close() },
-    { id: "read", label: "command.toggle_read", keys: "m", run: () => toggle("read") },
-    { id: "star", label: "command.toggle_star", keys: "s", run: () => toggle("starred") },
-    { id: "later", label: "command.toggle_later", keys: "l", run: () => toggle("read_later") },
-    {
-      id: "original",
-      label: "command.open_original",
-      keys: "v",
-      run: () => {
-        const url = safeUrl(current()?.url);
-        if (url) window.open(url, "_blank", "noopener,noreferrer");
-      },
+  // Panes
+  const focusPane = (p: Pane) => {
+    setPane(p);
+    if (p === "sidebar") {
+      if (phone()) setDrawerOpen(true);
+      treeCursor()?.focus();
+      if (!document.activeElement?.closest(".sidebar")) treeLinks()[0]?.focus();
+      return;
+    }
+    const active = document.activeElement;
+    if (active instanceof HTMLElement && active.closest(".sidebar")) active.blur();
+    if (drawerOpen()) setDrawerOpen(false);
+  };
+  const scrollReader = (pages: number) => {
+    const el = document.querySelector<HTMLElement>(".reader-layout .reader-scroll");
+    if (!el) return;
+    el.scrollBy({ top: el.clientHeight * pages });
+  };
+
+  // Sidebar cursor (the sidebar has the keyboard)
+  const moveCursor = (delta: number) => {
+    const links = treeLinks();
+    if (links.length === 0) return;
+    const at = links.indexOf(treeCursor() ?? (links[0] as HTMLElement));
+    links[Math.min(links.length - 1, Math.max(0, at + delta))]?.focus();
+  };
+  const expandCursor = (open: boolean) => {
+    const twisty = treeCursor()?.closest(".tree-row")?.querySelector<HTMLElement>(".twisty");
+    if (twisty && (twisty.getAttribute("aria-expanded") === "true") !== open) twisty.click();
+  };
+
+  /** The feed or folder actions apply to: the sidebar cursor, else the open one. */
+  const currentRow = (): TreeKey | undefined => {
+    if (pane() === "sidebar") {
+      const row = linkRow(treeCursor());
+      if (row) return row;
+    }
+    return scopeRow(state.scope());
+  };
+  const currentSub = (): Subscription | undefined => {
+    const row = currentRow();
+    return row?.kind === "feed" ? library()?.subscriptions.find((s) => s.feed_id === row.feedId) : undefined;
+  };
+  const needRow = (): TreeKey | undefined => {
+    const row = currentRow();
+    if (!row) toast({ title: t("command.select_feed_first") });
+    return row;
+  };
+  const goRow = (row: TreeKey | undefined) => {
+    if (row) navigate(row.kind === "feed" ? `/feed/${row.feedId}` : `/folder/${row.id}`);
+  };
+  const stepFeed = (delta: number) => {
+    const lib = library();
+    if (!lib) return;
+    goRow(stepRow(visibleRows(buildTree(lib), collapsed()), scopeRow(state.scope()), delta));
+  };
+
+  /** `r`: ask the server to fetch the open feed or folder now. */
+  const refresh = async () => {
+    const lib = library();
+    const scope = state.scope();
+    let subs: Subscription[] = [];
+    if (lib && scope.kind === "feed") subs = lib.subscriptions.filter((s) => s.feed_id === scope.feedId);
+    if (lib && scope.kind === "folder") {
+      const folders = folderAndBelow(lib, scope.folderId);
+      subs = lib.subscriptions.filter((s) => s.folder_id != null && folders.has(s.folder_id));
+    }
+    if (subs.length === 0) {
+      // No endpoint fetches everything yet: reload what's on screen.
+      await refreshReading(qc);
+      return;
+    }
+    toast({
+      title:
+        subs.length === 1 ? t("command.refreshing_one") : t("command.refreshing_many", { n: subs.length }),
+    });
+    try {
+      await pool(subs, 4, (s) =>
+        unwrap(api.POST("/api/v1/subscriptions/{id}/refresh", { params: { path: { id: s.id } } })),
+      );
+    } catch (err) {
+      toastError(err);
+    }
+    // New entries arrive live; counts and errors may have changed too.
+    await refreshReading(qc);
+  };
+
+  const unsubscribe = async () => {
+    const row = needRow();
+    if (!row) return;
+    try {
+      if (row.kind === "feed") {
+        const sub = currentSub();
+        if (!sub) return;
+        if (!(await confirmAction(t("feed.unsubscribe_confirm", { name: sub.title }), t("feed.unsubscribe"))))
+          return;
+        await unwrap(api.DELETE("/api/v1/subscriptions/{id}", { params: { path: { id: sub.id } } }));
+        await refreshReading(qc);
+      } else {
+        const folder = library()?.folders.find((f) => f.id === row.id);
+        if (!folder) return;
+        if (!(await confirmAction(t("folder.delete_confirm", { name: folder.name }), t("folder.delete"))))
+          return;
+        await unwrap(api.DELETE("/api/v1/folders/{id}", { params: { path: { id: folder.id } } }));
+        await qc.invalidateQueries({ queryKey: keys.library });
+      }
+      navigate("/");
+    } catch (err) {
+      toastError(err);
+    }
+  };
+
+  const signOut = async () => {
+    await unwrap(api.POST("/api/v1/auth/logout")).catch(() => {});
+    qc.clear();
+    navigate("/login", { replace: true });
+  };
+
+  const view = (n: number) => () => navigate(`/view/${n}`);
+
+  const runs: Record<CommandId, () => void> = {
+    "entry.next": () => step(1),
+    "entry.prev": () => step(-1),
+    "entry.first": () => openIndex(0),
+    "entry.last": () => openIndex(loaded().length - 1),
+    "entry.open": () => {
+      if (state.selectedId() === undefined) step(1);
+      if (state.selectedId() !== undefined || loaded().length > 0) setPane("reader");
     },
-    {
-      id: "mark-all",
-      label: "command.mark_all_read",
-      keys: "shift+a",
-      run: () => {
-        const target = scopeMarkRead(state.scope());
-        if (target) void markRead(qc, target, new Date().toISOString()).catch(toastError);
-      },
+    "entry.close": () => {
+      if (pane() === "reader") setPane("list");
+      else state.close();
     },
-    { id: "unread", label: "command.toggle_unread_only", keys: "u", run: () => setUnreadOnly(!unreadOnly()) },
-    { id: "search", label: "command.search", keys: "/", run: () => setSearchOpen(true) },
-    { id: "refresh", label: "command.reload", keys: "r", run: () => void refreshReading(qc) },
-    { id: "go-all", label: "command.go_all", keys: "g a", run: () => navigate("/") },
-    { id: "go-starred", label: "command.go_starred", keys: "g s", run: () => navigate("/starred") },
-    { id: "go-later", label: "command.go_later", keys: "g l", run: () => navigate("/later") },
-    { id: "add-feed", label: "command.add_feed", keys: "n", run: () => setAddFeedOpen(true) },
-    { id: "new-folder", label: "command.new_folder", run: () => setNewFolderOpen(true) },
-    { id: "settings", label: "command.settings", keys: "g p", run: () => navigate("/settings") },
-    {
-      id: "theme",
-      label: "command.toggle_theme",
-      run: () => setTheme(theme() === "dark" ? "light" : "dark"),
+    "reader.down": () => {
+      const el = document.querySelector<HTMLElement>(".reader-layout .reader-scroll");
+      // At the end of the article, go on to the next entry.
+      if (!el || el.scrollTop + el.clientHeight >= el.scrollHeight - 4) step(1);
+      else scrollReader(0.8);
     },
-    {
-      id: "palette",
-      label: "command.palette",
-      keys: "mod+k",
-      keyOnly: true,
-      run: () => setPaletteOpen(true),
+    "reader.up": () => scrollReader(-0.8),
+    "reader.next": () => step(1),
+    "reader.prev": () => step(-1),
+    "tree.down": () => moveCursor(1),
+    "tree.up": () => moveCursor(-1),
+    "tree.collapse": () => expandCursor(false),
+    "tree.expand": () => expandCursor(true),
+    "tree.open": () => {
+      treeCursor()?.click();
+      focusPane("list");
     },
-    { id: "help", label: "command.help", keys: "?", run: () => setHelpOpen(true) },
-  ];
+    "sub.next": () => stepFeed(1),
+    "sub.prev": () => stepFeed(-1),
+    "view.next": () => navigate(`/view/${stepView(state.scope(), 1)}`),
+    "view.prev": () => navigate(`/view/${stepView(state.scope(), -1)}`),
+    "go.all": () => navigate("/"),
+    "go.starred": () => navigate("/starred"),
+    "go.later": () => navigate("/later"),
+    "view.articles": view(0),
+    "view.social": view(1),
+    "view.pictures": view(2),
+    "view.videos": view(3),
+    "view.audio": view(4),
+    "view.notifications": view(5),
+    "entry.star": () => toggle("starred"),
+    "entry.read": () => toggle("read"),
+    "entry.later": () => toggle("read_later"),
+    "entry.browser": () => openUrl(needEntry()?.url),
+    "entry.full_text": () => {
+      if (needEntry()) runProvided("entry.full_text");
+    },
+    "timeline.mark_all": () => void timeline()?.markAllRead(),
+    "timeline.refresh": () => void refresh(),
+    "timeline.unread": () => setUnreadOnly(!unreadOnly()),
+    "timeline.search": () => setSearchOpen(true),
+    "timeline.shorts": () => setShowShorts(!showShorts()),
+    "sub.edit": () => {
+      const row = needRow();
+      if (row?.kind === "folder") setEditing({ kind: "folder", id: row.id });
+      const sub = row?.kind === "feed" ? currentSub() : undefined;
+      if (sub) setEditing({ kind: "subscription", id: sub.id });
+    },
+    "sub.unsubscribe": () => void unsubscribe(),
+    "sub.open_feed": () => {
+      if (needRow()) openUrl(currentSub()?.url);
+    },
+    "sub.open_site": () => {
+      if (needRow()) openUrl(currentSub()?.site_url);
+    },
+    "sub.toggle_folder": () => {
+      const row = needRow();
+      if (row?.kind === "folder") toggleFolder(row.id);
+    },
+    "sub.collapse_all": () => setAllCollapsed(library()?.folders.map((f) => f.id) ?? [], true),
+    "sub.expand_all": () => setAllCollapsed([], false),
+    "app.new_folder": () => setNewFolderOpen(true),
+    "focus.sidebar": () => focusPane("sidebar"),
+    "focus.timeline": () => focusPane("list"),
+    "focus.reader": () => {
+      if (state.selectedId() !== undefined) focusPane("reader");
+    },
+    "focus.left": () => {
+      if (pane() === "reader") focusPane("list");
+      else if (pane() === "list") focusPane("sidebar");
+    },
+    "layout.sidebar": () => {
+      if (phone()) setDrawerOpen(!drawerOpen());
+      else setSidebarHidden(!sidebarHidden());
+    },
+    "layout.side": () => setSidebarSide(sidebarSide() === "right" ? "left" : "right"),
+    "layout.wide": () => setLayout(layout() === "wide" ? "auto" : "wide"),
+    "theme.toggle": () => setTheme(toggledTheme(theme(), systemDark())),
+    "theme.light": () => setTheme("light"),
+    "theme.dark": () => setTheme("dark"),
+    "theme.system": () => setTheme("system"),
+    "app.palette": () => setPaletteOpen(!paletteOpen()),
+    "app.add": () => setAddFeedOpen(true),
+    "app.settings": () => navigate("/settings"),
+    "app.account": () => navigate("/settings/account"),
+    "app.rules": () => navigate("/settings/rules"),
+    "app.data": () => navigate("/settings/library"),
+    "app.new_list": () => setListDialog("new"),
+    "app.new_smart": () => setSmartDialog("new"),
+    "app.sign_out": () => void signOut(),
+    "app.help": () => setHelpOpen(!helpOpen()),
+  };
+
+  const list: Command[] = COMMANDS.map((def) => ({ ...def, run: runs[def.id] }));
   return () => list;
 }
-
-export const commandLabel = (c: Command) => t(c.label);

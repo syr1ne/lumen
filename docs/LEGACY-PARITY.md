@@ -4,7 +4,7 @@ Every user-facing feature of the legacy frontend (`main`, tag `legacy-v0`) and i
 
 - **Legacy** = `origin/main`: `crates/web/src/**` (Leptos), `crates/web/sw.js`, `crates/desktop/**` (Tauri desktop + iOS), with `crates/web/src/api.rs` and the legacy server used only to understand behaviour.
 - **Rebuild** = branch `rebuild` at commit `e947e77`: `apps/web/src/**`, `apps/desktop/src/**`, `apps/server/openapi.json`, `apps/web/locales/en.json`.
-- **Since this inventory:** the grid redesign (`f22183e`) added the view strip with per-view counts, the live/offline mark and the sidebar side toggle, so those three rows are now present.
+- **Since this inventory:** the grid redesign (`f22183e`) added the view strip with per-view counts, the live/offline mark and the sidebar side toggle, so those three rows are now present. Batch B1 (keyboard and commands) moved 56 rows to present and updated the counts below.
 - **Statuses:**
   - **present**: the rebuild does it.
   - **partial**: the rebuild does part of it (the row says what's missing).
@@ -21,23 +21,23 @@ Every user-facing feature of the legacy frontend (`main`, tag `legacy-v0`) and i
 
 | Status | Rows |
 |---|---|
-| present | 202 |
-| partial | 155 |
-| missing | 266 |
+| present | 258 |
+| partial | 127 |
+| missing | 238 |
 | excluded | 27 |
 | later (Phase 5) | 94 |
 | later (Phase 6) | 29 |
 | later (unscheduled: drag-and-drop) | 4 |
 | **total** | **777** |
 
-Leaving out excluded and later rows, the Phase 2-4 surface is 623 rows: 202 present (32%), 155 partial (25%) and 266 missing (43%).
+Leaving out excluded and later rows, the Phase 2-4 surface is 623 rows: 258 present (41%), 127 partial (20%) and 238 missing (38%).
 
 | Area | present | partial | missing | excluded | later |
 |---|---|---|---|---|---|
 | accounts/auth | 9 | 3 | 2 | – | – |
-| sidebar/library (incl. feed manager, menus, edit dialogs) | 24 | 25 | 41 | 1 | 7 (5: 2, 6: 1, unsched: 4) |
+| sidebar/library (incl. feed manager, menus, edit dialogs) | 25 | 25 | 40 | 1 | 7 (5: 2, 6: 1, unsched: 4) |
 | subscribing & discovery | 10 | 8 | 17 | 1 | – |
-| timeline/views | 23 | 19 | 21 | – | – |
+| timeline/views | 24 | 19 | 20 | – | – |
 | reader | 11 | 12 | 19 | – | – |
 | media/player | 9 | 12 | 22 | – | – |
 | search | 4 | – | 1 | – | – |
@@ -45,12 +45,12 @@ Leaving out excluded and later rows, the Phase 2-4 surface is 623 rows: 202 pres
 | highlights/annotations | – | – | 7 | – | – |
 | AI | – | – | 1 | 1 | 80 (5) |
 | notifications/push/offline (incl. live updates) | 7 | 4 | 6 | 2 | 19 (6: 17, 5: 2) |
-| settings/appearance | 5 | 3 | 24 | – | – |
-| keyboard/commands/palette | 17 | 40 | 49 | 4 | 6 (5) |
+| settings/appearance | 6 | 2 | 24 | – | – |
+| keyboard/commands/palette | 69 | 14 | 23 | 4 | 6 (5) |
 | desktop shell | 19 | 2 | 10 | 2 | 2 (5: 1, 6: 1) |
 | integrations | – | – | – | 6 | – |
 | admin | 3 | 7 | 6 | – | 9 (6) |
-| misc (app shell, routing, onboarding, about, toasts) | 19 | 11 | 20 | 1 | 1 (5) |
+| misc (app shell, routing, onboarding, about, toasts) | 20 | 10 | 20 | 1 | 1 (5) |
 
 **Server side of the 421 missing or partial rows (approximate, from the "Server on rebuild" column):**
 - **About 104 need new API.** They are listed below.
@@ -121,14 +121,9 @@ These are legacy features that are neither kept nor dropped by the blueprint or 
   - no Vimeo or Bilibili embeds, even though the desktop CSP and the sanitizer allow them;
   - **The lightbox is a bare zoom toggle:** no pinch/wheel zoom, swipe, caption, download/copy/share, or video slides.
 - **Settings:** 24 appearance and reading settings are missing: accent, fonts, sizes, date format, custom CSS, reader toolbar editor, view tab editor and Spotlight.
-- **Keyboard:**
-  - **Only 20 of 88 legacy commands exist.**
-  - no rebinding;
-  - no pane focus, so no `h`, `g f`, `g t` or `g r`;
-  - no `1`-`6` view keys;
-  - no `Shift+J`/`Shift+K` to move between feeds;
-  - no `g g` or `Shift+G`;
-  - **Keys changed meaning:** `l` is now read-later (legacy: open entry), `n` replaces `⌘N`, `g p` replaces `⌘,`, and `r` no longer asks the server to fetch.
+- **Keyboard (batch B1 closed most of this):**
+  - the commands still missing wait for their features: copy link / title, share, print, find, website view, quick look, gallery key, player keys, undo, mark above/below, sort, date groups, History, feed manager, discover, move to folder, refresh all (no endpoint);
+  - `r` asks the server to fetch only in a feed or folder (no refresh-all endpoint).
 - **Desktop:**
   - no native app menu (Settings `⌘,`, Add Feed `⌘N`, Refresh All, Reload, Always on Top, Help);
   - no tray "Refresh all";
@@ -202,15 +197,15 @@ Places where the legacy feature was weak and the port can do better. Most items 
     - The palette listed every feed twice (`palette.rs:186-216, 405-424`).
     - Rebinding conflicts were saved anyway (`shortcuts.rs:176-185`).
 
-    The rebuild's data-driven `ShortcutMatcher` (`shortcuts.ts`) is the right base. Add rebinding there, with swap/replace, and test that every registered key dispatches.
+    The rebuild's data-driven `ShortcutMatcher` (`shortcuts.ts`) is the right base. Add rebinding there, with swap/replace, and test that every registered key dispatches. **Done (B1):** one registry (`features/commands/registry.ts`), rebinding that never saves a clash, and a test that every binding dispatches.
 14. **Custom CSS was synced to every device** (`appearance.rs:147-167`), so broken CSS broke all of them and "Reset this device" couldn't fix it. If custom CSS is ported, keep it per device or add a safe mode.
 15. **A full-database backup downloaded over HTTP** (`settings.rs:1007-1011`) exported every account's data from the browser. Split it into `pg_dump` for whole-server backups and the per-user export planned for Phase 6.
 16. **The add-feed and OPML previews were better UX than the rebuild's blind subscribe or import.** Legacy showed entry count, posting rate and recent titles before following, and let you pick a subset of a 500-feed OPML file. A `preview` option on `POST /discover` and `POST /opml` would bring this back cheaply.
 17. **Rebuild regressions found while comparing:**
-    - **Mark all as read:** `Shift+A` uses `until = now` and does nothing in lists and smart folders, while the header button uses load time and handles both (`commands.ts:61-69` vs `Timeline.tsx:142-165`).
-    - **Browser history:** opening an entry pushes a history step (`state.ts:168`), so 20 presses of `j` need 20 presses of Back. Legacy replaced the step (`router.rs:182-190`).
-    - **Theme toggle:** it flips only dark and light, so the first press does nothing for "system" users on a dark device (`commands.ts:79-83`; legacy `state.rs:162-175`).
-    - **Palette and help keys:** `⌘K` and `?` can't close the dialogs they open, because `shortcuts.ts:87` drops every key while a dialog is open.
+    - **Mark all as read:** `Shift+A` uses `until = now` and does nothing in lists and smart folders, while the header button uses load time and handles both (`commands.ts:61-69` vs `Timeline.tsx:142-165`). **Fixed (B1):** both run one function.
+    - **Browser history:** opening an entry pushes a history step (`state.ts:168`), so 20 presses of `j` need 20 presses of Back. Legacy replaced the step (`router.rs:182-190`). **Fixed (B1).**
+    - **Theme toggle:** it flips only dark and light, so the first press does nothing for "system" users on a dark device (`commands.ts:79-83`; legacy `state.rs:162-175`). **Fixed (B1).**
+    - **Palette and help keys:** `⌘K` and `?` can't close the dialogs they open, because `shortcuts.ts:87` drops every key while a dialog is open. **Fixed (B1):** a dialog's own toggle key gets through.
     - **Podcast position:** it is saved on a `% 5 === 0` check and never on pause or tab close, resume is set before metadata loads, and there is no audio `error` listener (`player.ts:44-76`).
     - **Video:** an entry whose body already embeds a video gets a second player (`Reader.tsx:248-273`).
     - **Devices list:** it isn't refreshed after a password change signs the other devices out (`Account.tsx:57-67`).
@@ -258,13 +253,13 @@ Rows: missing 2, partial 3, present 9
 
 ### sidebar/library
 
-Rows: excluded 1, later-5 2, later-6 1, later-unscheduled 4, missing 41, partial 25, present 24
+Rows: excluded 1, later-5 2, later-6 1, later-unscheduled 4, missing 40, partial 25, present 25
 
 #### Tree, folders, feeds
 
 | Feature | Legacy ref | Status | Rebuild ref / what is missing | Server on rebuild |
 |---|---|---|---|---|
-| Add-feed button in sidebar header (⌘N) | sidebar.rs:62-65 | **present** | features/library/Sidebar.tsx:188-195 (key is `n`, commands.ts:76) |  |
+| Add-feed button in sidebar header (⌘N) | sidebar.rs:62-65 | **present** | features/library/Sidebar.tsx (button); keys `⌘N` and `n` (registry `app.add`) |  |
 | Search/commands button in sidebar header (opens palette, ⌘K) | sidebar.rs:58-61 | **partial** | No button in the sidebar; palette only via `mod+k` (commands.ts:84-90); timeline has a search toggle (Timeline.tsx:188-196) | n/a (client) |
 | View switcher (6 view tabs, icon, active state, view name label, number key in tooltip) | sidebar.rs:69-87; state.rs:1100-1121 `set_view` | **partial** | Views are plain nav links `/view/N` (Sidebar.tsx:201-213); no tab strip, no number-key switching; switching a view does not re-filter the tree | n/a |
 | Per-view unread indicator on view tabs | sidebar.rs:72-81; state.rs:1974-1990 `unread_by_view` | **present** | Sidebar.tsx:176-181, 210 (shown as counts) |  |
@@ -297,12 +292,12 @@ Rows: excluded 1, later-5 2, later-6 1, later-unscheduled 4, missing 41, partial
 | "Drop here to move to the top level" zone | sidebar.rs:143-157 | **later (unscheduled)** | docs/FEATURES.md:29 (dialogs offer "No folder") | as above |
 | Refuse moving a folder into itself or a subfolder (client message) | sidebar.rs:556-558, 572-575, 596-598; state.rs:2012-2016 | **partial** | Server refuses (apps/server/crates/store/src/folders.rs:101-127) and the dialog shows the error; FolderSelect only excludes the folder itself, not its descendants (LibraryDialogs.tsx:389) | server check exists |
 | Empty-library hint with "add a feed" and "import OPML" links | sidebar.rs:136-142 | **partial** | Text + Add feed button (Sidebar.tsx:288-295); no OPML import link | `POST /api/v1/opml` exists |
-| Keyboard tree cursor: feed/folder actions apply to the sidebar cursor, else the open feed/folder | state.rs:1674-1684; sidebar.rs:239, 254 | **missing** |  | n/a |
+| Keyboard tree cursor: feed/folder actions apply to the sidebar cursor, else the open feed/folder | state.rs:1674-1684; sidebar.rs:239, 254 | **present** | commands.ts `currentRow`: feed and folder commands (`e`, `o`, `⌘O`, `z`, `⌘⌫`) act on the sidebar cursor while the sidebar has the keyboard, else on the open feed or folder. |  |
 | Unsubscribe with a 6-second undo window (row hidden at once, Undo/⌘Z cancels) | state.rs:479-505, 1602-1634 | **partial** | Confirm dialog, then immediate DELETE (LibraryDialogs.tsx:315-337); no undo | `DELETE /api/v1/subscriptions/{id}` |
 | Leave the feed/folder's timeline when it's removed | state.rs:1608-1610, 1642-1644 | **present** | `navigate("/")` (LibraryDialogs.tsx:332, 408) |  |
 | Delete folder with 6-second undo; choice "keep feeds" vs "delete feeds too" | state.rs:1636-1663 | **partial** | Confirm + delete; feeds always move to top level (LibraryDialogs.tsx:396-415); no undo, no delete-feeds mode | no endpoint for delete-with-feeds (`DELETE /api/v1/folders/{id}` moves subscriptions to top level) |
 | Mark a feed or folder as read from the tree, "Marked {n} as read" with Undo | state.rs:1425-1462 | **partial** | Feed only, from its edit dialog (LibraryDialogs.tsx:304-314); no folder action, no toast/undo | `POST /api/v1/entries/mark-read` (folder scope ok); response is `{count}` only, no ids for undo |
-| Refresh current feed / folder / everything, "Refreshing {n} feeds…" toast | state.rs:1464-1488 | **partial** | Per-subscription "Refresh now" in the edit dialog, no feedback (LibraryDialogs.tsx:291-303); no folder/all refresh | only `POST /api/v1/subscriptions/{id}/refresh` (202, no folder/all) |
+| Refresh current feed / folder / everything, "Refreshing {n} feeds…" toast | state.rs:1464-1488 | **partial** | `r` refreshes the open feed or folder (each of its feeds) with a "Refreshing N feeds…" toast (commands.ts); the edit dialog's "Refresh now" covers one feed. No refresh-all | only `POST /api/v1/subscriptions/{id}/refresh` (202, no folder/all) |
 | Re-fetch ignoring HTTP caches with result ("{n} new entries" / "Feed is up to date" / error) | state.rs:1803-1823 | **partial** | Refresh is fire-and-forget | no endpoint returning a result or bypassing caches |
 | Coalesce bursts of live events into one tree reload | state.rs:709-723 | **present** | api/events.ts:58-75 (300 ms) |  |
 | Library load failure reported (toast; offline flag) | state.rs:700-705 | **partial** | Sidebar renders nothing on error (Sidebar.tsx:275 `<Show when={tree()}>`), no message; offline flag is the offline slice's | n/a |
@@ -420,7 +415,7 @@ Rows: excluded 1, missing 17, partial 8, present 10
 
 ### timeline/views
 
-Rows: missing 21, partial 19, present 23
+Rows: missing 20, partial 19, present 24
 
 #### Timeline and views
 
@@ -493,7 +488,7 @@ Rows: missing 21, partial 19, present 23
 | Mark read on open (setting) | state.rs:1268-1270 | **present** | Reader.tsx:70-79; prefs.ts:30; Appearance.tsx:85-92 |  |
 | Prefetch the next entry when one opens | state.rs:1271-1279 | **missing** |  | `GET /api/v1/entries/{id}` |
 | j/k next/previous with "Already at the first/last entry" toasts, loading more near the end | state.rs:1310-1347 | **partial** | Clamps silently (commands.ts:33-39); next page loads as the virtualizer reaches the end | n/a |
-| Jump to first / last entry | state.rs:1349-1353 (used by commands.rs:88, 98) | **missing** |  | n/a |
+| Jump to first / last entry | state.rs:1349-1353 (used by commands.rs:88, 98) | **present** | `g g` / `Shift+G` (commands `entry.first` / `entry.last`). |  |
 
 ### reader
 
@@ -507,9 +502,9 @@ Rows: missing 19, partial 12, present 11
 | Back-to-list button on phone layout | reader.rs:339-341 | **present** | features/reader/Reader.tsx:93-100 |  |
 | Empty / loading states | reader.rs:303-306,838-846 | **present** | Reader.tsx:84-90,153-162 (empty text, spinner, error). The legacy key-hint line is gone (no behaviour) |  |
 | Star toggle (S) | reader.rs:345-347 | **present** | Reader.tsx:114-123; key `s` commands.ts:50 |  |
-| Read-later toggle (B) | reader.rs:348-350 | **present** | Reader.tsx:124-133; the key is `l`, not `b` (commands.ts:51) |  |
+| Read-later toggle (B) | reader.rs:348-350 | **present** | Reader.tsx:124-133; key `b` (registry `entry.later`) |  |
 | Mark read / unread (M) | reader.rs:351-353 | **present** | Reader.tsx:104-113; key `m` commands.ts:49 |  |
-| Full text from the website (F), toggle back, "Full text" badge in the meta line | reader.rs:355-358,424,565; commands.rs:240 | **partial** | Reader.tsx:50-66,202-218 has a toggle, spinner and error. Missing: `F` shortcut and palette command, "Full text" badge | `POST /api/v1/entries/{id}/fulltext` exists |
+| Full text from the website (F), toggle back, "Full text" badge in the meta line | reader.rs:355-358,424,565; commands.rs:240 | **partial** | Reader.tsx has the toggle, spinner and error; `f` and the palette command run it (registry `entry.full_text`). Missing: the "Full text" badge | `POST /api/v1/entries/{id}/fulltext` exists |
 | View the original website inside the reader (W), iframe with an "Open in browser" fallback note | reader.rs:359-364,412-422 | **missing** | Nothing. Desktop `on_navigation` (apps/desktop/src/main.rs:543-549) and the CSP frame-src allow only embed hosts, so this needs a decision | client-only |
 | Image gallery button (I) / command, "No images in this entry" toast | reader.rs:98-110,365-369 | **partial** | Clicking a body image opens the lightbox (media/article.ts:54-61). No toolbar button, no `i` key, no toast | client-only |
 | Previous / next entry toolbar buttons (← / →) | reader.rs:389-390 | **partial** | Only `j`/`k` keys (commands.ts:46-47). No buttons, no arrow keys | client-only |
@@ -905,13 +900,13 @@ Rows: excluded 2, later-5 2, later-6 17, missing 6, partial 4, present 7
 
 ### settings/appearance
 
-Rows: missing 24, partial 3, present 5
+Rows: missing 24, partial 2, present 6
 
 #### Preferences
 
 | Feature | Legacy ref | Status | Rebuild ref / what is missing | Server on rebuild |
 |---|---|---|---|---|
-| Theme button always changes what's on screen (system-aware toggle) | state.rs:162-175, 2036-2060 | **partial** | Command toggles dark↔light only (commands.ts:79-83): from "system" on a dark device it picks "dark", so nothing changes | n/a |
+| Theme button always changes what's on screen (system-aware toggle) | state.rs:162-175, 2036-2060 | **present** | commands/nav.ts `toggledTheme` (command `theme.toggle`): from "system" it goes to the opposite of what the device shows. |  |
 
 #### Spotlight (keyword highlighting)
 
@@ -956,35 +951,35 @@ Rows: missing 24, partial 3, present 5
 
 ### keyboard/commands/palette
 
-Rows: excluded 4, later-5 6, missing 49, partial 40, present 17
+Rows: excluded 4, later-5 6, missing 23, partial 14, present 69
 
 #### Command registry (one row per legacy command, with its default keys)
 
 | Feature | Legacy ref | Status | Rebuild ref / what is missing | Server on rebuild |
 |---|---|---|---|---|
-| Next entry `j` / `↓` | commands.rs:77-78; keys.rs:233 | **partial** | `j` only, no `↓` (commands.ts:46). It also opens the entry (`state.open`) where legacy only moved the selection. Each open pushes a history entry, see the routing table. | n/a (client) |
-| Previous entry `k` / `↑` | commands.rs:79-86; keys.rs:234 | **partial** | `k` only, no `↑` (commands.ts:47); same differences as `j`. | n/a |
-| First entry `g g` | commands.rs:87-88; keys.rs:145 | **missing** | Not in the registry. | n/a |
-| Last loaded entry `Shift+G` | commands.rs:89-101; keys.rs:246 | **missing** | Not in the registry. | n/a |
-| Open entry `l` / `Enter` (selects the next one if nothing is selected) | commands.rs:102-109, 863-873; keys.rs:235 | **partial** | `j`/`k` open directly. There is no `l`/`Enter`, and `l` now means read later (commands.ts:51). | n/a |
-| Next / previous entry in reader `→` / `←` (reader focused or quick look) | commands.rs:110-125; keys.rs:201-204 | **missing** | No arrow bindings. | n/a |
-| Scroll article down `j` / `Space`; at the bottom, go to the next entry | commands.rs:126-133, 968-986; keys.rs:188-192 | **missing** | No pane focus, so `j` always steps entries. No Space handling. | n/a |
-| Scroll article up `k` | commands.rs:134-141; keys.rs:193 | **missing** | Same. | n/a |
-| Next / previous subscription `Shift+J` / `Shift+K` (also opens it) | commands.rs:142-157, 999-1025; keys.rs:244-245 | **missing** | Not in the registry. | n/a |
-| Next / previous view `Tab` / `Shift+Tab` (only when nothing has focus) | commands.rs:158-168, 988-996; keys.rs:130-139 | **missing** | Views exist as `/view/N` routes (App.tsx:132) but have no keys. | n/a |
-| Switch view with number keys `1`–`6` (follows the user's tab order) | keys.rs:267-274; palette.rs:92-104 | **missing** | No number keys. | n/a |
+| Next entry `j` / `↓` | commands.rs:77-78; keys.rs:233 | **present** | `entry.next` (features/commands/registry.ts): `j` and `↓` while the list has the keyboard. It opens the entry (rebuild behaviour), and opening replaces the history step (layout/state.ts `open`). |  |
+| Previous entry `k` / `↑` | commands.rs:79-86; keys.rs:234 | **present** | `entry.prev` (features/commands/registry.ts): `k` and `↑`, as for `j`. |  |
+| First entry `g g` | commands.rs:87-88; keys.rs:145 | **present** | `entry.first` (features/commands/registry.ts; features/commands/commands.ts). |  |
+| Last loaded entry `Shift+G` | commands.rs:89-101; keys.rs:246 | **present** | `entry.last` (features/commands/registry.ts; features/commands/commands.ts). |  |
+| Open entry `l` / `Enter` (selects the next one if nothing is selected) | commands.rs:102-109, 863-873; keys.rs:235 | **present** | `entry.open`: `l` and `Enter` in the list pane open the selected entry (the first when none) and give the reader the keyboard. Read later is `b` again. |  |
+| Next / previous entry in reader `→` / `←` (reader focused or quick look) | commands.rs:110-125; keys.rs:201-204 | **present** | `reader.next` / `reader.prev` while the reader has the keyboard (features/commands/registry.ts). Quick look has no keys until it exists. |  |
+| Scroll article down `j` / `Space`; at the bottom, go to the next entry | commands.rs:126-133, 968-986; keys.rs:188-192 | **present** | `reader.down` in the reader pane: scrolls 80%, and at the end opens the next entry (features/commands/commands.ts). |  |
+| Scroll article up `k` | commands.rs:134-141; keys.rs:193 | **present** | `reader.up` in the reader pane. |  |
+| Next / previous subscription `Shift+J` / `Shift+K` (also opens it) | commands.rs:142-157, 999-1025; keys.rs:244-245 | **present** | `sub.next` / `sub.prev`: the visible sidebar rows (folders and feeds, skipping collapsed folders; commands/nav.ts), opening each. |  |
+| Next / previous view `Tab` / `Shift+Tab` (only when nothing has focus) | commands.rs:158-168, 988-996; keys.rs:130-139 | **partial** | `view.next` / `view.prev` are palette commands, and Tab works for them only when nothing has focus (lib/shortcuts.ts), but Tab isn't bound by default: from an unfocused page it would never reach the page's controls. People can bind it in Settings › Shortcuts. |  |
+| Switch view with number keys `1`–`6` (follows the user's tab order) | keys.rs:267-274; palette.rs:92-104 | **present** | `view.articles` … `view.notifications` with keys `1`–`6` (the fixed view order; the tab-order editor is a settings row). |  |
 | Go to All `g a` | commands.rs:169-170; keys.rs:146 | **present** | commands.ts:73 navigates to `/`. Rebuild All covers every view, where legacy All covered only the current view. |  |
-| Go to Everything (all views) `g e` | commands.rs:171-178; keys.rs:147 | **partial** | Rebuild `/` already spans all views, so `g a` does the same job. There is no `g e`. |  |
+| Go to Everything (all views) `g e` | commands.rs:171-178; keys.rs:147 | **present** | `g e` is a second key of `go.all`: the rebuild's `/` already spans all views. |  |
 | Go to Starred `g s` | commands.rs:179-180 | **present** | commands.ts:74 |  |
 | Go to Read later `g l` | commands.rs:181-188 | **present** | commands.ts:75 |  |
 | Go to History `g h` (recently read) | commands.rs:189-190; keys.rs:150 | **missing** | No History scope. | no endpoint: GET /api/v1/entries has no read-history filter |
 | Star / unstar `s` | commands.rs:192-194 | **present** | commands.ts:50 |  |
 | Toggle read `m` | commands.rs:195-197 | **present** | commands.ts:49 |  |
-| Read later `b` | commands.rs:198-200 | **partial** | Bound to `l` instead of `b` (commands.ts:51). |  |
+| Read later `b` | commands.rs:198-200 | **present** | `entry.later`, key `b` (features/commands/registry.ts). |  |
 | Open original in browser `v` | commands.rs:201-212 | **present** | commands.ts:52-60, with a `safeUrl` guard. |  |
 | Copy link `c` / `Shift+⌘C` (toast "Link copied") | commands.rs:213-225; keys.rs:113,253 | **missing** | No entry copy-link. Only lists have one (ListDialog.tsx:145). | n/a (client) |
 | Copy title `Shift+⌘B` | commands.rs:226-238; keys.rs:114 | **missing** |  | n/a |
-| Full text (readability) `f`, toast "Fetching full text…" | commands.rs:239-246, 907-937; keys.rs:254 | **partial** | A reader toggle button exists (Reader.tsx:203-217, 50-66), but no key or palette command. | `POST /api/v1/entries/{id}/fulltext` exists |
+| Full text (readability) `f`, toast "Fetching full text…" | commands.rs:239-246, 907-937; keys.rs:254 | **present** | `entry.full_text` (`f`, palette): runs the reader's own toggle (`provideCommand` in Reader.tsx), which shows its spinner instead of a toast. |  |
 | View website in the reader `w` (iframe; Esc leaves it) | commands.rs:247-259; keys.rs:73-74,255 | **missing** |  | n/a (client iframe) |
 | Share `Alt+⌘S` (Web Share API, falls back to copying the link) | commands.rs:260, 939-955; keys.rs:115 | **missing** |  | n/a |
 | Print or save as PDF `⌘P` | commands.rs:261-268 | **missing** | No command and no `@media print` stylesheet in apps/web/src/styles. | n/a |
@@ -998,22 +993,22 @@ Rows: excluded 4, later-5 6, missing 49, partial 40, present 17
 | Sort by AI relevance (palette) | commands.rs:317-324 | **later (5)** | Phase 5 | no endpoint |
 | Mark above as read (palette) | commands.rs:325-332 | **missing** |  | `POST /api/v1/entries/state` (ids) can do it |
 | Mark below as read (palette) | commands.rs:333-340 | **missing** |  | `POST /api/v1/entries/state` can do it |
-| Mark all as read `Shift+A` | commands.rs:342-349 | **partial** | commands.ts:61-69. In smart folders and lists the key does nothing, because `scopeMarkRead` returns undefined (state.ts:76-89); the header button handles those scopes (Timeline.tsx:142-157). The key passes `until = now`, so it also marks entries that arrived after the list loaded; the button uses `dataUpdatedAt`. | `POST /api/v1/entries/mark-read` |
-| Refresh `r` (server re-fetches the current feed, folder or all; toast "Refreshing N feeds…") | commands.rs:350-351; state.rs:1464-1488 | **partial** | `r` only re-fetches client queries: "Reload lists and counts" (commands.ts:72, `refreshReading`). The server is never asked to fetch feeds. | only per subscription: `POST /api/v1/subscriptions/{id}/refresh`; no folder/all endpoint |
+| Mark all as read `Shift+A` | commands.rs:342-349 | **present** | `timeline.mark_all` runs the header button's function (Timeline.tsx `markAllRead`, shared through `onLoaded`): bounded by load time, and smart folders and lists mark what is loaded. |  |
+| Refresh `r` (server re-fetches the current feed, folder or all; toast "Refreshing N feeds…") | commands.rs:350-351; state.rs:1464-1488 | **partial** | `timeline.refresh`: in a feed or folder (with subfolders) it asks the server to fetch each feed (`POST subscriptions/{id}/refresh`, 4 at a time) with a "Refreshing N feeds…" toast. Elsewhere (All, views, lists) it only reloads lists and counts: there is no refresh-all endpoint. | no folder/all endpoint (the client loops the per-subscription one) |
 | Toggle unread only `u` | commands.rs:352-359 | **present** | commands.ts:70 |  |
 | Toggle sort newest / oldest (palette) | commands.rs:360-375 | **missing** |  | no endpoint: GET /api/v1/entries has no sort param |
 | Toggle group by date (palette) | commands.rs:376-383 | **missing** |  | n/a (client) |
-| Search entries `/` (focus the search box) | commands.rs:384-391, 957-966 | **present** | commands.ts:71 opens the search box (Timeline.tsx:332-383). | `GET /api/v1/entries?q=` |
-| Edit feed or folder… `e` (toast "Select a feed or folder first") | commands.rs:393-404; keys.rs:259 | **partial** | Dialogs open only from the sidebar pencil button (Sidebar.tsx:109-116, 145-152). No key; the rebuild has no "current subscription" cursor. | `PATCH /api/v1/subscriptions/{id}`, `PATCH /api/v1/folders/{id}` |
+| Search entries `/` (focus the search box) | commands.rs:384-391, 957-966 | **present** | `timeline.search` opens the search box (Timeline.tsx). | `GET /api/v1/entries?q=` |
+| Edit feed or folder… `e` (toast "Select a feed or folder first") | commands.rs:393-404; keys.rs:259 | **present** | `sub.edit`: the sidebar cursor when the sidebar has the keyboard, else the open feed or folder; otherwise the toast. |  |
 | Move to folder… (palette; acts on the multi-selection) | commands.rs:405-424 | **partial** | Only a folder select inside each edit dialog (LibraryDialogs.tsx:258-261, 387-390). No picker and no multi-select. | PATCH endpoints exist |
-| Unsubscribe / delete folder `⌘⌫` | commands.rs:425-437; keys.rs:112 | **partial** | Buttons with a confirm step in the edit dialogs (LibraryDialogs.tsx:315-337, 396-415). No key. | `DELETE /api/v1/subscriptions/{id}`, `DELETE /api/v1/folders/{id}` |
-| Open feed URL in browser `o` | commands.rs:438-451; keys.rs:260 | **partial** | The feed URL is a link inside the edit dialog (LibraryDialogs.tsx:274-282). No key. | n/a |
-| Open website in browser `⌘O` | commands.rs:452-465; keys.rs:111 | **missing** | `site_url` is in the Subscription schema but apps/web/src never reads it. | data already in `GET /api/v1/library` (`site_url`) |
+| Unsubscribe / delete folder `⌘⌫` | commands.rs:425-437; keys.rs:112 | **present** | `sub.unsubscribe` (same target as `e`), with `confirmAction`. No undo yet (undo is its own row). |  |
+| Open feed URL in browser `o` | commands.rs:438-451; keys.rs:260 | **present** | `sub.open_feed` (through `safeUrl`). |  |
+| Open website in browser `⌘O` | commands.rs:452-465; keys.rs:111 | **present** | `sub.open_site` opens `site_url` (through `safeUrl`). |  |
 | Re-fetch feed, ignoring the cache (palette) | commands.rs:466-477 | **partial** | The edit dialog's "Refresh" (LibraryDialogs.tsx:291-303) is rate-limited and doesn't bypass the cache. | `POST /api/v1/subscriptions/{id}/refresh` (no cache bypass) |
-| Collapse / expand folder `z` | commands.rs:478-489; keys.rs:261 | **partial** | Twisty button only (Sidebar.tsx:126-134). | n/a |
-| Collapse all folders `Shift+C` | commands.rs:490-497; keys.rs:248 | **missing** |  | n/a |
-| Expand all folders `Shift+E` | commands.rs:498-505 | **missing** | Legacy never wired this key either (see improvements). | n/a |
-| Go to Articles / Social / Pictures / Videos / Audio / Notifications (6 palette commands; toast when the view is hidden) | commands.rs:507-549, 875-883 | **partial** | Sidebar links to `/view/N` (Sidebar.tsx:204-213). Not in the palette, and there are no hidden views. |  |
+| Collapse / expand folder `z` | commands.rs:478-489; keys.rs:261 | **present** | `sub.toggle_folder` (Sidebar.tsx `toggleFolder`). |  |
+| Collapse all folders `Shift+C` | commands.rs:490-497; keys.rs:248 | **present** | `sub.collapse_all` (Sidebar.tsx `setAllCollapsed`). |  |
+| Expand all folders `Shift+E` | commands.rs:498-505 | **present** | `sub.expand_all`, now mapped (legacy advertised it without wiring it). |  |
+| Go to Articles / Social / Pictures / Videos / Audio / Notifications (6 palette commands; toast when the view is hidden) | commands.rs:507-549, 875-883 | **present** | Six palette commands with keys `1`–`6` (features/commands/registry.ts). The rebuild has no hidden views, so no toast. |  |
 | Quick look `p` (reader in a window over the list) | commands.rs:551-560; keys.rs:266; main.rs:204-217 | **missing** | No overlay reader. The "wide" layout swaps the timeline for the reader instead (app.css:290-312). | n/a |
 | Save to… `Shift+S` (integrations menu) | commands.rs:561-566; keys.rs:265 | **excluded** | "send to" integrations dropped: REBUILD-BLUEPRINT.md §4 Drop; ADR 0014:53-54 |  |
 | Image gallery `i` (toast when an entry has no images) | commands.rs:567-594; keys.rs:264 | **partial** | The lightbox opens by clicking images (Cards.tsx:128,149; article.ts:60). No key. |  |
@@ -1027,67 +1022,67 @@ Rows: excluded 4, later-5 6, missing 49, partial 40, present 17
 | Player: close (palette) | commands.rs:684-686 | **partial** | Close button (PlayerBar.tsx:65-67). Not a command. |  |
 | Pictures: switch masonry / grid (warns when a folder overrides it) | commands.rs:687-694, 896-905 | **missing** | Grid only. | n/a |
 | Pictures: images only | commands.rs:695-702 | **missing** |  | n/a |
-| Videos: show or hide YouTube Shorts | commands.rs:703-710 | **partial** | Header toggle in Videos (Timeline.tsx:197-207). Not in the palette. |  |
-| Move the sidebar to the other side | commands.rs:712-724 | **partial** | Settings › Appearance (Appearance.tsx:76-84). Not in the palette. |  |
-| Wide mode (list uses the full width) | commands.rs:725-732 | **partial** | Settings layout "wide" (Appearance.tsx:66-75). Not in the palette; entries replace the list instead of opening in quick look. |  |
-| Show / hide subscriptions `⌘B` | commands.rs:733-740; keys.rs:110 | **missing** | The sidebar can't be hidden on wide screens; on phones it's a drawer (ui.ts:16). | n/a |
-| Focus subscriptions `g f` / `h` | commands.rs:741-748; keys.rs:151,236-243 | **missing** | No pane-focus model. | n/a |
-| Focus timeline `g t` | commands.rs:749-756 | **missing** |  | n/a |
-| Focus reader `g r` | commands.rs:757-759 | **missing** |  | n/a |
-| Theme: light / dark / match system (3 palette commands) | commands.rs:760-773 | **partial** | A single light/dark toggle (commands.ts:79-83). "Match system" only in Settings (Appearance.tsx:56-65). |  |
-| Command palette `⌘K` (toggles; works in text fields) | commands.rs:775-777; keys.rs:44-54 | **present** | commands.ts:84-90 (`mod+k`, platform-aware). `⌘K` doesn't close it again, because shortcuts.ts:87 skips keys while any `<dialog>` is open; Esc closes it. |  |
-| Add feed… `⌘N` (works in text fields) | commands.rs:778-780; keys.rs:55-59 | **partial** | Bound to plain `n` (commands.ts:76). | `POST /api/v1/discover`, `POST /api/v1/subscriptions` |
+| Videos: show or hide YouTube Shorts | commands.rs:703-710 | **present** | `timeline.shorts` in the palette, plus the header toggle. |  |
+| Move the sidebar to the other side | commands.rs:712-724 | **present** | `layout.side` in the palette, plus Settings › Appearance. |  |
+| Wide mode (list uses the full width) | commands.rs:725-732 | **present** | `layout.wide` switches the layout between wide and auto. |  |
+| Show / hide subscriptions `⌘B` | commands.rs:733-740; keys.rs:110 | **present** | `layout.sidebar`: hides the sidebar on wide and medium screens (a device pref, `sidebarHidden`; styles/keyboard.css); on phones it opens or closes the drawer. |  |
+| Focus subscriptions `g f` / `h` | commands.rs:741-748; keys.rs:151,236-243 | **present** | `focus.sidebar` (`g f`) and `focus.left` (`h`: reader → list → sidebar). The sidebar gets a keyboard cursor (the focused link) and an accent outline. |  |
+| Focus timeline `g t` | commands.rs:749-756 | **present** | `focus.timeline`. |  |
+| Focus reader `g r` | commands.rs:757-759 | **present** | `focus.reader` (when an entry is open). |  |
+| Theme: light / dark / match system (3 palette commands) | commands.rs:760-773 | **present** | `theme.light`, `theme.dark`, `theme.system`, plus the toggle, which now goes by what is on screen (commands/nav.ts `toggledTheme`). |  |
+| Command palette `⌘K` (toggles; works in text fields) | commands.rs:775-777; keys.rs:44-54 | **present** | `app.palette` toggles: it also runs while the palette is open (lib/shortcuts.ts lets a dialog's own toggle key through) and in text fields. |  |
+| Add feed… `⌘N` (works in text fields) | commands.rs:778-780; keys.rs:55-59 | **present** | `app.add`: `⌘N` (works in text fields) and `n`. Browsers may keep ⌘N for a new window, so `n` stays. |  |
 | Undo `⌘Z` (undo stack shared with toast Undo buttons; "Nothing to undo") | commands.rs:781; state.rs:408-475 | **missing** | No undo. Destructive actions ask for confirmation instead (Confirm.tsx). | n/a (client) |
-| Settings… `⌘,` | commands.rs:782-784; keys.rs:60-64 | **partial** | `g p` goes to `/settings` (commands.ts:78). No `⌘,`. |  |
-| Account… (palette) | commands.rs:785-787 | **partial** | `/settings/account` route (SettingsPage.tsx:17-18). No command. |  |
-| Sign out (palette) | commands.rs:788-790 | **partial** | Button in Settings › Account (Account.tsx:110). No command. | `POST /api/v1/auth/logout` |
-| New list… (palette) | commands.rs:791-793 | **partial** | Sidebar "+" (Sidebar.tsx:243-250). No command. | `POST /api/v1/lists` |
+| Settings… `⌘,` | commands.rs:782-784; keys.rs:60-64 | **present** | `app.settings`: `⌘,` and `g p`. |  |
+| Account… (palette) | commands.rs:785-787 | **present** | `app.account`. |  |
+| Sign out (palette) | commands.rs:788-790 | **present** | `app.sign_out`. |  |
+| New list… (palette) | commands.rs:791-793 | **present** | `app.new_list`. |  |
 | New inbox… (palette) | commands.rs:794-796 | **excluded** | Inboxes dropped: ADR 0015:39-40; blueprint §4 |  |
-| New smart folder… (palette) | commands.rs:797-799 | **partial** | Sidebar "+" (Sidebar.tsx:216-223). No command. | `POST /api/v1/smart-folders` |
+| New smart folder… (palette) | commands.rs:797-799 | **present** | `app.new_smart`. |  |
 | Feed manager… (palette) | commands.rs:800-802 | **missing** | No palette entry. The feed manager itself is covered by the settings slice. |  |
 | Discover feeds (RSSHub, lists, page to feed)… (palette) | commands.rs:803-810 | **partial** | The Add feed dialog discovers from a URL (LibraryDialogs.tsx:61-76). No separate Discover dialog or command. | `POST /api/v1/discover` |
-| Rules… (palette) | commands.rs:811-813 | **partial** | `/settings/rules` tab (SettingsPage.tsx:22). No command. | rules CRUD exists |
-| Import or export OPML… (palette) | commands.rs:814-816 | **partial** | Settings › Library (LibrarySettings.tsx). No command. | `GET/POST /api/v1/opml` |
+| Rules… (palette) | commands.rs:811-813 | **present** | `app.rules` opens Settings › Rules. |  |
+| Import or export OPML… (palette) | commands.rs:814-816 | **present** | `app.data` opens Settings › Library. |  |
 | Refresh all feeds (palette) | commands.rs:817-818 | **missing** |  | no endpoint (only per subscription) |
-| Keyboard shortcuts `?` | commands.rs:819-821; keys.rs:263 | **present** | commands.ts:91; HelpSheet (Palette.tsx:142-159) |  |
+| Keyboard shortcuts `?` | commands.rs:819-821; keys.rs:263 | **present** | `app.help` toggles the help sheet (Palette.tsx `HelpSheet`). |  |
 
 #### Global key handling, help sheet, rebinding
 
 | Feature | Legacy ref | Status | Rebuild ref / what is missing | Server on rebuild |
 |---|---|---|---|---|
-| Keys ignored while typing in input/textarea/select/contenteditable, except ⌘ chords | keys.rs:22,80-82; overlays.rs:609-621 | **present** | shortcuts.ts:49-52, 89 |  |
-| Open dialogs take the keyboard (quick look excepted) | keys.rs:18-21,80 | **present** | shortcuts.ts:87 skips everything while `dialog[open]`. |  |
-| Escape cascade: close context menu, then dialog, then website view, then leave reader focus. Rules editor keeps Esc so unsaved edits aren't lost. | keys.rs:65-79 | **partial** | Native `<dialog>` handles Esc (Dialog.tsx:5-8); `Esc` closes the entry (commands.ts:48). No menus or website view exist. |  |
+| Keys ignored while typing in input/textarea/select/contenteditable, except ⌘ chords | keys.rs:22,80-82; overlays.rs:609-621 | **present** | lib/shortcuts.ts `installShortcuts`: in text fields only ⌘ chords that a command marks `anywhere` run (palette, add feed, settings). |  |
+| Open dialogs take the keyboard (quick look excepted) | keys.rs:18-21,80 | **present** | lib/shortcuts.ts: while a dialog is open only its own toggle key runs (`dialog` in the registry), so ⌘K and ? close what they opened. |  |
+| Escape cascade: close context menu, then dialog, then website view, then leave reader focus. Rules editor keeps Esc so unsaved edits aren't lost. | keys.rs:65-79 | **partial** | Native `<dialog>` handles Esc (Dialog.tsx); `entry.close` first takes the keyboard back from the reader, then closes the entry. No context menus or website view exist. |  |
 | Two-key `g` sequences with a timeout (900 ms) | keys.rs:142-161,178-186 | **present** | Generic sequence matcher, 1000 ms (shortcuts.ts:54-81). |  |
 | Platform-aware modifier (⌘ on Apple, Ctrl elsewhere) in matching and display | keys.rs:16 (meta OR ctrl); commands.rs key strings use a literal ⌘ | **present** | shortcuts.ts:11-47. Better than legacy, which showed ⌘ on every platform. |  |
-| Sidebar keyboard navigation while it has focus: `j`/`k`/`↑`/`↓` move the cursor, `←`/`→` collapse/expand a folder, `l`/`Enter` open and move focus to the list | keys.rs:206-231, 288-302 | **missing** | No sidebar cursor or focus. | n/a |
-| `h` moves focus left (reader → list → sidebar), for phones and keyboards | keys.rs:236-243 | **missing** |  | n/a |
+| Sidebar keyboard navigation while it has focus: `j`/`k`/`↑`/`↓` move the cursor, `←`/`→` collapse/expand a folder, `l`/`Enter` open and move focus to the list | keys.rs:206-231, 288-302 | **present** | `tree.*` commands in the sidebar pane (features/commands/registry.ts): the cursor is the focused sidebar link; `j`/`k`/`↑`/`↓` move it, `←`/`→` collapse or expand, `l`/`Enter` open and give the list the keyboard. |  |
+| `h` moves focus left (reader → list → sidebar), for phones and keyboards | keys.rs:236-243 | **present** | `focus.left` (features/commands/registry.ts). |  |
 | Quick-look keys: list navigation keeps working, `Space` scrolls quick look, `←`/`→` change entry | keys.rs:19-21,196-202 | **missing** | No quick look. | n/a |
 | Lightbox keys: Esc closes; `←`/`k`/`h` previous; `→`/`j`/`l`/`Space` next; `+`/`=` zoom in, `-`/`_` zoom out, `0` reset | keys.rs:25-37 | **partial** | Arrows and Esc only (Lightbox.tsx:35-40, native dialog Esc). Zoom is a click toggle with no steps. | n/a |
 | Expanded player: Esc collapses it | keys.rs:38-41 | **missing** | No expanded player. | n/a |
-| Shortcut help sheet: grouped by category (Navigate, Entry, Timeline, Subscriptions, Media, Layout, App), every alternative key, sequences as separate keys, overrides shown | settings.rs:942-962 (via overlays.rs:323-330); commands.rs:16-48 | **partial** | Flat list, first binding only, no categories (Palette.tsx:142-159). A sequence shows as "G S". |  |
-| Rebind any command (Settings › Shortcuts: click, press the new keys, Esc cancels; stored per device) | shortcuts.rs:17-46, 78-113, 160-230 | **missing** | No shortcut settings at all. | n/a (client prefs) |
-| Conflict warning when a new binding is already used ("{keys} is also used by …") | shortcuts.rs:145-158, 175-185 | **missing** |  | n/a |
-| Per-command Reset, "Custom" pill, "Reset all", and a rebound command's old key goes inert | shortcuts.rs:48-53, 126-143, 190, 216-219 | **missing** |  | n/a |
+| Shortcut help sheet: grouped by category (Navigate, Entry, Timeline, Subscriptions, Media, Layout, App), every alternative key, sequences as separate keys, overrides shown | settings.rs:942-962 (via overlays.rs:323-330); commands.rs:16-48 | **present** | Palette.tsx `HelpSheet`: grouped by category, every key of each command (custom ones included, marked Custom), sequences as separate keys, the platform's modifier. |  |
+| Rebind any command (Settings › Shortcuts: click, press the new keys, Esc cancels; stored per device) | shortcuts.rs:17-46, 78-113, 160-230 | **present** | features/settings/Shortcuts.tsx (lazy): click a key, press the new keys (Esc cancels; a sequence's second key within a second); add or remove keys. Stored as one preference, `shortcuts` (commands/bindings.ts, `readPref`/`writePref`). |  |
+| Conflict warning when a new binding is already used ("{keys} is also used by …") | shortcuts.rs:145-158, 175-185 | **present** | Better than legacy: a clash is never saved. The row says which command uses the key and offers Swap keys, Use it here (takes it away from the other) or Cancel (lib/shortcuts.ts `bindKeys`). |  |
+| Per-command Reset, "Custom" pill, "Reset all", and a rebound command's old key goes inert | shortcuts.rs:48-53, 126-143, 190, 216-219 | **present** | Shortcuts.tsx: Custom badge, Reset (asks if another command took a default key since), Reset all (with confirmation). A rebound command's old key does nothing. |  |
 
 #### The ⌘k palette
 
 | Feature | Legacy ref | Status | Rebuild ref / what is missing | Server on rebuild |
 |---|---|---|---|---|
-| Palette lists every palette-enabled command with its first key | palette.rs:75-91; shortcuts.rs:62-76 | **present** | Palette.tsx:47-56 (commands without `keyOnly`, with the key hint). Only 16 commands exist, see above. |  |
-| Ranking: every query word contained (any order), else a subsequence match with gap penalty | palette.rs:246-266 | **partial** | Contiguous substring, then subsequence (Palette.tsx:19-34). Multi-word queries in a different order rank poorly. |  |
-| Matches the category or hint text as well as the label | palette.rs:285 | **missing** | Scores the label only (Palette.tsx:71). | n/a |
-| English fallback: typing English finds translated items | palette.rs:17-21, 50-58, 286 | **missing** |  | n/a |
-| Row shows an icon per kind, the label, a category hint and keys | palette.rs:61-72, 364-373 | **partial** | Label plus key or "Feed"/"Folder" hint. No icons or categories (Palette.tsx:127-130). |  |
-| Arrow keys wrap around; Enter runs; hovering selects; click runs; Esc closes | palette.rs:355-368 | **partial** | Arrows clamp at the ends instead of wrapping (Palette.tsx:82-93). The rest is present. |  |
+| Palette lists every palette-enabled command with its first key | palette.rs:75-91; shortcuts.rs:62-76 | **present** | Palette.tsx: every registry command without `keyOnly`, with its first current key. |  |
+| Ranking: every query word contained (any order), else a subsequence match with gap penalty | palette.rs:246-266 | **present** | Palette.tsx `fuzzyScore`: all words in any order rank first, then a subsequence with a gap penalty. |  |
+| Matches the category or hint text as well as the label | palette.rs:285 | **present** | Palette.tsx scores `label + hint`. |  |
+| English fallback: typing English finds translated items | palette.rs:17-21, 50-58, 286 | **present** | Each item also carries its English label and hint (`tIn("en", …)`). |  |
+| Row shows an icon per kind, the label, a category hint and keys | palette.rs:61-72, 364-373 | **present** | Palette.tsx rows: icon, label, category or kind, key. |  |
+| Arrow keys wrap around; Enter runs; hovering selects; click runs; Esc closes | palette.rs:355-368 | **present** | Palette.tsx `onKey` wraps; the active row stays in view. |  |
 | Folders as items ("Folder") | palette.rs:396-404 | **present** | Palette.tsx:57-62 |  |
-| Feeds as items (switch to the feed's view, then open the feed) | palette.rs:186-216, 405-424 | **present** | Palette.tsx:63-68 |  |
-| Views as items ("View: Pictures", keys 1–6) | palette.rs:92-104 | **missing** |  | n/a |
-| Lists: Go to list, Edit list, Copy list ID, Copy list URL, Open list page (public lists) | palette.rs:122-184 | **missing** | Lists appear only in the sidebar and ListDialog. | `GET /api/v1/lists`; public URL from `slug` |
+| Feeds as items (switch to the feed's view, then open the feed) | palette.rs:186-216, 405-424 | **present** | Palette.tsx: each feed once (legacy listed them twice), hinted "Feed · {view}"; the feed opens in its own view. |  |
+| Views as items ("View: Pictures", keys 1–6) | palette.rs:92-104 | **present** | The six "Go to {view}" commands, keys 1–6. |  |
+| Lists: Go to list, Edit list, Copy list ID, Copy list URL, Open list page (public lists) | palette.rs:122-184 | **present** | Palette.tsx: each list, "Edit list", "Copy list ID", and for public lists "Copy list link" and "Open list page". Smart folders are items too. |  |
 | Inboxes: Go to inbox | palette.rs:217-229 | **excluded** | ADR 0015:39-40; blueprint §4 |  |
 | Integrations: "Save to {target}" | palette.rs:105-121 | **excluded** | blueprint §4 Drop ("send to" integrations) |  |
-| Settings index: "Settings: {name}" opens the right tab (about 40 entries) | palette.rs:230-242; settings.rs:20+ | **missing** | Settings tabs are routes (`/settings/:tab`) but aren't indexed in the palette. | n/a |
-| Full-text search from the palette: "Search {this list} for “q”" and "Search everything for “q”", placed first unless a command matched strongly | palette.rs:302-331 | **missing** | Palette shows "Nothing matches." (Palette.tsx:134-136). | `GET /api/v1/entries?q=` |
+| Settings index: "Settings: {name}" opens the right tab (about 40 entries) | palette.rs:230-242; settings.rs:20+ | **partial** | Palette.tsx: "Settings: {tab}" for each tab you can see (8). Legacy indexed about 40 single settings. |  |
+| Full-text search from the palette: "Search {this list} for “q”" and "Search everything for “q”", placed first unless a command matched strongly | palette.rs:302-331 | **present** | Palette.tsx: "Search {this list} for …" (not in All or smart folders) and "Search everything for …", first unless a command, feed or folder matched well. |  |
 
 ### desktop shell
 
@@ -1184,7 +1179,7 @@ Rows: later-6 9, missing 6, partial 7, present 3
 
 ### misc
 
-Rows: excluded 1, later-5 1, missing 20, partial 11, present 19
+Rows: excluded 1, later-5 1, missing 20, partial 10, present 20
 
 #### Toasts and undo
 
@@ -1218,7 +1213,7 @@ Rows: excluded 1, later-5 1, missing 20, partial 11, present 19
 | `/smart/{id}` | router.rs:51,88 | **present** | App.tsx:133 |  |
 | Search in the address: `…/search/{query}` (searches that list; old `/search/x` links search All) | router.rs:53-55,79,259 | **partial** | `?q=` query param (state.ts:145-152,167). Old path links don't resolve. | `GET /api/v1/entries?q=` |
 | Open entry in the address: `…/entry/{id}` (opens quick look on wide layouts) | router.rs:56-58,78,130-144 | **partial** | `?entry=` (state.ts:157-169). Also the target of desktop deep links (App.tsx:69-93). |  |
-| History behaviour: changing lists pushes, opening entries replaces (Back leaves the list rather than stepping through entries) | router.rs:182-190 | **partial** | Lists push, and opening an entry also pushes: `setSearch({entry})` (state.ts:168) uses the router's default (push). Every `j`/`k` press adds a Back step. |  |
+| History behaviour: changing lists pushes, opening entries replaces (Back leaves the list rather than stepping through entries) | router.rs:182-190 | **present** | layout/state.ts `open` / `close` replace the step; lists still push. e2e/4-keyboard.spec.ts checks that Back leaves the list. |  |
 | Back / Forward restore the list, search and open entry | router.rs:195-203 | **present** | @solidjs/router; state derives from the URL (state.ts:1-3) |  |
 | Unknown paths show All | router.rs:62,98 | **present** | App.tsx:138 (`*` redirects to `/`) |  |
 

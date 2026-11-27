@@ -40,7 +40,7 @@ phase).
 | Timeline (keyset pages; by feed, folder, view; unread, starred, read later) | ✅ | ✅ (virtualized) |
 | Reader, read / star / read later, mark all read | ✅ | ✅ |
 | Live updates (SSE) | ✅ | ✅ |
-| Keyboard shortcuts, command palette, themes, layouts (three-pane, wide, phone; sidebar side) | | ✅ |
+| Keyboard shortcuts (one registry of commands, pane focus, rebinding in Settings › Shortcuts with conflict checks), command palette (commands, feeds, folders, smart folders, lists, settings, full-text search), help sheet by category, themes, layouts (three-pane, wide, phone; sidebar side; hide the sidebar) | | ✅ |
 | Views: Articles, Social, Pictures, Videos (Shorts filter), Audio | ✅ | ✅ (grids, social cards, lightbox, video players, podcast player, transcripts) |
 | Search (Postgres full text; Chinese and Japanese by substring), following the list on screen | ✅ | ✅ |
 | Rules (mark read, star, later, hide, notify, rewrite), smart folders | ✅ | ✅ |

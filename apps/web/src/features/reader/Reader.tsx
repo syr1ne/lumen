@@ -10,6 +10,7 @@ import { dateTime, t } from "../../i18n";
 import { errorText } from "../../lib/errors";
 import { safeUrl, textParagraph } from "../../lib/html";
 import { markReadOnOpen } from "../../lib/prefs";
+import { provideCommand } from "../commands/handlers";
 import { AskAi } from "../layout/Chrome";
 import type { ReaderState } from "../layout/state";
 import { feedHtmlClick, prepareHtml } from "../media/article";
@@ -65,6 +66,14 @@ export function Reader(props: { state: ReaderState }) {
       setFullBusy(false);
     }
   };
+
+  // The `f` key: the same toggle as the full-text button.
+  provideCommand("entry.full_text", () => {
+    const e = query.data;
+    if (!e?.url || fullBusy()) return;
+    if (showFull()) setShowFull(false);
+    else void loadFull(e.id);
+  });
 
   // Opening an unread entry marks it read (a setting), once per opening.
   createEffect(

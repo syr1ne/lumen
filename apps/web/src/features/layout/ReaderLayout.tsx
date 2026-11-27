@@ -1,8 +1,8 @@
-import { createSignal, onCleanup, onMount } from "solid-js";
-import type { EntrySummary } from "../../api/client";
-import { layout, sidebarSide } from "../../lib/prefs";
-import { installShortcuts } from "../../lib/shortcuts";
-import { useCommands } from "../commands/commands";
+import { createEffect, createMemo, createSignal, onCleanup, onMount } from "solid-js";
+import { layout, sidebarHidden, sidebarSide } from "../../lib/prefs";
+import { installShortcuts, type Shortcut } from "../../lib/shortcuts";
+import { shortcutsFor } from "../commands/bindings";
+import { type TimelineHandle, useCommands } from "../commands/commands";
 import { HelpSheet, Palette } from "../commands/Palette";
 import {
   AddFeedDialog,
@@ -19,7 +19,7 @@ import { SmartFolderDialog } from "../rules/SmartFolderDialog";
 import { Timeline } from "../timeline/Timeline";
 import { BottomBar, BrandCell, ViewStrip } from "./Chrome";
 import { useReaderState } from "./state";
-import { drawerOpen, setDrawerOpen } from "./ui";
+import { drawerOpen, pane, setDrawerOpen, setPane } from "./ui";
 import { VersionBanner } from "./VersionBanner";
 
 /**
@@ -29,13 +29,29 @@ import { VersionBanner } from "./VersionBanner";
  */
 export function ReaderLayout() {
   const state = useReaderState();
-  const [loaded, setLoaded] = createSignal<() => EntrySummary[]>(() => []);
-  const commands = useCommands(state, () => loaded()());
+  const [timeline, setTimeline] = createSignal<TimelineHandle>();
+  const commands = useCommands(state, timeline);
+  // Every key of every command (custom or default) that works in the pane
+  // with the keyboard.
+  const shortcuts = createMemo<Shortcut[]>(() => shortcutsFor(commands(), pane()));
   onMount(() =>
     onCleanup(
-      installShortcuts(() => commands().flatMap((c) => (c.keys ? [{ keys: c.keys, run: c.run }] : []))),
+      installShortcuts(shortcuts, {
+        // The sidebar's keyboard cursor is a focused link: Enter is ours there.
+        claim: (el) => pane() === "sidebar" && el.closest(".sidebar") !== null,
+      }),
     ),
   );
+  // Closing the entry hands the keyboard back to the list.
+  createEffect(() => {
+    if (state.selectedId() === undefined && pane() === "reader") setPane("list");
+  });
+  // Clicking into a pane gives it the keyboard (the sidebar opens lists, so the list).
+  const onPointerDown = (e: PointerEvent) => {
+    const el = e.target instanceof Element ? e.target : undefined;
+    if (el?.closest(".reader")) setPane(state.selectedId() !== undefined ? "reader" : "list");
+    else if (el?.closest(".timeline, .sidebar, .view-strip")) setPane("list");
+  };
   return (
     <div
       class="reader-layout"
@@ -43,6 +59,9 @@ export function ReaderLayout() {
       data-side={sidebarSide()}
       data-reading={state.selectedId() !== undefined ? "" : undefined}
       data-drawer={drawerOpen() ? "" : undefined}
+      data-pane={pane() === "list" ? undefined : pane()}
+      data-sidebar-hidden={sidebarHidden() ? "" : undefined}
+      onPointerDown={onPointerDown}
     >
       <VersionBanner />
       <BrandCell />
@@ -55,7 +74,7 @@ export function ReaderLayout() {
         tabIndex={-1}
         onClick={() => setDrawerOpen(false)}
       />
-      <Timeline state={state} onLoaded={(get) => setLoaded(() => get)} />
+      <Timeline state={state} onLoaded={(entries, markAllRead) => setTimeline({ entries, markAllRead })} />
       <Reader state={state} />
       <PlayerBar />
       <BottomBar state={state} commands={commands} />
@@ -66,7 +85,7 @@ export function ReaderLayout() {
       <NewFolderDialog />
       <EditSubscriptionDialog />
       <EditFolderDialog />
-      <Palette commands={commands} />
+      <Palette commands={commands} state={state} />
       <HelpSheet commands={commands} />
     </div>
   );

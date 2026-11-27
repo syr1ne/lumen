@@ -22,10 +22,19 @@ const saved = readPref("collapsedFolders");
 const [collapsed, setCollapsed] = createSignal<Set<number>>(
   new Set(Array.isArray(saved) ? saved.filter((n): n is number => typeof n === "number") : []),
 );
-function toggleFolder(id: number) {
+
+/** Folders shown closed in the sidebar (per device). */
+export { collapsed };
+export function toggleFolder(id: number) {
   const next = new Set(collapsed());
   if (next.has(id)) next.delete(id);
   else next.add(id);
+  setCollapsed(next);
+  writePref("collapsedFolders", [...next]);
+}
+/** Collapses (or expands) every folder at once. */
+export function setAllCollapsed(ids: readonly number[], closed: boolean) {
+  const next = closed ? new Set(ids) : new Set<number>();
   setCollapsed(next);
   writePref("collapsedFolders", [...next]);
 }

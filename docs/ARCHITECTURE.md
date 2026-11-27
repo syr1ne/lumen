@@ -152,9 +152,9 @@ gzip. It is the only UI: browsers load it from the server
 | Folder | Holds |
 |---|---|
 | `src/api` | `schema.d.ts` (generated from `openapi.json`: `pnpm gen:api`; CI checks it), the openapi-fetch client, the transport, query keys, shared queries and mutations (`queries.ts`), live events, the desktop shell's commands and state (`desktop.ts`) |
-| `src/features` | `auth` (sign-in, setup, the desktop connect page), `layout` (the three panes and URL state), `library` (sidebar, feed, folder and list dialogs), `timeline`, `reader`, `media` (players, lightbox, transcripts, feed HTML preparation), `rules` (rules, conditions, smart folders), `public` (a shared list's page), `settings` (one file per tab), `commands` (shortcuts, palette, help) |
+| `src/features` | `auth` (sign-in, setup, the desktop connect page), `layout` (the three panes and URL state), `library` (sidebar, feed, folder and list dialogs), `timeline`, `reader`, `media` (players, lightbox, transcripts, feed HTML preparation), `rules` (rules, conditions, smart folders), `public` (a shared list's page), `settings` (one file per tab), `commands` (the command registry, what each command does, custom keys, palette, help) |
 | `src/components` | Shared UI: dialog, confirmation, form status, toasts, icons, spinner |
-| `src/lib` | Preferences, storage, shortcut matching, error text, HTML escaping and safe links |
+| `src/lib` | Preferences, storage, shortcut matching and rebinding rules (conflicts, swap, replace), error text, HTML escaping and safe links |
 | `src/i18n`, `locales/` | `t()` and the English, Simplified Chinese and Japanese strings (CI checks the keys match) |
 
 - **Transport.** Every request goes through one function. In browsers it is
@@ -178,6 +178,16 @@ gzip. It is the only UI: browsers load it from the server
   - one pane on phones, with the sidebar as a drawer
 
   Panes scroll inside a `minmax(0, 1fr)` grid row (legacy ADR 0012).
+- **Keyboard.** One registry (`features/commands/registry.ts`) lists every
+  command with its label, category, default keys and, for some, the pane
+  whose keys they are (`j` steps entries in the list, scrolls the reader,
+  moves the sidebar cursor). The shortcuts, the palette, the help sheet and
+  Settings › Shortcuts all read it; `commands.ts` says what each one does
+  (the type checker requires a handler per id). Custom keys are one
+  preference (`shortcuts`); the rules in `lib/shortcuts.ts` never save a
+  clash. A component that owns a command's work (the reader's full text)
+  provides it with `provideCommand`. Opening and closing entries replace the
+  history step, so Back leaves the list.
 - **Safety.** Feed HTML arrives sanitised from the server and the CSP
   allows only same-origin scripts. Article links open in a new tab with
   `noopener`.

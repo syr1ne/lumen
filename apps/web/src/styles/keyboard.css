@@ -1,0 +1,199 @@
+/* ── Keyboard: pane focus, palette rows, help sheet, Settings › Shortcuts ── */
+
+/* The pane that has the keyboard, when it isn't the list (the default). */
+.reader-layout[data-pane="sidebar"] > .sidebar,
+.reader-layout[data-pane="reader"] > .reader {
+  outline: 1px solid var(--accent);
+  outline-offset: -1px;
+}
+.reader-layout > .sidebar,
+.reader-layout > .reader {
+  transition: outline-color var(--fast) var(--ease);
+}
+
+/* ⌘B: subscriptions hidden on wide and medium screens (phones use the drawer). */
+@media (min-width: 701px) {
+  .reader-layout[data-sidebar-hidden] {
+    --sidebar-w: 0px;
+  }
+  .reader-layout[data-sidebar-hidden] > .sidebar,
+  .reader-layout[data-sidebar-hidden] > .brand-cell {
+    display: none;
+  }
+}
+
+/* Palette rows: icon, label, category, key. */
+.palette-list [role="option"] {
+  justify-content: flex-start;
+}
+.palette-list [role="option"] > .icon {
+  flex: none;
+  color: var(--muted);
+}
+.palette-label {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.palette-hint {
+  flex: none;
+  color: var(--faint);
+  font: 500 10px / 1 var(--mono);
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+}
+.palette-list .active > .icon {
+  color: var(--accent);
+}
+@media (max-width: 700px) {
+  .palette-hint {
+    display: none;
+  }
+}
+
+/* Keys: a sequence is several keys in a row. */
+.keys {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+/* Help sheet: one table per category. */
+.dialog.help-sheet {
+  width: min(680px, calc(100vw - 24px));
+}
+.help-sheet .dialog-body > p {
+  margin: 0;
+}
+.help-group {
+  display: grid;
+  gap: 8px;
+}
+.help-group h3 {
+  margin: 0;
+  color: var(--muted);
+}
+.help-group .shortcuts dt {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 12px;
+}
+.shortcuts dd .badge,
+.shortcut-name .badge {
+  margin-inline-start: 8px;
+  vertical-align: middle;
+}
+
+/* Settings › Shortcuts */
+.shortcut-settings > .row {
+  margin-bottom: 8px;
+}
+.shortcut-group {
+  margin-top: 20px;
+}
+.shortcut-group h3 {
+  margin: 0 0 8px;
+  color: var(--muted);
+}
+.shortcut-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  border-top: 1px solid var(--line);
+}
+.shortcut-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 8px 16px;
+  padding: 6px 0;
+  border-bottom: 1px solid var(--line);
+  transition: background var(--fast) var(--ease);
+}
+.shortcut-row[data-recording] {
+  background: var(--accent-soft);
+}
+.shortcut-name {
+  min-width: 0;
+}
+.shortcut-keys {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 6px;
+}
+.key-chip {
+  display: inline-flex;
+  align-items: stretch;
+  border: 1px solid var(--line-strong);
+}
+.key-button,
+.key-remove {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 36px;
+  min-height: 36px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  color: var(--fg);
+  cursor: pointer;
+  transition:
+    background var(--fast) var(--ease),
+    color var(--fast) var(--ease);
+}
+.key-button.add {
+  border: 1px dashed var(--line-strong);
+  color: var(--muted);
+}
+.key-button[aria-pressed="true"] {
+  background: var(--accent);
+  color: var(--accent-fg);
+}
+.key-remove {
+  padding: 0;
+  border-inline-start: 1px solid var(--line);
+  color: var(--muted);
+}
+.key-button .recording {
+  font: 500 11px / 1 var(--mono);
+  letter-spacing: 0.08em;
+}
+@media (hover: hover) {
+  .key-button:hover:not([aria-pressed="true"]),
+  .key-remove:hover {
+    background: var(--hover);
+    color: var(--fg);
+  }
+}
+.shortcut-conflict {
+  grid-column: 1 / -1;
+  display: grid;
+  gap: 10px;
+  padding: 12px 0 0;
+  border-top: 1px solid var(--line);
+  animation: rise var(--fast) var(--ease);
+}
+.shortcut-conflict p {
+  margin: 0;
+  color: var(--danger);
+}
+.shortcut-conflict .cells {
+  border: 1px solid var(--line-strong);
+  justify-self: start;
+  flex-wrap: wrap;
+}
+@media (max-width: 700px) {
+  .shortcut-row {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .shortcut-keys {
+    justify-content: flex-start;
+  }
+}

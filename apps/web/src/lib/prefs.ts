@@ -28,6 +28,8 @@ export const [theme, setTheme] = pref<Theme>("theme", "system", oneOf("system", 
 /** The sidebar sits on the right by default; the layout mirrors with it. */
 export const [sidebarSide, setSidebarSide] = pref<Side>("sidebarSide", "right", oneOf("left", "right"));
 export const [layout, setLayout] = pref<Layout>("layout", "auto", oneOf("auto", "three", "wide"));
+/** The sidebar is hidden on wide screens (⌘B). */
+export const [sidebarHidden, setSidebarHidden] = pref("sidebarHidden", false, isBool);
 export const [markReadOnOpen, setMarkReadOnOpen] = pref("markReadOnOpen", true, isBool);
 export const [unreadOnly, setUnreadOnly] = pref("unreadOnly", false, isBool);
 /** Load images through the server (hides your address from image hosts). */

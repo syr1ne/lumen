@@ -1,7 +1,7 @@
 // Settings: one tab per area; each tab lives in its own file here.
 
 import { A, useParams } from "@solidjs/router";
-import { For, Match, Switch } from "solid-js";
+import { For, lazy, Match, Switch } from "solid-js";
 import { isDesktop } from "../../api/transport";
 import { Icon } from "../../components/Icon";
 import { type Key, t } from "../../i18n";
@@ -14,12 +14,15 @@ import { Devices } from "./Devices";
 import { LibrarySettings } from "./LibrarySettings";
 import { ServerAdmin } from "./ServerAdmin";
 
-const TABS: { id: string; label: Key; admin?: boolean; desktop?: boolean }[] = [
+const Shortcuts = lazy(() => import("./Shortcuts"));
+
+export const TABS: { id: string; label: Key; admin?: boolean; desktop?: boolean }[] = [
   { id: "account", label: "settings.account" },
   { id: "devices", label: "settings.devices" },
   { id: "appearance", label: "settings.appearance" },
   { id: "library", label: "settings.library" },
   { id: "rules", label: "rules.title" },
+  { id: "shortcuts", label: "shortcuts.title" },
   { id: "desktop", label: "desktop.tab", desktop: true },
   { id: "server", label: "settings.server", admin: true },
 ];
@@ -59,6 +62,9 @@ export function SettingsPage() {
           </Match>
           <Match when={tab() === "rules"}>
             <RulesSettings />
+          </Match>
+          <Match when={tab() === "shortcuts"}>
+            <Shortcuts />
           </Match>
           <Match when={tab() === "desktop" && isDesktop()}>
             <DesktopSettings />

@@ -108,9 +108,9 @@ export function BottomBar(props: { state: ReaderState; commands: Accessor<Comman
               <Icon name="menu" size={18} />
               <span aria-hidden="true">{t("layout.feeds")}</span>
             </button>
-            <Cell icon="search" label={t("layout.search")} id="search" />
+            <Cell icon="search" label={t("layout.search")} id="timeline.search" />
             <AskAi short />
-            <Cell icon="checks" label={t("layout.all_read")} id="mark-all" />
+            <Cell icon="checks" label={t("layout.all_read")} id="timeline.mark_all" />
             <A href="/settings" class="cell">
               <Icon name="settings" size={18} />
               <span>{t("nav.settings")}</span>
@@ -118,11 +118,11 @@ export function BottomBar(props: { state: ReaderState; commands: Accessor<Comman
           </>
         }
       >
-        <Cell icon="back" label={t("action.back")} id="close" />
-        <Cell icon="check" label={t("entry.read_short")} id="read" />
+        <Cell icon="back" label={t("action.back")} onClick={() => props.state.close()} />
+        <Cell icon="check" label={t("entry.read_short")} id="entry.read" />
         <AskAi short />
-        <Cell icon="star" label={t("entry.star")} id="star" />
-        <Cell icon="external" label={t("entry.open_short")} id="original" />
+        <Cell icon="star" label={t("entry.star")} id="entry.star" />
+        <Cell icon="external" label={t("entry.open_short")} id="entry.browser" />
       </Show>
     </nav>
   );

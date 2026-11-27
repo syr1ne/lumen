@@ -54,7 +54,11 @@ function columnsFor(layout: Layout, width: number): number {
   return 1;
 }
 
-export function Timeline(props: { state: ReaderState; onLoaded: (get: LoadedEntries) => void }) {
+export function Timeline(props: {
+  state: ReaderState;
+  /** Shares the loaded entries and the header's "mark all as read" (Shift+A runs the same). */
+  onLoaded: (get: LoadedEntries, markAllRead: () => Promise<void>) => void;
+}) {
   const qc = useQueryClient();
   const library = useLibrary();
   const smartFolders = useSmartFolders();
@@ -70,7 +74,6 @@ export function Timeline(props: { state: ReaderState; onLoaded: (get: LoadedEntr
   const entries = createMemo(() =>
     layout() === "videos" && !showShorts() ? all().filter((e) => !isShort(e)) : all(),
   );
-  props.onLoaded(entries);
 
   let scroller: HTMLDivElement | undefined;
   const [width, setWidth] = createSignal(380);
@@ -163,6 +166,7 @@ export function Timeline(props: { state: ReaderState; onLoaded: (get: LoadedEntr
       toastError(err);
     }
   };
+  props.onLoaded(entries, markAllRead);
   const showNew = () => {
     setNewEntries(false);
     scroller?.scrollTo({ top: 0 });

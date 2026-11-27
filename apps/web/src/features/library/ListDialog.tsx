@@ -14,7 +14,7 @@ import { errorText } from "../../lib/errors";
 import { VIEW_KEYS } from "../layout/state";
 import { listDialog, setListDialog } from "../layout/ui";
 
-function shareUrl(list: List): string {
+export function shareUrl(list: List): string {
   return `${location.origin}/l/${list.share_slug}`;
 }
 

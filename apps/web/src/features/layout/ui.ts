@@ -2,6 +2,7 @@
 // drawer). Server data never lives here.
 
 import { createSignal } from "solid-js";
+import type { Pane } from "../commands/registry";
 
 export type Editing = { kind: "subscription"; id: number } | { kind: "folder"; id: number } | undefined;
 
@@ -21,3 +22,5 @@ export const [searchOpen, setSearchOpen] = createSignal(false);
 /** The smart folder or list being created ("new") or edited (its id). */
 export const [smartDialog, setSmartDialog] = createSignal<number | "new">();
 export const [listDialog, setListDialog] = createSignal<number | "new">();
+/** Which pane has the keyboard (some keys depend on it; see commands/registry.ts). */
+export const [pane, setPane] = createSignal<Pane>("list");

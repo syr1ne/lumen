@@ -165,8 +165,11 @@ export function useReaderState() {
     selectedId,
     query,
     setQuery: (q: string) => setSearch({ q: q.trim() || undefined, entry: undefined }, { replace: true }),
-    open: (id: number) => setSearch({ entry: String(id) }),
-    close: () => setSearch({ entry: undefined }),
+    // Opening and closing entries replaces the history step (legacy
+    // router.rs:182-190): twenty presses of `j` are one Back, which leaves
+    // the list. Changing lists pushes a step.
+    open: (id: number) => setSearch({ entry: String(id) }, { replace: true }),
+    close: () => setSearch({ entry: undefined }, { replace: true }),
     go: (s: Scope) => navigate(scopePath(s)),
   };
 }

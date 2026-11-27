@@ -8,6 +8,7 @@ import "@fontsource/geist-mono/500.css";
 import "@fontsource/geist-mono/700.css";
 import "./styles/base.css";
 import "./styles/app.css";
+import "./styles/keyboard.css";
 
 const root = document.getElementById("root");
 if (!root) throw new Error("missing #root");
