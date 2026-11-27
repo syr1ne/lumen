@@ -13,6 +13,7 @@ import "./styles/keyboard.css";
 import "./styles/appearance.css";
 import "./styles/library.css";
 import "./styles/timeline.css";
+import "./styles/discover.css";
 
 const root = document.getElementById("root");
 if (!root) throw new Error("missing #root");

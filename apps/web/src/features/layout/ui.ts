@@ -12,6 +12,9 @@ export const [helpOpen, setHelpOpen] = createSignal(false);
 export const [addFeedOpen, setAddFeedOpen] = createSignal(false);
 /** Prefills the add-feed dialog (a `feed:` link opened the app). */
 export const [addFeedInput, setAddFeedInput] = createSignal("");
+/** The Discover dialog (RSSHub routes, follow a list, page to feed), while open. */
+export type DiscoverTab = "rsshub" | "list" | "scrape";
+export const [discover, setDiscover] = createSignal<{ tab: DiscoverTab; query?: string }>();
 export const [newFolderOpen, setNewFolderOpen] = createSignal(false);
 /** The folder a new folder goes into when "New sub-folder" opened the dialog. */
 export const [newFolderParent, setNewFolderParent] = createSignal<number>();

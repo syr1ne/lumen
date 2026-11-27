@@ -214,6 +214,7 @@ export const COMMANDS = [
     anywhere: true,
   },
   { id: "app.add", label: "command.add_feed", category: "app", keys: ["mod+n", "n"], anywhere: true },
+  { id: "app.discover", label: "command.discover", category: "app", keys: [] },
   { id: "app.settings", label: "command.settings", category: "app", keys: ["mod+,", "g p"], anywhere: true },
   { id: "app.account", label: "command.account", category: "app", keys: [] },
   { id: "app.rules", label: "command.rules", category: "app", keys: [] },

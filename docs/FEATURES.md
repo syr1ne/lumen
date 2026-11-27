@@ -25,7 +25,13 @@ phase).
 | Subscribe by URL, discovery from web pages | ✅ | ✅ |
 | Popular-site mapping (profiles → feed or RSSHub route) | ✅ | ✅ |
 | `rsshub://` routes on the server's RSSHub instance | ✅ | ✅ |
+| Feed preview before following: title, site, entry count, posts a week, latest entries, suggested view; name, folder, view, hide from All | ✅ | ✅ |
+| RSSHub route browser: search, language, categories, parameter form → preview → follow | ✅ | ✅ |
+| Page to feed: CSS selectors turn a page without a feed into one (preview, then follow; shared feed per page + selectors, ADR 0016) | ✅ | ✅ |
+| Follow a shared list by its address: import its feeds, or follow it as one feed | ✅ | ✅ |
 | OPML import / export with nested folders | ✅ | ✅ |
+| OPML import preview: choose feeds (all / none / per folder / matching), followed and repeated feeds marked; import from a file or an address | ✅ | ✅ |
+| OPML export options: one folder, nested / per view / no folders, `rsshub://` or full addresses | ✅ | ✅ |
 | Nested folders, rename, move, reorder | ✅ | ✅ (reorder by drag: later) |
 | Shared feeds (fetched once for all followers) | ✅ | |
 | Adaptive refresh, ETag / Last-Modified, backoff, per-host limits | ✅ | |

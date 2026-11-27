@@ -34,8 +34,11 @@ export const desktop = {
   setTrayLabels: (labels: { open: string; quit: string; unread: string }) =>
     invoke<void>("set_tray_labels", { labels }),
   takeDeepLinks: () => invoke<DeepLink[]>("take_deep_links"),
-  /** Saves the OPML export to Downloads; returns the file's path. */
-  exportOpml: () => invoke<string>("export_opml"),
+  /**
+   * Saves the OPML export to Downloads; returns the file's path. `query`
+   * takes `GET /api/v1/opml`'s options (folder, layout, rsshub).
+   */
+  exportOpml: (query: Record<string, string> = {}) => invoke<string>("export_opml", { query }),
   checkUpdate: () => invoke<{ version: string; notes: string | null } | null>("check_update"),
   installUpdate: () => invoke<void>("install_update"),
 };

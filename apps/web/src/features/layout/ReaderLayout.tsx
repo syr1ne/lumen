@@ -5,12 +5,7 @@ import { installShortcuts, type Shortcut } from "../../lib/shortcuts";
 import { shortcutsFor } from "../commands/bindings";
 import { type TimelineHandle, useCommands } from "../commands/commands";
 import { HelpSheet, Palette } from "../commands/Palette";
-import {
-  AddFeedDialog,
-  EditFolderDialog,
-  EditSubscriptionDialog,
-  NewFolderDialog,
-} from "../library/LibraryDialogs";
+import { EditFolderDialog, EditSubscriptionDialog, NewFolderDialog } from "../library/LibraryDialogs";
 import { ListDialog } from "../library/ListDialog";
 import { MoveDialog } from "../library/MoveDialog";
 import { Sidebar } from "../library/Sidebar";
@@ -21,11 +16,13 @@ import { SmartFolderDialog } from "../rules/SmartFolderDialog";
 import { Timeline } from "../timeline/Timeline";
 import { BottomBar, BrandCell, ViewStrip } from "./Chrome";
 import { useReaderState } from "./state";
-import { drawerOpen, feedManagerOpen, pane, setDrawerOpen, setPane } from "./ui";
+import { addFeedOpen, discover, drawerOpen, feedManagerOpen, pane, setDrawerOpen, setPane } from "./ui";
 import { VersionBanner } from "./VersionBanner";
 
 // Rarely open: loaded on first use.
 const FeedManager = lazy(() => import("../library/FeedManager"));
+const AddFeed = lazy(() => import("../discover/AddFeed"));
+const Discover = lazy(() => import("../discover/Discover"));
 
 /**
  * Sidebar, timeline and reader. CSS picks the arrangement: three panes on
@@ -86,7 +83,12 @@ export function ReaderLayout() {
       <Lightbox />
       <SmartFolderDialog />
       <ListDialog />
-      <AddFeedDialog />
+      <Show when={addFeedOpen()}>
+        <AddFeed />
+      </Show>
+      <Show when={discover()}>
+        <Discover />
+      </Show>
       <NewFolderDialog />
       <EditSubscriptionDialog />
       <EditFolderDialog />

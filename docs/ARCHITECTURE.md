@@ -23,7 +23,7 @@ One Cargo workspace, five crates, layered so each knows only the ones below:
 
 | Crate | Owns | Depends on |
 |---|---|---|
-| `lumen-core` | Outbound HTTP through the SSRF guard, feed parsing, HTML sanitising, discovery, OPML, popular-site mapping, RSSHub routes | nothing of ours |
+| `lumen-core` | Outbound HTTP through the SSRF guard, feed parsing, HTML sanitising, discovery, OPML, popular-site mapping, RSSHub routes and their catalogue, page-to-feed scraping | nothing of ours |
 | `lumen-store` | PostgreSQL: migrations and every SQL query | nothing of ours |
 | `lumen-api` | Axum routes under `/api/v1`, authentication, CSRF, rate limits, SSE, the OpenAPI document | core, store |
 | `lumen-ai` | AI providers (Phase 5) | |
@@ -91,6 +91,9 @@ reclaimed after ten minutes.
   - **Failures** back off exponentially and honour `Retry-After`.
   - **`rsshub://` feeds** use the configured instance; without one, they're
     refused.
+  - **Page-to-feed feeds** (`scrape://…`, ADR 0016) fetch their page (at
+    most 5 MB) and run their CSS selectors on a blocking thread instead of
+    the feed parser; everything after that is the same.
 - **Housekeeping** (hourly): removes expired sessions and feeds nobody follows.
 
 ### Managing the library
@@ -112,6 +115,30 @@ reclaimed after ten minutes.
   `DELETE /folders/{id}?unsubscribe=true` also unsubscribes the feeds inside.
 - "Hide from All": the All and per-view timelines (and their "mark all
   read") leave those subscriptions out; a feed, folder or list shows them.
+
+### Discovery
+
+`lumen-api::feeds` and `lumen-api::discovery` serve adding feeds. Everything
+that fetches goes through the SSRF guard, stores nothing, and counts against
+a per-account limit of 30 lookups, previews and downloads a minute.
+
+- `POST /discover` finds the feeds of a page; `POST /discover/preview`
+  fetches one (RSSHub fallbacks included) and returns its title, site,
+  entry count, posts per week, suggested view, latest entries and whether
+  you follow it.
+- `GET /rsshub/routes` searches the RSSHub instance's catalogue
+  (`/api/namespace`), downloaded on first use and kept in memory for six
+  hours per instance; one download runs at a time and a failure is
+  remembered for a minute.
+- `POST /opml/preview` (a document, or an address downloaded with a 5 MB
+  cap; a public list's page address means its OPML) lists folders and feeds,
+  each marked new, followed, repeated or unusable. `POST /opml/import`
+  imports an include list of them. `GET /opml` takes `folder`, `layout`
+  (`folders`, `views`, `flat`) and `rsshub` (`url` or `route`).
+- `POST /scrape/preview` and `POST /scrape/subscribe`: page to feed. The
+  feed is shared and keyed by page and selectors (`scrape://<hash>`, table
+  `feed_scrapes`, migration 0011); see
+  [ADR 0016](ADR/0016-page-to-feed-on-shared-feeds.md).
 
 ### Search, rules, smart folders, lists (Phase 4)
 

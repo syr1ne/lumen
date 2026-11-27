@@ -97,6 +97,8 @@ export const [markReadOnOpen, setMarkReadOnOpen] = pref("markReadOnOpen", true, 
 export const [unreadOnly, setUnreadOnly] = pref("unreadOnly", false, isBool);
 /** Load images through the server (hides your address from image hosts). */
 export const [proxyImages, setProxyImages] = pref("proxyImages", false, isBool);
+/** The RSSHub route browser's language filter ("all", "en", "zh"…). */
+export const [discoverLang, setDiscoverLang] = pref("discoverLang", "all", isString);
 /** Show YouTube Shorts in the Videos view. */
 export const [showShorts, setShowShorts] = pref("showShorts", false, isBool);
 
