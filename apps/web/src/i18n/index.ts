@@ -1,10 +1,10 @@
 // The i18n layer: every user-facing string goes through t(), with an entry in
-// each of locales/en.json, zh-CN.json and ja.json (CI checks the keys match).
+// each of locales/en.json, zh-CN.json and ja.json (`pnpm check:locales`
+// checks the keys match). English is bundled (it is the fallback); the
+// others load on demand, so the first download carries one language.
 
 import { createSignal } from "solid-js";
 import en from "../../locales/en.json";
-import ja from "../../locales/ja.json";
-import zhCN from "../../locales/zh-CN.json";
 import { type DateFormat, dateFormat } from "../lib/prefs";
 import { readPref, watchPref, writePref } from "../lib/storage";
 
@@ -18,7 +18,20 @@ export const LOCALES: readonly { id: Locale; name: string }[] = [
   { id: "ja", name: "日本語" },
 ];
 
-const catalogs: Record<Locale, Partial<Record<Key, string>>> = { en, "zh-CN": zhCN, ja };
+type Catalog = Partial<Record<Key, string>>;
+const [catalogs, setCatalogs] = createSignal<Partial<Record<Locale, Catalog>>>({ en });
+const loaders: Record<Exclude<Locale, "en">, () => Promise<{ default: Catalog }>> = {
+  "zh-CN": () => import("../../locales/zh-CN.json"),
+  ja: () => import("../../locales/ja.json"),
+};
+
+/** Loads a language's strings (once); English is always there. */
+export async function loadLocale(lang: Locale): Promise<void> {
+  if (catalogs()[lang]) return;
+  if (lang === "en") return;
+  const strings = (await loaders[lang]()).default;
+  setCatalogs((all) => ({ ...all, [lang]: strings }));
+}
 
 /** The best supported locale for a list of BCP 47 tags (e.g. navigator.languages). */
 export function pickLocale(tags: readonly string[]): Locale {
@@ -44,15 +57,19 @@ const [locale, setLocaleSignal] = createSignal<Locale>(savedLocale());
 // The language follows the account: another device may change it.
 watchPref("locale", () => {
   const next = savedLocale();
-  setLocaleSignal(next);
-  if (typeof document !== "undefined") document.documentElement.lang = next;
+  void loadLocale(next).then(() => {
+    setLocaleSignal(next);
+    if (typeof document !== "undefined") document.documentElement.lang = next;
+  });
 });
 
 export { locale };
 
-export function setLocale(next: Locale): void {
-  setLocaleSignal(next);
+/** Switches the language once its strings are loaded (and saves the choice). */
+export async function setLocale(next: Locale): Promise<void> {
   writePref("locale", next);
+  await loadLocale(next);
+  setLocaleSignal(next);
   if (typeof document !== "undefined") document.documentElement.lang = next;
 }
 
@@ -68,7 +85,7 @@ export function t(key: Key, vars?: Vars): string {
 }
 
 export function tIn(lang: Locale, key: Key, vars?: Vars): string {
-  return format(catalogs[lang][key] ?? en[key], vars);
+  return format(catalogs()[lang]?.[key] ?? en[key], vars);
 }
 
 /**
