@@ -15,6 +15,7 @@ import { provideCommand } from "../commands/handlers";
 import { AskAi } from "../layout/Chrome";
 import type { ReaderState } from "../layout/state";
 import { prepareHtml } from "../media/article";
+import { takeOpenMode, WebsiteNotice } from "../rules/openMode";
 import { Article } from "./Article";
 import { copyMenu, openGallery, printArticle, shareEntry } from "./actions";
 import { type Heading, TOC_MIN } from "./extras";
@@ -155,18 +156,32 @@ export function Reader(props: { state: ReaderState; step: (delta: number) => voi
   provideCommand("entry.gallery", gallery);
   provideCommand("entry.print", print);
 
+  // A rule can ask to open an entry in full text or on its website.
+  const [website, setWebsite] = createSignal(false);
+  // The open entry's id: effects keyed on it run once per opening, not on
+  // every refetch of the entry (which made a scrolled article jump to the top
+  // and undid "mark as unread").
+  const openId = createMemo(() => query.data?.id);
+  createEffect(
+    on(openId, () => {
+      setWebsite(false);
+      const entry = query.data;
+      if (!entry) return;
+      const mode = takeOpenMode(entry);
+      if (mode === "full_text") void loadFull(entry.id);
+      else if (mode === "website") setWebsite(true);
+    }),
+  );
+
   // Opening an unread entry marks it read (a setting), once per opening.
   createEffect(
-    on(
-      () => query.data?.id,
-      (id) => {
-        scroller()?.scrollTo({ top: 0 });
-        const entry = query.data;
-        if (id !== undefined && entry && !entry.read_at && markReadOnOpen()) {
-          void setEntryState(qc, [id], { read: true }).catch(() => {});
-        }
-      },
-    ),
+    on(openId, (id) => {
+      scroller()?.scrollTo({ top: 0 });
+      const entry = query.data;
+      if (id !== undefined && entry && !entry.read_at && markReadOnOpen()) {
+        void setEntryState(qc, [id], { read: true }).catch(() => {});
+      }
+    }),
   );
 
   // Auto-hide (a setting): the toolbar slides away while scrolling down.
@@ -385,6 +400,9 @@ export function Reader(props: { state: ReaderState; step: (delta: number) => voi
                     if (!showFull()) void loadFull(e().id);
                   }}
                 >
+                  <Show when={website()}>
+                    <WebsiteNotice url={e().url} onDismiss={() => setWebsite(false)} />
+                  </Show>
                   <Show when={e().url}>
                     <button
                       type="button"

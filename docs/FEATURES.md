@@ -29,7 +29,13 @@ phase).
 | Subscribe by URL, discovery from web pages | ✅ | ✅ |
 | Popular-site mapping (profiles → feed or RSSHub route) | ✅ | ✅ |
 | `rsshub://` routes on the server's RSSHub instance | ✅ | ✅ |
+| Feed preview before following: title, site, entry count, posts a week, latest entries, suggested view; name, folder, view, hide from All | ✅ | ✅ |
+| RSSHub route browser: search, language, categories, parameter form → preview → follow | ✅ | ✅ |
+| Page to feed: CSS selectors turn a page without a feed into one (preview, then follow; shared feed per page + selectors, ADR 0016) | ✅ | ✅ |
+| Follow a shared list by its address: import its feeds, or follow it as one feed | ✅ | ✅ |
 | OPML import / export with nested folders | ✅ | ✅ |
+| OPML import preview: choose feeds (all / none / per folder / matching), followed and repeated feeds marked; import from a file or an address | ✅ | ✅ |
+| OPML export options: one folder, nested / per view / no folders, `rsshub://` or full addresses | ✅ | ✅ |
 | Nested folders, rename, move, reorder | ✅ | ✅ (reorder by drag: later) |
 | Shared feeds (fetched once for all followers) | ✅ | |
 | Adaptive refresh, ETag / Last-Modified, backoff, per-host limits | ✅ | |
@@ -70,8 +76,9 @@ phase).
 | Video: YouTube, Vimeo and Bilibili privacy embeds, video files and attachments, autoplay setting, no second player when the article embeds the video; the Videos view plays in the lightbox | | ✅ |
 | Lightbox: wheel, pinch and double-click zoom, pan, swipe, zoom keys, captions, open the entry or original, download (through the server), copy link, share, retry, video slides; Pictures browse the whole list | ✅ | ✅ |
 | Search (Postgres full text; Chinese and Japanese by substring), following the list on screen | ✅ | ✅ |
-| Rules (mark read, star, later, hide, notify, rewrite), smart folders | ✅ | ✅ |
-| Lists with public share links, RSS and OPML; follow a shared list | ✅ | ✅ |
+| Rules (mark read, star, later, hide, notify, rewrite, fetch full text, open the website), smart folders with search words | ✅ | ✅ |
+| Rule editor: typed condition inputs, live "matches N of the last M entries" preview, import / export / copy as JSON, confirmations for run-on-existing and unsaved changes | ✅ | ✅ |
+| Lists with public share links and an address of the owner's choosing (`/l/<address>`), a picture, RSS, JSON Feed and OPML; follow a shared list | ✅ | ✅ |
 
 ## Later
 

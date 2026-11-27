@@ -571,3 +571,159 @@ async fn subscriber_settings_shape_schedule_and_full_text(pool: sqlx::PgPool) {
         .unwrap();
     assert!(s.store.due_feed_ids(10).await.unwrap().is_empty());
 }
+
+#[sqlx::test(migrator = "lumen_store::MIGRATOR")]
+async fn a_rule_asks_for_full_text_of_matching_entries(pool: sqlx::PgPool) {
+    let s = setup(pool).await;
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/feed.xml"))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .insert_header("content-type", "application/rss+xml")
+                .set_body_string(RSS),
+        )
+        .mount(&server)
+        .await;
+    let feed = s
+        .store
+        .upsert_feed(&format!("{}/feed.xml", server.uri()))
+        .await
+        .unwrap();
+    s.store
+        .subscribe(s.user, feed.id, &NewSubscription::default())
+        .await
+        .unwrap();
+    // The feed itself doesn't ask for full text; the rule does, for "First".
+    s.store
+        .create_rule(
+            s.user,
+            &RuleInput {
+                name: "first in full".into(),
+                enabled: true,
+                sort_order: None,
+                trigger: "new_entry".into(),
+                scope_folder_id: None,
+                scope_feed_id: None,
+                conditions: json!({"any": [[{"field": "entry_title", "op": "eq", "value": "first"}]]}),
+                actions: json!([{"type": "full_text"}]),
+                version: None,
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        s.refresher.refresh(feed.id).await.unwrap(),
+        Outcome::Updated { new_entries: 2 }
+    );
+    // One job: "First" only (no state changed, nothing hidden).
+    assert_eq!(s.store.job_count().await.unwrap(), 1);
+    let listed = s
+        .store
+        .entries(
+            s.user,
+            &EntryQuery {
+                limit: 10,
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(listed.len(), 2);
+    assert!(listed.iter().all(|e| e.read_at.is_none()));
+}
+
+const NOTICES: &str = r#"<!doctype html><html><head><title>Town notices</title></head><body>
+<div class="notice"><h2><a href="/n/1">Road works</a></h2><time datetime="2026-11-20T09:00:00Z">20 Nov</time>
+  <div class="text"><p onclick="x()">Main street closed.<script>alert(1)</script></p></div></div>
+<div class="notice"><h2><a href="/n/2">Market day</a></h2><time datetime="2026-11-21T09:00:00Z">21 Nov</time></div>
+</body></html>"#;
+
+#[sqlx::test(migrator = "lumen_store::MIGRATOR")]
+async fn page_to_feed_feeds_are_scraped(pool: sqlx::PgPool) {
+    let s = setup(pool).await;
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/notices"))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .insert_header("content-type", "text/html")
+                .set_body_string(NOTICES),
+        )
+        .mount(&server)
+        .await;
+    let page = format!("{}/notices", server.uri());
+    let config = json!({"item": ".notice", "title": "h2", "link": "h2 a", "date": "time",
+        "date_attr": "datetime", "content": ".text"});
+    let feed = s
+        .store
+        .upsert_scrape_feed("scrape://test", &page, &config, "127.0.0.1")
+        .await
+        .unwrap();
+    s.store
+        .subscribe(s.user, feed.id, &NewSubscription::default())
+        .await
+        .unwrap();
+
+    let outcome = s.refresher.refresh(feed.id).await.unwrap();
+    assert_eq!(outcome, Outcome::Updated { new_entries: 2 });
+    let stored = s.store.feed(feed.id).await.unwrap();
+    assert_eq!(stored.title.as_deref(), Some("Town notices"));
+    assert_eq!(stored.error_count, 0);
+    let entries = s
+        .store
+        .entries(
+            s.user,
+            &EntryQuery {
+                limit: 10,
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(entries.len(), 2);
+    assert_eq!(entries[0].title.as_deref(), Some("Market day"));
+    let first = s.store.entry(s.user, entries[1].id).await.unwrap();
+    assert_eq!(first.summary.url, Some(format!("{}/n/1", server.uri())));
+    let html = first.content_html.unwrap_or_default();
+    assert!(html.contains("Main street closed."), "{html}");
+    assert!(
+        !html.contains("script") && !html.contains("onclick"),
+        "{html}"
+    );
+
+    // The page again: nothing new.
+    let outcome = s.refresher.refresh(feed.id).await.unwrap();
+    assert_eq!(outcome, Outcome::Updated { new_entries: 0 });
+
+    // Selectors that no longer match fail like a broken feed.
+    let broken = s
+        .store
+        .upsert_scrape_feed(
+            "scrape://broken",
+            &page,
+            &json!({"item": "article"}),
+            "127.0.0.1",
+        )
+        .await
+        .unwrap();
+    s.store
+        .subscribe(s.user, broken.id, &NewSubscription::default())
+        .await
+        .unwrap();
+    let outcome = s.refresher.refresh(broken.id).await.unwrap();
+    assert_eq!(outcome, Outcome::Failed { error_count: 1 });
+    let stored = s.store.feed(broken.id).await.unwrap();
+    assert!(
+        stored
+            .last_error
+            .unwrap_or_default()
+            .contains("no items matched"),
+        "the error says why"
+    );
+
+    // A scrape:// feed without its settings fails instead of fetching.
+    let orphan = s.store.upsert_feed("scrape://missing").await.unwrap();
+    let outcome = s.refresher.refresh(orphan.id).await.unwrap();
+    assert_eq!(outcome, Outcome::Failed { error_count: 1 });
+}

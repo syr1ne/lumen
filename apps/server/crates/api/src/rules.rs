@@ -1,15 +1,18 @@
-//! Rules (automatic actions): CRUD, a preview against one entry, "run on
-//! existing entries", the per-user cache of compiled rules, and the rewrites
-//! applied when entries are served.
+//! Rules (automatic actions): CRUD, a preview against one entry or your
+//! recent entries, "run on existing entries", import and export, the
+//! per-user cache of compiled rules, and what is applied when entries are
+//! served (rewrites, and the reader's open mode).
 //!
 //! Where rules act:
 //!
 //! - **New entries** (the refresh worker, `lumen-server::refresh`): state
 //!   actions are written to the subscriber's `entry_states`; notify actions
-//!   become [`Event::Notify`].
+//!   become [`Event::Notify`]; "fetch full text" queues the article fetch
+//!   (stored once on the shared entry).
 //! - **Serving entries** (this module): rewrites change the title, summary
 //!   and content a user is sent, never the shared stored entry. Search and
-//!   conditions therefore see the original text.
+//!   conditions therefore see the original text. "Fetch full text" and
+//!   "open the website" set the entry's `open_mode` for the reader.
 //! - **Run on existing** applies only state actions to the newest
 //!   [`RUN_LIMIT`] visible entries in the rule's scope.
 
@@ -24,7 +27,8 @@ use std::{
 use axum::{
     Json,
     extract::{Path, State},
-    http::StatusCode,
+    http::{HeaderValue, StatusCode, header},
+    response::{IntoResponse, Response},
 };
 use chrono::{DateTime, Utc};
 use lumen_core::{
@@ -35,8 +39,8 @@ use lumen_core::{
     },
 };
 use lumen_store::{
-    Entry, EntrySummary, RuleEffect, RuleEntry, RuleInput, RuleSource, ScanQuery, Store,
-    StoreResult,
+    Entry, EntrySummary, OpenMode, RuleEffect, RuleEntry, RuleInput, RuleSource, ScanQuery, Store,
+    StoreError, StoreResult, rules::MAX_RULES,
 };
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
@@ -50,6 +54,13 @@ use crate::{
 
 /// Entries "run on existing" looks at, newest first.
 pub const RUN_LIMIT: usize = 5000;
+/// Entries a preview looks at by default, and at most.
+pub const PREVIEW_DEFAULT: usize = 500;
+pub const PREVIEW_MAX: usize = 1000;
+/// Matching titles a preview returns.
+const PREVIEW_SAMPLES: usize = 5;
+/// Most rules in one import.
+pub const IMPORT_MAX: usize = 200;
 /// Rows fetched per query while scanning.
 const SCAN_BATCH: i64 = 500;
 /// Users whose compiled rules are kept; past this the cache starts over.
@@ -77,6 +88,14 @@ impl UserRules {
     /// Whether any rule's conditions look at the entry's content.
     pub fn needs_content(&self) -> bool {
         self.rules.iter().any(|r| r.conditions().needs_content())
+    }
+
+    /// The rules that matter when serving an entry: rewrites and open modes.
+    fn served(&self) -> Vec<&CompiledRule> {
+        self.rules
+            .iter()
+            .filter(|r| r.has_rewrites() || r.sets_open_mode())
+            .collect()
     }
 }
 
@@ -356,11 +375,13 @@ pub async fn rewrite_summaries(
     Ok(())
 }
 
-/// Applies the user's rewrites to one entry for the reader.
+/// Applies the user's rewrites to one entry for the reader, and sets its
+/// `open_mode` when a matching rule asks for full text or the website (only
+/// for an entry with a link).
 pub async fn rewrite_entry(s: &AppState, user_id: i64, entry: &mut Entry) -> ApiResult<()> {
     let rules = s.rules.get(&s.store, user_id).await?;
-    let rewriters = rewrite_rules(&rules);
-    if rewriters.is_empty() {
+    let served = rules.served();
+    if served.is_empty() {
         return Ok(());
     }
     let src = s
@@ -370,15 +391,14 @@ pub async fn rewrite_entry(s: &AppState, user_id: i64, entry: &mut Entry) -> Api
         .first()
         .map(source_ctx)
         .unwrap_or_else(|| orphan_source(entry.summary.feed_id, &entry.summary.feed_title));
-    let ctx = entry_ctx(
-        entry,
-        rewriters.iter().any(|r| r.conditions().needs_content()),
-    );
-    let matched: Vec<&CompiledRule> = rewriters
+    let ctx = entry_ctx(entry, served.iter().any(|r| r.conditions().needs_content()));
+    let matched: Vec<&CompiledRule> = served
         .into_iter()
         .filter(|r| r.matches(&src, &ctx))
         .collect();
-    if !matched.is_empty() {
+    entry.open_mode = open_mode(&matched, entry.summary.url.is_some());
+    let rewriters: Vec<&CompiledRule> = matched.into_iter().filter(|r| r.has_rewrites()).collect();
+    if !rewriters.is_empty() {
         let Entry {
             summary,
             content_html,
@@ -386,7 +406,7 @@ pub async fn rewrite_entry(s: &AppState, user_id: i64, entry: &mut Entry) -> Api
             ..
         } = entry;
         rewrite(
-            matched.iter().copied(),
+            rewriters.iter().copied(),
             RewriteFields {
                 title: &mut summary.title,
                 summary: &mut summary.summary,
@@ -397,7 +417,7 @@ pub async fn rewrite_entry(s: &AppState, user_id: i64, entry: &mut Entry) -> Api
         // done above, so this pass only touches the HTML.
         if content_full.is_some() {
             rewrite(
-                matched,
+                rewriters,
                 RewriteFields {
                     title: &mut None,
                     summary: &mut None,
@@ -407,6 +427,18 @@ pub async fn rewrite_entry(s: &AppState, user_id: i64, entry: &mut Entry) -> Api
         }
     }
     Ok(())
+}
+
+/// How matching rules want the reader to open an entry: the website wins
+/// over full text; neither applies without a link.
+fn open_mode(matched: &[&CompiledRule], has_link: bool) -> Option<OpenMode> {
+    let o = outcome(matched.iter().copied());
+    match (has_link, o.open_website, o.full_text) {
+        (false, ..) => None,
+        (true, true, _) => Some(OpenMode::Website),
+        (true, false, true) => Some(OpenMode::FullText),
+        _ => None,
+    }
 }
 
 /// The title a user sees for a new entry (their matching title rewrites
@@ -564,6 +596,100 @@ pub struct RuleTestResult {
     pub rewritten: Option<RewritePreview>,
 }
 
+/// Conditions to count on your recent entries, for the editor's "matches
+/// N of the last M" line. Nothing is saved or changed.
+#[derive(Debug, Deserialize, ToSchema)]
+pub struct RulePreview {
+    /// Default: all subscriptions.
+    #[serde(default)]
+    pub scope: RuleScope,
+    #[serde(default)]
+    pub conditions: Conditions,
+    /// How many of your newest entries in the scope to look at: 1 to 1,000
+    /// (default 500).
+    pub limit: Option<usize>,
+}
+
+/// An entry a preview matched.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct PreviewSample {
+    pub id: i64,
+    pub title: Option<String>,
+    pub feed_title: String,
+}
+
+#[derive(Debug, Serialize, ToSchema)]
+pub struct RulePreviewResult {
+    /// Entries looked at, newest first (fewer than asked when the scope has
+    /// fewer).
+    pub checked: usize,
+    /// Of those, the ones the conditions match.
+    pub matched: usize,
+    /// The newest few matches.
+    pub samples: Vec<PreviewSample>,
+}
+
+/// A rule as exported and imported: no id, version or order.
+#[derive(Debug, Serialize, Deserialize, ToSchema)]
+pub struct PortableRule {
+    pub name: String,
+    #[serde(default = "yes")]
+    pub enabled: bool,
+    #[serde(default)]
+    pub trigger: RuleTrigger,
+    /// Folder and feed scopes name ids in the exporting account: they import
+    /// only into the same account.
+    #[serde(default)]
+    pub scope: RuleScope,
+    #[serde(default)]
+    pub conditions: Conditions,
+    pub actions: Vec<Action>,
+}
+
+impl From<Rule> for PortableRule {
+    fn from(r: Rule) -> Self {
+        PortableRule {
+            name: r.name,
+            enabled: r.enabled,
+            trigger: r.trigger,
+            scope: r.scope,
+            conditions: r.conditions,
+            actions: r.actions,
+        }
+    }
+}
+
+/// Rules to import, as exported (`PortableRule`); other fields are ignored.
+#[derive(Debug, Deserialize, ToSchema)]
+pub struct RuleImport {
+    /// At most 200. Each is checked on its own, so one bad rule is reported
+    /// without hiding the others.
+    #[schema(value_type = Vec<Object>)]
+    pub rules: Vec<serde_json::Value>,
+    /// Import the valid rules even when some aren't. By default nothing is
+    /// imported unless every rule is valid.
+    #[serde(default)]
+    pub skip_invalid: bool,
+}
+
+/// Why one rule of an import was refused.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct RuleImportError {
+    /// Its position in `rules`, from 0.
+    pub index: usize,
+    /// Its name, when it has one.
+    pub name: Option<String>,
+    pub message: String,
+}
+
+#[derive(Debug, Serialize, ToSchema)]
+pub struct RuleImportReport {
+    /// The rules created, in order (empty when some were invalid and
+    /// `skip_invalid` was off).
+    pub created: Vec<Rule>,
+    pub errors: Vec<RuleImportError>,
+}
+
 #[derive(Debug, Serialize, ToSchema)]
 pub struct RuleRun {
     /// Entries looked at (newest first, at most 5,000).
@@ -692,6 +818,215 @@ pub async fn test_rule(
     }))
 }
 
+/// Walks the user's newest `limit` visible entries in the rule's scope,
+/// newest first, calling `visit` with each and whether the rule matches.
+/// Returns how many were looked at.
+async fn scan_scope(
+    s: &AppState,
+    user_id: i64,
+    rule: &CompiledRule,
+    limit: usize,
+    mut visit: impl FnMut(&Entry, bool),
+) -> ApiResult<usize> {
+    let sources = user_sources(s, user_id).await?;
+    let mut orphans = HashMap::new();
+    let (feed_id, folder_id) = match rule.scope {
+        RuleScope::All => (None, None),
+        RuleScope::Folder { id } => (None, Some(id)),
+        RuleScope::Feed { id } => (Some(id), None),
+    };
+    let mut scan = ScanQuery {
+        feed_id,
+        folder_id,
+        limit: SCAN_BATCH,
+        with_content: rule.conditions().needs_content(),
+        ..Default::default()
+    };
+    let mut checked = 0;
+    while checked < limit {
+        scan.limit = SCAN_BATCH.min(i64::try_from(limit - checked).unwrap_or(SCAN_BATCH));
+        let batch = s.store.scan_entries(user_id, &scan).await?;
+        let Some(last) = batch.last() else { break };
+        scan.before = Some((last.summary.sort_at, last.summary.id));
+        let full = batch.len() as i64 == scan.limit;
+        checked += batch.len();
+        let (batch, ctxs) = batch_contexts(batch, scan.with_content).await?;
+        for (e, ctx) in batch.iter().zip(&ctxs) {
+            let src = source_for(&sources, &mut orphans, &e.summary);
+            visit(e, rule.matches(src, ctx));
+        }
+        if !full {
+            break;
+        }
+    }
+    Ok(checked)
+}
+
+/// Count how many of your recent entries conditions match.
+///
+/// For the rule editor's "matches N of the last M entries" while you edit:
+/// looks at your newest entries in the scope (500 by default, at most
+/// 1,000), and returns the count and the newest few matches. Nothing is
+/// saved. Limited to 60 previews a minute per account.
+#[utoipa::path(post, path = "/api/v1/rules/preview", tag = "rules", request_body = RulePreview,
+    responses((status = 200, body = RulePreviewResult), (status = 422, body = ErrorBody),
+              (status = 429, body = ErrorBody)))]
+pub async fn preview_rule(
+    State(s): State<AppState>,
+    me: CurrentUser,
+    Json(body): Json<RulePreview>,
+) -> ApiResult<Json<RulePreviewResult>> {
+    let limit = body.limit.unwrap_or(PREVIEW_DEFAULT);
+    if !(1..=PREVIEW_MAX).contains(&limit) {
+        return Err(ApiError::invalid(format!(
+            "limit must be 1 to {PREVIEW_MAX}"
+        )));
+    }
+    let rule = CompiledRule::preview(0, body.scope, &body.conditions, Vec::new())
+        .map_err(|e| ApiError::invalid(e.0))?;
+    s.limits.take_rule_preview(me.id)?;
+    let mut matched = 0;
+    let mut samples = Vec::new();
+    let checked = scan_scope(&s, me.id, &rule, limit, |e, hit| {
+        if hit {
+            matched += 1;
+            if samples.len() < PREVIEW_SAMPLES {
+                samples.push(PreviewSample {
+                    id: e.summary.id,
+                    title: e.summary.title.clone(),
+                    feed_title: e.summary.feed_title.clone(),
+                });
+            }
+        }
+    })
+    .await?;
+    Ok(Json(RulePreviewResult {
+        checked,
+        matched,
+        samples,
+    }))
+}
+
+/// Your rules as a file to keep or share (`lumen-rules.json`): what
+/// `POST /api/v1/rules/import` takes.
+#[utoipa::path(get, path = "/api/v1/rules/export", tag = "rules",
+    responses((status = 200, body = Vec<PortableRule>)))]
+pub async fn export_rules(State(s): State<AppState>, me: CurrentUser) -> ApiResult<Response> {
+    let rules: Vec<PortableRule> = s
+        .store
+        .rules(me.id)
+        .await?
+        .into_iter()
+        .map(|r| Rule::from(r).into())
+        .collect();
+    let mut resp = Json(rules).into_response();
+    resp.headers_mut().insert(
+        header::CONTENT_DISPOSITION,
+        HeaderValue::from_static("attachment; filename=\"lumen-rules.json\""),
+    );
+    Ok(resp)
+}
+
+/// One imported rule, checked: parsed, valid, its scope one of yours.
+async fn check_import(
+    s: &AppState,
+    user_id: i64,
+    value: serde_json::Value,
+) -> Result<RuleInput, String> {
+    let rule: PortableRule =
+        serde_json::from_value(value).map_err(|e| format!("this isn't a Lumen rule: {e}"))?;
+    let body = RuleBody {
+        name: rule.name,
+        enabled: rule.enabled,
+        trigger: rule.trigger,
+        scope: rule.scope,
+        conditions: rule.conditions,
+        actions: rule.actions,
+        sort_order: None,
+        updated_at: None,
+    };
+    let input = body.into_input().map_err(|e| e.message().to_owned())?;
+    let scope = match (input.scope_folder_id, input.scope_feed_id) {
+        (Some(folder), _) => s.store.check_folder(user_id, Some(folder)).await,
+        (None, Some(feed)) => s.store.check_feed(user_id, Some(feed)).await,
+        (None, None) => Ok(()),
+    };
+    match scope {
+        Ok(()) => Ok(input),
+        Err(StoreError::Invalid(_)) => {
+            Err("its folder or feed isn't in your library; choose another scope".into())
+        }
+        Err(e) => Err(ApiError::from(e).message().to_owned()),
+    }
+}
+
+/// Import rules (as exported).
+///
+/// Every rule is checked first: shape, conditions, actions, a scope in your
+/// library, the 200-rule limit. With a problem anywhere nothing is created
+/// and each problem is listed, unless `skip_invalid` is set: then the valid
+/// rules are created and the others listed. Imported rules run after yours.
+#[utoipa::path(post, path = "/api/v1/rules/import", tag = "rules", request_body = RuleImport,
+    responses((status = 200, body = RuleImportReport), (status = 422, body = ErrorBody)))]
+pub async fn import_rules(
+    State(s): State<AppState>,
+    me: CurrentUser,
+    Json(body): Json<RuleImport>,
+) -> ApiResult<Json<RuleImportReport>> {
+    if body.rules.is_empty() {
+        return Err(ApiError::invalid("there are no rules to import"));
+    }
+    if body.rules.len() > IMPORT_MAX {
+        return Err(ApiError::invalid(format!(
+            "at most {IMPORT_MAX} rules at once"
+        )));
+    }
+    let room = usize::try_from(MAX_RULES)
+        .unwrap_or(0)
+        .saturating_sub(s.store.rules(me.id).await?.len());
+    let mut valid = Vec::new();
+    let mut errors = Vec::new();
+    for (index, value) in body.rules.into_iter().enumerate() {
+        let name = value
+            .get("name")
+            .and_then(serde_json::Value::as_str)
+            .map(|n| n.chars().take(200).collect::<String>());
+        match check_import(&s, me.id, value).await {
+            Ok(_) if valid.len() >= room => errors.push(RuleImportError {
+                index,
+                name,
+                message: format!("an account can have at most {MAX_RULES} rules"),
+            }),
+            Ok(input) => valid.push((index, name, input)),
+            Err(message) => errors.push(RuleImportError {
+                index,
+                name,
+                message,
+            }),
+        }
+    }
+    let mut created = Vec::new();
+    if errors.is_empty() || body.skip_invalid {
+        for (index, name, input) in valid {
+            match s.store.create_rule(me.id, &input).await {
+                Ok(rule) => created.push(rule.into()),
+                // Only a change made meanwhile (a folder deleted, the limit
+                // reached on another device) gets here.
+                Err(e) => errors.push(RuleImportError {
+                    index,
+                    name,
+                    message: ApiError::from(e).message().to_owned(),
+                }),
+            }
+        }
+        errors.sort_by_key(|e| e.index);
+    }
+    if !created.is_empty() {
+        s.rules.invalidate(me.id);
+    }
+    Ok(Json(RuleImportReport { created, errors }))
+}
+
 /// Apply a rule's state actions (read, star, read later, hide) to your
 /// newest 5,000 visible entries in its scope. Notify and rewrite actions
 /// are not part of it: notifications are for new entries, and rewrites
@@ -711,47 +1046,20 @@ pub async fn run_rule(
             "this rule has no read, star, read later or hide action to apply",
         ));
     }
-    let sources = user_sources(&s, me.id).await?;
-    let mut orphans = HashMap::new();
-    let (feed_id, folder_id) = match rule.scope {
-        RuleScope::All => (None, None),
-        RuleScope::Folder { id } => (None, Some(id)),
-        RuleScope::Feed { id } => (Some(id), None),
-    };
-    let mut scan = ScanQuery {
-        feed_id,
-        folder_id,
-        limit: SCAN_BATCH,
-        with_content: rule.conditions().needs_content(),
-        ..Default::default()
-    };
     let o = outcome([&rule]);
-    let mut checked = 0;
     let mut effects = Vec::new();
-    while checked < RUN_LIMIT {
-        scan.limit = SCAN_BATCH.min(i64::try_from(RUN_LIMIT - checked).unwrap_or(SCAN_BATCH));
-        let batch = s.store.scan_entries(me.id, &scan).await?;
-        let Some(last) = batch.last() else { break };
-        scan.before = Some((last.summary.sort_at, last.summary.id));
-        let full = batch.len() as i64 == scan.limit;
-        checked += batch.len();
-        let (batch, ctxs) = batch_contexts(batch, scan.with_content).await?;
-        for (e, ctx) in batch.iter().zip(&ctxs) {
-            let src = source_for(&sources, &mut orphans, &e.summary);
-            if rule.matches(src, ctx) {
-                effects.push(RuleEffect {
-                    entry_id: e.summary.id,
-                    read: o.mark_read,
-                    star: o.star,
-                    read_later: o.read_later,
-                    hide: o.hide,
-                });
-            }
+    let checked = scan_scope(&s, me.id, &rule, RUN_LIMIT, |e, hit| {
+        if hit {
+            effects.push(RuleEffect {
+                entry_id: e.summary.id,
+                read: o.mark_read,
+                star: o.star,
+                read_later: o.read_later,
+                hide: o.hide,
+            });
         }
-        if !full {
-            break;
-        }
-    }
+    })
+    .await?;
     let matched = effects.len();
     if !s
         .store
@@ -764,17 +1072,28 @@ pub async fn run_rule(
     Ok(Json(RuleRun { checked, matched }))
 }
 
-/// Evaluates new entries of a feed against `rules` for one user and returns
-/// the state changes and the entries to notify about. `entries` and `ctxs`
-/// are parallel.
+/// What a user's rules do to a feed's new entries.
+#[derive(Debug, Default)]
+pub struct NewEntryActions {
+    /// State changes to store.
+    pub effects: Vec<RuleEffect>,
+    /// Positions (in `entries`) to notify about.
+    pub notify: Vec<usize>,
+    /// Entry ids whose full text to fetch.
+    pub full_text: Vec<i64>,
+}
+
+/// Evaluates new entries of a feed against `rules` for one user. `entries`
+/// and `ctxs` are parallel.
 pub fn evaluate_new(
     rules: &UserRules,
     src: &SourceCtx,
     entries: &[RuleEntry],
     ctxs: &[EntryCtx],
-) -> (Vec<RuleEffect>, Vec<usize>) {
+) -> NewEntryActions {
     let mut effects = Vec::new();
     let mut notify = Vec::new();
+    let mut full_text = Vec::new();
     for (n, (e, ctx)) in entries.iter().zip(ctxs).enumerate() {
         let o = outcome(matching(&rules.rules, src, ctx));
         if o.changes_state() {
@@ -789,6 +1108,13 @@ pub fn evaluate_new(
         if o.notify {
             notify.push(n);
         }
+        if o.full_text && e.url.is_some() {
+            full_text.push(e.id);
+        }
     }
-    (effects, notify)
+    NewEntryActions {
+        effects,
+        notify,
+        full_text,
+    }
 }

@@ -17,6 +17,7 @@ use crate::{
     auth::CurrentUser,
     error::{ApiError, ApiResult, ErrorBody},
     events::Event,
+    library::double_option,
 };
 
 #[derive(Debug, Deserialize, ToSchema)]
@@ -32,6 +33,8 @@ pub struct NewListBody {
     /// Whether the public link works (default false).
     #[serde(default)]
     pub is_public: bool,
+    /// A picture for the public page and its feeds: an `https` address.
+    pub image_url: Option<String>,
 }
 
 /// A partial update; a missing field is left as it is.
@@ -44,6 +47,114 @@ pub struct ListPatchBody {
     pub is_public: Option<bool>,
     /// Position among your lists.
     pub sort_order: Option<f64>,
+    /// A picture for the public page (`https`); `null` or `""` removes it.
+    #[serde(default, deserialize_with = "double_option")]
+    #[schema(value_type = Option<String>, nullable)]
+    pub image_url: Option<Option<String>>,
+}
+
+/// The address a list's owner chooses for its public page.
+#[derive(Debug, Deserialize, ToSchema)]
+pub struct ListAddress {
+    /// 3 to 40 lower-case letters, digits and single hyphens, not starting
+    /// or ending with one (upper case is lowered); some words are reserved.
+    /// `null` or `""` removes it (the random link keeps working).
+    pub slug: Option<String>,
+}
+
+/// Longest list picture address, in characters.
+pub const MAX_IMAGE_URL: usize = 2000;
+/// Shortest and longest chosen address.
+pub const ADDRESS_CHARS: std::ops::RangeInclusive<usize> = 3..=40;
+/// Addresses nobody can choose: they would look official or clash with
+/// pages and files the server has or may have.
+pub const RESERVED_ADDRESSES: &[&str] = &[
+    "about",
+    "account",
+    "admin",
+    "administrator",
+    "api",
+    "app",
+    "assets",
+    "atom",
+    "edit",
+    "feed",
+    "feeds",
+    "help",
+    "home",
+    "index",
+    "json",
+    "list",
+    "lists",
+    "login",
+    "logout",
+    "lumen",
+    "new",
+    "null",
+    "official",
+    "opml",
+    "privacy",
+    "public",
+    "root",
+    "rss",
+    "security",
+    "settings",
+    "signin",
+    "signup",
+    "static",
+    "support",
+    "system",
+    "terms",
+    "undefined",
+    "user",
+    "users",
+    "www",
+];
+
+/// Why a chosen address can't be used, or the address as stored (lower
+/// case, trimmed).
+pub fn check_address(input: &str) -> Result<String, &'static str> {
+    let slug = input.trim().to_ascii_lowercase();
+    if !ADDRESS_CHARS.contains(&slug.chars().count()) {
+        return Err("an address is 3 to 40 characters long");
+    }
+    if !slug
+        .bytes()
+        .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+    {
+        return Err("an address can only have letters a to z, digits and hyphens");
+    }
+    if slug.starts_with('-') || slug.ends_with('-') || slug.contains("--") {
+        return Err("an address can't start or end with a hyphen, or have two in a row");
+    }
+    if RESERVED_ADDRESSES.contains(&slug.as_str()) {
+        return Err("that address is reserved");
+    }
+    Ok(slug)
+}
+
+/// Whether `slug` could be a list's public address, random or chosen
+/// (any case); anything else is "not found" without a database lookup.
+pub fn plausible_address(slug: &str) -> bool {
+    plausible_slug(slug) || check_address(slug).is_ok_and(|s| s.len() == slug.len())
+}
+
+/// A list picture: blank means none; otherwise an `https` address.
+fn check_image(input: Option<&str>) -> ApiResult<Option<String>> {
+    let Some(raw) = input.map(str::trim).filter(|s| !s.is_empty()) else {
+        return Ok(None);
+    };
+    if raw.chars().count() > MAX_IMAGE_URL {
+        return Err(ApiError::invalid(format!(
+            "a picture address can be at most {MAX_IMAGE_URL} characters"
+        )));
+    }
+    match url::Url::parse(raw) {
+        Ok(u) if u.scheme() == "https" && u.host().is_some() => Ok(Some(u.to_string())),
+        _ => Err(ApiError::invalid(
+            "the picture needs an https address (https://…)",
+        )),
+    }
 }
 
 #[derive(Debug, Deserialize, ToSchema)]
@@ -97,6 +208,7 @@ pub async fn create_list(
         description: body.description,
         view_type: body.view_type,
         is_public: body.is_public,
+        image_url: check_image(body.image_url.as_deref())?,
     };
     // A slug collision is practically impossible; retry anyway.
     let mut attempt = 0;
@@ -120,7 +232,7 @@ pub async fn get_list(
     Ok(Json(s.store.list(me.id, id).await?))
 }
 
-/// Rename, describe, reorder, or make a list public or private.
+/// Rename, describe, reorder, picture, or make a list public or private.
 #[utoipa::path(patch, path = "/api/v1/lists/{id}", tag = "lists", params(("id" = i64, Path)),
     request_body = ListPatchBody,
     responses((status = 200, body = List), (status = 404, body = ErrorBody),
@@ -137,6 +249,10 @@ pub async fn update_list(
         view_type: body.view_type,
         is_public: body.is_public,
         sort_order: body.sort_order,
+        image_url: body
+            .image_url
+            .map(|url| check_image(url.as_deref()))
+            .transpose()?,
     };
     let list = s.store.update_list(me.id, id, &patch).await?;
     s.events.send(me.id, Event::LibraryChanged);
@@ -171,6 +287,47 @@ pub async fn regenerate_slug(
             Err(StoreError::Conflict(_)) if attempt < 3 => attempt += 1,
             other => break other?,
         }
+    };
+    s.events.send(me.id, Event::LibraryChanged);
+    Ok(Json(list))
+}
+
+/// Choose the list's public address (`/l/{slug}`), or remove it with
+/// `null`. The random link keeps working; a previous chosen address stops
+/// working at once. 409 when another list has it.
+#[utoipa::path(put, path = "/api/v1/lists/{id}/address", tag = "lists",
+    params(("id" = i64, Path)), request_body = ListAddress,
+    responses((status = 200, body = List), (status = 404, body = ErrorBody),
+        (status = 409, body = ErrorBody, description = "Another list has this address"),
+        (status = 422, body = ErrorBody)))]
+pub async fn set_address(
+    State(s): State<AppState>,
+    me: CurrentUser,
+    Path(id): Path<i64>,
+    Json(body): Json<ListAddress>,
+) -> ApiResult<Json<List>> {
+    let slug = match body
+        .slug
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        Some(raw) => Some(check_address(raw).map_err(ApiError::invalid)?),
+        None => None,
+    };
+    let list = match s
+        .store
+        .set_list_custom_slug(me.id, id, slug.as_deref())
+        .await
+    {
+        Err(StoreError::Conflict(_)) => {
+            return Err(ApiError::new(
+                StatusCode::CONFLICT,
+                "address_taken",
+                "another list already has this address",
+            ));
+        }
+        other => other?,
     };
     s.events.send(me.id, Event::LibraryChanged);
     Ok(Json(list))
@@ -247,5 +404,70 @@ mod tests {
         ] {
             assert!(!plausible_slug(bad), "{bad}");
         }
+    }
+
+    #[test]
+    fn chosen_addresses() {
+        assert_eq!(check_address(" My-Picks ").as_deref(), Ok("my-picks"));
+        assert_eq!(check_address("abc").as_deref(), Ok("abc"));
+        assert_eq!(check_address("2026-reads").as_deref(), Ok("2026-reads"));
+        assert!(check_address(&"a".repeat(40)).is_ok());
+        for bad in [
+            "",
+            "ab",
+            &"a".repeat(41),
+            "my picks",
+            "my_picks",
+            "café",
+            "../etc",
+            "-abc",
+            "abc-",
+            "a--b",
+            "%61bc",
+        ] {
+            assert!(check_address(bad).is_err(), "{bad}");
+        }
+        for word in RESERVED_ADDRESSES {
+            assert_eq!(check_address(word), Err("that address is reserved"));
+        }
+        assert!(check_address("Admin").is_err(), "reserved in any case");
+        // Every reserved word is otherwise a valid address (or it needn't be
+        // listed).
+        assert!(
+            RESERVED_ADDRESSES
+                .iter()
+                .all(|w| ADDRESS_CHARS.contains(&w.len()))
+        );
+
+        // Public lookups take random links and chosen addresses, nothing else.
+        assert!(plausible_address(&new_slug()));
+        assert!(plausible_address("my-picks"));
+        assert!(plausible_address("My-Picks"));
+        assert!(!plausible_address(" my-picks"), "no trimming in a path");
+        assert!(!plausible_address("a/b"));
+        assert!(!plausible_address("ab"));
+    }
+
+    #[test]
+    fn pictures_need_https() {
+        assert_eq!(check_image(None).unwrap(), None);
+        assert_eq!(check_image(Some("  ")).unwrap(), None);
+        assert_eq!(
+            check_image(Some(" https://img.example/a b.png "))
+                .unwrap()
+                .as_deref(),
+            Some("https://img.example/a%20b.png")
+        );
+        for bad in [
+            "http://img.example/a.png",
+            "javascript:alert(1)",
+            "data:image/png;base64,AAAA",
+            "/relative.png",
+            "https://",
+        ] {
+            assert!(check_image(Some(bad)).is_err(), "{bad}");
+        }
+        let long = format!("https://img.example/{}", "a".repeat(MAX_IMAGE_URL));
+        assert!(check_image(Some(&long)).is_err());
     }
 }

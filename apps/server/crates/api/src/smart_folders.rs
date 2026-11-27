@@ -1,7 +1,8 @@
 //! Smart folders: saved queries with their own timeline and unread count.
 //!
-//! A query narrows candidates in SQL (unread, view, folder subtree, age),
-//! then the rules engine checks its conditions in Rust. Timeline pages are
+//! A query narrows candidates in SQL (unread, view, folder subtree, age,
+//! search words), then the rules engine checks its conditions in Rust. A
+//! search typed in a smart folder's timeline narrows it further. Timeline pages are
 //! filled by scanning in timeline order, at most [`PAGE_SCAN_LIMIT`] rows
 //! per request, so paging stays keyset-based; a page can come back short
 //! (even empty) with a `next_cursor` when the scan limit was reached first.
@@ -104,6 +105,9 @@ async fn into_input(
     body: SmartFolderBody,
 ) -> ApiResult<SmartFolderInput> {
     validate_name(&body.name, "smart folder").map_err(|e| ApiError::invalid(e.0))?;
+    let mut body = body;
+    // Stored trimmed; blank is no search.
+    body.query.search = body.query.search_words().map(str::to_owned);
     body.query.compile().map_err(|e| ApiError::invalid(e.0))?;
     if body.sort_order.is_some_and(|o| !o.is_finite()) {
         return Err(ApiError::invalid("sort_order must be a number"));
@@ -137,23 +141,40 @@ fn plan(
             .max_age_days
             .map(|d| Utc::now() - Duration::days(i64::from(d))),
         with_content: conditions.needs_content(),
+        search: query
+            .search_words()
+            .map(str::to_owned)
+            .into_iter()
+            .collect(),
         ..Default::default()
     };
     Ok((conditions, scan))
 }
 
+/// Where a smart folder page starts and what else narrows it.
+#[derive(Debug, Default)]
+pub struct PageRequest {
+    /// Only unread entries (on top of the folder's own setting).
+    pub unread: bool,
+    pub oldest_first: bool,
+    pub before: Option<(DateTime<Utc>, i64)>,
+    pub limit: usize,
+    /// A search typed in the folder's timeline, on top of its own words.
+    pub search: Option<String>,
+}
+
 /// A page of a smart folder's timeline (`GET /api/v1/entries?smart_folder_id=`).
-pub async fn page(
-    s: &AppState,
-    user_id: i64,
-    id: i64,
-    unread: bool,
-    oldest_first: bool,
-    before: Option<(DateTime<Utc>, i64)>,
-    limit: usize,
-) -> ApiResult<EntryPage> {
+pub async fn page(s: &AppState, user_id: i64, id: i64, req: PageRequest) -> ApiResult<EntryPage> {
+    let PageRequest {
+        unread,
+        oldest_first,
+        before,
+        limit,
+        search,
+    } = req;
     let folder = s.store.smart_folder(user_id, id).await?;
     let (conditions, mut scan) = plan(&folder, unread)?;
+    scan.search.extend(search);
     let filtered = !conditions.is_empty();
     let sources = if filtered {
         user_sources(s, user_id).await?

@@ -267,7 +267,7 @@ impl Store {
 
     /// Fails with `Invalid` unless `feed_id` is `None` or a feed the user
     /// follows.
-    pub(crate) async fn check_feed(&self, user_id: i64, feed_id: Option<i64>) -> StoreResult<()> {
+    pub async fn check_feed(&self, user_id: i64, feed_id: Option<i64>) -> StoreResult<()> {
         let Some(feed_id) = feed_id else {
             return Ok(());
         };

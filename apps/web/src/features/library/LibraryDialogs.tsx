@@ -1,7 +1,7 @@
 import { useLocation, useNavigate } from "@solidjs/router";
 import { useQueryClient } from "@tanstack/solid-query";
 import { createEffect, createMemo, createSignal, For, on, Show } from "solid-js";
-import { api, type Folder, type Library, type Schemas, type Subscription, unwrap } from "../../api/client";
+import { api, type Folder, type Library, type Subscription, unwrap } from "../../api/client";
 import { keys, markRead, useLibrary } from "../../api/queries";
 import { confirmAction } from "../../components/Confirm";
 import { Dialog } from "../../components/Dialog";
@@ -12,13 +12,9 @@ import { errorText } from "../../lib/errors";
 import { safeUrl } from "../../lib/html";
 import { VIEW_KEYS } from "../layout/state";
 import {
-  addFeedInput,
-  addFeedOpen,
   editing,
   newFolderOpen,
   newFolderParent,
-  setAddFeedInput,
-  setAddFeedOpen,
   setEditing,
   setNewFolderOpen,
   setNewFolderParent,
@@ -138,140 +134,6 @@ function numberOrNull(form: FormData, name: string): number | null {
 function folderValue(form: FormData, name: string): number | null {
   const raw = String(form.get(name) ?? "");
   return raw ? Number(raw) : null;
-}
-
-export function AddFeedDialog() {
-  const qc = useQueryClient();
-  const navigate = useNavigate();
-  const library = useLibrary();
-  const [candidates, setCandidates] = createSignal<Schemas["FeedCandidate"][]>();
-  const [error, setError] = createSignal<string>();
-  const [busy, setBusy] = createSignal(false);
-  // The view follows the chosen folder's default until picked by hand.
-  const [view, setView] = createSignal(0);
-  const [viewTouched, setViewTouched] = createSignal(false);
-  const close = () => {
-    setAddFeedOpen(false);
-    setAddFeedInput("");
-    setCandidates(undefined);
-    setError(undefined);
-    setView(0);
-    setViewTouched(false);
-  };
-  const folderChanged = (id: number | null) => {
-    if (!viewTouched() && library.data) setView(inherited(library.data, id, "default_view") ?? 0);
-  };
-  const find = async (e: SubmitEvent) => {
-    e.preventDefault();
-    const input = String(new FormData(e.currentTarget as HTMLFormElement).get("input") ?? "").trim();
-    if (!input) return;
-    setBusy(true);
-    setError(undefined);
-    try {
-      const found = await unwrap(api.POST("/api/v1/discover", { body: { input } }));
-      if (found.length === 0) setError(t("feed.none_found"));
-      setCandidates(found);
-    } catch (err) {
-      setError(errorText(err));
-    } finally {
-      setBusy(false);
-    }
-  };
-  const subscribe = async (e: SubmitEvent) => {
-    e.preventDefault();
-    const form = new FormData(e.currentTarget as HTMLFormElement);
-    setBusy(true);
-    setError(undefined);
-    try {
-      const sub = await unwrap(
-        api.POST("/api/v1/subscriptions", {
-          body: {
-            url: String(form.get("url")),
-            folder_id: folderValue(form, "folder"),
-            view_type: Number(form.get("view") ?? 0),
-          },
-        }),
-      );
-      await qc.invalidateQueries({ queryKey: keys.library });
-      close();
-      navigate(`/feed/${sub.feed_id}`);
-    } catch (err) {
-      setError(errorText(err));
-    } finally {
-      setBusy(false);
-    }
-  };
-  return (
-    <Dialog open={addFeedOpen()} onClose={close} title={t("feed.add")}>
-      <form class="stack" onSubmit={find}>
-        <div class="field">
-          <label>
-            {t("feed.address")}
-            <input
-              name="input"
-              type="text"
-              inputmode="url"
-              placeholder="https://example.com"
-              value={addFeedInput()}
-              required
-              autofocus
-              aria-describedby="feed-address-hint"
-            />
-          </label>
-          <small class="muted" id="feed-address-hint">
-            {t("feed.address_hint")}
-          </small>
-        </div>
-        <button class="button" type="submit" disabled={busy()}>
-          {t("feed.find")}
-        </button>
-      </form>
-      <Show when={candidates()?.length}>
-        <form class="stack candidates" onSubmit={subscribe}>
-          <fieldset>
-            <legend>{t("feed.choose")}</legend>
-            <For each={candidates()}>
-              {(c, i) => (
-                <label class="choice">
-                  <input type="radio" name="url" value={c.url} checked={i() === 0} />
-                  <span>
-                    <strong>{c.title || c.url}</strong>
-                    <small class="muted">{c.url}</small>
-                  </span>
-                </label>
-              )}
-            </For>
-          </fieldset>
-          <label>
-            {t("folder.label")}
-            <FolderSelect name="folder" onChange={folderChanged} />
-          </label>
-          <label>
-            {t("view.label")}
-            <select
-              name="view"
-              onChange={(e) => {
-                setViewTouched(true);
-                setView(Number(e.currentTarget.value));
-              }}
-            >
-              <For each={VIEW_KEYS}>
-                {(key, i) => (
-                  <option value={i()} selected={i() === view()}>
-                    {t(key)}
-                  </option>
-                )}
-              </For>
-            </select>
-          </label>
-          <button class="button primary" type="submit" disabled={busy()}>
-            {t("feed.subscribe")}
-          </button>
-        </form>
-      </Show>
-      <FormStatus error={error()} />
-    </Dialog>
-  );
 }
 
 export function NewFolderDialog() {

@@ -49,19 +49,20 @@ export default function QuickLook(props: {
   };
 
   // Reading it in quick look counts as reading (the "mark read on open" setting).
+  // The open entry's id: effects keyed on it run once per opening, not on
+  // every refetch of the entry (which made a scrolled article jump to the top
+  // and undid "mark as unread").
+  const openId = createMemo(() => query.data?.id);
   createEffect(
-    on(
-      () => query.data?.id,
-      (entryId) => {
-        setTocOpen(false);
-        const el = scroller();
-        el?.scrollTo({ top: 0 });
-        el?.focus({ preventScroll: true });
-        const e = query.data;
-        if (entryId !== undefined && e && !e.read_at && markReadOnOpen())
-          void setEntryState(qc, [entryId], { read: true }).catch(() => {});
-      },
-    ),
+    on(openId, (entryId) => {
+      setTocOpen(false);
+      const el = scroller();
+      el?.scrollTo({ top: 0 });
+      el?.focus({ preventScroll: true });
+      const e = query.data;
+      if (entryId !== undefined && e && !e.read_at && markReadOnOpen())
+        void setEntryState(qc, [entryId], { read: true }).catch(() => {});
+    }),
   );
 
   const onKeyDown = (e: KeyboardEvent) => {

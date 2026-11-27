@@ -23,7 +23,7 @@ One Cargo workspace, five crates, layered so each knows only the ones below:
 
 | Crate | Owns | Depends on |
 |---|---|---|
-| `lumen-core` | Outbound HTTP through the SSRF guard, feed parsing, HTML sanitising, discovery, OPML, popular-site mapping, RSSHub routes | nothing of ours |
+| `lumen-core` | Outbound HTTP through the SSRF guard, feed parsing, HTML sanitising, discovery, OPML, popular-site mapping, RSSHub routes and their catalogue, page-to-feed scraping | nothing of ours |
 | `lumen-store` | PostgreSQL: migrations and every SQL query | nothing of ours |
 | `lumen-api` | Axum routes under `/api/v1`, authentication, CSRF, rate limits, SSE, the OpenAPI document | core, store |
 | `lumen-ai` | AI providers (Phase 5) | |
@@ -111,6 +111,9 @@ reclaimed after ten minutes.
   - **Failures** back off exponentially and honour `Retry-After`.
   - **`rsshub://` feeds** use the configured instance; without one, they're
     refused.
+  - **Page-to-feed feeds** (`scrape://…`, ADR 0016) fetch their page (at
+    most 5 MB) and run their CSS selectors on a blocking thread instead of
+    the feed parser; everything after that is the same.
 - **Housekeeping** (hourly): removes expired sessions and feeds nobody follows.
 - **Upkeep** (`lumen-server::upkeep`): reloads the admin's fetch settings
   every minute and, when retention is on, runs it hourly
@@ -144,6 +147,30 @@ reclaimed after ten minutes.
 - "Hide from All": the All and per-view timelines (and their "mark all
   read") leave those subscriptions out; a feed, folder or list shows them.
 
+### Discovery
+
+`lumen-api::feeds` and `lumen-api::discovery` serve adding feeds. Everything
+that fetches goes through the SSRF guard, stores nothing, and counts against
+a per-account limit of 30 lookups, previews and downloads a minute.
+
+- `POST /discover` finds the feeds of a page; `POST /discover/preview`
+  fetches one (RSSHub fallbacks included) and returns its title, site,
+  entry count, posts per week, suggested view, latest entries and whether
+  you follow it.
+- `GET /rsshub/routes` searches the RSSHub instance's catalogue
+  (`/api/namespace`), downloaded on first use and kept in memory for six
+  hours per instance; one download runs at a time and a failure is
+  remembered for a minute.
+- `POST /opml/preview` (a document, or an address downloaded with a 5 MB
+  cap; a public list's page address means its OPML) lists folders and feeds,
+  each marked new, followed, repeated or unusable. `POST /opml/import`
+  imports an include list of them. `GET /opml` takes `folder`, `layout`
+  (`folders`, `views`, `flat`) and `rsshub` (`url` or `route`).
+- `POST /scrape/preview` and `POST /scrape/subscribe`: page to feed. The
+  feed is shared and keyed by page and selectors (`scrape://<hash>`, table
+  `feed_scrapes`, migration 0011); see
+  [ADR 0016](ADR/0016-page-to-feed-on-shared-feeds.md).
+
 ### Search, rules, smart folders, lists (Phase 4)
 
 - **Search**: a generated `tsvector` ('simple' configuration: title A,
@@ -158,15 +185,30 @@ reclaimed after ten minutes.
   user: read, star, read later and hide write that user's `entry_states`
   (`hidden_at` keeps an entry out of lists and counts but still opens by
   id); rewrites are applied when the entry is served to that user and are
-  never stored (so search sees the original); notify sends a live event.
+  never stored (so search sees the original); notify sends a live event;
+  "fetch full text" queues the shared article fetch on arrival, and with
+  "open the website" it sets the entry's `open_mode` when served to that
+  user (the reader then opens full text, or offers the website first).
+  The editor previews conditions on the user's newest entries in scope
+  (`POST /rules/preview`: at most 1,000 entries, 60 previews a minute per
+  account), and rules move between accounts as JSON (`GET /rules/export`,
+  `POST /rules/import`, every rule checked and reported on its own).
   See [ADR 0015](ADR/0015-rules-and-lists-on-shared-feeds.md).
-- **Smart folders** are saved queries: simple parts narrow in SQL, rule
-  conditions are checked by the rules engine scanning at most 5,000 rows a
-  page; counts are bounded and say when they are approximate.
+- **Smart folders** are saved queries: simple parts and search words
+  narrow in SQL (the same search as the search box), rule conditions are
+  checked by the rules engine scanning at most 5,000 rows a page; counts
+  are bounded and say when they are approximate. A search typed in a smart
+  folder narrows it further.
 - **Lists** are a user's sets of feeds with their own timeline. A public
-  list has an unguessable link (`/l/{slug}`) to a read-only page, an RSS
-  feed and OPML; it shows no owner data, answers unknown and private links
-  alike, is rate-limited per address and cacheable for five minutes.
+  list has an unguessable link (`/l/{slug}`) and, if its owner chooses one,
+  an address of their own (`/l/{address}`: 3-40 lower-case letters, digits
+  and single hyphens, reserved words refused, unique across lists' chosen
+  and random addresses; changing it retires the old one; migration 0012).
+  Either leads to a read-only page, an RSS feed, a JSON Feed 1.1 and OPML
+  (`/api/v1/public/lists/{slug}/…`; `/l/{slug}/feed.xml`, `/feed.json` and
+  `/opml` redirect there), with the list's https picture. It shows no owner
+  data, answers unknown and private links alike, is rate-limited per
+  address and cacheable for five minutes.
 
 ### UI preferences
 

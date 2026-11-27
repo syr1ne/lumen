@@ -9,6 +9,7 @@
 pub mod account;
 pub mod admin;
 pub mod auth;
+pub mod discovery;
 pub mod entries;
 pub mod error;
 pub mod events;
@@ -94,6 +95,8 @@ pub struct Inner {
     /// share it (`AppState::live.clone()`).
     pub live: fetch_settings::LiveSettings,
     pub image_cache: Arc<image_cache::ImageCache>,
+    /// The RSSHub route catalogue, downloaded on first use.
+    pub rsshub_catalogue: discovery::RouteCatalogue,
 }
 
 impl Deref for AppState {
@@ -133,6 +136,7 @@ impl AppState {
             rules: rules::RuleCache::default(),
             live,
             image_cache,
+            rsshub_catalogue: discovery::RouteCatalogue::default(),
         }))
     }
 
@@ -203,11 +207,24 @@ pub fn router(state: AppState) -> Router {
         )
         .route("/library", get(library::library))
         .route("/discover", post(feeds::discover))
+        .route("/discover/preview", post(discovery::preview))
+        .route("/rsshub/routes", get(discovery::rsshub_routes))
+        .route("/scrape/preview", post(discovery::scrape_preview))
+        .route("/scrape/subscribe", post(discovery::scrape_subscribe))
         .route(
             "/opml",
             get(feeds::export_opml)
                 .post(feeds::import_opml)
                 .layer(DefaultBodyLimit::max(feeds::OPML_LIMIT)),
+        )
+        // JSON carrying a whole OPML file: room for escaping.
+        .route(
+            "/opml/preview",
+            post(feeds::preview_opml).layer(DefaultBodyLimit::max(feeds::OPML_JSON_LIMIT)),
+        )
+        .route(
+            "/opml/import",
+            post(feeds::import_opml_selected).layer(DefaultBodyLimit::max(feeds::OPML_JSON_LIMIT)),
         )
         .route("/folders", post(library::create_folder))
         .route("/folders/restore", post(manage::restore_folders))
@@ -239,6 +256,7 @@ pub fn router(state: AppState) -> Router {
                 .delete(lists::delete_list),
         )
         .route("/lists/{id}/slug", post(lists::regenerate_slug))
+        .route("/lists/{id}/address", put(lists::set_address))
         .route("/lists/{id}/feeds", post(lists::add_feeds))
         .route("/lists/{id}/feeds/order", put(lists::reorder_feeds))
         .route("/lists/{id}/feeds/{feed_id}", delete(lists::remove_feed))
@@ -247,6 +265,10 @@ pub fn router(state: AppState) -> Router {
         .route(
             "/public/lists/{slug}/feed.xml",
             get(public::public_list_rss),
+        )
+        .route(
+            "/public/lists/{slug}/feed.json",
+            get(public::public_list_json),
         )
         .route("/public/lists/{slug}/opml", get(public::public_list_opml))
         .route(
@@ -277,6 +299,9 @@ pub fn router(state: AppState) -> Router {
         .route("/proxy/image", get(media::image))
         .route("/rules", get(rules::list_rules).post(rules::create_rule))
         .route("/rules/test", post(rules::test_rule))
+        .route("/rules/preview", post(rules::preview_rule))
+        .route("/rules/import", post(rules::import_rules))
+        .route("/rules/export", get(rules::export_rules))
         .route(
             "/rules/{id}",
             get(rules::get_rule)
@@ -302,6 +327,8 @@ pub fn router(state: AppState) -> Router {
         .fallback(|| async { error::ApiError::not_found() });
     Router::new()
         .nest("/api/v1", api)
+        // Short addresses of a public list's feeds, next to its web page.
+        .route("/l/{slug}/{file}", get(public::short_link))
         .layer(middleware::from_fn_with_state(
             state.clone(),
             auth::require_auth,
@@ -334,15 +361,19 @@ pub fn router(state: AppState) -> Router {
         settings::get_settings, settings::put_settings,
         fetch_settings::get_fetch_settings, fetch_settings::put_fetch_settings,
         library::library, feeds::discover, feeds::export_opml, feeds::import_opml,
+        feeds::preview_opml, feeds::import_opml_selected,
+        discovery::preview, discovery::rsshub_routes, discovery::scrape_preview,
+        discovery::scrape_subscribe,
         library::create_folder, library::update_folder,
         library::delete_folder, library::subscribe, library::update_subscription,
         library::unsubscribe, library::refresh_subscription,
         manage::bulk, manage::stats, manage::refresh, manage::restore_subscriptions,
         manage::restore_folders,
         lists::list_lists, lists::create_list, lists::get_list, lists::update_list,
-        lists::delete_list, lists::regenerate_slug, lists::add_feeds, lists::remove_feed,
-        lists::reorder_feeds,
-        public::public_list, public::public_list_rss, public::public_list_opml,
+        lists::delete_list, lists::regenerate_slug, lists::set_address, lists::add_feeds,
+        lists::remove_feed, lists::reorder_feeds,
+        public::public_list, public::public_list_rss, public::public_list_json,
+        public::public_list_opml,
         public::subscribe_all,
         entries::list_entries, entries::get_entry, entries::set_state, entries::mark_read,
         media::full_text, media::transcript, media::image,
@@ -351,7 +382,8 @@ pub fn router(state: AppState) -> Router {
         highlights::entry_highlights, highlights::create_highlight, highlights::update_highlight,
         highlights::delete_highlight, highlights::list_highlights,
         rules::list_rules, rules::get_rule, rules::create_rule, rules::update_rule,
-        rules::delete_rule, rules::test_rule, rules::run_rule,
+        rules::delete_rule, rules::test_rule, rules::preview_rule, rules::run_rule,
+        rules::import_rules, rules::export_rules,
         smart_folders::list_smart_folders, smart_folders::get_smart_folder,
         smart_folders::create_smart_folder, smart_folders::update_smart_folder,
         smart_folders::delete_smart_folder, smart_folders::smart_folder_counts,
@@ -421,6 +453,11 @@ mod tests {
             "/api/v1/subscriptions/{id}/refresh",
             "/api/v1/lists/{id}/feeds/order",
             "/api/v1/public/lists/{slug}/feed.xml",
+            "/api/v1/public/lists/{slug}/feed.json",
+            "/api/v1/lists/{id}/address",
+            "/api/v1/rules/preview",
+            "/api/v1/rules/import",
+            "/api/v1/rules/export",
             "/api/v1/rules/{id}/run",
             "/api/v1/smart-folders/counts",
             "/api/v1/account/preferences",
@@ -435,6 +472,11 @@ mod tests {
             "/api/v1/entries/{id}/highlights",
             "/api/v1/highlights",
             "/api/v1/highlights/{id}",
+            "/api/v1/discover/preview",
+            "/api/v1/rsshub/routes",
+            "/api/v1/scrape/subscribe",
+            "/api/v1/opml/preview",
+            "/api/v1/opml/import",
         ] {
             assert!(paths.iter().any(|p| *p == expected), "{expected} missing");
         }

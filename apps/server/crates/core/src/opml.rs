@@ -4,7 +4,7 @@
 //! [`export`] writes one back. The store builds the tree from its own folders
 //! and feeds; nothing here knows about the database.
 
-use std::fmt::Write as _;
+use std::{fmt::Write as _, time::Duration};
 
 use quick_xml::{
     Reader,
@@ -13,7 +13,7 @@ use quick_xml::{
 };
 use serde::{Deserialize, Serialize};
 
-use crate::{parse::push_entity, sanitize::collapse_ws, view::ViewType};
+use crate::{fetch::Fetcher, parse::push_entity, rsshub, sanitize::collapse_ws, view::ViewType};
 
 /// Most bytes read when downloading an OPML file.
 pub const MAX_OPML_BYTES: usize = 5 * 1024 * 1024;
@@ -61,6 +61,19 @@ pub struct OpmlFeed {
     pub view: Option<ViewType>,
 }
 
+/// How exported OPML is structured.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum OpmlLayout {
+    /// Nested folders, as in Lumen.
+    #[default]
+    Folders,
+    /// One top-level outline per view (Articles, Social, …).
+    Views,
+    /// No folders at all.
+    Flat,
+}
+
 /// Why an OPML document couldn't be read or downloaded.
 #[derive(Debug, Clone, thiserror::Error)]
 pub enum OpmlError {
@@ -99,6 +112,59 @@ impl OpmlDoc {
         let mut out = vec![];
         walk(&self.root, &mut out);
         out
+    }
+
+    /// Rewrite `rsshub://` feed addresses to full URLs on `instance` (without
+    /// its access key), for readers that don't understand the shorthand.
+    pub fn resolve_rsshub_routes(&mut self, instance: &str) {
+        fn walk(nodes: &mut [OpmlNode], instance: &str) {
+            for n in nodes {
+                match n {
+                    OpmlNode::Feed(f) => {
+                        if let Some(route) = rsshub::parse_shorthand(&f.xml_url) {
+                            f.xml_url = rsshub::route_url(instance, &route);
+                        }
+                    }
+                    OpmlNode::Folder { children, .. } => walk(children, instance),
+                }
+            }
+        }
+        walk(&mut self.root, instance);
+    }
+
+    /// The same feeds arranged by `layout`: unchanged ([`OpmlLayout::Folders`]),
+    /// grouped into one folder per view ([`OpmlLayout::Views`], empty views
+    /// left out), or with no folders ([`OpmlLayout::Flat`]).
+    pub fn arranged(&self, layout: OpmlLayout) -> OpmlDoc {
+        let root = match layout {
+            OpmlLayout::Folders => self.root.clone(),
+            OpmlLayout::Flat => self
+                .feeds()
+                .into_iter()
+                .map(|f| OpmlNode::Feed(f.clone()))
+                .collect(),
+            OpmlLayout::Views => {
+                let feeds = self.feeds();
+                ViewType::ALL
+                    .iter()
+                    .filter_map(|v| {
+                        let children: Vec<OpmlNode> = feeds
+                            .iter()
+                            .filter(|f| f.view.unwrap_or_default() == *v)
+                            .map(|f| OpmlNode::Feed((*f).clone()))
+                            .collect();
+                        (!children.is_empty()).then(|| OpmlNode::Folder {
+                            name: v.label().to_string(),
+                            children,
+                        })
+                    })
+                    .collect()
+            }
+        };
+        OpmlDoc {
+            title: self.title.clone(),
+            root,
+        }
     }
 }
 
@@ -302,6 +368,74 @@ fn write_nodes(out: &mut String, nodes: &[OpmlNode], depth: usize) {
     }
 }
 
+/// Download an OPML document (at most [`MAX_OPML_BYTES`]). A public Lumen
+/// list's page (`/l/{slug}`, or its API address) is fetched as its OPML
+/// version, and so is a legacy Lumen list page (`/public/lists/…`).
+pub async fn fetch_opml(fetcher: &Fetcher, url: &str) -> Result<String, OpmlError> {
+    let u = url::Url::parse(url.trim())
+        .map_err(|_| OpmlError::Download("that isn't a valid address".into()))?;
+    if !matches!(u.scheme(), "http" | "https") {
+        return Err(OpmlError::Download("use an http(s) address".into()));
+    }
+    let target = opml_address(u);
+    let page = fetcher
+        .get(
+            target.as_str(),
+            MAX_OPML_BYTES,
+            Some(Duration::from_secs(30)),
+        )
+        .await
+        .map_err(|e| OpmlError::Download(format!("couldn't download it: {e}")))?;
+    let text = String::from_utf8_lossy(&page.body).into_owned();
+    if !text.contains("<opml") {
+        return Err(OpmlError::Download(
+            "that address doesn't serve an OPML file".into(),
+        ));
+    }
+    Ok(text)
+}
+
+/// Where a list's OPML lives, for a list page address; other addresses
+/// unchanged.
+pub fn opml_address(u: url::Url) -> url::Url {
+    let path = u.path().trim_end_matches('/').to_string();
+    let mut v = u.clone();
+    v.set_query(None);
+    v.set_fragment(None);
+    // The rebuild's web page and API addresses for a public list.
+    if let Some(slug) = path.strip_prefix("/l/").filter(|s| !s.contains('/')) {
+        v.set_path(&format!("/api/v1/public/lists/{slug}/opml"));
+        return v;
+    }
+    if let Some(rest) = path.strip_prefix("/api/v1/public/lists/") {
+        let slug = rest.split('/').next().unwrap_or_default();
+        v.set_path(&format!("/api/v1/public/lists/{slug}/opml"));
+        return v;
+    }
+    // Legacy Lumen list pages.
+    if path.starts_with("/public/lists/") && !path.ends_with(".opml") {
+        let p = path.trim_end_matches(".rss").trim_end_matches(".json");
+        v.set_path(&format!("{p}.opml"));
+        return v;
+    }
+    u
+}
+
+/// Keep only feeds for which `keep(url)` is true; drop folders left empty by
+/// the filter (folders that were empty to begin with are dropped too).
+pub fn retain_feeds(nodes: Vec<OpmlNode>, keep: &dyn Fn(&str) -> bool) -> Vec<OpmlNode> {
+    nodes
+        .into_iter()
+        .filter_map(|n| match n {
+            OpmlNode::Feed(f) => keep(&f.xml_url).then_some(OpmlNode::Feed(f)),
+            OpmlNode::Folder { name, children } => {
+                let children = retain_feeds(children, keep);
+                (!children.is_empty()).then_some(OpmlNode::Folder { name, children })
+            }
+        })
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -360,6 +494,33 @@ mod tests {
     }
 
     #[test]
+    fn layouts_and_rsshub_resolution() {
+        let doc = sample();
+        let flat = doc.arranged(OpmlLayout::Flat);
+        assert_eq!(flat.root.len(), 2);
+        assert!(flat.root.iter().all(|n| matches!(n, OpmlNode::Feed(_))));
+
+        let views = doc.arranged(OpmlLayout::Views);
+        let names: Vec<&str> = views
+            .root
+            .iter()
+            .map(|n| match n {
+                OpmlNode::Folder { name, .. } => name.as_str(),
+                OpmlNode::Feed(_) => panic!("feeds belong in view folders"),
+            })
+            .collect();
+        assert_eq!(names, vec!["Articles", "Social"]);
+        assert_eq!(doc.arranged(OpmlLayout::Folders), doc);
+
+        let mut resolved = doc.clone();
+        resolved.resolve_rsshub_routes("https://hub.test/");
+        assert_eq!(
+            resolved.feeds()[1].xml_url,
+            "https://hub.test/github/issue/x/y"
+        );
+    }
+
+    #[test]
     fn deep_nesting_is_refused() {
         let deep = format!(
             "<opml><body>{}{}</body></opml>",
@@ -373,5 +534,33 @@ mod tests {
             "</outline>".repeat(MAX_DEPTH)
         );
         assert!(parse(&ok).is_ok());
+    }
+
+    #[test]
+    fn list_pages_map_to_their_opml() {
+        let map = |u: &str| opml_address(url::Url::parse(u).unwrap()).to_string();
+        assert_eq!(
+            map("https://r.example/l/abc123"),
+            "https://r.example/api/v1/public/lists/abc123/opml"
+        );
+        assert_eq!(
+            map("https://r.example/api/v1/public/lists/abc123/feed.xml"),
+            "https://r.example/api/v1/public/lists/abc123/opml"
+        );
+        assert_eq!(
+            map("https://old.example/public/lists/7"),
+            "https://old.example/public/lists/7.opml"
+        );
+        assert_eq!(
+            map("https://x.example/subs.opml?x=1"),
+            "https://x.example/subs.opml?x=1"
+        );
+    }
+
+    #[test]
+    fn retain_drops_emptied_folders() {
+        let kept = retain_feeds(sample().root, &|u| u.starts_with("rsshub://"));
+        assert_eq!(kept.len(), 1);
+        assert!(matches!(&kept[0], OpmlNode::Feed(f) if f.xml_url.starts_with("rsshub://")));
     }
 }

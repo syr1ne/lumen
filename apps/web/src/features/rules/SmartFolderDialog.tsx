@@ -1,4 +1,6 @@
-// Creating and editing smart folders: saved searches across your feeds.
+// Creating and editing smart folders: saved searches across your feeds
+// (search words, simple filters and rule conditions). Loaded when first
+// opened.
 
 import { useNavigate } from "@solidjs/router";
 import { useQueryClient } from "@tanstack/solid-query";
@@ -48,6 +50,7 @@ export function SmartFolderDialog() {
         view: num("view"),
         folder_id: num("folder"),
         max_age_days: num("age"),
+        search: String(form.get("search") ?? "").trim() || null,
         conditions: cleanConditions(groups()),
       },
       ...(existing ? { updated_at: existing.updated_at } : {}),
@@ -81,10 +84,26 @@ export function SmartFolderDialog() {
           {t("smart.place_in")}
           <FolderSelect name="parent" value={current()?.parent_folder_id} />
         </label>
+        <label>
+          {t("smart.search")}
+          <input
+            name="search"
+            type="search"
+            maxLength={200}
+            placeholder={t("smart.search_placeholder")}
+            value={current()?.query.search ?? ""}
+          />
+          <small class="muted">{t("smart.search_hint")}</small>
+        </label>
         <fieldset class="stack">
           <legend>{t("smart.narrow")}</legend>
           <label class="check">
-            <input type="checkbox" name="unread" checked={current()?.query.unread_only ?? false} />
+            {/* New smart folders show unread entries, as most are read that way. */}
+            <input
+              type="checkbox"
+              name="unread"
+              checked={current()?.query.unread_only ?? smartDialog() === "new"}
+            />
             {t("smart.unread_only")}
           </label>
           <label>
@@ -109,7 +128,7 @@ export function SmartFolderDialog() {
             <input name="age" type="number" min="1" max="3650" value={current()?.query.max_age_days ?? ""} />
           </label>
         </fieldset>
-        <ConditionEditor groups={groups()} onChange={setGroups} />
+        <ConditionEditor groups={groups()} onChange={setGroups} serverError={error()} />
         <FormStatus error={error()} />
         <div class="row">
           <button class="button primary" type="submit">
@@ -146,3 +165,5 @@ export function SmartFolderDialog() {
     </Dialog>
   );
 }
+
+export default SmartFolderDialog;

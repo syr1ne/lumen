@@ -595,3 +595,385 @@ async fn smart_folders_timeline_counts_and_ownership(pool: sqlx::PgPool) {
         StatusCode::NO_CONTENT
     );
 }
+
+#[sqlx::test(migrator = "lumen_store::MIGRATOR")]
+async fn preview_counts_recent_entries_within_bounds(pool: sqlx::PgPool) {
+    let c = Client::new(pool);
+    let me = c.signup("me@example.com").await;
+    let other = c.signup("other@example.com").await;
+    let folder = c
+        .post("/api/v1/folders", &me, json!({"name": "Tech"}))
+        .await
+        .body["id"]
+        .as_i64()
+        .unwrap();
+    let tech = c.subscribe(&me, "example.com/tech.xml", Some(folder)).await;
+    let misc = c.subscribe(&me, "example.com/misc.xml", None).await;
+    c.entries(tech, &["Rust 1", "Go 1", "Rust 2", "Rust 3", "Zig"])
+        .await;
+    c.entries(misc, &["Rust elsewhere"]).await;
+    let rust = json!({"any": [[{"field": "entry_title", "op": "contains", "value": "rust"}]]});
+
+    let r = c
+        .post("/api/v1/rules/preview", &me, json!({"conditions": rust}))
+        .await;
+    assert_eq!(r.status, StatusCode::OK, "{:?}", r.body);
+    assert_eq!(r.body["checked"], 6);
+    assert_eq!(r.body["matched"], 4);
+    let samples = r.body["samples"].as_array().unwrap();
+    assert_eq!(samples.len(), 4);
+    assert!(
+        samples
+            .iter()
+            .all(|s| s["title"].as_str().unwrap().contains("Rust"))
+    );
+    assert!(samples[0]["feed_title"].is_string() && samples[0]["id"].is_i64());
+
+    // The scope narrows what is looked at; `limit` bounds it (newest first).
+    let r = c
+        .post(
+            "/api/v1/rules/preview",
+            &me,
+            json!({"conditions": rust, "scope": {"kind": "folder", "id": folder}}),
+        )
+        .await;
+    assert_eq!(
+        (r.body["checked"].as_i64(), r.body["matched"].as_i64()),
+        (Some(5), Some(3))
+    );
+    let r = c
+        .post(
+            "/api/v1/rules/preview",
+            &me,
+            json!({"conditions": rust, "scope": {"kind": "feed", "id": tech}, "limit": 2}),
+        )
+        .await;
+    assert_eq!(
+        (r.body["checked"].as_i64(), r.body["matched"].as_i64()),
+        (Some(2), Some(1))
+    );
+    // No conditions: everything in scope matches.
+    let r = c.post("/api/v1/rules/preview", &me, json!({})).await;
+    assert_eq!(r.body["matched"], 6);
+    // Another account sees none of these entries, even naming the feed.
+    let r = c
+        .post(
+            "/api/v1/rules/preview",
+            &other,
+            json!({"conditions": rust, "scope": {"kind": "feed", "id": tech}}),
+        )
+        .await;
+    assert_eq!(
+        (r.body["checked"].as_i64(), r.body["matched"].as_i64()),
+        (Some(0), Some(0))
+    );
+
+    // Out of bounds or invalid: 422 with the reason, nothing scanned.
+    for bad in [
+        json!({"limit": 0}),
+        json!({"limit": 1001}),
+        json!({"conditions": {"any": [[{"field": "entry_title", "op": "regex", "value": "("}]]}}),
+        json!({"conditions": {"any": [[{"field": "media_count", "op": "gt", "value": "lots"}]]}}),
+        json!({"conditions": {"any": [[{"field": "status", "op": "contains", "value": "read"}]]}}),
+    ] {
+        let r = c.post("/api/v1/rules/preview", &me, bad.clone()).await;
+        assert_eq!(r.status, StatusCode::UNPROCESSABLE_ENTITY, "{bad}");
+    }
+
+    // Rate-limited per account: the editor previews as you type.
+    let mut limited = false;
+    for _ in 0..70 {
+        let r = c
+            .post("/api/v1/rules/preview", &me, json!({"limit": 1}))
+            .await;
+        if r.status == StatusCode::TOO_MANY_REQUESTS {
+            limited = true;
+            break;
+        }
+        assert_eq!(r.status, StatusCode::OK);
+    }
+    assert!(limited, "previews are rate-limited");
+    let r = c.post("/api/v1/rules/preview", &other, json!({})).await;
+    assert_eq!(r.status, StatusCode::OK, "another account isn't");
+}
+
+#[sqlx::test(migrator = "lumen_store::MIGRATOR")]
+async fn import_and_export_rules(pool: sqlx::PgPool) {
+    let c = Client::new(pool);
+    let me = c.signup("me@example.com").await;
+    let other = c.signup("other@example.com").await;
+    let folder = c
+        .post("/api/v1/folders", &me, json!({"name": "Tech"}))
+        .await
+        .body["id"]
+        .as_i64()
+        .unwrap();
+    for body in [
+        json!({"name": "Star releases", "scope": {"kind": "folder", "id": folder},
+               "conditions": {"any": [[{"field": "entry_title", "op": "contains", "value": "release"}]]},
+               "actions": [{"type": "star"}]}),
+        json!({"name": "Read long ones on the site", "enabled": false,
+               "actions": [{"type": "open_website"}, {"type": "full_text"}]}),
+    ] {
+        assert_eq!(
+            c.post("/api/v1/rules", &me, body).await.status,
+            StatusCode::CREATED
+        );
+    }
+
+    // Export: portable rules, no ids or versions, as a download.
+    let resp = c.get("/api/v1/rules/export", &me).await;
+    assert_eq!(resp.status, StatusCode::OK);
+    let exported = resp.body.as_array().unwrap().clone();
+    assert_eq!(exported.len(), 2);
+    assert_eq!(exported[0]["name"], "Star releases");
+    assert!(exported[0].get("id").is_none() && exported[0].get("updated_at").is_none());
+    assert_eq!(exported[1]["enabled"], false);
+    assert_eq!(
+        exported[1]["actions"],
+        json!([{"type": "open_website"}, {"type": "full_text"}])
+    );
+
+    // Into another account: the folder-scoped rule can't come along, and
+    // by default nothing is imported while anything is wrong.
+    let mut batch = exported.clone();
+    batch.push(json!({"name": "Broken", "actions": [{"type": "star"}],
+        "conditions": {"any": [[{"field": "entry_title", "op": "regex", "value": "("}]]}}));
+    batch.push(json!("not a rule"));
+    batch.push(json!({"name": "Webhook", "actions": [{"type": "webhook"}]}));
+    let r = c
+        .post("/api/v1/rules/import", &other, json!({"rules": batch}))
+        .await;
+    assert_eq!(r.status, StatusCode::OK, "{:?}", r.body);
+    assert!(r.body["created"].as_array().unwrap().is_empty());
+    let errors = r.body["errors"].as_array().unwrap();
+    let indexes: Vec<i64> = errors
+        .iter()
+        .map(|e| e["index"].as_i64().unwrap())
+        .collect();
+    assert_eq!(indexes, [0, 2, 3, 4]);
+    assert_eq!(errors[0]["name"], "Star releases");
+    assert!(
+        errors[0]["message"]
+            .as_str()
+            .unwrap()
+            .contains("folder or feed")
+    );
+    assert!(
+        errors[1]["message"]
+            .as_str()
+            .unwrap()
+            .contains("invalid regex")
+    );
+    assert_eq!(errors[2]["name"], Value::Null);
+    assert!(
+        errors[3]["message"]
+            .as_str()
+            .unwrap()
+            .contains("isn't a Lumen rule")
+    );
+    assert!(
+        c.get("/api/v1/rules", &other)
+            .await
+            .body
+            .as_array()
+            .unwrap()
+            .is_empty()
+    );
+
+    // With skip_invalid the valid one is created, the rest reported.
+    let r = c
+        .post(
+            "/api/v1/rules/import",
+            &other,
+            json!({"rules": batch, "skip_invalid": true}),
+        )
+        .await;
+    let created = r.body["created"].as_array().unwrap();
+    assert_eq!(created.len(), 1);
+    assert_eq!(created[0]["name"], "Read long ones on the site");
+    assert_eq!(created[0]["enabled"], false);
+    assert_eq!(r.body["errors"].as_array().unwrap().len(), 4);
+
+    // Back into the same account: the folder exists there, so all import.
+    let r = c
+        .post("/api/v1/rules/import", &me, json!({"rules": exported}))
+        .await;
+    assert_eq!(r.body["created"].as_array().unwrap().len(), 2);
+    assert!(r.body["errors"].as_array().unwrap().is_empty());
+    assert_eq!(
+        c.get("/api/v1/rules", &me)
+            .await
+            .body
+            .as_array()
+            .unwrap()
+            .len(),
+        4
+    );
+
+    // Empty and oversized imports are refused outright.
+    let r = c
+        .post("/api/v1/rules/import", &me, json!({"rules": []}))
+        .await;
+    assert_eq!(r.status, StatusCode::UNPROCESSABLE_ENTITY);
+    let many = vec![json!({"name": "x", "actions": [{"type": "star"}]}); 201];
+    let r = c
+        .post("/api/v1/rules/import", &me, json!({"rules": many}))
+        .await;
+    assert_eq!(r.status, StatusCode::UNPROCESSABLE_ENTITY);
+    // The 200-rule limit is checked before anything is created.
+    let near = vec![json!({"name": "x", "actions": [{"type": "star"}]}); 197];
+    let r = c
+        .post("/api/v1/rules/import", &me, json!({"rules": near}))
+        .await;
+    assert!(r.body["created"].as_array().unwrap().is_empty());
+    let errors = r.body["errors"].as_array().unwrap();
+    assert_eq!(errors.len(), 1);
+    assert_eq!(errors[0]["index"], 196);
+    assert!(
+        errors[0]["message"]
+            .as_str()
+            .unwrap()
+            .contains("at most 200")
+    );
+}
+
+#[sqlx::test(migrator = "lumen_store::MIGRATOR")]
+async fn rules_choose_how_the_reader_opens_an_entry(pool: sqlx::PgPool) {
+    let c = Client::new(pool);
+    let me = c.signup("me@example.com").await;
+    let other = c.signup("other@example.com").await;
+    let feed = c.subscribe(&me, "example.com/feed.xml", None).await;
+    c.subscribe(&other, "example.com/feed.xml", None).await;
+    let now = chrono::Utc::now();
+    let ids = c
+        .store
+        .insert_entries(
+            feed,
+            &[("Long read", true), ("Paper", true), ("No link", false)]
+                .iter()
+                .enumerate()
+                .map(|(n, (title, link))| NewEntry {
+                    guid: format!("g{n}"),
+                    dedupe_hash: format!("h{n}"),
+                    title: Some((*title).to_owned()),
+                    url: link.then(|| format!("https://site.example/{n}")),
+                    published_at: Some(now - chrono::Duration::minutes(n as i64)),
+                    ..Default::default()
+                })
+                .collect::<Vec<_>>(),
+        )
+        .await
+        .unwrap();
+    let rule = |name: &str, title: &str, action: &str| {
+        json!({"name": name,
+               "conditions": {"any": [[{"field": "entry_title", "op": "contains", "value": title}]]},
+               "actions": [{"type": action}]})
+    };
+    for body in [
+        rule("Long reads in full", "long", "full_text"),
+        rule("Papers on the site", "paper", "open_website"),
+        rule("Everything in full", "", "full_text"),
+    ] {
+        let r = c.post("/api/v1/rules", &me, body).await;
+        assert_eq!(r.status, StatusCode::CREATED, "{:?}", r.body);
+    }
+    let mode = |who: &str, id: i64| {
+        let who = who.to_owned();
+        let c = &c;
+        async move { c.get(&format!("/api/v1/entries/{id}"), &who).await.body["open_mode"].clone() }
+    };
+    assert_eq!(mode(&me, ids[0]).await, "full_text");
+    // The website wins over full text.
+    assert_eq!(mode(&me, ids[1]).await, "website");
+    // Nothing to open without a link.
+    assert_eq!(mode(&me, ids[2]).await, Value::Null);
+    // Another reader of the same feed isn't affected.
+    assert_eq!(mode(&other, ids[0]).await, Value::Null);
+}
+
+#[sqlx::test(migrator = "lumen_store::MIGRATOR")]
+async fn smart_folders_search_words(pool: sqlx::PgPool) {
+    let c = Client::new(pool);
+    let me = c.signup("me@example.com").await;
+    let feed = c.subscribe(&me, "example.com/feed.xml", None).await;
+    c.entries(
+        feed,
+        &[
+            "Rust release notes",
+            "Rust game jam",
+            "Python release",
+            "Gardening",
+        ],
+    )
+    .await;
+    let created = c
+        .post(
+            "/api/v1/smart-folders",
+            &me,
+            json!({"name": "Releases", "query": {"search": "  release -python  "}}),
+        )
+        .await;
+    assert_eq!(created.status, StatusCode::CREATED, "{:?}", created.body);
+    assert_eq!(
+        created.body["query"]["search"], "release -python",
+        "stored trimmed"
+    );
+    let id = created.body["id"].as_i64().unwrap();
+    let page = c
+        .get(&format!("/api/v1/entries?smart_folder_id={id}"), &me)
+        .await;
+    assert_eq!(titles(&page.body), ["Rust release notes"]);
+    let counts = c.get("/api/v1/smart-folders/counts", &me).await;
+    assert_eq!(counts.body[0]["unread_count"], 1);
+
+    // Words combine with conditions, and a search typed in the folder
+    // narrows it further.
+    let both = c
+        .post(
+            "/api/v1/smart-folders",
+            &me,
+            json!({"name": "Rust", "query": {"search": "rust",
+                   "conditions": {"any": [[{"field": "entry_title", "op": "not_contains", "value": "jam"}]]}}}),
+        )
+        .await;
+    let both_id = both.body["id"].as_i64().unwrap();
+    let page = c
+        .get(&format!("/api/v1/entries?smart_folder_id={both_id}"), &me)
+        .await;
+    assert_eq!(titles(&page.body), ["Rust release notes"]);
+    let wide = c
+        .post(
+            "/api/v1/smart-folders",
+            &me,
+            json!({"name": "All rust", "query": {"search": "rust"}}),
+        )
+        .await;
+    let wide_id = wide.body["id"].as_i64().unwrap();
+    let page = c
+        .get(
+            &format!("/api/v1/entries?smart_folder_id={wide_id}&q=jam"),
+            &me,
+        )
+        .await;
+    assert_eq!(page.status, StatusCode::OK, "{:?}", page.body);
+    assert_eq!(titles(&page.body), ["Rust game jam"]);
+
+    // Blank words are no words; too many are refused.
+    let blank = c
+        .post(
+            "/api/v1/smart-folders",
+            &me,
+            json!({"name": "Blank", "query": {"search": "   "}}),
+        )
+        .await;
+    assert!(blank.body["query"].get("search").is_none());
+    let long = c
+        .post(
+            "/api/v1/smart-folders",
+            &me,
+            json!({"name": "Long", "query": {"search": "w".repeat(201)}}),
+        )
+        .await;
+    assert_eq!(long.status, StatusCode::UNPROCESSABLE_ENTITY);
+}

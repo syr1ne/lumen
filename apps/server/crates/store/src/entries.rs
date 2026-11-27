@@ -61,6 +61,17 @@ pub struct EntrySummary {
     pub read_later_at: Option<DateTime<Utc>>,
 }
 
+/// How the reader opens an entry when one of the user's rules asks.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum OpenMode {
+    /// The article fetched from the website (full text).
+    FullText,
+    /// The website itself.
+    Website,
+}
+
 /// A full entry for the reader.
 #[derive(Debug, Clone, Serialize, sqlx::FromRow)]
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
@@ -80,6 +91,11 @@ pub struct Entry {
     /// When a rule (or the user) hid it: hidden entries are left out of the
     /// user's lists and unread counts but still open by id.
     pub hidden_at: Option<DateTime<Utc>>,
+    /// Set when one of the user's rules asks to open it in full text or on
+    /// its website; the API fills it in when serving the entry.
+    #[sqlx(skip)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub open_mode: Option<OpenMode>,
 }
 
 /// Timeline filters. Everything is optional; the default lists every
@@ -143,6 +159,10 @@ pub struct ScanQuery {
     /// Load `content_html` (only when a condition looks at the content;
     /// otherwise it comes back `None`).
     pub with_content: bool,
+    /// Full-text searches the entries must all match (each cleaned with
+    /// [`search_text`]; blank ones are ignored): a smart folder's words, and
+    /// a search typed in it.
+    pub search: Vec<String>,
 }
 
 /// An entry's shared data, as the rules engine sees it.
@@ -830,6 +850,9 @@ fn push_scan(qb: &mut QueryBuilder<Postgres>, user_id: i64, q: &ScanQuery) {
     }
     if let Some(since) = q.since {
         qb.push(" AND e.sort_at >= ").push_bind(since);
+    }
+    for text in q.search.iter().filter_map(|s| search_text(s)) {
+        SearchPlan::new(&text).push(qb);
     }
 }
 

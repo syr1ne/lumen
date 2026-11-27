@@ -23,7 +23,7 @@ use crate::{
     AppState,
     auth::CurrentUser,
     error::{ApiResult, ErrorBody},
-    feeds::opml_level,
+    feeds::{ExportOptions, opml_level},
     preferences::Preferences,
     rules::Rule,
     smart_folders::SmartFolder,
@@ -87,7 +87,7 @@ pub async fn export(State(s): State<AppState>, me: CurrentUser) -> ApiResult<Res
     let subscriptions = s.store.subscriptions(me.id).await?;
     let subscriptions_opml = opml::export(&OpmlDoc {
         title: Some("Lumen subscriptions".into()),
-        root: opml_level(&s, None, &folders, &subscriptions),
+        root: opml_level(&s, ExportOptions::default(), None, &folders, &subscriptions),
     });
     let mut urls: HashMap<i64, String> = subscriptions
         .iter()

@@ -9,7 +9,10 @@ use feed_rs::model::{self, Text};
 use serde::{Deserialize, Serialize};
 use url::Url;
 
-use crate::sanitize::{collapse_ws, extract_images, html_to_text, sanitize_html, truncate};
+use crate::{
+    sanitize::{collapse_ws, extract_images, html_to_text, sanitize_html, truncate},
+    view::ViewType,
+};
 
 const DESCRIPTION_CHARS: usize = 400;
 const FEED_DESCRIPTION_CHARS: usize = 1000;
@@ -768,6 +771,53 @@ pub fn parse_duration(s: &str) -> Option<u64> {
         total = total * 60.0 + part.trim().parse::<f64>().ok()?;
     }
     (total.is_finite() && total >= 0.0).then_some(total.round() as u64)
+}
+
+/// Average posts per week across the feed's dated entries.
+pub fn updates_per_week(p: &ParsedFeed) -> Option<f64> {
+    let mut ts: Vec<i64> = p.entries.iter().filter_map(|e| e.published_at).collect();
+    if ts.len() < 2 {
+        return None;
+    }
+    ts.sort_unstable();
+    let span_weeks = (ts[ts.len() - 1] - ts[0]) as f64 / (7.0 * 86_400_000.0);
+    if span_weeks <= 0.0 {
+        return None;
+    }
+    Some(((ts.len() - 1) as f64 / span_weeks * 10.0).round() / 10.0)
+}
+
+/// Guess the best view from a feed's contents.
+pub fn suggest_view(p: &ParsedFeed) -> ViewType {
+    let n = p.entries.len().max(1);
+    let most =
+        |pred: &dyn Fn(&ParsedEntry) -> bool| p.entries.iter().filter(|e| pred(e)).count() * 2 > n;
+    let host = p.site_url.as_deref().unwrap_or("");
+    if host.contains("youtube.com") || host.contains("bilibili.com") || host.contains("vimeo.com") {
+        return ViewType::Videos;
+    }
+    if most(&|e| {
+        e.attachments
+            .iter()
+            .any(|a| a.mime.as_deref().is_some_and(|m| m.starts_with("audio/")))
+    }) {
+        return ViewType::Audio;
+    }
+    if most(&|e| e.media.iter().any(|m| m.kind == MediaKind::Video)) {
+        return ViewType::Videos;
+    }
+    // Picture feeds: images and almost no text.
+    if most(&|e| {
+        e.media.iter().any(|m| m.kind == MediaKind::Image)
+            && e.description.as_deref().map_or(0, |d| d.chars().count()) < 80
+    }) {
+        return ViewType::Pictures;
+    }
+    // Social: short posts, mostly no titles.
+    if most(&|e| e.title.is_none() || e.title == e.description) {
+        return ViewType::Social;
+    }
+    ViewType::Articles
 }
 
 #[cfg(test)]

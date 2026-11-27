@@ -1,6 +1,6 @@
 import { Navigate, Route, Router, type RouteSectionProps, useLocation, useNavigate } from "@solidjs/router";
 import { QueryCache, QueryClient, QueryClientProvider } from "@tanstack/solid-query";
-import { createEffect, onCleanup, onMount } from "solid-js";
+import { createEffect, lazy, onCleanup, onMount } from "solid-js";
 import { ApiError } from "./api/client";
 import { type DeepLink, desktop, onShellEvent } from "./api/desktop";
 import { keys } from "./api/queries";
@@ -13,9 +13,11 @@ import { SignIn, SignUp } from "./features/auth/AuthPages";
 import { ConnectPage, NeedsServer } from "./features/auth/ConnectPage";
 import { ReaderLayout } from "./features/layout/ReaderLayout";
 import { setAddFeedInput, setAddFeedOpen } from "./features/layout/ui";
-import { PublicList } from "./features/public/PublicList";
 import { SettingsPage } from "./features/settings/SettingsPage";
 import { locale, t } from "./i18n";
+
+// Strangers' view of a shared list: not part of the reader's first load.
+const PublicList = lazy(() => import("./features/public/PublicList"));
 
 function makeQueryClient(): QueryClient {
   const client: QueryClient = new QueryClient({
