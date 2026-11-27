@@ -16,7 +16,7 @@ mod keychain;
 mod links;
 
 use std::{
-    path::PathBuf,
+    path::{Path, PathBuf},
     sync::{
         Arc, Mutex,
         atomic::{AtomicBool, AtomicU32, Ordering},
@@ -191,9 +191,15 @@ impl events::Sink for TauriSink {
     }
 
     fn signed_out(&self) {
-        set_unread(&self.0, 0);
-        let _ = self.0.emit_to(MAIN, "lumen://signed-out", ());
+        signed_out(&self.0);
     }
+}
+
+/// The token stopped working or the person signed out: clear the badge and
+/// send the page to sign-in.
+fn signed_out(app: &AppHandle) {
+    set_unread(app, 0);
+    let _ = app.emit_to(MAIN, "lumen://signed-out", ());
 }
 
 fn stop_events(app: &AppHandle) {
@@ -343,7 +349,7 @@ async fn api_request(app: AppHandle, request: ShellRequest) -> Result<ShellRespo
         AuthChange::SignedIn => start_events(&app, conn),
         AuthChange::SignedOut => {
             stop_events(&app);
-            set_unread(&app, 0);
+            signed_out(&app);
         }
         AuthChange::None => {}
     }
@@ -403,14 +409,37 @@ async fn export_opml(app: AppHandle) -> Result<String, String> {
         .path()
         .download_dir()
         .map_err(|_| "no Downloads folder".to_string())?;
-    let mut path = dir.join("lumen.opml");
-    let mut n = 1;
-    while path.exists() {
-        path = dir.join(format!("lumen-{n}.opml"));
-        n += 1;
-    }
-    std::fs::write(&path, &body).map_err(|e| e.to_string())?;
+    let path = write_new_file(&dir, "lumen", "opml", &body).map_err(|e| e.to_string())?;
     Ok(path.display().to_string())
+}
+
+/// Writes `stem.ext`, or `stem-1.ext`, `stem-2.ext`… if taken. Never opens an
+/// existing file, so a planted symlink can't redirect the write.
+fn write_new_file(dir: &Path, stem: &str, ext: &str, body: &[u8]) -> std::io::Result<PathBuf> {
+    use std::io::Write as _;
+    for n in 0..1000 {
+        let path = if n == 0 {
+            dir.join(format!("{stem}.{ext}"))
+        } else {
+            dir.join(format!("{stem}-{n}.{ext}"))
+        };
+        match std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&path)
+        {
+            Ok(mut f) => {
+                f.write_all(body)?;
+                return Ok(path);
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
+            Err(e) => return Err(e),
+        }
+    }
+    Err(std::io::Error::new(
+        std::io::ErrorKind::AlreadyExists,
+        format!("too many {stem}.{ext} files already"),
+    ))
 }
 
 #[derive(Serialize)]
@@ -472,6 +501,31 @@ fn is_app_url(u: &url::Url) -> bool {
     }
 }
 
+/// Hosts the page may frame: the CSP's `frame-src` (a test keeps the two in
+/// step) and the server's embed allow-list.
+const EMBED_HOSTS: &[&str] = &[
+    "www.youtube-nocookie.com",
+    "www.youtube.com",
+    "youtube.com",
+    "player.vimeo.com",
+    "player.bilibili.com",
+    "w.soundcloud.com",
+    "open.spotify.com",
+    "embed.podcasts.apple.com",
+    "www.dailymotion.com",
+    "player.twitch.tv",
+    "codepen.io",
+    "gist.github.com",
+];
+
+/// An embed the page frames. On macOS and Linux the navigation handler also
+/// sees iframe loads, so these must pass without opening the browser.
+fn is_embed_url(u: &url::Url) -> bool {
+    u.scheme() == "https"
+        && u.port().is_none()
+        && u.host_str().is_some_and(|h| EMBED_HOSTS.contains(&h))
+}
+
 fn open_external(app: &AppHandle, u: &url::Url) {
     if matches!(u.scheme(), "http" | "https" | "mailto")
         && let Err(e) = app.opener().open_url(u.as_str(), None::<&str>)
@@ -488,11 +542,11 @@ fn build_window(app: &AppHandle) -> tauri::Result<WebviewWindow> {
         .inner_size(1280.0, 820.0)
         .min_inner_size(720.0, 480.0)
         .on_navigation(move |u| {
-            let ok = is_app_url(u);
-            if !ok {
-                open_external(&nav, u);
+            if is_app_url(u) || is_embed_url(u) {
+                return true;
             }
-            ok
+            open_external(&nav, u);
+            false
         })
         .on_new_window(move |u, _| {
             open_external(&popup, &u);
@@ -658,6 +712,62 @@ mod tests {
     }
 
     #[test]
+    fn embed_hosts_match_the_csp() {
+        let c = config();
+        let csp = c["app"]["security"]["csp"].as_str().unwrap();
+        let mut framed: Vec<&str> = csp
+            .split(';')
+            .find(|d| d.trim().starts_with("frame-src"))
+            .unwrap()
+            .split_whitespace()
+            .skip(1)
+            .map(|s| s.strip_prefix("https://").expect("https only"))
+            .collect();
+        let mut hosts = EMBED_HOSTS.to_vec();
+        framed.sort_unstable();
+        hosts.sort_unstable();
+        assert_eq!(framed, hosts);
+    }
+
+    #[test]
+    fn embeds_load_in_frames() {
+        let ok = |s: &str| is_embed_url(&url::Url::parse(s).unwrap());
+        assert!(ok("https://www.youtube-nocookie.com/embed/abc"));
+        assert!(ok("https://player.vimeo.com/video/1"));
+        assert!(!ok("http://www.youtube.com/embed/abc"));
+        assert!(!ok("https://www.youtube.com:8443/embed/abc"));
+        assert!(!ok("https://youtube.com.evil.example/embed/abc"));
+        assert!(!ok("https://evil.example/"));
+    }
+
+    #[test]
+    fn exports_never_follow_existing_files() {
+        let dir = tempfile::tempdir().unwrap();
+        let first = write_new_file(dir.path(), "lumen", "opml", b"a").unwrap();
+        assert_eq!(first, dir.path().join("lumen.opml"));
+        let second = write_new_file(dir.path(), "lumen", "opml", b"b").unwrap();
+        assert_eq!(second, dir.path().join("lumen-1.opml"));
+        assert_eq!(std::fs::read(&first).unwrap(), b"a");
+        assert_eq!(std::fs::read(&second).unwrap(), b"b");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn exports_skip_planted_symlinks() {
+        let dir = tempfile::tempdir().unwrap();
+        let target = dir.path().join("victim");
+        std::fs::write(&target, b"keep").unwrap();
+        std::os::unix::fs::symlink(&target, dir.path().join("lumen.opml")).unwrap();
+        // A dangling link counts as taken too.
+        std::os::unix::fs::symlink(dir.path().join("nowhere"), dir.path().join("lumen-1.opml"))
+            .unwrap();
+        let path = write_new_file(dir.path(), "lumen", "opml", b"new").unwrap();
+        assert_eq!(path, dir.path().join("lumen-2.opml"));
+        assert_eq!(std::fs::read(&target).unwrap(), b"keep");
+        assert!(!dir.path().join("nowhere").exists());
+    }
+
+    #[test]
     fn capabilities_are_minimal() {
         let cap: Value =
             serde_json::from_str(include_str!("../capabilities/default.json")).unwrap();
@@ -667,17 +777,25 @@ mod tests {
             .iter()
             .map(|p| p.as_str().unwrap())
             .collect();
-        for p in &perms {
-            assert!(
-                p.starts_with("allow-") || p.starts_with("core:"),
-                "unexpected permission {p}"
-            );
-        }
-        // No shell, filesystem or HTTP plugins for the page.
-        assert!(
-            !perms
-                .iter()
-                .any(|p| p.contains("fs:") || p.contains("shell:") || p.contains("http:"))
+        // The page invokes the shell's commands and listens to its events;
+        // nothing else (no `core:default`, which brings tray, menu, emit…).
+        assert_eq!(
+            perms,
+            [
+                "core:event:allow-listen",
+                "core:event:allow-unlisten",
+                "allow-desktop-state",
+                "allow-connect-server",
+                "allow-disconnect-server",
+                "allow-api-request",
+                "allow-set-close-to-tray",
+                "allow-set-start-at-login",
+                "allow-set-tray-labels",
+                "allow-take-deep-links",
+                "allow-export-opml",
+                "allow-check-update",
+                "allow-install-update",
+            ]
         );
     }
 }

@@ -7,7 +7,9 @@ mode.
 ## How it works
 
 - **The UI is bundled** (`apps/web/dist`). The window never loads a remote
-  page: any other address opens in the system browser.
+  page: any other address opens in the system browser. Only iframes from
+  the embed hosts in the CSP's `frame-src` (video players and the like)
+  load inside it.
 - **Rust owns the connection.**
   - **Server address:** the person picks it on first run. It's saved in
     `shell.json` in the app's config folder.
@@ -16,8 +18,8 @@ mode.
     blanked before the page sees the reply.
   - **API calls:** the page calls one command, `api_request`. Only `/api/v1/…`
     paths and content headers pass, and Rust adds the token.
-  - **Signing out:** signing out, or a 401 because the token was revoked
-    elsewhere, removes the token.
+  - **Signing out:** signing out, or a 401 `unauthorized` because the token
+    was revoked elsewhere, removes the token and sends the page to sign-in.
 - **Rust holds the live event stream** and re-emits each event to the page
   (`lumen://event`). It recounts unread entries after each burst, so the
   tray tooltip and the Dock or taskbar badge stay right with the window
@@ -32,8 +34,9 @@ mode.
 - **Window size and position** are remembered.
 - **Auto-update:** signed, through GitHub Releases. Only builds that have
   the updater's public key compiled in (`LUMEN_UPDATER_PUBKEY`) contain it.
-- **Capabilities:** `capabilities/default.json` grants the window only core
-  events and the shell's own commands; tests check this. The CSP allows no
+- **Capabilities:** `capabilities/default.json` grants the window only
+  `core:event:allow-listen`/`allow-unlisten` and the shell's own commands;
+  a test checks the exact list. The CSP allows no
   network access except the IPC bridge.
 
 ## Develop

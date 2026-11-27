@@ -12,7 +12,7 @@
   "app": {
     "windows": [],
     "security": {
-      "csp": "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https:; media-src 'self' blob: https:; connect-src ipc: http://ipc.localhost; font-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'; frame-src https://www.youtube-nocookie.com https://www.youtube.com https://player.vimeo.com https://player.bilibili.com https://w.soundcloud.com https://open.spotify.com https://embed.podcasts.apple.com https://www.dailymotion.com https://player.twitch.tv https://codepen.io https://gist.github.com"
+      "csp": "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https:; media-src 'self' blob: https:; connect-src ipc: http://ipc.localhost; font-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'; frame-src https://www.youtube-nocookie.com https://www.youtube.com https://youtube.com https://player.vimeo.com https://player.bilibili.com https://w.soundcloud.com https://open.spotify.com https://embed.podcasts.apple.com https://www.dailymotion.com https://player.twitch.tv https://codepen.io https://gist.github.com"
     },
     "withGlobalTauri": false
   },

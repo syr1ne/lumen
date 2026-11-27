@@ -1,11 +1,12 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
-  "description": "The bundled web client in the main window: core events (to receive live updates and deep links) and the shell's own commands. No filesystem, shell or HTTP plugins: the page reaches the server only through api_request.",
+  "description": "The bundled web client in the main window: listening to events (live updates, deep links, sign-out) and the shell's own commands. No filesystem, shell or HTTP plugins: the page reaches the server only through api_request.",
   "windows": ["main"],
   "local": true,
   "permissions": [
-    "core:default",
+    "core:event:allow-listen",
+    "core:event:allow-unlisten",
     "allow-desktop-state",
     "allow-connect-server",
     "allow-disconnect-server",

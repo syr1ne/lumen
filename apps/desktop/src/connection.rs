@@ -6,8 +6,8 @@
 //!   cookies or `Authorization` from the page are dropped.
 //! - Sign-in and sign-up get a `device_name`, and the token in the reply is
 //!   moved to the keychain and blanked before the page sees the body.
-//! - Signing out, or a 401 on a request that carried the token (revoked
-//!   elsewhere), forgets the token.
+//! - Signing out, or a 401 `unauthorized` on a request that carried the
+//!   token (revoked elsewhere), forgets the token.
 
 use std::{collections::HashMap, sync::Arc, time::Duration};
 
@@ -19,6 +19,13 @@ use crate::keychain::TokenStore;
 
 /// Largest response passed to the page.
 const MAX_BODY: usize = 32 * 1024 * 1024;
+
+/// How long the shell's own calls (unread count, OPML export) may take.
+const GET_TIMEOUT: Duration = Duration::from_secs(30);
+
+const LOGIN: &str = "/api/v1/auth/login";
+const SIGNUP: &str = "/api/v1/auth/signup";
+const LOGOUT: &str = "/api/v1/auth/logout";
 
 #[derive(Debug, Clone, Deserialize)]
 pub struct ShellRequest {
@@ -107,8 +114,33 @@ pub fn allowed_path(path: &str) -> bool {
         && path.chars().all(|c| c.is_ascii_graphic())
 }
 
+/// Resolves an allowed path against the server's base URL. The `url` crate
+/// turns `%2e%2e` into `..`, so the result is checked again: same origin,
+/// still under `/api/v1/`.
+fn api_url(base: &url::Url, path: &str) -> Result<url::Url, String> {
+    let url = base
+        .join(path.trim_start_matches('/'))
+        .map_err(|_| "bad path".to_string())?;
+    let prefix = base.join("api/v1/").expect("static path");
+    if url.origin() != base.origin() || !url.path().starts_with(prefix.path()) {
+        return Err("the app only talks to /api/v1 on your server".into());
+    }
+    Ok(url)
+}
+
+/// `path` is the parsed URL's path (no query).
 fn is_sign_in(method: &Method, path: &str) -> bool {
-    method == Method::POST && (path == "/api/v1/auth/login" || path == "/api/v1/auth/signup")
+    method == Method::POST && (path == LOGIN || path == SIGNUP)
+}
+
+/// Is this 401 the server saying the token is no good (rather than, say, a
+/// wrong current password)?
+fn token_rejected(status: StatusCode, body: &str) -> bool {
+    status == StatusCode::UNAUTHORIZED
+        && serde_json::from_str::<serde_json::Value>(body)
+            .ok()
+            .and_then(|v| v.get("error")?.as_str().map(|e| e == "unauthorized"))
+            .unwrap_or(false)
 }
 
 impl Connection {
@@ -157,15 +189,13 @@ impl Connection {
             "DELETE" => Method::DELETE,
             other => return Err(format!("method {other} isn't allowed")),
         };
-        let sign_in = is_sign_in(&method, &req.path);
+        let url = api_url(&self.base, &req.path)?;
+        let sign_in = is_sign_in(&method, url.path());
+        let sign_out = method == Method::POST && url.path() == LOGOUT;
         let mut body = req.body;
         if sign_in {
             body = Some(with_device_name(body.as_deref(), device_name)?);
         }
-        let url = self
-            .base
-            .join(req.path.trim_start_matches('/'))
-            .map_err(|_| "bad path".to_string())?;
         let mut builder = self.http.request(method.clone(), url);
         for (name, value) in &req.headers {
             let lower = name.to_ascii_lowercase();
@@ -219,10 +249,10 @@ impl Connection {
             json["token"] = serde_json::Value::Null;
             text = json.to_string();
             change = AuthChange::SignedIn;
-        } else if req.path == "/api/v1/auth/logout" && method == Method::POST {
+        } else if sign_out {
             self.forget_token().await;
             change = AuthChange::SignedOut;
-        } else if status == StatusCode::UNAUTHORIZED && token.is_some() {
+        } else if token.is_some() && token_rejected(status, &text) {
             // Revoked from another device, or the account was disabled.
             self.forget_token().await;
             change = AuthChange::SignedOut;
@@ -237,16 +267,15 @@ impl Connection {
         ))
     }
 
-    /// `GET` an API path with the token (used by the shell itself).
+    /// `GET` an API path with the token (used by the shell itself). The
+    /// timeout covers reading the body too.
     pub async fn get(&self, path: &str) -> Result<reqwest::Response, String> {
         let token = self.bearer().await.ok_or("not signed in")?;
-        let url = self
-            .base
-            .join(path.trim_start_matches('/'))
-            .map_err(|_| "bad path".to_string())?;
+        let url = api_url(&self.base, path)?;
         self.http
             .get(url)
             .bearer_auth(token)
+            .timeout(GET_TIMEOUT)
             .send()
             .await
             .map_err(|e| without_url(&e))
@@ -367,6 +396,130 @@ mod tests {
         ] {
             assert!(!allowed_path(bad), "{bad}");
         }
+    }
+
+    #[test]
+    fn encoded_dots_cant_leave_the_api() {
+        let base = url::Url::parse("https://reader.example/").unwrap();
+        for bad in [
+            "/api/v1/%2e%2e/%2e%2e/admin",
+            "/api/v1/%2E%2E/%2E%2E/admin",
+            "/api/v1/.%2e/x",
+            "/api/v1/%2e%2E/",
+        ] {
+            assert!(allowed_path(bad), "the raw guard lets {bad} through");
+            assert!(api_url(&base, bad).is_err(), "{bad}");
+        }
+        assert_eq!(
+            api_url(&base, "/api/v1/entries?unread=true")
+                .unwrap()
+                .as_str(),
+            "https://reader.example/api/v1/entries?unread=true"
+        );
+        // Dots that stay inside the API are harmless.
+        assert_eq!(
+            api_url(&base, "/api/v1/x/%2e%2e/meta").unwrap().path(),
+            "/api/v1/meta"
+        );
+    }
+
+    #[tokio::test]
+    async fn encoded_dots_never_carry_the_token() {
+        let (server, conn, store) = setup().await;
+        store.set(&origin(conn.base()), "lmn_kept").unwrap();
+        let conn = Connection::new(conn.base().clone(), http_client(), store.clone());
+        Mock::given(wiremock::matchers::any())
+            .respond_with(ResponseTemplate::new(200))
+            .expect(0)
+            .mount(&server)
+            .await;
+        for p in ["/api/v1/%2e%2e/%2e%2e/admin", "/api/v1/%2E%2E/%2E%2E/admin"] {
+            assert!(conn.request(req("GET", p, None), "d").await.is_err(), "{p}");
+        }
+    }
+
+    #[tokio::test]
+    async fn sign_in_with_a_query_is_still_sign_in() {
+        let (server, conn, store) = setup().await;
+        store.set(&origin(conn.base()), "lmn_old").unwrap();
+        let conn = Connection::new(conn.base().clone(), http_client(), store.clone());
+        // Sign-in must not carry the old token.
+        Mock::given(header_exists("authorization"))
+            .respond_with(ResponseTemplate::new(500))
+            .mount(&server)
+            .await;
+        Mock::given(method("POST"))
+            .and(path("/api/v1/auth/login"))
+            .respond_with(
+                ResponseTemplate::new(200)
+                    .set_body_json(json!({"user": {"id": 1}, "token": "lmn_secret"})),
+            )
+            .mount(&server)
+            .await;
+        let (resp, change) = conn
+            .request(
+                req(
+                    "POST",
+                    "/api/v1/auth/login?x",
+                    Some(json!({"email": "a@b.c"})),
+                ),
+                "d",
+            )
+            .await
+            .unwrap();
+        assert_eq!(resp.status, 200, "{}", resp.body);
+        assert_eq!(change, AuthChange::SignedIn);
+        assert!(!resp.body.contains("lmn_secret"));
+        assert_eq!(
+            store.get(&origin(conn.base())).as_deref(),
+            Some("lmn_secret")
+        );
+    }
+
+    #[tokio::test]
+    async fn sign_out_with_a_query_is_still_sign_out() {
+        let (server, conn, store) = setup().await;
+        store.set(&origin(conn.base()), "lmn_old").unwrap();
+        let conn = Connection::new(conn.base().clone(), http_client(), store.clone());
+        Mock::given(path("/api/v1/auth/logout"))
+            .respond_with(ResponseTemplate::new(204))
+            .mount(&server)
+            .await;
+        let (_, change) = conn
+            .request(req("POST", "/api/v1/auth/logout?x", None), "d")
+            .await
+            .unwrap();
+        assert_eq!(change, AuthChange::SignedOut);
+        assert!(!conn.signed_in().await);
+        assert!(store.get(&origin(conn.base())).is_none());
+    }
+
+    #[tokio::test]
+    async fn a_wrong_current_password_keeps_the_token() {
+        let (server, conn, store) = setup().await;
+        store.set(&origin(conn.base()), "lmn_kept").unwrap();
+        let conn = Connection::new(conn.base().clone(), http_client(), store.clone());
+        Mock::given(path("/api/v1/account/password"))
+            .respond_with(ResponseTemplate::new(401).set_body_json(
+                json!({"error": "bad_credentials", "message": "the current password is wrong"}),
+            ))
+            .mount(&server)
+            .await;
+        let (resp, change) = conn
+            .request(
+                req(
+                    "POST",
+                    "/api/v1/account/password",
+                    Some(json!({"current": "x", "new": "y"})),
+                ),
+                "d",
+            )
+            .await
+            .unwrap();
+        assert_eq!(resp.status, 401);
+        assert_eq!(change, AuthChange::None);
+        assert!(conn.signed_in().await);
+        assert_eq!(store.get(&origin(conn.base())).as_deref(), Some("lmn_kept"));
     }
 
     #[tokio::test]
