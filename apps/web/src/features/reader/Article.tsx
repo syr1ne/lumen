@@ -25,6 +25,7 @@ import { safeUrl } from "../../lib/html";
 import { autoplayVideo, codeHighlight } from "../../lib/prefs";
 import { currentRules, highlightDom } from "../../lib/spotlight";
 import { type HighlightActions, Highlights } from "../highlights/Highlights";
+import { VIEW } from "../layout/state";
 import { feedHtmlClick } from "../media/article";
 import { openLightbox } from "../media/gallery";
 import {
@@ -35,6 +36,7 @@ import {
   hasTranscript,
   imageSrc,
   isDirectVideo,
+  readerGallery,
   thumbnailOf,
   videoOf,
 } from "../media/media";
@@ -173,11 +175,15 @@ export function Article(props: ArticleProps) {
   onCleanup(() => props.onBody?.(undefined));
 
   const title = () => props.entry.title || t("entry.untitled");
+  // A Pictures feed's entry: its pictures as a grid on top, its text's hidden.
+  const library = useLibrary();
+  const picturesEntry = () =>
+    library.data?.subscriptions.find((s) => s.feed_id === props.entry.feed_id)?.view_type === VIEW.pictures;
   const authorUrl = () => safeUrl(props.entry.author_url);
   const date = () => props.entry.published_at ?? props.entry.sort_at;
 
   return (
-    <article class="article" lang={lang()} ref={setArticle}>
+    <article class="article" lang={lang()} ref={setArticle} data-pictures={picturesEntry() ? "" : undefined}>
       <Breadcrumb entry={props.entry} onNavigate={props.onNavigate} />
       <h1 class="article-title">
         <Show when={safeUrl(props.entry.url)} fallback={<Spot text={title()} />}>
@@ -204,7 +210,7 @@ export function Article(props: ArticleProps) {
           </button>
         </p>
       </Show>
-      <EntryMedia entry={props.entry} bodyHtml={props.html} />
+      <EntryMedia entry={props.entry} bodyHtml={props.html} pictures={picturesEntry()} />
       <p class="article-byline label">
         <Show when={props.entry.author}>
           {(author) => (
@@ -522,8 +528,9 @@ function Attachments(props: { entry: Entry }) {
  * A video player above the text (unless the article already has one), or
  * the episode's header: artwork, facts, and Play / Resume.
  */
-function EntryMedia(props: { entry: Entry; bodyHtml: string }) {
+function EntryMedia(props: { entry: Entry; bodyHtml: string; pictures: boolean }) {
   const qc = useQueryClient();
+  const gallery = () => readerGallery(props.entry, props.bodyHtml, props.pictures);
   const video = () => (bodyHasVideo(props.bodyHtml) ? undefined : videoOf(props.entry, autoplayVideo()));
   const audio = () => audioOf(props.entry);
   return (
@@ -564,6 +571,40 @@ function EntryMedia(props: { entry: Entry; bodyHtml: string }) {
             onPlay={() => playEntry(qc, props.entry)}
           />
         )}
+      </Show>
+      <Show when={!video() && !audio() && gallery().length > 0}>
+        <div class="reader-gallery" data-count={Math.min(gallery().length, 4)}>
+          <For each={gallery()}>
+            {(m, i) => (
+              <button
+                type="button"
+                class="reader-gallery-image"
+                aria-label={t("reader.picture_n", { n: i() + 1, total: gallery().length })}
+                onClick={() =>
+                  openLightbox(
+                    gallery().map((g) => ({
+                      kind: "image" as const,
+                      src: g.url,
+                      preview: g.preview_url ?? undefined,
+                      caption: props.entry.title ?? undefined,
+                      entryId: props.entry.id,
+                    })),
+                    i(),
+                  )
+                }
+              >
+                <img
+                  src={imageSrc(m.preview_url ?? m.url)}
+                  alt=""
+                  loading="lazy"
+                  referrerpolicy="no-referrer"
+                  style={m.width && m.height ? { "aspect-ratio": `${m.width} / ${m.height}` } : undefined}
+                  onError={(e) => e.currentTarget.parentElement?.remove()}
+                />
+              </button>
+            )}
+          </For>
+        </div>
       </Show>
     </>
   );

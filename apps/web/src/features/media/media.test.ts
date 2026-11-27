@@ -6,12 +6,15 @@ import {
   audioOf,
   bodyHasVideo,
   clock,
+  directVideoOf,
   embedUrl,
   hasTranscript,
   imageSrc,
   isDirectVideo,
   isShort,
+  readerGallery,
   thumbnailOf,
+  videoDurationOf,
   videoOf,
   youtubeId,
 } from "./media";
@@ -199,5 +202,39 @@ describe("article pictures", () => {
     ]);
     // The picture clicked stays, however small.
     expect(articleSlides(block, pixel).map((s) => s.src)).toContain("https://x/pixel.gif");
+  });
+});
+
+describe("readerGallery", () => {
+  const e = {
+    media: [
+      { kind: "image", url: "https://i.example/a.jpg" },
+      { kind: "image", url: "https://i.example/b.jpg", preview_url: "https://i.example/b-small.jpg" },
+      { kind: "video", url: "https://v.example/c.mp4" },
+    ],
+  } as unknown as Parameters<typeof readerGallery>[0];
+  it("shows the pictures the text doesn't", () => {
+    const html = '<p><img src="https://i.example/a.jpg"></p>';
+    expect(readerGallery(e, html, false).map((m) => m.url)).toEqual(["https://i.example/b.jpg"]);
+    expect(readerGallery(e, '<img src="https://i.example/b-small.jpg">', false).map((m) => m.url)).toEqual([
+      "https://i.example/a.jpg",
+    ]);
+  });
+  it("shows every picture of a Pictures entry", () => {
+    expect(readerGallery(e, '<img src="https://i.example/a.jpg">', true)).toHaveLength(2);
+  });
+});
+
+describe("video tile details", () => {
+  const e = {
+    media: [
+      { kind: "video", url: "https://youtube.com/watch?v=x", duration_secs: 0 },
+      { kind: "video", url: "https://v.example/c.mp4", duration_secs: 95 },
+    ],
+  } as unknown as Parameters<typeof videoDurationOf>[0];
+  it("finds the length and a file to preview", () => {
+    expect(videoDurationOf(e)).toBe(95);
+    expect(directVideoOf(e)).toBe("https://v.example/c.mp4");
+    expect(videoDurationOf({ media: [] })).toBeUndefined();
   });
 });

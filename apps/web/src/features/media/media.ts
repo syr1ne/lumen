@@ -44,6 +44,19 @@ export function thumbnailOf(e: Pick<EntrySummary, "media">): string | undefined 
   return first?.preview_url ?? first?.url;
 }
 
+/**
+ * The pictures the reader shows as a grid above the text (legacy
+ * reader.rs:444-455, 591): all of a Pictures entry's (its text's own
+ * pictures are hidden then), else the ones the text doesn't already show.
+ */
+export function readerGallery(e: Pick<EntrySummary, "media">, bodyHtml: string, pictures: boolean): Media[] {
+  const images = imagesOf(e);
+  if (pictures) return images;
+  return images.filter(
+    (m) => !bodyHtml.includes(m.url) && !(m.preview_url && bodyHtml.includes(m.preview_url)),
+  );
+}
+
 /** How long an entry's video is, when the feed says (seconds). */
 export function videoDurationOf(e: Pick<EntrySummary, "media">): number | undefined {
   const d = mediaOf(e).find((m) => m.kind === "video" && m.duration_secs)?.duration_secs;
