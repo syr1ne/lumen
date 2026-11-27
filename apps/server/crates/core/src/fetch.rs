@@ -36,6 +36,9 @@ const MIN_TIMEOUT_SECS: u64 = 5;
 const FEED_ACCEPT: &str = "application/rss+xml, application/atom+xml, application/feed+json, \
      application/json;q=0.9, application/xml;q=0.9, text/xml;q=0.9, text/html;q=0.8, */*;q=0.5";
 
+/// The `Accept` header for web pages.
+const PAGE_ACCEPT: &str = "text/html, application/xhtml+xml;q=0.9, */*;q=0.5";
+
 /// How the server's HTTP client behaves (admin settings).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
@@ -204,6 +207,26 @@ impl Fetcher {
                 validators: Some(validators),
                 accept: FEED_ACCEPT,
                 max_bytes: MAX_BODY_BYTES,
+                timeout: None,
+            },
+        )
+        .await
+    }
+
+    /// Fetch a web page (conditionally, like [`Fetcher::fetch`]), reading
+    /// at most `max_bytes`: the page-to-feed scraper's source.
+    pub async fn fetch_page(
+        &self,
+        url: &str,
+        validators: &Validators,
+        max_bytes: usize,
+    ) -> Result<FetchOutcome, FetchError> {
+        self.request(
+            url,
+            RequestOptions {
+                validators: Some(validators),
+                accept: PAGE_ACCEPT,
+                max_bytes,
                 timeout: None,
             },
         )

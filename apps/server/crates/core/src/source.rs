@@ -4,8 +4,8 @@
 
 use crate::{
     discover::{self, Candidate, DiscoverError},
-    fetch::{FetchError, Fetcher},
-    parse::ParseError,
+    fetch::{FetchError, FetchOutcome, Fetched, Fetcher, Validators},
+    parse::{ParseError, ParsedFeed, parse_feed},
     rsshub::{self, RsshubSettings},
     sites::{self, SiteFeed},
 };
@@ -110,6 +110,61 @@ pub async fn discover_input(
         }]),
         None => Ok(discover::discover(fetcher, input).await?),
     }
+}
+
+/// A fetched and parsed feed.
+#[derive(Debug, Clone)]
+pub struct FetchedFeed {
+    /// What the input resolved to.
+    pub input: ResolvedInput,
+    /// The parsed document.
+    pub parsed: ParsedFeed,
+    /// The response it came from (validators, final URL, cache hints).
+    pub fetched: Fetched,
+}
+
+/// Fetch and parse a feed unconditionally (preview, subscribe). RSSHub
+/// routes try the primary instance, then the fallbacks, and a failure is
+/// explained (X and Instagram need credentials on the instance).
+///
+/// Parsing runs on the calling task; large feeds may want
+/// `spawn_blocking` around the whole call.
+pub async fn fetch_feed(
+    fetcher: &Fetcher,
+    input: &str,
+    rsshub: &RsshubSettings,
+) -> Result<FetchedFeed, SourceError> {
+    let resolved = resolve_input(input, rsshub)?;
+    let candidates = match &resolved.route {
+        Some(r) => rsshub::candidate_urls(rsshub, r),
+        None => vec![discover::normalize_input(&resolved.url)?.to_string()],
+    };
+    let mut last_err = None;
+    for url in candidates {
+        match fetcher.fetch(&url, &Validators::default()).await {
+            Ok(FetchOutcome::Fetched(fetched)) => {
+                let parsed = parse_feed(&fetched.body, &fetched.final_url)?;
+                return Ok(FetchedFeed {
+                    input: resolved,
+                    parsed,
+                    fetched,
+                });
+            }
+            Ok(FetchOutcome::NotModified { .. }) => {
+                return Err(SourceError::InvalidInput(
+                    "the server answered 304 to an unconditional request".into(),
+                ));
+            }
+            Err(e) => last_err = Some(e),
+        }
+    }
+    Err(match (last_err, &resolved.route) {
+        (Some(e), Some(r)) => {
+            SourceError::Rsshub(sites::rsshub_failure(r, &rsshub.url, &e.to_string()))
+        }
+        (Some(e), None) => SourceError::Fetch(e),
+        (None, _) => SourceError::InvalidInput("nothing to fetch".into()),
+    })
 }
 
 #[cfg(test)]

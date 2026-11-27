@@ -1521,6 +1521,7 @@ dependencies = [
  "bytes",
  "chrono",
  "dom_smoothie",
+ "encoding_rs",
  "feed-rs",
  "futures",
  "quick-xml",
