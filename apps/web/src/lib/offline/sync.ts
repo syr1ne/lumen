@@ -73,6 +73,11 @@ export function startStateQueue(userId: number, onDropped: (batch: Batch) => voi
   };
 }
 
+/** Forgets an account's waiting changes (the account was deleted). */
+export function dropStateQueue(userId: number): void {
+  local(storageKey(userId)).write(null);
+}
+
 /** Sends what is waiting now (the live stream reconnected, for example). */
 export function flushStateQueue(): void {
   void queue?.flush();

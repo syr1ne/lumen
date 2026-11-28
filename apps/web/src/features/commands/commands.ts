@@ -16,7 +16,6 @@ import { confirmAction } from "../../components/Confirm";
 import { toast, toastError } from "../../components/Toasts";
 import { t } from "../../i18n";
 import { safeUrl } from "../../lib/html";
-import { leaveThisDevice } from "../../lib/notify";
 import {
   groupByDate,
   layout,
@@ -36,6 +35,7 @@ import {
   unreadOnly,
 } from "../../lib/prefs";
 import { undoLast } from "../../lib/undo";
+import { signOut } from "../auth/signOut";
 import { hiddenUnlocked } from "../hidden/lock";
 import { stepTab, stripTabs, tabPath, visibleCategories } from "../layout/categories";
 import { currentTab, type ReaderState } from "../layout/state";
@@ -282,13 +282,6 @@ export function useCommands(state: ReaderState, timeline: () => TimelineHandle |
     }
   };
 
-  const signOut = async () => {
-    await leaveThisDevice();
-    await unwrap(api.POST("/api/v1/auth/logout")).catch(() => {});
-    qc.clear();
-    navigate("/login", { replace: true });
-  };
-
   const view = (n: number) => () => navigate(`/view/${n}`);
   /** The strip's tabs: All, the shown categories, Hidden while unlocked. */
   const tabs = () => stripTabs(visibleCategories(), hiddenUnlocked());
@@ -512,7 +505,7 @@ export function useCommands(state: ReaderState, timeline: () => TimelineHandle |
       setTimeout(() => document.getElementById("toolbar-h")?.scrollIntoView({ block: "start" }), 50);
     },
     "app.data": () => navigate("/settings/library"),
-    "app.sign_out": () => void signOut(),
+    "app.sign_out": () => void signOut(qc, navigate),
     "app.help": () => setHelpOpen(!helpOpen()),
   };
 
