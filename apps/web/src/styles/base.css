@@ -22,11 +22,14 @@
   --ok: #0b7560;
   --scrim: rgb(0 0 0 / 0.32);
   --radius: 0;
-  --font:
-    "Inter Variable", "Inter", system-ui, -apple-system, "Segoe UI", "Hiragino Sans", "PingFang SC",
-    "Noto Sans CJK SC", sans-serif;
+  /* The default interface and reading fonts are the system's own; Inter and
+     the reading serifs are choices in Settings › Appearance. */
+  --system-font:
+    system-ui, -apple-system, "Segoe UI", Roboto, "Hiragino Sans", "PingFang SC", "Noto Sans CJK SC",
+    sans-serif;
+  --font: var(--system-font);
   --mono: "Geist Mono", ui-monospace, "SF Mono", Menlo, Consolas, monospace;
-  --reading: "Iowan Old Style", Charter, ui-serif, Georgia, "Hiragino Mincho ProN", "Songti SC", serif;
+  --reading: var(--system-font);
   /* Grid cells: the hit target of every button. */
   --cell: 44px;
   --cell-tall: 52px;
