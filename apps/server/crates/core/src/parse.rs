@@ -10,13 +10,16 @@ use serde::{Deserialize, Serialize};
 use url::Url;
 
 use crate::{
-    sanitize::{collapse_ws, extract_images, html_to_text, sanitize_html, truncate},
+    sanitize::{
+        collapse_ws, extract_images, extract_videos, html_to_text, sanitize_html, truncate,
+    },
     view::ViewType,
 };
 
 const DESCRIPTION_CHARS: usize = 400;
 const FEED_DESCRIPTION_CHARS: usize = 1000;
 const MAX_INLINE_IMAGES: usize = 12;
+const MAX_INLINE_VIDEOS: usize = 4;
 
 /// A parsed feed document.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -54,7 +57,7 @@ pub struct ParsedEntry {
     pub content_html: Option<String>,
     /// Milliseconds since the epoch; dates more than a day ahead become "now".
     pub published_at: Option<i64>,
-    /// Images and videos (Media RSS, inline images, artwork).
+    /// Images and videos (Media RSS, inline images and videos, artwork).
     pub media: Vec<Media>,
     /// Enclosures: podcast episodes, video files, torrents, transcripts.
     pub attachments: Vec<Attachment>,
@@ -297,7 +300,8 @@ pub fn parse_feed(body: &[u8], feed_url: &str) -> Result<ParsedFeed, ParseError>
 }
 
 /// One feed-rs entry → [`ParsedEntry`], with HTML sanitised against the
-/// entry's own URL (or the site) and inline images collected as media.
+/// entry's own URL (or the site) and inline images and videos collected as
+/// media.
 fn convert_entry(e: &model::Entry, site_base: Option<&Url>, now: i64) -> ParsedEntry {
     let url = pick_alternate(&e.links, site_base);
     let base = url
@@ -359,6 +363,27 @@ fn convert_entry(e: &model::Entry, site_base: Option<&Url>, now: i64) -> ParsedE
         for src in extract_images(html, MAX_INLINE_IMAGES) {
             if !media.iter().any(|m| m.url == src) {
                 media.push(Media::image(src));
+            }
+        }
+        // A video keeps its poster as the preview; a poster without a
+        // playable file is still the entry's picture.
+        for v in extract_videos(html, MAX_INLINE_VIDEOS) {
+            let item = match (v.src, v.poster) {
+                (Some(url), poster) => Media {
+                    kind: MediaKind::Video,
+                    url,
+                    mime: v.mime,
+                    width: None,
+                    height: None,
+                    preview_url: poster,
+                    duration_secs: None,
+                    blurhash: None,
+                },
+                (None, Some(poster)) => Media::image(poster),
+                (None, None) => continue,
+            };
+            if !media.iter().any(|m| m.url == item.url) {
+                media.push(item);
             }
         }
     }

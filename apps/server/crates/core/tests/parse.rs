@@ -251,3 +251,47 @@ fn empty_extension_elements_dont_break_a_feed() {
     assert_eq!(f.entries.len(), 1);
     assert_eq!(f.entries[0].title.as_deref(), Some("Episode 1"));
 }
+
+#[test]
+fn inline_videos_become_media() {
+    // RSSHub's Instagram reels: no `<img>`, only a `<video>` with a poster.
+    let xml = br#"<?xml version="1.0" encoding="UTF-8"?>
+<rss version="2.0"><channel><title>Reels</title><link>https://ig.example/</link>
+<item><title>Reel</title><link>https://ig.example/p/1</link><guid>1</guid>
+<description><![CDATA[<video controls preload="metadata" poster="/p1.jpg"><source src="/v1.mp4" type="video/mp4"></video>]]></description></item>
+<item><title>Poster only</title><link>https://ig.example/p/2</link><guid>2</guid>
+<description><![CDATA[<p>Hi</p><video poster="https://cdn.example/p2.jpg"></video>]]></description></item>
+<item><title>Both</title><link>https://ig.example/p/3</link><guid>3</guid>
+<description><![CDATA[<img src="https://cdn.example/a.jpg"><video src="https://cdn.example/v3.mp4" poster="https://cdn.example/a.jpg"></video><video poster="https://cdn.example/a.jpg"></video>]]></description></item>
+</channel></rss>"#;
+    let f = parse_feed(xml, "https://ig.example/feed").unwrap();
+
+    let reel = &f.entries[0].media;
+    assert_eq!(reel.len(), 1);
+    assert_eq!(reel[0].kind, MediaKind::Video);
+    assert_eq!(reel[0].url, "https://ig.example/v1.mp4");
+    assert_eq!(reel[0].mime.as_deref(), Some("video/mp4"));
+    assert_eq!(
+        reel[0].preview_url.as_deref(),
+        Some("https://ig.example/p1.jpg")
+    );
+
+    let poster = &f.entries[1].media;
+    assert_eq!(poster.len(), 1);
+    assert_eq!(poster[0].kind, MediaKind::Image);
+    assert_eq!(poster[0].url, "https://cdn.example/p2.jpg");
+
+    // The image first, then the video; the poster-only copy of the image is skipped.
+    let both: Vec<_> = f.entries[2]
+        .media
+        .iter()
+        .map(|m| (m.kind, m.url.as_str()))
+        .collect();
+    assert_eq!(
+        both,
+        vec![
+            (MediaKind::Image, "https://cdn.example/a.jpg"),
+            (MediaKind::Video, "https://cdn.example/v3.mp4"),
+        ]
+    );
+}
