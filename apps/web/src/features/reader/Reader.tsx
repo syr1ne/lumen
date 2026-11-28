@@ -24,6 +24,7 @@ import { copyMenu, openGallery, printArticle, shareEntry } from "./actions";
 import { type Heading, TOC_MIN } from "./extras";
 // In the main bundle: a lazy load would drop the first keys typed after ⌘F.
 import FindBar from "./FindBar";
+import { createFullText } from "./fullText";
 import { guardLink } from "./links";
 import { READER_TOOLS, shownTools } from "./tools";
 
@@ -76,15 +77,22 @@ export function Reader(props: { state: ReaderState; step: (delta: number) => voi
   const leadTools = createMemo(() => shownTools().filter((id) => WIDE.has(id)));
   const iconTools = createMemo(() => shownTools().filter((id) => !WIDE.has(id)));
   // Full text: shown instead of the feed's text once fetched; per opening.
-  const [showFull, setShowFull] = createSignal(false);
-  const [fullBusy, setFullBusy] = createSignal(false);
-  const [fullError, setFullError] = createSignal<string>();
+  const full = createFullText({
+    openId: () => props.state.selectedId(),
+    has: () => !!query.data?.content_full,
+    fetch: async (id) => {
+      const entry = await unwrap(api.POST("/api/v1/entries/{id}/fulltext", { params: { path: { id } } }));
+      qc.setQueryData(keys.entry(id), entry);
+    },
+    failed: (err) => t("reader.full_text_failed", { detail: errorText(err) }),
+  });
+  const showFull = full.shown;
+  const fullBusy = full.busy;
+  const fullError = full.error;
   createEffect(
     on(
       () => props.state.selectedId(),
       () => {
-        setShowFull(false);
-        setFullError(undefined);
         setTocOpen(false);
         setBarHidden(false);
       },
@@ -101,27 +109,11 @@ export function Reader(props: { state: ReaderState; step: (delta: number) => voi
       { inlineStyles: inlineStyles() },
     );
   });
-  const loadFull = async (id: number) => {
-    if (query.data?.content_full) {
-      setShowFull(true);
-      return;
-    }
-    setFullBusy(true);
-    setFullError(undefined);
-    try {
-      const entry = await unwrap(api.POST("/api/v1/entries/{id}/fulltext", { params: { path: { id } } }));
-      qc.setQueryData(keys.entry(id), entry);
-      setShowFull(true);
-    } catch (err) {
-      setFullError(t("reader.full_text_failed", { detail: errorText(err) }));
-    } finally {
-      setFullBusy(false);
-    }
-  };
+  const loadFull = (id: number) => full.load(id);
   const toggleFull = () => {
     const e = query.data;
     if (!e?.url || fullBusy()) return;
-    if (showFull()) setShowFull(false);
+    if (showFull()) full.setShown(false);
     else void loadFull(e.id);
   };
 
