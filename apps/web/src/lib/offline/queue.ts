@@ -105,8 +105,8 @@ export function classify(error: unknown): Verdict {
 /** Where the queue is kept (localStorage in the app, a variable in tests). */
 interface QueueStorage {
   read(): string | null;
-  /** Returns false when it couldn't be saved (blocked site data, quota). */
-  write(value: string | null): boolean | undefined | void;
+  /** Returns `false` when it couldn't be saved (blocked site data, quota). */
+  write(value: string | null): unknown;
 }
 
 export type Outcome = "sent" | "queued";
