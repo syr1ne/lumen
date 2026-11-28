@@ -2,7 +2,7 @@
 // JSON the server stores (lumen-core's Media / Attachment).
 
 import type { EntrySummary } from "../../api/client";
-import { isDesktop, shellSchemeBase } from "../../api/transport";
+import { isDesktop, shellSchemeBase, shellServerOrigin } from "../../api/transport";
 import { proxyImages, thumbsViaServer } from "../../lib/prefs";
 
 interface Media {
@@ -81,6 +81,22 @@ export function youtubeId(url: string | null | undefined): string | undefined {
   return id && /^[\w-]{6,20}$/.test(id) ? id : undefined;
 }
 
+/** The highest start time passed to the player (the server's `embed::MAX_START`). */
+const MAX_START = 999_999;
+
+/** A YouTube link's start time in seconds: `t=90`, `t=1m30s`, `start=90` (also after `#`). */
+export function youtubeStart(url: string | null | undefined): number | undefined {
+  const u = parse(url);
+  if (!u) return undefined;
+  const hash = new URLSearchParams(u.hash.slice(1));
+  const raw = u.searchParams.get("t") ?? u.searchParams.get("start") ?? hash.get("t") ?? hash.get("start");
+  const m = raw?.match(/^(?:(\d{1,3})h)?(?:(\d{1,4})m)?(?:(\d{1,6})s?)?$/);
+  if (!m) return undefined;
+  const [, h, min, sec] = m;
+  const s = Number(h ?? 0) * 3600 + Number(min ?? 0) * 60 + Number(sec ?? 0);
+  return s > 0 && s <= MAX_START ? s : undefined;
+}
+
 function parse(url: string | null | undefined): URL | undefined {
   if (!url) return undefined;
   try {
@@ -96,12 +112,37 @@ export function isShort(e: Pick<EntrySummary, "url">): boolean {
 }
 
 /**
+ * The desktop app's YouTube player: the server's `/embed/youtube/<id>`
+ * page, which frames the privacy-enhanced player. YouTube refuses to play
+ * without a referrer ("Error 153") and the app's `tauri://` page sends
+ * none; framed by the server's page, the player gets the server's origin.
+ * Undefined in browsers (they send one), or without a server or valid id.
+ */
+export function serverYoutubeEmbed(url: string | null | undefined, autoplay = false): string | undefined {
+  const server = shellServerOrigin();
+  const id = youtubeId(url);
+  if (!server || !id || !/^[\w-]{11}$/.test(id)) return undefined;
+  return `${server}/embed/youtube/${id}${youtubeParams(url, autoplay)}`;
+}
+
+function youtubeParams(url: string | null | undefined, autoplay: boolean): string {
+  const start = youtubeStart(url);
+  const params = [autoplay ? "autoplay=1" : "", start ? `start=${start}` : ""].filter(Boolean);
+  return params.length ? `?${params.join("&")}` : "";
+}
+
+/**
  * The privacy-friendly player address for a YouTube, Vimeo or Bilibili
- * link (hosts the sanitiser and the CSP allow), or `undefined`.
+ * link (hosts the sanitiser and the CSP allow), or `undefined`. YouTube in
+ * the desktop app plays through the server (`serverYoutubeEmbed`).
  */
 export function embedUrl(url: string | null | undefined, autoplay = false): string | undefined {
   const yt = youtubeId(url);
-  if (yt) return `https://www.youtube-nocookie.com/embed/${yt}${autoplay ? "?autoplay=1" : ""}`;
+  if (yt)
+    return (
+      serverYoutubeEmbed(url, autoplay) ??
+      `https://www.youtube-nocookie.com/embed/${yt}${youtubeParams(url, autoplay)}`
+    );
   const u = parse(url);
   if (!u || !/^https?:$/.test(u.protocol)) return undefined;
   const host = u.hostname.replace(/^www\./, "");
@@ -166,8 +207,11 @@ const VIDEO_FRAME =
 export function bodyHasVideo(html: string | null | undefined): boolean {
   if (!html) return false;
   if (/<video[\s>]/i.test(html)) return true;
+  // The desktop app's YouTube frames point at the server (`serverYoutubeEmbed`).
+  const server = shellServerOrigin();
   for (const m of html.matchAll(/<iframe\b[^>]*?\ssrc\s*=\s*["']([^"']+)["']/gi)) {
-    if (VIDEO_FRAME.test(m[1]?.replace(/&amp;/g, "&") ?? "")) return true;
+    const src = m[1]?.replace(/&amp;/g, "&") ?? "";
+    if (VIDEO_FRAME.test(src) || (server && src.startsWith(`${server}/embed/youtube/`))) return true;
   }
   return false;
 }

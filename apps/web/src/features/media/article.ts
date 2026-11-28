@@ -5,7 +5,7 @@
 import { safeUrl } from "../../lib/html";
 import { openExternal } from "../reader/links";
 import { openLightbox, type Slide } from "./gallery";
-import { imageSrc } from "./media";
+import { imageSrc, serverYoutubeEmbed } from "./media";
 
 /** Matches the server's sanitiser (lumen-core `IFRAME_SANDBOX`), for HTML stored before it. */
 const IFRAME_SANDBOX = "allow-scripts allow-same-origin allow-popups allow-presentation";
@@ -46,6 +46,14 @@ export function prepareHtml(html: string, opts: { inlineStyles?: boolean } = {})
   for (const frame of root.querySelectorAll("iframe")) {
     frame.setAttribute("sandbox", IFRAME_SANDBOX);
     frame.setAttribute("referrerpolicy", "strict-origin-when-cross-origin");
+    // The desktop app plays YouTube through the server's page; the player
+    // inside it asks for these, so this frame must allow them too.
+    const viaServer = serverYoutubeEmbed(frame.getAttribute("src"));
+    if (viaServer) {
+      frame.setAttribute("src", viaServer);
+      frame.setAttribute("allow", "autoplay; encrypted-media; picture-in-picture; fullscreen");
+      frame.setAttribute("allowfullscreen", "");
+    }
   }
   return tpl.innerHTML;
 }

@@ -8,7 +8,7 @@ import { saveBlob } from "../lib/save";
 import { desktop, exportName } from "./desktop";
 import { connectLiveEvents } from "./events";
 import { keys } from "./queries";
-import { defaultTransport, isDesktop } from "./transport";
+import { defaultTransport, isDesktop, setShellServer, shellServerOrigin } from "./transport";
 
 afterEach(() => clearMocks());
 
@@ -28,6 +28,22 @@ describe("inside the desktop shell", () => {
       "api_request",
       { request: { method: "GET", path: "/api/v1/library", headers: {}, body: null } },
     ]);
+  });
+
+  it("remembers the server's origin from the shell's state", async () => {
+    mockIPC((cmd) => (cmd === "desktop_state" ? { server_url: "https://reader.example.com:8443/" } : null));
+    try {
+      await desktop.state();
+      expect(shellServerOrigin()).toBe("https://reader.example.com:8443");
+      clearMocks();
+      // Browsers never use it.
+      expect(shellServerOrigin()).toBeUndefined();
+      mockIPC((cmd) => (cmd === "desktop_state" ? { server_url: null } : null));
+      await desktop.state();
+      expect(shellServerOrigin()).toBeUndefined();
+    } finally {
+      setShellServer(null);
+    }
   });
 
   it("calls the shell's commands", async () => {

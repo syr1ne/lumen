@@ -79,7 +79,7 @@ phase).
 | Social as in Folo: no reader column, one centred column of whole posts (author's picture or the feed's icon, picture grid, actions on hover); the full entry opens over the list | | ✅ |
 | Podcast player: resume on any device (synced position, "Played"), OS media keys and lock screen (Media Session), speed, volume and mute, skip amounts, download, buffering and error feedback, full-screen player, player commands and keys (`Space`, `Shift+←/→`) | ✅ | ✅ |
 | Transcripts: current line or full text, follow along, search within, copy | ✅ | ✅ |
-| Video: YouTube, Vimeo and Bilibili privacy embeds, video files and attachments, autoplay setting, no second player when the article embeds the video; the Videos view plays in the lightbox | | ✅ |
+| Video: YouTube, Vimeo and Bilibili privacy embeds (the desktop app plays YouTube through the server's `/embed/youtube/<id>`), video files and attachments, autoplay setting, no second player when the article embeds the video; the Videos view plays in the lightbox | | ✅ |
 | Lightbox: wheel, pinch and double-click zoom, pan, swipe, zoom keys, captions, open the entry or original, download (through the server), copy link, share, retry, video slides; Pictures browse the whole list | ✅ | ✅ |
 | Search (Postgres full text; Chinese and Japanese by substring), following the list on screen | ✅ | ✅ |
 | Rules (mark read, star, later, hide, notify, rewrite, fetch full text, open the website) | ✅ | ✅ |

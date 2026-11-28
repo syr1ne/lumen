@@ -5,7 +5,7 @@
 import { createQuery } from "@tanstack/solid-query";
 import { t } from "../i18n";
 import { keys } from "./queries";
-import { isDesktop, shellInvoke } from "./transport";
+import { isDesktop, setShellServer, shellInvoke } from "./transport";
 
 interface DesktopState {
   version: string;
@@ -94,7 +94,11 @@ function invoke<T>(
 }
 
 export const desktop = {
-  state: () => invoke<DesktopState>("desktop_state"),
+  state: () =>
+    invoke<DesktopState>("desktop_state").then((s) => {
+      setShellServer(s.server_url);
+      return s;
+    }),
   /** Checks the server and remembers it; returns its meta document. */
   connect: (url: string) => invoke<unknown>("connect_server", { url }),
   disconnect: () => invoke<void>("disconnect_server"),

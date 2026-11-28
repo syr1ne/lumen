@@ -59,6 +59,27 @@ export function shellSchemeBase(scheme: string): string | undefined {
   return windows ? `http://${scheme}.localhost/` : `${scheme}://localhost/`;
 }
 
+let serverOrigin: string | undefined;
+
+/**
+ * Remembers the desktop shell's server (from `desktop_state`), so code that
+ * builds addresses synchronously can reach it. Switching servers reloads
+ * the page.
+ */
+export function setShellServer(url: string | null | undefined): void {
+  try {
+    const u = url ? new URL(url) : undefined;
+    serverOrigin = u && /^https?:$/.test(u.protocol) ? u.origin : undefined;
+  } catch {
+    serverOrigin = undefined;
+  }
+}
+
+/** The desktop shell's server origin (`https://reader.example.com`); undefined in browsers. */
+export function shellServerOrigin(): string | undefined {
+  return isDesktop() ? serverOrigin : undefined;
+}
+
 const browserTransport: Transport = (request) => fetch(new Request(request, { credentials: "same-origin" }));
 
 /** A transport that sends every request through the desktop shell. */

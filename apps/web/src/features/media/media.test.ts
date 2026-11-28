@@ -1,5 +1,6 @@
 import { clearMocks, mockConvertFileSrc, mockIPC } from "@tauri-apps/api/mocks";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
+import { setShellServer } from "../../api/transport";
 import { escapeHtml, safeUrl, textParagraph } from "../../lib/html";
 import { setProxyImages, setThumbsViaServer } from "../../lib/prefs";
 import { articleSlides, prepareHtml } from "./article";
@@ -18,12 +19,14 @@ import {
   proxyBase,
   readerGallery,
   retryWithoutThumb,
+  serverYoutubeEmbed,
   snapWidth,
   thumbnailOf,
   thumbSrc,
   videoDurationOf,
   videoOf,
   youtubeId,
+  youtubeStart,
 } from "./media";
 
 describe("youtubeId", () => {
@@ -472,5 +475,98 @@ describe("in the desktop app", () => {
     expect(t.tried[1]).toBe(`lumen-image://localhost/?url=${enc}`);
     expect(t.broken()).toBe(true);
     t.img.remove();
+  });
+});
+
+describe("YouTube in the desktop app", () => {
+  // The app's tauri:// page sends no referrer and YouTube's player refuses
+  // to start without one (Error 153): the server's page frames it (lu-nv7).
+  const server = "https://reader.example.com:8443";
+  const desktop = (url: string | null = `${server}/`) => {
+    mockIPC(() => null);
+    setShellServer(url);
+  };
+  afterEach(() => {
+    clearMocks();
+    setShellServer(null);
+  });
+
+  it("reads start times", () => {
+    expect(youtubeStart("https://youtu.be/dQw4w9WgXcQ?t=90")).toBe(90);
+    expect(youtubeStart("https://youtu.be/dQw4w9WgXcQ?t=90s")).toBe(90);
+    expect(youtubeStart("https://www.youtube.com/watch?v=dQw4w9WgXcQ&t=1h2m3s")).toBe(3723);
+    expect(youtubeStart("https://www.youtube.com/watch?v=dQw4w9WgXcQ#t=1m30s")).toBe(90);
+    expect(youtubeStart("https://www.youtube.com/embed/dQw4w9WgXcQ?start=30")).toBe(30);
+    expect(youtubeStart("https://youtu.be/dQw4w9WgXcQ")).toBeUndefined();
+    expect(youtubeStart("https://youtu.be/dQw4w9WgXcQ?t=0")).toBeUndefined();
+    expect(youtubeStart("https://youtu.be/dQw4w9WgXcQ?t=abc")).toBeUndefined();
+    expect(youtubeStart("https://youtu.be/dQw4w9WgXcQ?t=9999999")).toBeUndefined();
+  });
+
+  it("browsers keep the direct player", () => {
+    setShellServer(`${server}/`);
+    expect(serverYoutubeEmbed("https://youtu.be/dQw4w9WgXcQ")).toBeUndefined();
+    expect(embedUrl("https://youtu.be/dQw4w9WgXcQ", true)).toBe(
+      "https://www.youtube-nocookie.com/embed/dQw4w9WgXcQ?autoplay=1",
+    );
+    expect(embedUrl("https://youtu.be/dQw4w9WgXcQ?t=42")).toBe(
+      "https://www.youtube-nocookie.com/embed/dQw4w9WgXcQ?start=42",
+    );
+  });
+
+  it("plays through the server's page", () => {
+    desktop();
+    expect(embedUrl("https://www.youtube.com/watch?v=dQw4w9WgXcQ")).toBe(
+      `${server}/embed/youtube/dQw4w9WgXcQ`,
+    );
+    expect(embedUrl("https://youtu.be/dQw4w9WgXcQ?t=1m5s", true)).toBe(
+      `${server}/embed/youtube/dQw4w9WgXcQ?autoplay=1&start=65`,
+    );
+    expect(
+      videoOf({ url: "https://www.youtube.com/shorts/abcDEF12345", media: [] } as unknown as Parameters<
+        typeof videoOf
+      >[0]),
+    ).toEqual({ embed: `${server}/embed/youtube/abcDEF12345` });
+    // Other players are untouched.
+    expect(embedUrl("https://vimeo.com/76979871")).toBe("https://player.vimeo.com/video/76979871?dnt=1");
+  });
+
+  it("falls back to the direct player without a server or a server-sized id", () => {
+    desktop(null);
+    expect(embedUrl("https://youtu.be/dQw4w9WgXcQ")).toBe(
+      "https://www.youtube-nocookie.com/embed/dQw4w9WgXcQ",
+    );
+    desktop();
+    // The server takes exactly 11 characters.
+    expect(embedUrl("https://youtu.be/abcdefg")).toBe("https://www.youtube-nocookie.com/embed/abcdefg");
+    desktop("not a url");
+    expect(serverYoutubeEmbed("https://youtu.be/dQw4w9WgXcQ")).toBeUndefined();
+  });
+
+  it("rewrites YouTube frames in feed HTML, keeping their start", () => {
+    desktop();
+    const out = prepareHtml(
+      '<iframe src="https://www.youtube.com/embed/dQw4w9WgXcQ?start=30&amp;autoplay=1"></iframe>' +
+        '<iframe src="https://player.vimeo.com/video/1"></iframe>',
+    );
+    const [yt, vimeo] = new DOMParser().parseFromString(out, "text/html").querySelectorAll("iframe");
+    expect(yt?.getAttribute("src")).toBe(`${server}/embed/youtube/dQw4w9WgXcQ?start=30`);
+    expect(yt?.getAttribute("allow")).toBe("autoplay; encrypted-media; picture-in-picture; fullscreen");
+    expect(yt?.hasAttribute("allowfullscreen")).toBe(true);
+    expect(yt?.getAttribute("sandbox")).toBe(
+      "allow-scripts allow-same-origin allow-popups allow-presentation",
+    );
+    expect(yt?.getAttribute("referrerpolicy")).toBe("strict-origin-when-cross-origin");
+    expect(vimeo?.getAttribute("src")).toBe("https://player.vimeo.com/video/1");
+    expect(vimeo?.hasAttribute("allow")).toBe(false);
+    // The reader doesn't add a second player above it.
+    expect(bodyHasVideo(out)).toBe(true);
+  });
+
+  it("leaves feed HTML alone in browsers", () => {
+    setShellServer(`${server}/`);
+    const out = prepareHtml('<iframe src="https://www.youtube.com/embed/dQw4w9WgXcQ"></iframe>');
+    expect(out).toContain('src="https://www.youtube.com/embed/dQw4w9WgXcQ"');
+    expect(bodyHasVideo(`<iframe src="${server}/embed/youtube/dQw4w9WgXcQ"></iframe>`)).toBe(false);
   });
 });
