@@ -349,3 +349,41 @@ async fn the_timeout_covers_every_redirect_hop() {
             .is_ok()
     );
 }
+
+/// Discovery probes a dozen common feed paths at once and reads only the
+/// start of each answer: a site can't make one discovery hold a dozen
+/// full-size bodies (and a large feed is still found).
+#[tokio::test]
+async fn discovery_probes_read_only_the_start() {
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/"))
+        .respond_with(ResponseTemplate::new(200).set_body_raw(
+            "<html><head><title>No links</title></head><body>hi</body></html>",
+            "text/html",
+        ))
+        .mount(&server)
+        .await;
+    let mut huge =
+        String::from(r#"<?xml version="1.0"?><rss version="2.0"><channel><title>Big</title>"#);
+    huge.push_str(&" ".repeat(lumen_core::fetch::MAX_BODY_BYTES + 1024));
+    Mock::given(method("GET"))
+        .and(path("/feed"))
+        .respond_with(ResponseTemplate::new(200).set_body_raw(huge, "application/rss+xml"))
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .respond_with(ResponseTemplate::new(404))
+        .mount(&server)
+        .await;
+    let f = Fetcher::new(
+        &FetchSettings::default(),
+        Guard::new(PrivateNetworks::Block, ["127.0.0.1"]),
+    )
+    .unwrap();
+    let found = lumen_core::discover::discover(&f, &format!("{}/", server.uri()))
+        .await
+        .unwrap();
+    let urls: Vec<&str> = found.iter().map(|c| c.url.as_str()).collect();
+    assert_eq!(urls, [format!("{}/feed", server.uri())]);
+}

@@ -163,6 +163,8 @@ struct RequestOptions<'a> {
     accept: &'a str,
     max_bytes: usize,
     timeout: Option<Duration>,
+    /// Keep the first `max_bytes` of a longer body instead of failing.
+    truncate: bool,
 }
 
 impl Fetcher {
@@ -240,6 +242,7 @@ impl Fetcher {
                 accept: FEED_ACCEPT,
                 max_bytes: MAX_BODY_BYTES,
                 timeout: None,
+                truncate: false,
             },
         )
         .await
@@ -260,6 +263,7 @@ impl Fetcher {
                 accept: PAGE_ACCEPT,
                 max_bytes,
                 timeout: None,
+                truncate: false,
             },
         )
         .await
@@ -282,10 +286,37 @@ impl Fetcher {
                     accept: "*/*",
                     max_bytes,
                     timeout,
+                    truncate: false,
                 },
             )
             .await?;
         match outcome {
+            FetchOutcome::Fetched(f) => Ok(f),
+            FetchOutcome::NotModified { .. } => Err(FetchError::Status {
+                status: StatusCode::NOT_MODIFIED,
+                retry_after: None,
+            }),
+        }
+    }
+
+    /// The first `max_bytes` of a feed address's response (the rest is
+    /// never read): enough to tell whether it is a feed. Discovery probes
+    /// many addresses at once, and each could otherwise send up to
+    /// [`MAX_BODY_BYTES`].
+    pub(crate) async fn sniff(&self, url: &str, max_bytes: usize) -> Result<Fetched, FetchError> {
+        match self
+            .request(
+                url,
+                RequestOptions {
+                    validators: None,
+                    accept: FEED_ACCEPT,
+                    max_bytes,
+                    timeout: None,
+                    truncate: true,
+                },
+            )
+            .await?
+        {
             FetchOutcome::Fetched(f) => Ok(f),
             FetchOutcome::NotModified { .. } => Err(FetchError::Status {
                 status: StatusCode::NOT_MODIFIED,
@@ -387,7 +418,7 @@ impl Fetcher {
             });
         }
         let final_url = resp.url().to_string();
-        let body = read_body(resp, opts.max_bytes).await?;
+        let body = read_body(resp, opts.max_bytes, opts.truncate).await?;
         let header_str = |h: header::HeaderName| {
             headers
                 .get(h)
@@ -406,20 +437,30 @@ impl Fetcher {
     }
 }
 
-/// Read the whole body, failing as soon as it exceeds `max` bytes.
-async fn read_body(mut resp: reqwest::Response, max: usize) -> Result<Bytes, FetchError> {
+/// Read the whole body, failing as soon as it exceeds `max` bytes (or, with
+/// `truncate`, keeping the first `max` bytes and dropping the rest).
+async fn read_body(
+    mut resp: reqwest::Response,
+    max: usize,
+    truncate: bool,
+) -> Result<Bytes, FetchError> {
     let too_large = FetchError::TooLarge {
         limit_mb: max / 1024 / 1024,
     };
-    if resp
-        .content_length()
-        .is_some_and(|l| usize::try_from(l).map_or(true, |l| l > max))
+    if !truncate
+        && resp
+            .content_length()
+            .is_some_and(|l| usize::try_from(l).map_or(true, |l| l > max))
     {
         return Err(too_large);
     }
     let mut body = BytesMut::new();
     while let Some(chunk) = resp.chunk().await? {
         if body.len() + chunk.len() > max {
+            if truncate {
+                body.extend_from_slice(&chunk[..max - body.len()]);
+                break;
+            }
             return Err(too_large);
         }
         body.extend_from_slice(&chunk);

@@ -151,14 +151,18 @@ fn links_in_html(html: &str, base: &Url) -> (Vec<Candidate>, Option<String>) {
     (out, title)
 }
 
-/// Try [`COMMON_PATHS`] on the page's site, in parallel.
+/// Bytes of each probe read: [`looks_like_feed`] looks at the first 2 KB.
+const PROBE_BYTES: usize = 4096;
+
+/// Try [`COMMON_PATHS`] on the page's site, in parallel, reading only the
+/// start of each answer.
 async fn probe_common_paths(fetcher: &Fetcher, base: &Url) -> Vec<Candidate> {
     let probes = COMMON_PATHS
         .iter()
         .filter_map(|p| base.join(p).ok())
         .map(|u| async move {
-            match fetcher.fetch(u.as_str(), &Validators::default()).await {
-                Ok(FetchOutcome::Fetched(f)) if looks_like_feed(&f.body) => Some(f.final_url),
+            match fetcher.sniff(u.as_str(), PROBE_BYTES).await {
+                Ok(f) if looks_like_feed(&f.body) => Some(f.final_url),
                 _ => None,
             }
         });
