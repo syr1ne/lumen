@@ -217,8 +217,10 @@ never decides.
   locked. `POST /account/hidden/lock`, signing out or revoking the session
   end it. Each change sends `hidden_changed`.
 - **Locked:** the library, entries (search, starred, read later, history),
-  single entries and their highlights, playback, full text and transcript
-  (404), mark-read, stats, refresh, playback and highlight listings, the
+  single entries and their highlights (also changing or deleting one by its
+  id), playback, full text, transcript and the rule editor's test on one
+  entry (404), hiding entries, mark-read, stats, refresh, playback and
+  highlight listings, the
   OPML and data exports, the OPML and feed previews, and changes to hidden
   feeds or folders (404) all leave them out. `CurrentUser::hidden_unlocked`
   carries the state; `lumen-api::hidden` has the checks and

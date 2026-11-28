@@ -216,6 +216,16 @@ impl Store {
         })
     }
 
+    /// The entry a highlight of the user's is on.
+    pub async fn highlight_entry_id(&self, user_id: i64, id: i64) -> StoreResult<i64> {
+        sqlx::query_scalar("SELECT entry_id FROM highlights WHERE id = $2 AND user_id = $1")
+            .bind(user_id)
+            .bind(id)
+            .fetch_optional(&self.pool)
+            .await?
+            .ok_or(StoreError::NotFound)
+    }
+
     /// Changes a highlight's colour or note.
     pub async fn update_highlight(
         &self,

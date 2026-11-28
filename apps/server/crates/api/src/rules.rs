@@ -50,6 +50,7 @@ use crate::{
     auth::CurrentUser,
     error::{ApiError, ApiResult, ErrorBody},
     events::Event,
+    hidden::ensure_entry_visible,
 };
 
 /// Entries "run on existing" looks at, newest first.
@@ -780,6 +781,8 @@ pub async fn test_rule(
 ) -> ApiResult<Json<RuleTestResult>> {
     let rule = CompiledRule::preview(0, body.scope, &body.conditions, body.actions)
         .map_err(|e| ApiError::invalid(e.0))?;
+    // The preview shows the entry's text: a hidden feed's only while unlocked.
+    ensure_entry_visible(&s, &me, body.entry_id).await?;
     let mut entry = s.store.entry(me.id, body.entry_id).await?;
     let src = s
         .store
