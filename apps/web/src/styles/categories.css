@@ -1,6 +1,7 @@
 /* ── Categories, hidden feeds, full-width Social, Pictures, Videos (ADR 0018)
    The sidebar's category groups look like its section headers (mono,
-   uppercase, a hairline above) and open and close like folders. The tab
+   uppercase, a hairline above) and open and close like folders; their
+   folders are smaller and indented beneath them. The tab
    strip ends with Hidden and its lock while unlocked, or a lock cell. In
    Pictures and Videos the grid takes the timeline's and the reader's
    columns. Logical properties only: the layout mirrors with the sidebar. */
@@ -8,25 +9,34 @@
 .category-groups {
   margin-top: 0;
 }
+/* A category's folders and feeds sit one step in, under its name, so the
+   folders read as its subcategories. */
 .category-group > .tree {
-  padding-inline-start: 0;
+  padding-inline-start: 18px;
 }
+/* The category takes a row's size (14 px, 38 px tall) and its folders take
+   the section header's (11 px, 36 px): the sizes are swapped so the
+   category is the bigger, outer level. */
 .category-head {
   justify-content: flex-start;
   gap: 0;
+  min-height: 38px;
   padding-inline: 0 6px;
+  color: var(--muted);
+  font-size: 14px;
+  letter-spacing: 0.06em;
 }
 .category-head > .twisty {
-  height: 36px;
+  height: 38px;
 }
 .group-link {
   flex: 1;
   min-width: 0;
   display: flex;
   align-items: center;
-  gap: 8px;
-  min-height: 36px;
-  padding-inline: 2px 12px;
+  gap: 10px;
+  min-height: 38px;
+  padding-inline: 4px 18px;
   color: inherit;
   font: inherit;
   letter-spacing: inherit;
@@ -47,6 +57,29 @@
 }
 .group-link .count {
   margin-inline-start: auto;
+}
+.group-link > .icon {
+  width: 16px;
+  height: 16px;
+}
+.category-group .tree-row > .nav-item.folder {
+  min-height: 36px;
+  font-size: 11px;
+}
+.category-group .tree-row:has(> .nav-item.folder) > .twisty,
+.category-group .tree-row:has(> .nav-item.folder) > .row-action {
+  height: 36px;
+}
+.category-group .nav-item.folder .folder-icon {
+  width: 14px;
+  height: 14px;
+}
+.category-group .nav-item.folder .folder-icon .icon {
+  width: 14px;
+  height: 14px;
+}
+.category-group .nav-item.folder .folder-emoji {
+  font-size: 12px;
 }
 
 /* The strip's lock: a square cell at its end. */
