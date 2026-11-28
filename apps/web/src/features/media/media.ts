@@ -2,7 +2,7 @@
 // JSON the server stores (lumen-core's Media / Attachment).
 
 import type { EntrySummary } from "../../api/client";
-import { isDesktop } from "../../api/transport";
+import { isDesktop, shellSchemeBase } from "../../api/transport";
 import { proxyImages, thumbsViaServer } from "../../lib/prefs";
 
 interface Media {
@@ -187,16 +187,50 @@ export function hasTranscript(e: { attachments: unknown }): boolean {
   return attachmentsOf(e).some((a) => a.rel === "transcript");
 }
 
+/** The server's image proxy (signed-in only: browsers send the session cookie). */
+const PROXY_PATH = "/api/v1/proxy/image";
+
+/**
+ * The desktop shell's URI scheme for pictures: it loads them through the
+ * same proxy with the device token (apps/desktop `images.rs`), which an
+ * `<img>` from the app's page can't carry.
+ */
+export const IMAGE_SCHEME = "lumen-image";
+
+/**
+ * Where an `<img>` reaches the image proxy: `/api/v1/proxy/image` in
+ * browsers; in the desktop app, the shell's `lumen-image://localhost/`
+ * (`http://lumen-image.localhost/` on Windows).
+ */
+export function proxyBase(): string {
+  return shellSchemeBase(IMAGE_SCHEME) ?? PROXY_PATH;
+}
+
+/** A picture through the image proxy; with `w`, a thumbnail that wide. */
+export function proxiedSrc(url: string, w?: number): string {
+  return `${proxyBase()}?url=${encodeURIComponent(url)}${w ? `&w=${w}` : ""}`;
+}
+
+/** Is this address the image proxy's (the picture already went through the server)? */
+function isProxied(src: string): boolean {
+  try {
+    return src.startsWith(new URL(proxyBase(), document.baseURI).href);
+  } catch {
+    return false;
+  }
+}
+
 /**
  * The address to load an image from: through the server when people ask
- * for it, or for `http:` images on an `https:` page (browsers block those).
- * The desktop app loads images directly.
+ * for it, or for `http:` images on an `https:` page (browsers block those;
+ * the desktop app's CSP allows pictures only over `https:`).
  */
 export function imageSrc(url: string): string {
-  if (isDesktop() || !/^https?:/i.test(url)) return url;
+  if (!/^https?:/i.test(url)) return url;
   const insecure =
-    url.startsWith("http:") && typeof location !== "undefined" && location.protocol === "https:";
-  return proxyImages() || insecure ? `/api/v1/proxy/image?url=${encodeURIComponent(url)}` : url;
+    /^http:/i.test(url) &&
+    (isDesktop() || (typeof location !== "undefined" && location.protocol === "https:"));
+  return proxyImages() || insecure ? proxiedSrc(url) : url;
 }
 
 /** The widths the server makes thumbnails at (lumen-api `thumbnail::WIDTHS`). */
@@ -212,23 +246,25 @@ export function snapWidth(px: number): number {
  * The address of a picture shown `cssWidth` pixels wide in a tile, card or
  * list: a thumbnail the server makes (downscaled, cached; so image hosts
  * don't see the reader's address either), unless that is turned off. The
- * desktop app loads pictures directly (its requests carry no cookie).
- * Full-size views use `imageSrc`.
+ * desktop app asks through its `lumen-image:` scheme. Full-size views use
+ * `imageSrc`.
  */
 export function thumbSrc(url: string, cssWidth: number): string {
-  if (!thumbsViaServer() || isDesktop() || !/^https?:/i.test(url)) return imageSrc(url);
+  if (!thumbsViaServer() || !/^https?:/i.test(url)) return imageSrc(url);
   const dpr = typeof devicePixelRatio === "number" && devicePixelRatio > 0 ? devicePixelRatio : 1;
-  const w = snapWidth(Math.ceil(Math.max(1, cssWidth) * dpr));
-  return `/api/v1/proxy/image?url=${encodeURIComponent(url)}&w=${w}`;
+  return proxiedSrc(url, snapWidth(Math.ceil(Math.max(1, cssWidth) * dpr)));
 }
 
 /**
  * For a picture's `error` event: when a thumbnail failed (the server
  * couldn't fetch it, or it isn't a raster image), tries the picture the
- * usual way once, and returns true. False: it failed for good.
+ * usual way once, and returns true. False: it failed for good. With the
+ * fallback below, a picture tries at most three addresses: the thumbnail,
+ * the original, the original through the server.
  */
 export function retryWithoutThumb(img: HTMLImageElement, url: string): boolean {
-  if (img.dataset.thumbRetried) return false;
+  // The fallback already went from the original to the server: nothing left.
+  if (img.dataset.thumbRetried || img.dataset.proxyRetried) return false;
   img.dataset.thumbRetried = "1";
   const next = imageSrc(url);
   if (img.getAttribute("src") === next) return false;
@@ -243,17 +279,17 @@ export function retryWithoutThumb(img: HTMLImageElement, url: string): boolean {
  * load) or check the referrer; the server's fetch isn't bound by either.
  * One listener covers article text, galleries and tiles. It runs while the
  * event is still on its way to the picture, so a component that hides
- * broken pictures only hears about the second failure. Not in the desktop
- * app: its requests carry no cookie for the server.
+ * broken pictures only hears about the second failure. The desktop app
+ * retries through its `lumen-image:` scheme.
  */
 export function installImageFallback(doc: Document = document): void {
-  if (isDesktop()) return;
   doc.addEventListener(
     "error",
     (e) => {
       const img = e.target;
       if (!(img instanceof HTMLImageElement) || img.dataset.proxyRetried) return;
       const src = img.currentSrc || img.src;
+      if (isProxied(src)) return;
       let url: URL;
       try {
         url = new URL(src);
@@ -264,7 +300,7 @@ export function installImageFallback(doc: Document = document): void {
       img.dataset.proxyRetried = "1";
       e.stopPropagation();
       img.removeAttribute("srcset");
-      img.src = `/api/v1/proxy/image?url=${encodeURIComponent(url.href)}`;
+      img.src = proxiedSrc(url.href);
     },
     true,
   );
