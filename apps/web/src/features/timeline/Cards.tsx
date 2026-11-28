@@ -114,7 +114,7 @@ function Meta(props: { entry: EntrySummary; hideFeed?: boolean }) {
  * logo, with a play / pause badge); Notifications are compact (feed icon,
  * title, time at the end; legacy views.rs:140-179).
  */
-export function Row(props: CardProps & { audio?: boolean; compact?: boolean }) {
+function Row(props: CardProps & { audio?: boolean; compact?: boolean }) {
   const qc = useQueryClient();
   const thumb = () => thumbnailOf(props.entry);
   const feedImage = () => feedImageOf(qc, props.entry);
@@ -262,7 +262,7 @@ const expanded = new Set<number>();
  * Social (as in Folo): who posted and when, the whole post and its pictures,
  * read in one column; the actions show on hover (always on touch screens).
  */
-export function SocialCard(props: CardProps) {
+function SocialCard(props: CardProps) {
   const qc = useQueryClient();
   // The author's picture, else the feed's (as in Folo), else an initial.
   const [avatarBroken, setAvatarBroken] = createSignal<ReadonlySet<string>>(new Set());
@@ -435,7 +435,7 @@ export function SocialCard(props: CardProps) {
  * click opens all of them full size. In masonry the picture keeps its shape;
  * in the grid it is cropped square.
  */
-export function PictureTile(props: CardProps) {
+function PictureTile(props: CardProps) {
   const media = () => imagesOf(props.entry);
   const images = () => media().map((m) => m.url);
   const thumb = () => thumbnailOf(props.entry);
@@ -506,7 +506,7 @@ export function PictureTile(props: CardProps) {
  * Videos: a 16:9 poster that plays the list's videos in the lightbox, and
  * the title, which opens the entry.
  */
-export function VideoTile(props: CardProps) {
+function VideoTile(props: CardProps) {
   const thumb = () => thumbnailOf(props.entry);
   const playable = () => !!videoOf(props.entry);
   const duration = () => videoDurationOf(props.entry);
