@@ -1,6 +1,17 @@
 import { describe, expect, it } from "vitest";
 import type { Folder, Library, Subscription } from "../../api/client";
-import { applyMoves, dragItems, dragText, dropAt, type Move, planDrop, spread, zoneAt } from "./dnd";
+import {
+  applyMoves,
+  dragItems,
+  dragText,
+  dropAt,
+  invertMoves,
+  type Move,
+  movedToCategory,
+  planDrop,
+  spread,
+  zoneAt,
+} from "./dnd";
 import { buildTree } from "./tree";
 
 const sub = (id: number, over: Partial<Subscription> = {}): Subscription => ({
@@ -137,21 +148,60 @@ describe("planDrop", () => {
     expect(planDrop(library, ["s2"], { kind: "after", row: "s2" })).toEqual({ ok: false, reason: "self" });
   });
 
-  it("refuses another category's folder or top level, like the Move dialog", () => {
-    expect(planDrop(library, ["s1"], { kind: "into", folder: 5 })).toEqual({ ok: false, reason: "category" });
-    expect(planDrop(library, ["s6"], { kind: "before", row: "s1" })).toEqual({
-      ok: false,
-      reason: "category",
-    });
-    expect(planDrop(library, ["s6"], { kind: "into", folder: null, category: 0 })).toEqual({
-      ok: false,
-      reason: "category",
-    });
+  it("moves into another category's folder, row or top level, taking its category (ADR 0021)", () => {
+    expect(moves({ kind: "into", folder: 5 }, ["s1"])).toEqual([{ key: "s1", parent: 5, category: 2 }]);
+    // Next to an article: placed among the articles, as an article.
+    expect(moves({ kind: "before", row: "s1" }, ["s6"])).toEqual([
+      { key: "s6", parent: null, sortOrder: 0, category: 0 },
+    ]);
+    // On a category's header: its top level; already at the top level, only the category changes.
+    expect(moves({ kind: "into", folder: null, category: 0 }, ["s6"])).toEqual([
+      { key: "s6", parent: null, category: 0 },
+    ]);
+    // A folder goes with everything inside (the server moves the subtree).
+    expect(moves({ kind: "into", folder: 5 }, ["f1", "s4"])).toEqual([{ key: "f1", parent: 5, category: 2 }]);
     // The top level without a category (the drop zone at the end): each row's own.
     expect(planDrop(library, ["s6", "s4"], { kind: "into", folder: null })).toEqual({
       ok: true,
       moves: [{ key: "s4", parent: null }],
     });
+  });
+
+  it("shows a folder's new category on its subfolders and feeds at once", () => {
+    const after = applyMoves(library, [{ key: "f1", parent: 5, category: 2 }]);
+    const cat = (id: number) => after.folders.find((f) => f.id === id)?.category;
+    expect([cat(1), cat(2), cat(3), cat(4)]).toEqual([2, 2, 2, 0]);
+    expect(after.folders.find((f) => f.id === 1)?.parent_id).toBe(5);
+    expect(after.subscriptions.find((s) => s.id === 4)?.view_type).toBe(2);
+    expect(after.subscriptions.find((s) => s.id === 1)?.view_type).toBe(0);
+    const feed = applyMoves(library, [{ key: "s1", parent: 5, category: 2 }]).subscriptions[0];
+    expect([feed?.folder_id, feed?.view_type]).toEqual([5, 2]);
+  });
+
+  it("undoes a drop: each row back to its folder, place and category", () => {
+    expect(invertMoves(library, [{ key: "f1", parent: 5, category: 2 }])).toEqual([
+      { key: "f1", parent: null, category: 0 },
+    ]);
+    expect(invertMoves(library, [{ key: "s6", parent: null, sortOrder: 0, category: 0 }])).toEqual([
+      { key: "s6", parent: null, sortOrder: 6, category: 2 },
+    ]);
+    // Last move first; a sort-only move gets its sort value back.
+    expect(
+      invertMoves(library, [
+        { key: "s3", sortOrder: 1.5 },
+        { key: "s2", parent: 1 },
+      ]),
+    ).toEqual([
+      { key: "s2", parent: null },
+      { key: "s3", sortOrder: 3 },
+    ]);
+    expect(movedToCategory([{ key: "s3", sortOrder: 1 }])).toBeUndefined();
+    expect(
+      movedToCategory([
+        { key: "s3", sortOrder: 1 },
+        { key: "f1", parent: 5, category: 2 },
+      ]),
+    ).toBe(2);
   });
 
   it("puts a feed halfway between its new neighbours", () => {

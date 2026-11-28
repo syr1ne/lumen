@@ -35,14 +35,15 @@ phase).
 | OPML import / export with nested folders | ✅ | ✅ |
 | OPML import preview: choose feeds (all / none / per folder / matching), followed and repeated feeds marked; import from a file or an address | ✅ | ✅ |
 | OPML export options: one folder, nested / per view / no folders, `rsshub://` or full addresses | ✅ | ✅ |
-| Nested folders, rename, move, reorder | ✅ | ✅ (move and reorder by drag, or Move to…) |
+| Nested folders, rename, move, reorder | ✅ | ✅ (move and reorder by drag, or Move to…; a folder opens and closes from its name, its icon drawn open or closed) |
+| Drag a feed or folder into another category on Everything (a folder with everything inside), with Undo ([ADR 0021](ADR/0021-tabs-and-collections.md)) | ✅ | ✅ |
 | Shared feeds (fetched once for all followers) | ✅ | |
 | Adaptive refresh, ETag / Last-Modified, backoff, per-host limits | ✅ | |
 | Manual refresh: a feed, a folder, everything (list button and `r`); re-fetch ignoring caches with the result ("3 new entries", "up to date" or the error) | ✅ | ✅ |
 | Feed settings: refresh interval, pause, full text on arrival (folders hand them down) | ✅ | ✅ |
-| Categories (ADR 0018): the six views are categories; the tab strip is Everything, the categories (order and visibility in Settings › Appearance; a hidden category is hidden everywhere), then Hidden while unlocked; choosing a feed or folder shows its category's tab | ✅ | ✅ |
+| Categories (ADR 0018): the six views are categories; the tab strip is Everything, the categories (order and visibility in Settings › Appearance; a hidden category is hidden everywhere), then Hidden while unlocked; choosing a feed or folder keeps the tab when it holds it (Everything holds all; ADR 0021) | ✅ | ✅ |
 | Tab × collection ([ADR 0021](ADR/0021-tabs-and-collections.md)): the tab picks the category, the sidebar's All, Starred, Read later, History and Highlights pick the collection (Starred on Articles is the starred articles, on Everything every starred entry; `/view/0/starred`); switching tabs keeps the collection, and a category's collections use its layout | ✅ | ✅ |
-| Sidebar category groups: collapsible, with unread counts, holding the category's folders and feeds; Everything lists every group, a category tab only its own; expand / collapse all and New folder on every tab | | ✅ |
+| Sidebar category groups: collapsible, with unread counts, holding the category's folders and feeds; Everything lists every group under its header, a category tab only its own folders and feeds (the tab names it, so no header); expand / collapse all and New folder on every tab | | ✅ |
 | Folders belong to one category and hold only its feeds (subfolders inherit; enforced by the database, 422 otherwise); changing a feed's category moves it out of a folder of another; a top folder's category change takes its feeds along | ✅ | ✅ |
 | Hidden feeds and folders (ADR 0018): Hide / Unhide from the menu or the add-feed window; left out of every answer (lists, counts, search, notifications and push, export, offline cache) until the session unlocks them with the account password or a separate one; the Hidden tab lists them by category, in each category's layout; locks after 10 minutes idle, on Lock, sign-out or a restart | ✅ | ✅ |
 | Folder icon and colour; the folder's own entry order and Pictures layout (for its subfolders and feeds too) | ✅ | ✅ |

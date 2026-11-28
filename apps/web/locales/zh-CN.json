@@ -598,6 +598,7 @@
   "library.move_title": "将 {n} 项移动到…",
   "library.move_to": "移动到…",
   "library.moved": "已移动 {n} 项",
+  "library.moved_to_category": "已移到{category}",
   "library.options": "订阅选项",
   "library.refresh_all": "全部刷新",
   "library.rename": "重命名",

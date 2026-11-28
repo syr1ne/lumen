@@ -6,6 +6,9 @@ const PATHS = {
   star: "M12 3.5l2.6 5.3 5.9.9-4.3 4.1 1 5.8-5.2-2.7-5.2 2.7 1-5.8-4.3-4.1 5.9-.9z",
   bookmark: "M6 4h12v16l-6-4-6 4z",
   folder: "M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z",
+  /** An open folder: the closed one's back, its front tipped forward. */
+  "folder-open":
+    "M3 17V7a2 2 0 0 1 2-2h4l2 2h6a2 2 0 0 1 2 2v1.5M3 17l2.3-5.6A1.5 1.5 0 0 1 6.7 10.5h13.2a1 1 0 0 1 .95 1.3l-1.9 5.8A2 2 0 0 1 17 19H5a2 2 0 0 1-2-2z",
   rss: "M5 19a1 1 0 1 0 0-.01M5 11a8 8 0 0 1 8 8M5 5a14 14 0 0 1 14 14",
   plus: "M12 5v14M5 12h14",
   settings:

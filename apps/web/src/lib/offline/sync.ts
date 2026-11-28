@@ -95,6 +95,24 @@ export function flushStateQueue(): void {
   void queue?.flush();
 }
 
+/** How long a list waits for this device's changes to go out (a slow send). */
+const READ_WAIT_MS = 1500;
+
+/**
+ * Resolves once the changes being sent now have reached the server (or
+ * failed), at most after a moment: a list asked for right after starring
+ * an entry (Starred, `g s`) then includes it. Reads see this device's own
+ * writes; nothing waits while the queue is idle or offline.
+ */
+export function stateChangesSent(): Promise<void> {
+  const running = queue?.settled();
+  if (!running) return Promise.resolve();
+  return Promise.race([
+    running.catch(() => undefined),
+    new Promise<void>((resolve) => setTimeout(resolve, READ_WAIT_MS)),
+  ]);
+}
+
 /**
  * Queues a state change and sends it; `undefined` when no queue runs (not
  * signed in): the caller sends it directly.

@@ -1966,7 +1966,10 @@ export interface components {
             /**
              * Format: int32
              * @description A top-level folder's category (0 to 5): its subfolders and every
-             *     feed inside change with it. A subfolder has its parent's.
+             *     feed inside change with it. A subfolder has its parent's. Sent with
+             *     `parent_id`, the folder moves there and takes the category in one
+             *     step (a drag into another category; the parent must be of that
+             *     category, or null for its top level).
              */
             category?: number | null;
             /** @description red, orange, yellow, green, teal, blue, purple or grey. */

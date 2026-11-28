@@ -66,7 +66,9 @@ export async function bulk(qc: QueryClient, ids: readonly number[], action: Bulk
  * shows it at once; if the server refuses any of it, the sidebar goes back
  * and says why. Folder changes go first, in order (a folder may move into
  * one that moved); new sort values then go together, and feeds that only
- * change folder go last in one bulk move per folder, as in MoveDialog.
+ * change folder go last in one bulk move per folder, as in MoveDialog. A
+ * row that changes category sends its folder and category in one request
+ * (ADR 0021), so it is never left in a folder of another category.
  */
 export async function saveMoves(qc: QueryClient, moves: readonly Move[]): Promise<boolean> {
   if (moves.length === 0) return true;
@@ -80,14 +82,22 @@ export async function saveMoves(qc: QueryClient, moves: readonly Move[]): Promis
       await unwrap(
         api.PATCH("/api/v1/subscriptions/{id}", {
           params: { path: { id } },
-          body: { ...(m.parent !== undefined && { folder_id: m.parent }), ...sort },
+          body: {
+            ...(m.parent !== undefined && { folder_id: m.parent }),
+            ...(m.category !== undefined && { view_type: m.category }),
+            ...sort,
+          },
         }),
       );
     } else {
       await unwrap(
         api.PATCH("/api/v1/folders/{id}", {
           params: { path: { id } },
-          body: { ...(m.parent !== undefined && { parent_id: m.parent }), ...sort },
+          body: {
+            ...(m.parent !== undefined && { parent_id: m.parent }),
+            ...(m.category !== undefined && { category: m.category }),
+            ...sort,
+          },
         }),
       );
     }
@@ -96,7 +106,12 @@ export async function saveMoves(qc: QueryClient, moves: readonly Move[]): Promis
   const moved: Move[] = [];
   const sorted: Move[] = [];
   for (const m of moves) {
-    if (m.key.startsWith("s") && m.parent !== undefined && m.sortOrder === undefined) {
+    if (
+      m.key.startsWith("s") &&
+      m.parent !== undefined &&
+      m.sortOrder === undefined &&
+      m.category === undefined
+    ) {
       toFolder.set(m.parent, [...(toFolder.get(m.parent) ?? []), Number(m.key.slice(1))]);
     } else if (m.parent !== undefined) moved.push(m);
     else sorted.push(m);

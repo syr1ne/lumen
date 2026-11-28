@@ -218,42 +218,7 @@ impl Store {
         if let Some(parent) = parent_id {
             self.check_folder(user_id, parent).await?;
             if let Some(parent) = parent {
-                let cycle: bool = sqlx::query_scalar(
-                    "WITH RECURSIVE sub(id) AS (
-                         SELECT $1::BIGINT
-                         UNION SELECT f.id FROM folders f JOIN sub ON f.parent_id = sub.id)
-                     SELECT EXISTS (SELECT 1 FROM sub WHERE id = $2)",
-                )
-                .bind(id)
-                .bind(parent)
-                .fetch_one(&self.pool)
-                .await?;
-                if cycle {
-                    return Err(StoreError::Invalid(
-                        "a folder can't move into itself or its subfolders".into(),
-                    ));
-                }
-                let categories: (Option<i16>, Option<i16>) = sqlx::query_as(
-                    "SELECT (SELECT category FROM folders WHERE id = $1 AND user_id = $3),
-                            (SELECT category FROM folders WHERE id = $2 AND user_id = $3)",
-                )
-                .bind(id)
-                .bind(parent)
-                .bind(user_id)
-                .fetch_one(&self.pool)
-                .await?;
-                if let (Some(own), Some(theirs)) = categories
-                    && own != theirs
-                {
-                    return Err(StoreError::Invalid(SUBFOLDER_CATEGORY.into()));
-                }
-                if self.folder_depth(parent).await? + self.subtree_height(id).await?
-                    > MAX_FOLDER_DEPTH
-                {
-                    return Err(StoreError::Invalid(format!(
-                        "folders can be nested at most {MAX_FOLDER_DEPTH} deep"
-                    )));
-                }
+                self.check_parent(user_id, id, parent, None).await?;
             }
         }
         Ok(sqlx::query_as(sql!(
@@ -272,6 +237,119 @@ impl Store {
         .bind(sort_order)
         .fetch_one(&self.pool)
         .await?)
+    }
+
+    /// Whether `id` may go into `parent`: not into itself or its subfolders,
+    /// not deeper than the nesting limit, and only into a folder of the
+    /// category it will have: `category` when it changes on the way (ADR
+    /// 0021), else its own.
+    async fn check_parent(
+        &self,
+        user_id: i64,
+        id: i64,
+        parent: i64,
+        category: Option<i16>,
+    ) -> StoreResult<()> {
+        let cycle: bool = sqlx::query_scalar(
+            "WITH RECURSIVE sub(id) AS (
+                 SELECT $1::BIGINT
+                 UNION SELECT f.id FROM folders f JOIN sub ON f.parent_id = sub.id)
+             SELECT EXISTS (SELECT 1 FROM sub WHERE id = $2)",
+        )
+        .bind(id)
+        .bind(parent)
+        .fetch_one(&self.pool)
+        .await?;
+        if cycle {
+            return Err(StoreError::Invalid(
+                "a folder can't move into itself or its subfolders".into(),
+            ));
+        }
+        let categories: (Option<i16>, Option<i16>) = sqlx::query_as(
+            "SELECT (SELECT category FROM folders WHERE id = $1 AND user_id = $3),
+                    (SELECT category FROM folders WHERE id = $2 AND user_id = $3)",
+        )
+        .bind(id)
+        .bind(parent)
+        .bind(user_id)
+        .fetch_one(&self.pool)
+        .await?;
+        if let (Some(own), Some(theirs)) = categories
+            && category.unwrap_or(own) != theirs
+        {
+            return Err(StoreError::Invalid(SUBFOLDER_CATEGORY.into()));
+        }
+        if self.folder_depth(parent).await? + self.subtree_height(id).await? > MAX_FOLDER_DEPTH {
+            return Err(StoreError::Invalid(format!(
+                "folders can be nested at most {MAX_FOLDER_DEPTH} deep"
+            )));
+        }
+        Ok(())
+    }
+
+    /// Moves a folder into another category in one step (a drag between the
+    /// sidebar's category groups, ADR 0021): under `parent` (a folder of
+    /// that category; `None`: its top level), with its subfolders and every
+    /// feed inside taking `category`. One transaction, so the category
+    /// triggers see the finished move.
+    pub async fn move_folder_to_category(
+        &self,
+        user_id: i64,
+        id: i64,
+        parent: Option<i64>,
+        category: i16,
+        sort_order: Option<f64>,
+    ) -> StoreResult<Folder> {
+        check_category(category)?;
+        // Someone else's folder is not found (by the update below).
+        self.check_folder(user_id, parent).await?;
+        if let Some(parent) = parent {
+            self.check_parent(user_id, id, parent, Some(category))
+                .await?;
+        }
+        let mut tx = self.pool.begin().await?;
+        expect_one(
+            sqlx::query(
+                "UPDATE folders SET parent_id = $3, sort_order = COALESCE($4, sort_order)
+                 WHERE user_id = $1 AND id = $2",
+            )
+            .bind(user_id)
+            .bind(id)
+            .bind(parent)
+            .bind(sort_order)
+            .execute(&mut *tx)
+            .await?,
+        )?;
+        sqlx::query(
+            "WITH RECURSIVE sub(id) AS (
+                 SELECT $2::BIGINT
+                 UNION SELECT c.id FROM folders c JOIN sub ON c.parent_id = sub.id)
+             UPDATE subscriptions SET view_type = $3
+             WHERE user_id = $1 AND folder_id IN (SELECT id FROM sub)",
+        )
+        .bind(user_id)
+        .bind(id)
+        .bind(category)
+        .execute(&mut *tx)
+        .await?;
+        let folder = sqlx::query_as(sql!(
+            "WITH RECURSIVE sub(id) AS (
+                 SELECT $2::BIGINT
+                 UNION SELECT c.id FROM folders c JOIN sub ON c.parent_id = sub.id)
+             UPDATE folders SET category = $3
+             WHERE user_id = $1 AND id IN (SELECT id FROM sub)
+             RETURNING {FOLDER_COLUMNS}"
+        ))
+        .bind(user_id)
+        .bind(id)
+        .bind(category)
+        .fetch_all(&mut *tx)
+        .await?
+        .into_iter()
+        .find(|f: &Folder| f.id == id)
+        .ok_or(StoreError::NotFound)?;
+        tx.commit().await?;
+        Ok(folder)
     }
 
     pub async fn delete_folder(&self, user_id: i64, id: i64) -> StoreResult<()> {
@@ -830,6 +908,106 @@ mod tests {
             Some(2)
         );
         assert_eq!(store.folder_category(u.id, None).await.unwrap(), None);
+    }
+
+    /// A drag into another category's group or folder (ADR 0021): the
+    /// folder, its subfolders and the feeds inside move and change category
+    /// in one step; the parent must be of the new category.
+    #[sqlx::test(migrator = "crate::MIGRATOR")]
+    async fn folders_move_into_another_category(pool: sqlx::PgPool) {
+        let store = Store::from_pool(pool);
+        let u = user(&store, "a@example.com").await;
+        let news = store
+            .create_folder(u.id, None, "News", Some(0))
+            .await
+            .unwrap();
+        let tech = store
+            .create_folder(u.id, Some(news.id), "Tech", None)
+            .await
+            .unwrap();
+        let deep = store
+            .create_folder(u.id, Some(tech.id), "Deep", None)
+            .await
+            .unwrap();
+        let feed = store.upsert_feed("https://t.example/feed").await.unwrap();
+        let s = store
+            .subscribe(
+                u.id,
+                feed.id,
+                &NewSubscription {
+                    folder_id: Some(deep.id),
+                    view_type: 0,
+                    ..Default::default()
+                },
+            )
+            .await
+            .unwrap();
+        let clips = store
+            .create_folder(u.id, None, "Clips", Some(3))
+            .await
+            .unwrap();
+        let category_of = |id: i64| {
+            let store = store.clone();
+            async move {
+                let all = store.folders(u.id).await.unwrap();
+                all.iter().find(|f| f.id == id).unwrap().category
+            }
+        };
+
+        // A subfolder of Articles to the top level of Videos.
+        let moved = store
+            .move_folder_to_category(u.id, tech.id, None, 3, Some(5.0))
+            .await
+            .unwrap();
+        assert_eq!(
+            (moved.parent_id, moved.category, moved.sort_order),
+            (None, 3, 5.0)
+        );
+        assert_eq!(category_of(deep.id).await, 3);
+        assert_eq!(store.subscription(u.id, s.id).await.unwrap().view_type, 3);
+        assert_eq!(category_of(news.id).await, 0);
+
+        // Into a Videos folder, then back into Articles under News (Undo).
+        let moved = store
+            .move_folder_to_category(u.id, tech.id, Some(clips.id), 3, None)
+            .await
+            .unwrap();
+        assert_eq!(moved.parent_id, Some(clips.id));
+        let back = store
+            .move_folder_to_category(u.id, tech.id, Some(news.id), 0, None)
+            .await
+            .unwrap();
+        assert_eq!((back.parent_id, back.category), (Some(news.id), 0));
+        assert_eq!(store.subscription(u.id, s.id).await.unwrap().view_type, 0);
+        assert_eq!(category_of(deep.id).await, 0);
+
+        // Refused: a parent of another category, itself or its subfolder,
+        // an unknown category, someone else's folder.
+        for (parent, category) in [
+            (Some(clips.id), 0),
+            (Some(news.id), 3),
+            (Some(deep.id), 0),
+            (Some(tech.id), 0),
+            (None, 9),
+        ] {
+            assert!(
+                matches!(
+                    store
+                        .move_folder_to_category(u.id, tech.id, parent, category, None)
+                        .await,
+                    Err(StoreError::Invalid(_))
+                ),
+                "{parent:?} {category}"
+            );
+        }
+        let other = user(&store, "b@example.com").await;
+        assert!(matches!(
+            store
+                .move_folder_to_category(other.id, tech.id, None, 3, None)
+                .await,
+            Err(StoreError::NotFound)
+        ));
+        assert_eq!(category_of(tech.id).await, 0);
     }
 
     #[sqlx::test(migrator = "crate::MIGRATOR")]

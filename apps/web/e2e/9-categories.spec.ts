@@ -86,7 +86,8 @@ test("the Everything tab lists every category group; a category tab only its own
     .getByRole("link", { name: /^Videos/ })
     .click();
   await expect(page).toHaveURL(/\/view\/3$/);
-  await expect(group(page, "Videos")).toBeVisible();
+  // The tab names the category: no group header repeats it, only its feeds.
+  await expect(sidebar(page).locator(".category-head")).toHaveCount(0);
   await expect(group(page, "Articles")).toHaveCount(0);
   await expect(sidebar(page).getByRole("link", { name: /E2E Gazette/ })).toHaveCount(0);
   await expect(sidebar(page).getByRole("link", { name: /E2E Clips/ })).toBeVisible();
@@ -94,20 +95,39 @@ test("the Everything tab lists every category group; a category tab only its own
   await expect(sidebar(page).getByRole("button", { name: "New folder" })).toBeVisible();
 });
 
-test("choosing a feed under Videos moves the tab to Videos", async ({ page }) => {
+test("choosing a feed keeps the tab that holds it; a category's name opens and closes it", async ({
+  page,
+}) => {
   const clips = await follow(page, "/clips.xml", 3);
   await page.goto("/");
   await group(page, "Videos")
     .getByRole("link", { name: /E2E Clips/ })
     .click();
   await expect(page).toHaveURL(new RegExp(`/feed/${clips.feed_id}$`));
-  await expect(strip(page).getByRole("link", { name: /^Videos/ })).toHaveAttribute("aria-current", "page");
-  await expect(strip(page).getByRole("link", { name: /^Everything/ })).not.toHaveAttribute(
+  // Everything holds every feed: it stays, and so does its sidebar.
+  await expect(strip(page).getByRole("link", { name: /^Everything/ })).toHaveAttribute(
     "aria-current",
     "page",
   );
-  // Folders too, and the sidebar now lists only Videos.
-  await expect(group(page, "Articles")).toHaveCount(0);
+  await expect(group(page, "Articles")).toBeVisible();
+
+  // The category's name opens and closes its group; it doesn't switch tabs.
+  const name = group(page, "Videos").getByRole("button", { name: /^Videos/ });
+  await name.click();
+  await expect(name).toHaveAttribute("aria-expanded", "false");
+  await expect(group(page, "Videos").getByRole("link", { name: /E2E Clips/ })).toHaveCount(0);
+  await expect(page).toHaveURL(new RegExp(`/feed/${clips.feed_id}$`));
+  await name.click();
+  await expect(name).toHaveAttribute("aria-expanded", "true");
+
+  // On the Videos tab, its own feed keeps Videos.
+  await strip(page)
+    .getByRole("link", { name: /^Videos/ })
+    .click();
+  await sidebar(page)
+    .getByRole("link", { name: /E2E Clips/ })
+    .click();
+  await expect(strip(page).getByRole("link", { name: /^Videos/ })).toHaveAttribute("aria-current", "page");
 });
 
 test("Starred, Read later and History follow the tab (ADR 0021)", async ({ page }) => {

@@ -69,7 +69,10 @@ pub struct FolderPatch {
     #[schema(value_type = Option<String>, nullable)]
     pub color: Option<Option<String>>,
     /// A top-level folder's category (0 to 5): its subfolders and every
-    /// feed inside change with it. A subfolder has its parent's.
+    /// feed inside change with it. A subfolder has its parent's. Sent with
+    /// `parent_id`, the folder moves there and takes the category in one
+    /// step (a drag into another category; the parent must be of that
+    /// category, or null for its top level).
     pub category: Option<i16>,
     /// Seconds between checks for the feeds inside (60 to 604800).
     #[serde(default, deserialize_with = "double_option")]
@@ -352,9 +355,19 @@ pub async fn update_folder(
 ) -> ApiResult<Json<Folder>> {
     ensure_folder_visible(&s, &me, Some(id)).await?;
     ensure_folder_visible(&s, &me, body.parent_id.flatten()).await?;
-    let settings = body.settings();
+    // A move and a category together: into another category (ADR 0021).
+    let to_category = body.parent_id.zip(body.category);
+    let mut settings = body.settings();
+    if to_category.is_some() {
+        settings.category = None;
+    }
     if !settings.is_empty() {
         s.store.update_folder_settings(me.id, id, &settings).await?;
+    }
+    if let Some((parent, category)) = to_category {
+        s.store
+            .move_folder_to_category(me.id, id, parent, category, body.sort_order)
+            .await?;
     }
     let folder = s
         .store
@@ -362,8 +375,16 @@ pub async fn update_folder(
             me.id,
             id,
             body.name.as_deref(),
-            body.parent_id,
-            body.sort_order,
+            if to_category.is_some() {
+                None
+            } else {
+                body.parent_id
+            },
+            if to_category.is_some() {
+                None
+            } else {
+                body.sort_order
+            },
         )
         .await?;
     if body.parent_id.is_some() {

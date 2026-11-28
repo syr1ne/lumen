@@ -794,16 +794,18 @@ kbd {
   display: flex;
   align-items: center;
 }
+/* A row's chevron sits in the 18 px gutter before its icon, so a folder's
+   icon lines up with the feeds beside it (and with All and Starred above),
+   and each level is one 18 px step in. */
 .tree-row > .twisty + .nav-item {
-  padding-inline-start: 4px;
+  padding-inline-start: 0;
 }
 .twisty {
   display: grid;
   place-items: center;
   flex: none;
-  width: 32px;
+  width: 18px;
   height: 38px;
-  margin-inline-start: 6px;
   border: 0;
   background: none;
   color: var(--faint);

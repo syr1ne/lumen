@@ -902,3 +902,83 @@ async fn ids_from_another_account_reach_nothing(pool: sqlx::PgPool) {
         );
     }
 }
+
+/// A drag between the sidebar's categories (ADR 0021): a folder moves and
+/// takes the new category with everything inside in one PATCH, and a feed
+/// changes category and folder in one PATCH.
+#[sqlx::test(migrator = "lumen_store::MIGRATOR")]
+async fn folders_and_feeds_move_between_categories(pool: sqlx::PgPool) {
+    let c = Client::new(pool);
+    let me = c.signup("owner@example.com").await;
+    let news = c.folder_in(&me, "News", 0).await;
+    let tech = c.folder(&me, "Tech", Some(news)).await;
+    let clips = c.folder_in(&me, "Clips", 3).await;
+    let inside = c
+        .follow(&me, "https://t.example/feed", json!({"folder_id": tech}))
+        .await;
+    let loose = c.follow(&me, "https://l.example/feed", json!({})).await;
+
+    // A subfolder of Articles into a Videos folder, feeds and all.
+    let r = c
+        .send(
+            "PATCH",
+            &format!("/api/v1/folders/{tech}"),
+            &me,
+            Some(json!({"parent_id": clips, "category": 3, "sort_order": 2.0})),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::OK, "{:?}", r.body);
+    assert_eq!(
+        (
+            &r.body["parent_id"],
+            &r.body["category"],
+            &r.body["sort_order"]
+        ),
+        (&json!(clips), &json!(3), &json!(2.0))
+    );
+    let lib = c.library(&me).await;
+    let sub = |id: &Value| subs(&lib).iter().find(|s| s["id"] == *id).unwrap().clone();
+    assert_eq!(sub(&inside["id"])["view_type"], 3);
+
+    // Into a folder of another category than the one sent: refused, nothing changes.
+    let r = c
+        .send(
+            "PATCH",
+            &format!("/api/v1/folders/{tech}"),
+            &me,
+            Some(json!({"parent_id": news, "category": 3})),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::UNPROCESSABLE_ENTITY, "{:?}", r.body);
+    // Back to the top level of Articles.
+    let r = c
+        .send(
+            "PATCH",
+            &format!("/api/v1/folders/{tech}"),
+            &me,
+            Some(json!({"parent_id": null, "category": 0})),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::OK, "{:?}", r.body);
+    assert_eq!(
+        (&r.body["parent_id"], &r.body["category"]),
+        (&Value::Null, &json!(0))
+    );
+
+    // A feed into the Videos folder: its category and folder in one PATCH.
+    let r = c
+        .send(
+            "PATCH",
+            &format!("/api/v1/subscriptions/{}", loose["id"]),
+            &me,
+            Some(json!({"folder_id": clips, "view_type": 3})),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::OK, "{:?}", r.body);
+    let lib = c.library(&me).await;
+    let moved = subs(&lib).iter().find(|s| s["id"] == loose["id"]).unwrap();
+    assert_eq!(
+        (&moved["folder_id"], &moved["view_type"]),
+        (&json!(clips), &json!(3))
+    );
+}

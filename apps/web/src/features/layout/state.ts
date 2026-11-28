@@ -7,7 +7,7 @@
 // and a collection keeps the category it narrows (ADR 0021).
 
 import { useLocation, useNavigate, useParams, useSearchParams } from "@solidjs/router";
-import { createEffect, createMemo, createSignal } from "solid-js";
+import { createEffect, createMemo, createSignal, untrack } from "solid-js";
 import type { Library } from "../../api/client";
 import type { MarkReadScope, TimelineFilter } from "../../api/queries";
 import { useFullLibrary } from "../../api/queries";
@@ -190,12 +190,16 @@ export function isWideScope(s: Scope, library: Library | undefined): boolean {
 }
 
 /**
- * The tab a scope belongs to: Everything, a category (a feed's or folder's
- * own, or the one a collection is narrowed to), or Hidden. Undefined while
- * a feed or folder isn't in the library yet: the tab stays as it was.
+ * The tab a scope belongs to: Everything, a category (the one a collection
+ * is narrowed to), or Hidden. A feed or folder keeps the tab it was chosen
+ * on (`current`) when that tab holds it: Everything holds them all, a
+ * category tab its own (ADR 0021); else it shows its category's tab.
+ * Undefined while a feed or folder isn't in the library yet: the tab stays
+ * as it was.
  */
-export function tabOf(s: Scope, library: Library | undefined): Tab | undefined {
+export function tabOf(s: Scope, library: Library | undefined, current?: Tab): Tab | undefined {
   if (isHiddenScope(s)) return "hidden";
+  if ((s.kind === "feed" || s.kind === "folder") && current === "all") return "all";
   switch (s.kind) {
     case "all":
       return "all";
@@ -268,7 +272,9 @@ export function useReaderState() {
     { kind: "all" },
     { equals: (a, b) => JSON.stringify(a) === JSON.stringify(b) },
   );
-  const ownTab = createMemo(() => tabOf(scope(), library.data));
+  // The tab it was chosen on: read, not followed (choosing a tab changes
+  // the scope anyway).
+  const ownTab = createMemo(() => tabOf(scope(), library.data, untrack(lastTab)));
   createEffect(() => {
     const own = ownTab();
     if (own !== undefined) setLastTab(own);

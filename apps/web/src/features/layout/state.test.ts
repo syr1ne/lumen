@@ -59,6 +59,18 @@ describe("scopes and tabs", () => {
     expect(tabOf({ kind: "feed", feedId: 99 }, library)).toBeUndefined();
   });
 
+  it("a feed or folder keeps the tab it was chosen on when that tab holds it (ADR 0021)", () => {
+    // Everything holds every feed and folder.
+    expect(tabOf({ kind: "feed", feedId: 11 }, library, "all")).toBe("all");
+    expect(tabOf({ kind: "folder", folderId: 2 }, library, "all")).toBe("all");
+    expect(tabOf({ kind: "feed", feedId: 99 }, undefined, "all")).toBe("all");
+    // A category tab holds its own; another category's shows its own tab.
+    expect(tabOf({ kind: "feed", feedId: 11 }, library, CATEGORY.videos)).toBe(CATEGORY.videos);
+    expect(tabOf({ kind: "folder", folderId: 2 }, library, CATEGORY.videos)).toBe(CATEGORY.audio);
+    // Hidden feeds stay in the Hidden tab.
+    expect(tabOf({ kind: "feed", feedId: 12, hidden: true }, library, "all")).toBe("hidden");
+  });
+
   it("parses collections, on Everything or within a category, and builds them back", () => {
     const cases: [string, Record<string, string>][] = [
       ["/starred", {}],

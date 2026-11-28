@@ -598,6 +598,7 @@
   "library.move_title": "{n} 件を移動…",
   "library.move_to": "移動…",
   "library.moved": "{n} 件を移動しました",
+  "library.moved_to_category": "{category}に移動しました",
   "library.options": "購読のオプション",
   "library.refresh_all": "すべて更新",
   "library.rename": "名前を変更",

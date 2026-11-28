@@ -5315,7 +5315,7 @@
               "null"
             ],
             "format": "int32",
-            "description": "A top-level folder's category (0 to 5): its subfolders and every\nfeed inside change with it. A subfolder has its parent's."
+            "description": "A top-level folder's category (0 to 5): its subfolders and every\nfeed inside change with it. A subfolder has its parent's. Sent with\n`parent_id`, the folder moves there and takes the category in one\nstep (a drag into another category; the parent must be of that\ncategory, or null for its top level)."
           },
           "color": {
             "type": [

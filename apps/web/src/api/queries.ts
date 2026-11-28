@@ -8,7 +8,7 @@ import { CATEGORY } from "../features/layout/categories";
 import { visibleLibrary } from "../features/library/tree";
 import { thumbnailOf } from "../features/media/media";
 import { t } from "../i18n";
-import { queueStateChange } from "../lib/offline/sync";
+import { queueStateChange, stateChangesSent } from "../lib/offline/sync";
 import { ApiError, api, type Entry, type EntryPage, type EntrySummary, type Library, unwrap } from "./client";
 
 /** What the timeline shows. All fields optional; empty means everything. */
@@ -135,7 +135,11 @@ export async function fetchEntries(f: TimelineFilter, cursor: string | undefined
   }
 }
 
-function fetchEntryPage(f: TimelineFilter, cursor: string | undefined): Promise<EntryPage> {
+async function fetchEntryPage(f: TimelineFilter, cursor: string | undefined): Promise<EntryPage> {
+  // A list's first page reflects what this device just changed (a star,
+  // then Starred): the change is saved on the device and sent a moment
+  // later, so wait for that send rather than racing it.
+  if (cursor === undefined) await stateChangesSent();
   return unwrap(
     api.GET("/api/v1/entries", {
       params: {

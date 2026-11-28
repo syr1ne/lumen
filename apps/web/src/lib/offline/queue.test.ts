@@ -127,6 +127,22 @@ describe("offline queue", () => {
     expect(again.waiting.at(-1)).toBe(0);
   });
 
+  it("settles once the running send is done, and never waits for a retry", async () => {
+    const s = server();
+    const { q } = queue(s);
+    // Idle: nothing to wait for.
+    await q.settled();
+    // A change being sent: settled waits until the server has it.
+    void q.enqueue([3], { starred: true });
+    await q.settled();
+    expect(s.calls).toEqual([{ ids: [3], patch: { starred: true } }]);
+    // Offline: the failed round ends it; the retry later isn't awaited.
+    s.down();
+    void q.enqueue([4], { starred: true });
+    await q.settled();
+    expect(q.state).toBe("retry");
+  });
+
   it("retries after transient errors instead of dropping", async () => {
     const s = server();
     const { q, timers } = queue(s);

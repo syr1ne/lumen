@@ -44,7 +44,9 @@ One Cargo workspace, five crates, layered so each knows only the ones below:
   check this when a transaction commits (SQLSTATE `LU001`, a 422); the
   store refuses such changes first, moves a feed whose category changes out
   of a folder of another category, and changes a top folder's subtree and
-  feeds together.
+  feeds together. `PATCH /folders/{id}` with `parent_id` and `category`
+  moves a folder into another category (a sidebar drag, ADR 0021): the
+  folder, its subfolders and their feeds in one transaction.
 - **Library settings** (migration 0006). A subscription has a refresh
   interval, a pause flag and "fetch full text on arrival"; a folder has an
   icon, a colour and the same two settings. NULL means "as the folder
@@ -429,7 +431,9 @@ gzip. It is the only UI: browsers load it from the server
     copy and the sidebar counts at once, and refetch if the server refuses.
     They are written to the device first (`lib/offline/queue.ts`, per
     account) and sent from there, coalesced and in order, so changes made
-    offline or cut off by closing the tab are sent later. A 401 keeps them
+    offline or cut off by closing the tab are sent later. A list's first
+    page waits for the send running at that moment (at most 1.5 s, never
+    for a retry), so starring an entry and opening Starred shows it. A 401 keeps them
     until the same account signs in again; only 404, 409 and 422 drop one.
   - **Offline reading** (browsers only; the desktop app goes through the
     shell and never registers the worker): the service worker keeps this
@@ -471,7 +475,8 @@ gzip. It is the only UI: browsers load it from the server
   `/hidden/view/:n`, `/hidden/feed/:id`, `/hidden/folder/:id` in the
   Hidden tab) and the open entry in `?entry=`. Back, forward and links all
   work. The tab strip's active tab follows the scope (a feed or folder
-  shows its category's tab, a collection the category it narrows) and
+  keeps the tab it was chosen on when that tab holds it, else shows its
+  category's; a collection shows the category it narrows) and
   decides what the sidebar lists: every category group on Everything, one
   on a category tab, the hidden feeds by category in the Hidden tab
   (`features/layout/categories.ts`, `features/library/tree.ts`). The tab

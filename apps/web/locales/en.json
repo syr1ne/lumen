@@ -598,6 +598,7 @@
   "library.move_title": "Move {n} to…",
   "library.move_to": "Move to…",
   "library.moved": "Moved {n}",
+  "library.moved_to_category": "Moved to {category}",
   "library.options": "Subscription options",
   "library.refresh_all": "Refresh everything",
   "library.rename": "Rename",

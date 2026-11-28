@@ -174,6 +174,14 @@ export class OfflineQueue {
     this.memory = saved ? undefined : [...changes];
   }
 
+  /**
+   * Resolves once the send running now (if any) ends, sent or not: never
+   * waits for a retry later, so it can't hang while offline.
+   */
+  settled(): Promise<void> {
+    return this.running ?? Promise.resolve();
+  }
+
   /** Why sending is paused, if it is: "retry" (no connection) or "auth" (signed out). */
   get state(): Verdict | undefined {
     return this.blocked;

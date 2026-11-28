@@ -2,8 +2,9 @@ import { expect, type Page, test } from "@playwright/test";
 import { FEED_PORT } from "./global-setup";
 
 // Drag and drop in the sidebar (features/library/dnd.ts): into a folder,
-// to a category's top level, before a row, and a refused move. Works on its
-// own or after the other specs; puts everything back.
+// to a category's top level, before a row, into another category (ADR
+// 0021), and a refused move; folders open and close from their name. Works
+// on its own or after the other specs; puts everything back.
 test.describe.configure({ mode: "serial" });
 
 const EMAIL = "admin@example.com";
@@ -145,5 +146,100 @@ test("a move the server refuses goes back, with the error", async ({ page }) => 
   } finally {
     await page.unroute("**/api/v1/subscriptions/bulk");
     await page.request.delete(`/api/v1/folders/${folder}`);
+  }
+});
+
+test("a folder opens and closes from its name; its icon follows", async ({ page }) => {
+  const blog = await follow(page, "/blog.xml");
+  const folder = await newFolder(page, "Click me");
+  try {
+    await page.request.patch(`/api/v1/subscriptions/${blog.id}`, { data: { folder_id: folder } });
+    await page.goto("/");
+    const name = row(page, `f${folder}`).getByRole("link", { name: /Click me/ });
+    // No chevron on folders.
+    await expect(row(page, `f${folder}`).locator(".twisty")).toHaveCount(0);
+    // Closed first, so the first click opens it and shows its entries.
+    if ((await name.getAttribute("aria-expanded")) === "true") {
+      await name.click();
+      await name.click();
+    }
+    await expect(name).toHaveAttribute("aria-expanded", "false");
+    await name.click();
+    await expect(page).toHaveURL(new RegExp(`/folder/${folder}$`));
+    await expect(name).toHaveAttribute("aria-expanded", "true");
+    await expect(inFolder(page, folder, blog.id)).toBeVisible();
+    // Again, while its entries show: it closes, and the list stays.
+    await name.click();
+    await expect(name).toHaveAttribute("aria-expanded", "false");
+    await expect(inFolder(page, folder, blog.id)).toHaveCount(0);
+    await expect(page).toHaveURL(new RegExp(`/folder/${folder}$`));
+  } finally {
+    await page.request.patch(`/api/v1/subscriptions/${blog.id}`, { data: { folder_id: null } });
+    await page.request.delete(`/api/v1/folders/${folder}`);
+  }
+});
+
+test("a feed and a folder drag into another category, and Undo puts them back", async ({ page }) => {
+  // Every group on screen at once: a test drag doesn't scroll the sidebar
+  // (a person's does, at its edge).
+  await page.setViewportSize({ width: 1280, height: 2000 });
+  const blog = await follow(page, "/blog.xml");
+  const folder = await newFolder(page, "Crossing");
+  const res = await page.request.post("/api/v1/folders", { data: { name: "Video shelf", category: 3 } });
+  const videos: number = (await res.json()).id;
+  const state = async () => {
+    const lib = (await library(page)) as unknown as {
+      subscriptions: { id: number; folder_id?: number | null; view_type: number }[];
+      folders: { id: number; parent_id?: number | null; category: number }[];
+    };
+    return {
+      sub: lib.subscriptions.find((x) => x.id === blog.id),
+      folder: lib.folders.find((f) => f.id === folder),
+    };
+  };
+  const toast = page.locator(".toast", { hasText: "Moved to Videos" });
+  try {
+    await page.request.patch(`/api/v1/subscriptions/${blog.id}`, { data: { folder_id: null } });
+    await page.goto("/");
+
+    // A feed into a Videos folder: now a video feed in that folder.
+    await row(page, `s${blog.id}`).dragTo(row(page, `f${videos}`));
+    await expect(async () => {
+      const { sub } = await state();
+      expect([sub?.folder_id, sub?.view_type]).toEqual([videos, 3]);
+    }).toPass({ timeout: 10_000 });
+    await expect(toast).toBeVisible();
+    await toast.locator(".toast-body").click();
+    await expect(async () => {
+      const { sub } = await state();
+      expect([sub?.folder_id ?? null, sub?.view_type]).toEqual([null, 0]);
+    }).toPass({ timeout: 10_000 });
+
+    // A folder with a feed inside onto the Videos header: both become videos.
+    await expect(toast).toHaveCount(0);
+    await page.request.patch(`/api/v1/subscriptions/${blog.id}`, { data: { folder_id: folder } });
+    await page.reload();
+    const head = sidebar(page).locator('.category-head[data-drop-category="3"]');
+    await row(page, `f${folder}`).dragTo(head);
+    await expect(async () => {
+      const { sub, folder: f } = await state();
+      expect([f?.category, f?.parent_id ?? null, sub?.view_type, sub?.folder_id]).toEqual([
+        3,
+        null,
+        3,
+        folder,
+      ]);
+    }).toPass({ timeout: 10_000 });
+    // ⌘Z / Ctrl+Z undoes it too (once it is offered).
+    await expect(toast).toBeVisible();
+    await page.keyboard.press(process.platform === "darwin" ? "Meta+z" : "Control+z");
+    await expect(async () => {
+      const { sub, folder: f } = await state();
+      expect([f?.category, sub?.view_type]).toEqual([0, 0]);
+    }).toPass({ timeout: 10_000 });
+  } finally {
+    await page.request.patch(`/api/v1/subscriptions/${blog.id}`, { data: { folder_id: null, view_type: 0 } });
+    await page.request.delete(`/api/v1/folders/${folder}`);
+    await page.request.delete(`/api/v1/folders/${videos}`);
   }
 });

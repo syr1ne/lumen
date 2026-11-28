@@ -2,8 +2,9 @@
 // feed or folder on the middle of a folder to move it inside, on the top or
 // bottom of a row to put it before or after that row. This is the part
 // without the DOM: where a drop lands, whether it is allowed, and the
-// changes it makes. Every folder holds one category (ADR 0018), so nothing
-// moves into a folder of another category, the same as MoveDialog.tsx.
+// changes it makes. Every folder holds one category (ADR 0018); a feed or
+// folder dropped among another category's rows (Everything lists them all)
+// takes that category, a folder with its subfolders and feeds (ADR 0021).
 
 import type { Library } from "../../api/client";
 import type { RowKey } from "./sidebarState";
@@ -21,14 +22,19 @@ export type Drop =
     }
   | { kind: "before" | "after"; row: RowKey };
 
-/** One row's change: its new folder (undefined: it stays) and new sort value. */
+/**
+ * One row's change: its new folder (undefined: it stays), new sort value
+ * and new category (undefined: it keeps its own; set, the folder is set
+ * too, as the server moves and changes category in one step).
+ */
 export interface Move {
   key: RowKey;
   parent?: number | null;
   sortOrder?: number;
+  category?: number;
 }
 
-type Refusal = "self" | "cycle" | "category" | "missing";
+type Refusal = "self" | "cycle" | "missing";
 type Plan = { ok: true; moves: Move[] } | { ok: false; reason: Refusal };
 
 export const sameDrop = (a: Drop | undefined, b: Drop | undefined): boolean =>
@@ -187,12 +193,13 @@ export function spread(values: readonly (number | undefined)[]): number[] {
 }
 
 /**
- * The changes a drop makes, or why it can't happen: onto a dragged row, a
- * folder into itself or a folder inside it, or anything into a folder (or a
- * category's top level) of another category. Rows inside a dragged folder
+ * The changes a drop makes, or why it can't happen: onto a dragged row, or
+ * a folder into itself or a folder inside it. Rows inside a dragged folder
  * move with it. Rows of the target's kind are put before or after it;
  * the others (and everything dropped inside a folder) keep their sort value
- * and only change folder, as MoveDialog does.
+ * and only change folder, as MoveDialog does. Rows of another category than
+ * where they land take its category (a folder's subfolders and feeds follow
+ * it on the server).
  */
 export function planDrop(library: Library, items: readonly RowKey[], drop: Drop): Plan {
   const all = rows(library);
@@ -226,9 +233,6 @@ export function planDrop(library: Library, items: readonly RowKey[], drop: Drop)
     parent = target.parent;
     category = target.category;
   }
-  if (category !== undefined && moving.some((r) => r.category !== category)) {
-    return { ok: false, reason: "category" };
-  }
   if (parent != null) {
     const into = parent;
     if (moving.some((r) => r.key.startsWith("f") && folderSubtree(library, r.id).has(into))) {
@@ -238,8 +242,13 @@ export function planDrop(library: Library, items: readonly RowKey[], drop: Drop)
 
   const moves: Move[] = [];
   const kind = target?.key[0];
+  /** A row landing in another category takes it. */
+  const recategorize = (r: Row) => (category !== undefined && r.category !== category ? { category } : {});
   for (const r of moving) {
-    if (r.key[0] !== kind && r.parent !== parent) moves.push({ key: r.key, parent });
+    const other = recategorize(r);
+    if (r.key[0] !== kind && (r.parent !== parent || other.category !== undefined)) {
+      moves.push({ key: r.key, parent, ...other });
+    }
   }
   if (target && drop.kind !== "into") {
     const placed = moving.filter((r) => r.key[0] === kind);
@@ -260,34 +269,79 @@ export function planDrop(library: Library, items: readonly RowKey[], drop: Drop)
     order.forEach((r, i) => {
       const sortOrder = values[i];
       if (sortOrder === undefined || (!placing.has(r.key) && sortOrder === r.sortOrder)) return;
-      moves.push(r.parent === parent ? { key: r.key, sortOrder } : { key: r.key, parent, sortOrder });
+      const other = recategorize(r);
+      moves.push(
+        r.parent === parent && other.category === undefined
+          ? { key: r.key, sortOrder }
+          : { key: r.key, parent, sortOrder, ...other },
+      );
     });
   }
   return { ok: true, moves };
 }
 
-/** The library with the moves made (shown at once, before the server answers). */
+/**
+ * The library with the moves made (shown at once, before the server
+ * answers). A folder that changes category takes its subfolders and the
+ * feeds inside along, as the server does.
+ */
 export function applyMoves(library: Library, moves: readonly Move[]): Library {
   const by = new Map(moves.map((m) => [m.key, m]));
+  const folderCategory = new Map<number, number>();
+  for (const m of moves) {
+    if (m.category === undefined || !m.key.startsWith("f")) continue;
+    for (const id of folderSubtree(library, Number(m.key.slice(1)))) folderCategory.set(id, m.category);
+  }
   return {
     ...library,
     folders: library.folders.map((f) => {
       const m = by.get(`f${f.id}`);
-      if (!m) return f;
+      const category = folderCategory.get(f.id);
+      if (!m && category === undefined) return f;
       return {
         ...f,
-        ...(m.parent !== undefined && { parent_id: m.parent }),
-        ...(m.sortOrder !== undefined && { sort_order: m.sortOrder }),
+        ...(m?.parent !== undefined && { parent_id: m.parent }),
+        ...(m?.sortOrder !== undefined && { sort_order: m.sortOrder }),
+        ...(category !== undefined && { category }),
       };
     }),
     subscriptions: library.subscriptions.map((s) => {
       const m = by.get(`s${s.id}`);
-      if (!m) return s;
+      const inside = s.folder_id != null ? folderCategory.get(s.folder_id) : undefined;
+      if (!m && inside === undefined) return s;
+      const category = m?.category ?? inside;
       return {
         ...s,
-        ...(m.parent !== undefined && { folder_id: m.parent }),
-        ...(m.sortOrder !== undefined && { sort_order: m.sortOrder }),
+        ...(m?.parent !== undefined && { folder_id: m.parent }),
+        ...(m?.sortOrder !== undefined && { sort_order: m.sortOrder }),
+        ...(category !== undefined && { view_type: category }),
       };
     }),
   };
+}
+
+/**
+ * The moves that put the rows back where `library` (before the drop) has
+ * them: Undo of a drop. Last move first; a row that changed category gets
+ * its category and folder back together.
+ */
+export function invertMoves(library: Library, moves: readonly Move[]): Move[] {
+  const all = rows(library);
+  return [...moves].reverse().flatMap((m): Move[] => {
+    const r = all.get(m.key);
+    if (!r) return [];
+    return [
+      {
+        key: m.key,
+        ...(m.parent !== undefined && { parent: r.parent }),
+        ...(m.sortOrder !== undefined && { sortOrder: r.sortOrder }),
+        ...(m.category !== undefined && { category: r.category, parent: r.parent }),
+      },
+    ];
+  });
+}
+
+/** The category a drop moves rows into, when it moves any across. */
+export function movedToCategory(moves: readonly Move[]): number | undefined {
+  return moves.find((m) => m.category !== undefined)?.category;
 }

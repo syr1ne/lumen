@@ -12,6 +12,7 @@ import { WAVES } from "../../lib/boxyWave";
 import { createPresence } from "../../lib/boxyWave/solid";
 import { isDark, setSidebarSide, showUnreadCounts, sidebarSide, toggleTheme } from "../../lib/prefs";
 import { composing, displayKeys } from "../../lib/shortcuts";
+import { offerUndo } from "../../lib/undo";
 import { hiddenUnlocked } from "../hidden/lock";
 import {
   CATEGORY_ICONS,
@@ -31,7 +32,17 @@ import {
 } from "../layout/ui";
 import { retryWithoutThumb, thumbSrc } from "../media/media";
 import { saveMoves } from "./actions";
-import { type Drop, type DropZone, dragItems, dragText, dropAt, planDrop, sameDrop } from "./dnd";
+import {
+  type Drop,
+  type DropZone,
+  dragItems,
+  dragText,
+  dropAt,
+  invertMoves,
+  movedToCategory,
+  planDrop,
+  sameDrop,
+} from "./dnd";
 import { feedMenu, folderMenu, type MenuContext, selectionMenu, sidebarOptionsMenu } from "./menus";
 import {
   clearSelection,
@@ -168,8 +179,12 @@ interface RowProps {
 /** Where a feed or folder row leads: under /hidden in the Hidden tab. */
 const rowPath = (ctx: MenuContext, path: string) => (ctx.hidden ? `/hidden${path}` : path);
 
-/** Plain click navigates; ⌘/Ctrl-click and Shift-click select instead. */
-function selectOnClick(e: MouseEvent, key: RowKey, order: () => RowKey[]): boolean {
+/**
+ * Plain click navigates; ⌘/Ctrl-click and Shift-click select instead. A
+ * plain click closes the phone's drawer unless `keepDrawer` (a folder
+ * decides that itself).
+ */
+function selectOnClick(e: MouseEvent, key: RowKey, order: () => RowKey[], keepDrawer = false): boolean {
   if (e.metaKey || e.ctrlKey) {
     e.preventDefault();
     toggleSelected(key);
@@ -182,7 +197,7 @@ function selectOnClick(e: MouseEvent, key: RowKey, order: () => RowKey[]): boole
   }
   // A plain click starts the next Shift-click range here.
   clearSelection(key);
-  setDrawerOpen(false);
+  if (!keepDrawer) setDrawerOpen(false);
   return false;
 }
 
@@ -351,20 +366,46 @@ function Subscriptions(props: RowProps & { subs: Subscription[]; scope: string }
   );
 }
 
-function FolderIcon(props: { folder: Folder }) {
+/** The folder's emoji, else a folder drawn open or closed as the folder is. */
+function FolderIcon(props: { folder: Folder; open: boolean }) {
   return (
     <span class="folder-icon" data-color={props.folder.color ?? undefined}>
-      <Show when={props.folder.icon} fallback={<Icon name="folder" size={16} />}>
+      <Show
+        when={props.folder.icon}
+        fallback={<Icon name={props.open ? "folder-open" : "folder"} size={16} />}
+      >
         {(icon) => <span class="folder-emoji">{icon()}</span>}
       </Show>
     </span>
   );
 }
 
+/**
+ * A folder row. No chevron: its name opens it. The first click shows its
+ * entries and opens it; clicking it again while its entries show closes it
+ * (and opens it again). The icon shows which. On a phone the drawer stays
+ * open when the click opened the folder, so a feed inside can be chosen.
+ */
 function FolderItem(props: RowProps & { node: FolderNode }): JSX.Element {
+  const location = useLocation();
   const open = () => !collapsed().has(props.node.folder.id);
   const rows = treePresence(open);
   const key = (): RowKey => `f${props.node.folder.id}`;
+  const path = () => rowPath(props.ctx, `/folder/${props.node.folder.id}`);
+  const click = (e: MouseEvent) => {
+    if (selectOnClick(e, key(), props.order, true)) return;
+    const id = props.node.folder.id;
+    // The second click of a double-click (which renames) changes nothing.
+    if (e.detail > 1) {
+      e.preventDefault();
+      return;
+    }
+    if (location.pathname === path()) {
+      e.preventDefault();
+      toggleFolder(id);
+    } else if (!open()) expandFolder(id);
+    else setDrawerOpen(false);
+  };
   return (
     <li>
       <div
@@ -378,15 +419,6 @@ function FolderItem(props: RowProps & { node: FolderNode }): JSX.Element {
           menuTrigger(el, () => rowMenu(props.ctx, key(), () => folderMenu(props.ctx, props.node.folder)))
         }
       >
-        <button
-          type="button"
-          class="twisty"
-          aria-expanded={open()}
-          aria-label={open() ? t("folder.collapse") : t("folder.expand")}
-          onClick={() => toggleFolder(props.node.folder.id)}
-        >
-          <Icon name="chevron" size={14} />
-        </button>
         <Show when={renaming() === key()}>
           <RenameField
             value={props.node.folder.name}
@@ -404,18 +436,19 @@ function FolderItem(props: RowProps & { node: FolderNode }): JSX.Element {
           />
         </Show>
         <A
-          href={rowPath(props.ctx, `/folder/${props.node.folder.id}`)}
+          href={path()}
           class="nav-item folder"
           activeClass="active"
+          aria-expanded={open()}
           hidden={renaming() === key()}
           draggable={canDrag(props.ctx) ? false : undefined}
-          onClick={(e) => selectOnClick(e, key(), props.order)}
+          onClick={click}
           onDblClick={(e) => {
             e.preventDefault();
             setRenaming(key());
           }}
         >
-          <FolderIcon folder={props.node.folder} />
+          <FolderIcon folder={props.node.folder} open={open()} />
           <span class="nav-label">{props.node.folder.name}</span>
           <Show when={props.ctx.hidden && props.node.folder.hidden}>
             <span class="feed-paused" title={t("hidden.is_hidden")}>
@@ -478,8 +511,11 @@ function allRows(groups: readonly Group[]): RowKey[] {
   return out;
 }
 
-/** Visible rows top to bottom (open groups, folders and site groups), for range selection. */
-function visibleRows(groups: readonly Group[]): RowKey[] {
+/**
+ * Visible rows top to bottom (open groups, folders and site groups), for
+ * range selection. A bare group (a category tab's) is always open.
+ */
+function visibleRows(groups: readonly Group[], bare: boolean): RowKey[] {
   const out: RowKey[] = [];
   const addSubs = (list: Subscription[], scope: string) => {
     const rows = groupSites() ? groupBySite(list, scope) : list;
@@ -497,7 +533,7 @@ function visibleRows(groups: readonly Group[]): RowKey[] {
     }
   };
   for (const g of groups) {
-    if (closedGroups().has(g.key)) continue;
+    if (!bare && closedGroups().has(g.key)) continue;
     walk(g.tree.folders);
     addSubs(g.tree.subscriptions, g.key);
   }
@@ -506,12 +542,15 @@ function visibleRows(groups: readonly Group[]): RowKey[] {
 
 /**
  * A category's group (styled like a sidebar section): it opens and closes
- * like a folder and shows the category's unread count; its name opens the
- * category. Groups can't be renamed or deleted, only hidden in Settings ›
- * Appearance.
+ * with its chevron or its name and shows the category's unread count; the
+ * tab strip, not the name, switches to the category (ADR 0021). In the
+ * Hidden tab the name opens the category's hidden feeds. Groups can't be
+ * renamed or deleted, only hidden in Settings › Appearance. On a
+ * category's own tab the group is bare: the tab already names it, so its
+ * folders and feeds stand on their own, always open.
  */
-function CategoryGroup(props: RowProps & { group: Group }) {
-  const open = () => !closedGroups().has(props.group.key);
+function CategoryGroup(props: RowProps & { group: Group; bare: boolean }) {
+  const open = () => props.bare || !closedGroups().has(props.group.key);
   const rows = treePresence(open);
   const label = () => t(CATEGORY_KEYS[props.group.category] ?? "category.articles");
   /** Dropping on the head puts things at the category's top level. */
@@ -522,38 +561,56 @@ function CategoryGroup(props: RowProps & { group: Group }) {
       : undefined;
   };
   return (
-    <li class="category-group" data-category={props.group.category}>
-      <div
-        class="sidebar-section category-head"
-        data-drop-category={props.ctx.hidden ? undefined : props.group.category}
-        data-drop={dropInto()}
-      >
-        <button
-          type="button"
-          class="twisty"
-          aria-expanded={open()}
-          aria-label={
-            open() ? t("category.collapse", { name: label() }) : t("category.expand", { name: label() })
-          }
-          onClick={() => toggleCategoryGroup(props.group.key)}
+    <li class="category-group" data-category={props.group.category} data-bare={props.bare ? "" : undefined}>
+      <Show when={!props.bare}>
+        <div
+          class="sidebar-section category-head"
+          data-drop-category={props.ctx.hidden ? undefined : props.group.category}
+          data-drop={dropInto()}
         >
-          <Icon name="chevron" size={12} />
-        </button>
-        <A
-          href={rowPath(props.ctx, `/view/${props.group.category}`)}
-          class="group-link"
-          activeClass="active"
-          end
-          onClick={() => {
-            clearSelection();
-            setDrawerOpen(false);
-          }}
-        >
-          <Icon name={CATEGORY_ICONS[props.group.category] ?? "article"} size={14} />
-          <span class="group-label">{label()}</span>
-          <Count n={props.group.tree.unread} />
-        </A>
-      </div>
+          <button
+            type="button"
+            class="twisty"
+            aria-expanded={open()}
+            aria-label={
+              open() ? t("category.collapse", { name: label() }) : t("category.expand", { name: label() })
+            }
+            onClick={() => toggleCategoryGroup(props.group.key)}
+          >
+            <Icon name="chevron" size={12} />
+          </button>
+          <Show
+            when={props.ctx.hidden}
+            fallback={
+              <button
+                type="button"
+                class="group-link"
+                aria-expanded={open()}
+                onClick={() => toggleCategoryGroup(props.group.key)}
+              >
+                <Icon name={CATEGORY_ICONS[props.group.category] ?? "article"} size={14} />
+                <span class="group-label">{label()}</span>
+                <Count n={props.group.tree.unread} />
+              </button>
+            }
+          >
+            <A
+              href={rowPath(props.ctx, `/view/${props.group.category}`)}
+              class="group-link"
+              activeClass="active"
+              end
+              onClick={() => {
+                clearSelection();
+                setDrawerOpen(false);
+              }}
+            >
+              <Icon name={CATEGORY_ICONS[props.group.category] ?? "article"} size={14} />
+              <span class="group-label">{label()}</span>
+              <Count n={props.group.tree.unread} />
+            </A>
+          </Show>
+        </div>
+      </Show>
       <Show when={rows.shown()}>
         <ul ref={rows.ref} class="tree">
           <ByKey each={props.group.tree.folders} by={(n) => n.folder.id}>
@@ -618,7 +675,9 @@ export function Sidebar(props: { state: ReaderState }) {
     // The Hidden tab lists only the categories that hold something.
     return inHidden() ? out.filter((g) => g.tree.folders.length + g.tree.subscriptions.length > 0) : out;
   });
-  const order = createMemo(() => visibleRows(groups() ?? []));
+  /** A category tab lists only its own category: no group header to repeat the tab's name. */
+  const bare = () => typeof props.state.tab() === "number";
+  const order = createMemo(() => visibleRows(groups() ?? [], bare()));
   // The selection holds only rows this tab lists: switching tabs or
   // deleting a row doesn't leave invisible rows in a drag or a bulk action.
   createEffect(() => {
@@ -756,7 +815,17 @@ export function Sidebar(props: { state: ReaderState }) {
         else if (drop.kind === "into" && drop.category !== undefined) {
           expandCategoryGroup(groupKey(drop.category, false));
         }
-        void saveMoves(qc, plan.moves);
+        // Into another category: say so, with Undo (the moves back, from
+        // the library as it was).
+        const category = movedToCategory(plan.moves);
+        const undo = category === undefined || !lib ? undefined : invertMoves(lib, plan.moves);
+        void saveMoves(qc, plan.moves).then((ok) => {
+          if (!ok || category === undefined || !undo) return;
+          offerUndo(
+            t("library.moved_to_category", { category: t(CATEGORY_KEYS[category] ?? "category.articles") }),
+            () => saveMoves(qc, undo),
+          );
+        });
       }}
       onDragEnd={endDrag}
     >
@@ -866,7 +935,7 @@ export function Sidebar(props: { state: ReaderState }) {
             <>
               <ul class="tree category-groups">
                 <ByKey each={list()} by={(g) => g.key}>
-                  {(group) => <CategoryGroup group={group()} ctx={ctx} order={order} />}
+                  {(group) => <CategoryGroup group={group()} bare={bare()} ctx={ctx} order={order} />}
                 </ByKey>
               </ul>
               <Show when={dragging().length > 0}>
