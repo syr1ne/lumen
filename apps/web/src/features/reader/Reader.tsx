@@ -8,6 +8,7 @@ import { openMenu } from "../../components/Menu";
 import { Spinner } from "../../components/Spinner";
 import { toast, toastError } from "../../components/Toasts";
 import { t } from "../../i18n";
+import { boxyWave, waveEnabled } from "../../lib/boxyWave";
 import { errorText } from "../../lib/errors";
 import { safeUrl, textParagraph } from "../../lib/html";
 import { autoHideToolbar, inlineStyles, markReadOnOpen } from "../../lib/prefs";
@@ -181,6 +182,23 @@ export function Reader(props: { state: ReaderState; step: (delta: number) => voi
       if (id !== undefined && entry && !entry.read_at && markReadOnOpen()) {
         void setEntryState(qc, [id], { read: true }).catch(() => {});
       }
+    }),
+  );
+
+  // An opened article comes in with the pixel dissolve (lib/boxyWave). Any
+  // scroll, key or tap shows it at once: reading comes first.
+  createEffect(
+    on(openId, (id) => {
+      if (id === undefined || !waveEnabled()) return;
+      // After this update's other effects, so the body and the scroll position are in place.
+      queueMicrotask(() => {
+        const el = article();
+        if (!el?.isConnected || openId() !== id) return;
+        const stop = new AbortController();
+        for (const type of ["wheel", "touchstart", "pointerdown", "keydown"])
+          addEventListener(type, () => stop.abort(), { capture: true, passive: true, signal: stop.signal });
+        void boxyWave(el, "appear", { duration: 420, signal: stop.signal }).finally(() => stop.abort());
+      });
     }),
   );
 

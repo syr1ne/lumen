@@ -1,9 +1,10 @@
 // Small in-app notifications (rules with "Notify me" send them live).
 // Each stays 8 seconds (errors 12, and they look different); a click runs
-// its action.
+// its action. They come and go with the pixel dissolve (lib/boxyWave).
 
-import { createSignal, For, Show } from "solid-js";
+import { createSignal, For, onCleanup, onMount, Show } from "solid-js";
 import { t } from "../i18n";
+import { boxyWave, waveEnabled } from "../lib/boxyWave";
 import { errorText } from "../lib/errors";
 import { Icon } from "./Icon";
 
@@ -20,6 +21,9 @@ interface Toast {
 
 const [toasts, setToasts] = createSignal<Toast[]>([]);
 let next = 1;
+/** Each toast's element, for the dissolve when it goes. */
+const elements = new Map<number, HTMLElement>();
+const WAVE = { duration: 400, blockSize: 8 };
 
 export function toast(t: Omit<Toast, "id">): void {
   const id = next++;
@@ -32,43 +36,69 @@ export function toastError(err: unknown): void {
   toast({ title: errorText(err), error: true });
 }
 
-function dismiss(id: number) {
+function remove(id: number) {
+  elements.delete(id);
   setToasts((all) => all.filter((x) => x.id !== id));
+}
+
+function dismiss(id: number) {
+  const el = elements.get(id);
+  // Already on its way out.
+  if (el?.inert) return;
+  if (!el?.isConnected) return remove(id);
+  // It stays (inert) until its blocks are gone, so the parts the wave
+  // hasn't reached yet are still the toast itself.
+  el.inert = true;
+  void boxyWave(el, "disappear", WAVE).then(() => remove(id));
+}
+
+function ToastView(props: { item: Toast }) {
+  let el: HTMLDivElement | undefined;
+  onMount(() => {
+    if (!el) return;
+    elements.set(props.item.id, el);
+    if (!waveEnabled()) return;
+    // Its own rise would move it under the blocks.
+    el.classList.add("waving");
+    void boxyWave(el, "appear", WAVE);
+  });
+  // Also when pushed out by newer toasts.
+  onCleanup(() => elements.delete(props.item.id));
+  const item = props.item;
+  return (
+    <div ref={el} class="toast" classList={{ error: !!item.error }} role={item.error ? "alert" : undefined}>
+      <button
+        type="button"
+        class="toast-body"
+        onClick={() => {
+          item.action?.();
+          dismiss(item.id);
+        }}
+      >
+        <strong>{item.title}</strong>
+        <Show when={item.body}>
+          <span class="muted small">{item.body}</span>
+        </Show>
+        <Show when={item.action && item.actionLabel}>
+          <span class="toast-action">{item.actionLabel}</span>
+        </Show>
+      </button>
+      <button
+        type="button"
+        class="icon-button small"
+        aria-label={t("action.close")}
+        onClick={() => dismiss(item.id)}
+      >
+        <Icon name="x" size={14} />
+      </button>
+    </div>
+  );
 }
 
 export function Toasts() {
   return (
     <div class="toasts" role="status" aria-live="polite">
-      <For each={toasts()}>
-        {(item) => (
-          <div class="toast" classList={{ error: !!item.error }} role={item.error ? "alert" : undefined}>
-            <button
-              type="button"
-              class="toast-body"
-              onClick={() => {
-                item.action?.();
-                dismiss(item.id);
-              }}
-            >
-              <strong>{item.title}</strong>
-              <Show when={item.body}>
-                <span class="muted small">{item.body}</span>
-              </Show>
-              <Show when={item.action && item.actionLabel}>
-                <span class="toast-action">{item.actionLabel}</span>
-              </Show>
-            </button>
-            <button
-              type="button"
-              class="icon-button small"
-              aria-label={t("action.close")}
-              onClick={() => dismiss(item.id)}
-            >
-              <Icon name="x" size={14} />
-            </button>
-          </div>
-        )}
-      </For>
+      <For each={toasts()}>{(item) => <ToastView item={item} />}</For>
     </div>
   );
 }

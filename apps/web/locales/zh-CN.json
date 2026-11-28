@@ -103,6 +103,8 @@
   "appearance.off": "关",
   "appearance.on": "开",
   "appearance.phone_only": "仅限此手机",
+  "appearance.pixel_dissolve": "像素消散动画",
+  "appearance.pixel_dissolve_hint": "对话框、图片查看器、通知和打开的文章以像素的形式出现和消失。开启“减少动效”时不会播放。",
   "appearance.pointer": "可点击元素显示手形光标",
   "appearance.preview_text": "文章就会这样显示：上面的字体、大小、行高、宽度和颜色会随改随用。",
   "appearance.px": "{n} 像素",
