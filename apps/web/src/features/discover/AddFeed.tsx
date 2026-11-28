@@ -3,11 +3,11 @@
 // Hide → follow. A plain word searches RSSHub routes instead. Loaded on
 // first use.
 
-import { useNavigate, useParams } from "@solidjs/router";
+import { useNavigate } from "@solidjs/router";
 import { useQueryClient } from "@tanstack/solid-query";
 import { createSignal, For, onMount, Show } from "solid-js";
 import { api, type Schemas, unwrap } from "../../api/client";
-import { keys, rememberFeedTitle, useLibrary, useMeta } from "../../api/queries";
+import { keys, rememberFeedTitle, useMeta } from "../../api/queries";
 import { Dialog } from "../../components/Dialog";
 import { FormStatus } from "../../components/FormStatus";
 import { toast } from "../../components/Toasts";
@@ -35,22 +35,16 @@ export function hostOf(url: string | null | undefined): string {
 export default function AddFeed() {
   const qc = useQueryClient();
   const navigate = useNavigate();
-  const library = useLibrary();
   const meta = useMeta();
-  const params = useParams<{ folderId?: string; feedId?: string }>();
   const rsshub = () => meta.data?.features.includes("rsshub") === true;
   const [input, setInput] = createSignal(addFeedInput());
   const [candidates, setCandidates] = createSignal<Schemas["FeedCandidate"][]>();
   const [preview, setPreview] = createSignal<Preview>();
   const [error, setError] = createSignal<string>();
   const [busy, setBusy] = createSignal(false);
-  // The folder open in the sidebar (or the open feed's folder) is preselected.
-  const openFolder = (): number | null => {
-    if (params.folderId) return Number(params.folderId);
-    const feedId = Number(params.feedId);
-    return library.data?.subscriptions.find((s) => s.feed_id === feedId)?.folder_id ?? null;
-  };
-  const follow_ = createFollowState(openFolder(), () => preview()?.suggested_view);
+  // New feeds start in no folder, whatever is open in the sidebar: people
+  // pick a folder when they want one.
+  const follow_ = createFollowState(null, () => preview()?.suggested_view);
   const [name, setName] = createSignal("");
 
   const close = () => {
