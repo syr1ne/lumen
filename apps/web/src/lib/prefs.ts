@@ -18,10 +18,20 @@ function pref<T>(name: string, fallback: T, valid: (v: unknown) => v is T) {
     return valid(saved) ? saved : fallback;
   };
   const [get, set] = createSignal<T>(read());
-  watchPref(name, () => set(() => read()));
+  let writing = false;
+  // Changes from elsewhere (the account, another tab). Not our own write:
+  // read back from storage that can't keep it, it would undo the change.
+  watchPref(name, () => {
+    if (!writing) set(() => read());
+  });
   const update = (v: T) => {
     set(() => v);
-    writePref(name, v);
+    writing = true;
+    try {
+      writePref(name, v);
+    } finally {
+      writing = false;
+    }
   };
   return [get, update] as const;
 }
