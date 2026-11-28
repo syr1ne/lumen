@@ -139,6 +139,8 @@ export function Article(props: ArticleProps) {
   // Counts renders of the text: highlights are marked again after each.
   const [rendered, setRendered] = createSignal(0);
   const [highlights, setHighlights] = createSignal<HighlightActions>();
+  // Heading ids of this article only: quick look can show one over the reader's.
+  const headingPrefix = `lumen-h-${createUniqueId()}`;
   // Fetch an episode's transcript as it opens, so its tab shows it at once.
   createEffect(() => {
     if (hasTranscript(props.entry)) void qc.prefetchQuery(transcriptQuery(props.entry.id));
@@ -168,7 +170,7 @@ export function Article(props: ArticleProps) {
     if (colour && hl) hl.highlightCode(el);
     else if (colour) loadHighlighter();
     highlightDom(rules, el);
-    const found = collectHeadings(el);
+    const found = collectHeadings(el, headingPrefix);
     setHeadings(found);
     props.onHeadings?.(found);
     setRendered((n) => n + 1);

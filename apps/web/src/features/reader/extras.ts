@@ -16,13 +16,15 @@ export const TOC_MIN = 3;
 /**
  * The article's h2/h3 headings, each given an id to jump to (feed HTML
  * keeps no ids of its own). Empty headings are skipped, long ones cut.
+ * `prefix` keeps the ids apart when two articles are on the page (quick
+ * look over the reader).
  */
-export function collectHeadings(root: ParentNode): Heading[] {
+export function collectHeadings(root: ParentNode, prefix = "lumen-h"): Heading[] {
   const out: Heading[] = [];
   root.querySelectorAll("h2, h3").forEach((h, i) => {
     const text = (h.textContent ?? "").replace(/\s+/g, " ").trim();
     if (!text) return;
-    const id = `lumen-h-${i}`;
+    const id = `${prefix}-${i}`;
     h.id = id;
     out.push({
       id,

@@ -46,6 +46,19 @@ describe("table of contents", () => {
     expect(new Set(h.map((x) => x.id)).size).toBe(3);
   });
 
+  it("keeps two articles' heading ids apart (quick look over the reader)", () => {
+    const reader = html("<h2>One</h2><h2>Two</h2>");
+    const look = html("<h2>Other</h2><h2>Again</h2>");
+    document.body.append(reader, look);
+    const a = collectHeadings(reader, "lumen-h-cl-1");
+    const b = collectHeadings(look, "lumen-h-cl-2");
+    expect(a.map((x) => x.id).some((id) => b.some((y) => y.id === id))).toBe(false);
+    // The contents of each article jump within it.
+    expect(document.getElementById(b[0]?.id ?? "")?.textContent).toBe("Other");
+    reader.remove();
+    look.remove();
+  });
+
   it("knows which section the reader is in", () => {
     expect(currentHeading([], 50)).toBe(-1);
     expect(currentHeading([100, 400, 900], 50)).toBe(-1);
