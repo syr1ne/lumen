@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { format, loadLocale, pickLocale, tIn } from "./index";
 
 describe("pickLocale", () => {
@@ -27,5 +27,17 @@ describe("tIn", () => {
 
   it("leaves unknown placeholders alone", () => {
     expect(format("{a} and {b}", { a: 1 })).toBe("1 and {b}");
+  });
+});
+
+describe("setLocale", () => {
+  it("keeps the last choice when an earlier language loads later", async () => {
+    vi.resetModules(); // a fresh module: Japanese not loaded yet
+    const { locale, setLocale } = await import("./index");
+    // Japanese still loading (a chunk) while English is chosen.
+    const slow = setLocale("ja");
+    await setLocale("en");
+    await slow;
+    expect(locale()).toBe("en");
   });
 });
