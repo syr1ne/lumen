@@ -1087,6 +1087,7 @@
   "settings.theme_light": "Light",
   "settings.theme_system": "Same as the system",
   "settings.this_device": "this device",
+  "settings.thumbs_via_server": "Load thumbnails through my server (faster; image hosts don't see my address)",
   "settings.transcript_view": "Transcripts show",
   "shell.about": "About Lumen",
   "shell.account": "Account…",

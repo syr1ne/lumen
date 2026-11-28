@@ -20,7 +20,7 @@ import {
   setNewFolderOpen,
   setPaletteOpen,
 } from "../layout/ui";
-import { imageSrc } from "../media/media";
+import { retryWithoutThumb, thumbSrc } from "../media/media";
 import { feedMenu, folderMenu, type MenuContext, selectionMenu, sidebarOptionsMenu } from "./menus";
 import {
   clearSelection,
@@ -62,7 +62,7 @@ function Count(props: { n: number }) {
   );
 }
 
-/** A feed's icon through the image-proxy preference; the RSS glyph when it has none or it fails. */
+/** A feed's icon (a thumbnail through the server, by default); the RSS glyph when it has none or it fails. */
 export function Favicon(props: { src: string | null | undefined }) {
   const [failed, setFailed] = createSignal<string>();
   const src = () => (props.src && props.src !== failed() ? props.src : undefined);
@@ -71,11 +71,12 @@ export function Favicon(props: { src: string | null | undefined }) {
       {(url) => (
         <img
           class="favicon"
-          src={imageSrc(url())}
+          src={thumbSrc(url(), 16)}
           alt=""
           loading="lazy"
+          decoding="async"
           referrerpolicy="no-referrer"
-          onError={() => setFailed(url())}
+          onError={(e) => retryWithoutThumb(e.currentTarget, url()) || setFailed(url())}
         />
       )}
     </Show>

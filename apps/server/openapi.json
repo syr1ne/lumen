@@ -2580,7 +2580,7 @@
         "tags": [
           "entries"
         ],
-        "summary": "Load an image through the server: for `http:` images on an `https:`\npage, and for people who don't want image hosts to see their address.\nSigned-in only; raster images only; at most 12 MB. With `download`, the\nimage comes as a file to save (the lightbox's download button).",
+        "summary": "Load an image through the server: for `http:` images on an `https:`\npage, and for people who don't want image hosts to see their address.\nSigned-in only; raster images only; at most 12 MB. With `w`, a resized\ncopy for grid tiles and cards, kept in the disk cache and cacheable for a\nyear. With `download`, the image comes as a file to save (the lightbox's\ndownload button).",
         "operationId": "image",
         "parameters": [
           {
@@ -2599,6 +2599,17 @@
             "required": false,
             "schema": {
               "type": "boolean"
+            }
+          },
+          {
+            "name": "w",
+            "in": "query",
+            "description": "A thumbnail at most this many pixels wide instead of the original\n(rounded up to 160, 320, 480, 640, 960 or 1280). Larger pictures are\ndownscaled and re-encoded (JPEG, or lossless WebP when transparent);\nsmaller ones, GIFs, animations and formats the server doesn't decode\ncome as they are. Ignored with `download`.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "minimum": 1
             }
           }
         ],

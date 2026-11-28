@@ -1087,6 +1087,7 @@
   "settings.theme_light": "浅色",
   "settings.theme_system": "跟随系统",
   "settings.this_device": "当前设备",
+  "settings.thumbs_via_server": "通过我的服务器加载缩略图（更快，图片网站看不到我的地址）",
   "settings.transcript_view": "文字稿显示",
   "shell.about": "关于 Lumen",
   "shell.account": "账户…",

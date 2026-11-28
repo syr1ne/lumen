@@ -63,6 +63,7 @@ import {
   setSidebarSide,
   setTheme,
   setThumbShape,
+  setThumbsViaServer,
   setUiFont,
   setUiScale,
   showThumbnails,
@@ -71,6 +72,7 @@ import {
   type ThumbShape,
   theme,
   thumbShape,
+  thumbsViaServer,
   UI_SCALES,
   uiFont,
   uiScale,
@@ -383,6 +385,11 @@ export function Appearance() {
           />
         </Show>
         <Show when={!isDesktop()}>
+          <SwitchRow
+            label={t("settings.thumbs_via_server")}
+            checked={thumbsViaServer()}
+            onChange={setThumbsViaServer}
+          />
           <SwitchRow label={t("settings.proxy_images")} checked={proxyImages()} onChange={setProxyImages} />
         </Show>
       </section>

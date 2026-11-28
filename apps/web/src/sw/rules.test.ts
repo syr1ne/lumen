@@ -1,5 +1,14 @@
 import { describe, expect, it } from "vitest";
-import { evictions, isCacheableApi, isServerDown, mayKeep, notificationPath, routeFor } from "./rules";
+import {
+  evictions,
+  isCacheableApi,
+  isServerDown,
+  isThumbnail,
+  mayKeep,
+  notificationPath,
+  routeFor,
+  THUMB_LIMITS,
+} from "./rules";
 
 describe("what the service worker caches", () => {
   it("keeps the reading answers only", () => {
@@ -30,6 +39,29 @@ describe("what the service worker caches", () => {
     expect(routeFor("GET", "/feed/3", "navigate")).toBe("navigate");
     expect(routeFor("GET", "/assets/index-abc.js", "cors")).toBe("asset");
     expect(routeFor("GET", "/sw.js", "same-origin")).toBe("pass");
+  });
+
+  it("keeps thumbnails, not full-size images or downloads", () => {
+    const proxy = "/api/v1/proxy/image";
+    const url = `url=${encodeURIComponent("https://cdn.example/a.jpg")}`;
+    expect(routeFor("GET", proxy, "no-cors", `?${url}&w=480`)).toBe("thumb");
+    expect(isThumbnail(proxy, `?${url}&w=480`)).toBe(true);
+    expect(routeFor("GET", proxy, "no-cors", `?${url}`)).toBe("pass");
+    expect(routeFor("GET", proxy, "no-cors", `?${url}&w=480&download=true`)).toBe("pass");
+    expect(routeFor("GET", proxy, "no-cors", `?${url}&w=`)).toBe("pass");
+    expect(routeFor("GET", proxy, "no-cors", `?${url}&w=0`)).toBe("pass");
+    expect(routeFor("GET", proxy, "no-cors", "?w=480")).toBe("pass");
+    expect(routeFor("HEAD", proxy, "no-cors", `?${url}&w=480`)).toBe("pass");
+    expect(routeFor("GET", "/api/v1/proxy/imagex", "no-cors", `?${url}&w=480`)).toBe("pass");
+  });
+
+  it("caps the thumbnail cache by count, oldest first", () => {
+    const items = Array.from({ length: THUMB_LIMITS.count + 2 }, (_, i) => ({
+      key: `t${i}`,
+      at: i,
+      bytes: 20_000,
+    }));
+    expect(evictions(items, THUMB_LIMITS)).toEqual(["t0", "t1"]);
   });
 
   it("never keeps answers that may hold hidden feeds", () => {

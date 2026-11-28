@@ -12,6 +12,10 @@ use lumen_api::fetch_settings::{
 use lumen_core::{FetchSettings, PrivateNetworks, RsshubInstance, RsshubSettings};
 use serde::Deserialize;
 
+/// The image cache's size when none is configured: thumbnails are small,
+/// and grids load from it.
+pub const DEFAULT_IMAGE_CACHE_MB: u32 = 1024;
+
 /// Everything the server reads at startup.
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(default, deny_unknown_fields)]
@@ -64,11 +68,16 @@ pub struct Config {
     /// Delete read entries older than this many days; 0 keeps everything
     /// (`RETENTION_DAYS`).
     pub retention_days: u32,
+    /// Where the server keeps its files (`LUMEN_DATA_DIR`; the Docker image
+    /// sets `/var/lib/lumen`). Only the image cache lives there so far; the
+    /// rest is in the database.
+    pub data_dir: Option<PathBuf>,
     /// Largest size of the image proxy's disk cache in MB; 0 turns it off
-    /// (`IMAGE_CACHE_MB`).
+    /// (`IMAGE_CACHE_MB`; default 1024).
     pub image_cache_mb: u32,
-    /// Where the image cache lives (`IMAGE_CACHE_DIR`; default: a
-    /// `lumen-image-cache` folder in the system's temporary directory).
+    /// Where the image cache lives (`IMAGE_CACHE_DIR`; default: `image-cache`
+    /// in the data directory, else a `lumen-image-cache` folder in the
+    /// system's temporary directory).
     pub image_cache_dir: Option<PathBuf>,
     /// The Web Push (VAPID) private key, base64url (`VAPID_PRIVATE_KEY`).
     /// Unset: the server makes a key pair on first start and keeps it in
@@ -103,7 +112,8 @@ impl Default for Config {
             refresh_default_secs: 1800,
             refresh_max_secs: 86_400,
             retention_days: 0,
-            image_cache_mb: 0,
+            data_dir: None,
+            image_cache_mb: DEFAULT_IMAGE_CACHE_MB,
             image_cache_dir: None,
             vapid_private_key: None,
             vapid_subject: None,
@@ -257,6 +267,9 @@ impl Config {
         if let Some(v) = get("RETENTION_DAYS") {
             self.retention_days = parse("RETENTION_DAYS", &v)?;
         }
+        if let Some(v) = get("LUMEN_DATA_DIR") {
+            self.data_dir = Some(PathBuf::from(v));
+        }
         if let Some(v) = get("IMAGE_CACHE_MB") {
             self.image_cache_mb = parse("IMAGE_CACHE_MB", &v)?;
         }
@@ -389,9 +402,11 @@ impl Config {
 
     /// Where the image cache lives.
     pub fn image_cache_dir(&self) -> PathBuf {
-        self.image_cache_dir
-            .clone()
-            .unwrap_or_else(|| std::env::temp_dir().join("lumen-image-cache"))
+        match (&self.image_cache_dir, &self.data_dir) {
+            (Some(dir), _) => dir.clone(),
+            (None, Some(data)) => data.join("image-cache"),
+            (None, None) => std::env::temp_dir().join("lumen-image-cache"),
+        }
     }
 }
 
@@ -452,6 +467,43 @@ mod tests {
         assert_eq!(c.private_networks, PrivateNetworks::Block);
         assert_eq!(c.allowed_private_hosts, ["nas.lan", "feeds.lan"]);
         assert_eq!(c.rsshub().unwrap().url, "http://rsshub:1200");
+    }
+
+    #[test]
+    fn the_image_cache_is_on_and_in_the_data_dir() {
+        let c = Config::from_sources(None, env(&[("DATABASE_URL", "postgres://x")])).unwrap();
+        assert_eq!(
+            c.server_defaults().image_cache.max_mb,
+            DEFAULT_IMAGE_CACHE_MB
+        );
+        assert_eq!(
+            c.image_cache_dir(),
+            std::env::temp_dir().join("lumen-image-cache")
+        );
+        let c = Config::from_sources(
+            None,
+            env(&[
+                ("DATABASE_URL", "postgres://x"),
+                ("LUMEN_DATA_DIR", "/var/lib/lumen"),
+            ]),
+        )
+        .unwrap();
+        assert_eq!(
+            c.image_cache_dir(),
+            PathBuf::from("/var/lib/lumen/image-cache")
+        );
+        let c = Config::from_sources(
+            None,
+            env(&[
+                ("DATABASE_URL", "postgres://x"),
+                ("LUMEN_DATA_DIR", "/var/lib/lumen"),
+                ("IMAGE_CACHE_DIR", "/cache"),
+                ("IMAGE_CACHE_MB", "0"),
+            ]),
+        )
+        .unwrap();
+        assert_eq!(c.image_cache_dir(), PathBuf::from("/cache"));
+        assert_eq!(c.server_defaults().image_cache.max_mb, 0, "0 turns it off");
     }
 
     #[test]

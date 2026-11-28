@@ -100,6 +100,11 @@ export const [markReadOnOpen, setMarkReadOnOpen] = pref("markReadOnOpen", true, 
 export const [unreadOnly, setUnreadOnly] = pref("unreadOnly", false, isBool);
 /** Load images through the server (hides your address from image hosts). */
 export const [proxyImages, setProxyImages] = pref("proxyImages", false, isBool);
+/**
+ * Tiles, cards and list pictures load as thumbnails the server makes:
+ * smaller and cached, and image hosts don't see your address.
+ */
+export const [thumbsViaServer, setThumbsViaServer] = pref("thumbsViaServer", true, isBool);
 /** The first-run hints were finished or dismissed (features/about). */
 export const [welcomeDone, setWelcomeDone] = pref("welcomeDone", false, isBool);
 /** The server version whose "Lumen was updated" note was shown ("" before the first). */

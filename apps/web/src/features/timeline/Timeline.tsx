@@ -55,7 +55,7 @@ import { isShort } from "../media/media";
 import { setQuickLook } from "../reader/peek";
 import { markAll, markRelative } from "./actions";
 import { PictureTile, Row, SocialCard, VideoTile } from "./Cards";
-import { effectiveMasonry, setMasonryOn, toggleMasonry, toggleOrder } from "./display";
+import { effectiveMasonry, setColumnWidth, setMasonryOn, toggleMasonry, toggleOrder } from "./display";
 import { type EntryMenuContext, entryMenu } from "./entryMenu";
 import { entriesToMark, newCount, type Placed, type TimelineItem, timelineItems } from "./grouping";
 
@@ -155,6 +155,7 @@ export function Timeline(props: {
   // The folder's own layout and order win over the account's (Edit folder).
   const masonryNow = () => effectiveMasonry(scope(), library.data);
   createEffect(() => setMasonryOn(masonryNow()));
+  createEffect(() => setColumnWidth(width() / lanes()));
   const oldest = () => effectiveOrder(scope(), library.data) === "oldest";
   const masonry = () => layout() === "pictures" && masonryNow();
   /** Tiles all the same size (no measuring): videos, and pictures in the square grid. */
@@ -516,6 +517,7 @@ export function Timeline(props: {
                               entry={e()}
                               selected={props.state.selectedId() === e().id}
                               onOpen={() => openEntry(e().id)}
+                              priority={row.index <= lanes()}
                             />
                           </div>
                         )}

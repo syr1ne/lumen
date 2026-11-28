@@ -18,16 +18,17 @@ import {
   audioOf,
   clock,
   directVideoOf,
-  imageSrc,
   imagesOf,
   isShort,
+  retryWithoutThumb,
   thumbnailOf,
+  thumbSrc,
   videoDurationOf,
   videoOf,
 } from "../media/media";
 import { ensurePlayback, playbackOf } from "../media/playback";
 import { episode, playFromList, playing } from "../media/player";
-import { masonryOn } from "./display";
+import { columnWidth, masonryOn } from "./display";
 import { EntryActions } from "./EntryActions";
 
 /** The feed's own picture (its logo or icon), from the loaded library. */
@@ -42,6 +43,8 @@ interface CardProps {
   entry: EntrySummary;
   selected: boolean;
   onOpen: () => void;
+  /** In the first row on screen: its picture loads first. */
+  priority?: boolean;
 }
 
 /** `hideFeed`: a Social post whose author is its feed names it once, in bold. */
@@ -109,11 +112,12 @@ export function Row(props: CardProps & { audio?: boolean; compact?: boolean }) {
           <Show when={cover()}>
             {(src) => (
               <img
-                src={imageSrc(src())}
+                src={thumbSrc(src(), 64)}
                 alt=""
                 loading="lazy"
+                decoding="async"
                 referrerpolicy="no-referrer"
-                onError={() => setCoverBroken(true)}
+                onError={(e) => retryWithoutThumb(e.currentTarget, src()) || setCoverBroken(true)}
               />
             )}
           </Show>
@@ -199,11 +203,12 @@ export function Row(props: CardProps & { audio?: boolean; compact?: boolean }) {
             {(src) => (
               <img
                 class="entry-thumb"
-                src={imageSrc(src())}
+                src={thumbSrc(src(), 112)}
                 alt=""
                 loading="lazy"
+                decoding="async"
                 referrerpolicy="no-referrer"
-                onError={() => setBroken(true)}
+                onError={(e) => retryWithoutThumb(e.currentTarget, src()) || setBroken(true)}
               />
             )}
           </Show>
@@ -284,11 +289,14 @@ export function SocialCard(props: CardProps) {
         {(src) => (
           <img
             class="avatar"
-            src={imageSrc(src)}
+            src={thumbSrc(src, 36)}
             alt=""
             loading="lazy"
+            decoding="async"
             referrerpolicy="no-referrer"
-            onError={() => setAvatarBroken(new Set([...avatarBroken(), src]))}
+            onError={(e) =>
+              retryWithoutThumb(e.currentTarget, src) || setAvatarBroken(new Set([...avatarBroken(), src]))
+            }
           />
         )}
       </Show>
@@ -337,11 +345,12 @@ export function SocialCard(props: CardProps) {
                   }
                 >
                   <img
-                    src={imageSrc(src)}
+                    src={thumbSrc(src, images().length === 1 ? columnWidth() : columnWidth() / 2)}
                     alt=""
                     loading="lazy"
+                    decoding="async"
                     referrerpolicy="no-referrer"
-                    onError={() => hide(src)}
+                    onError={(e) => retryWithoutThumb(e.currentTarget, src) || hide(src)}
                   />
                   <Show when={i === 3 && images().length > 4}>
                     <span class="more-images">
@@ -366,11 +375,12 @@ export function SocialCard(props: CardProps) {
               }}
             >
               <img
-                src={imageSrc(poster())}
+                src={thumbSrc(poster(), columnWidth())}
                 alt=""
                 loading="lazy"
+                decoding="async"
                 referrerpolicy="no-referrer"
-                onError={() => setPosterBroken(true)}
+                onError={(e) => retryWithoutThumb(e.currentTarget, poster()) || setPosterBroken(true)}
               />
               <span class="tile-play" aria-hidden="true">
                 <Icon name="play" filled />
@@ -421,10 +431,13 @@ export function PictureTile(props: CardProps) {
           <Show when={thumb()} fallback={<span class="tile-empty">{t("entry.no_media")}</span>}>
             {(src) => (
               <img
-                src={imageSrc(src())}
+                src={thumbSrc(src(), columnWidth())}
                 alt=""
-                loading="lazy"
+                loading={props.priority ? "eager" : "lazy"}
+                fetchpriority={props.priority ? "high" : "auto"}
+                decoding="async"
                 referrerpolicy="no-referrer"
+                onError={(e) => retryWithoutThumb(e.currentTarget, src())}
                 onLoad={(e) => {
                   const img = e.currentTarget;
                   if (img.naturalWidth && img.naturalHeight)
@@ -496,11 +509,13 @@ export function VideoTile(props: CardProps) {
           <Show when={!broken() && thumb()}>
             {(src) => (
               <img
-                src={imageSrc(src())}
+                src={thumbSrc(src(), columnWidth())}
                 alt=""
-                loading="lazy"
+                loading={props.priority ? "eager" : "lazy"}
+                fetchpriority={props.priority ? "high" : "auto"}
+                decoding="async"
                 referrerpolicy="no-referrer"
-                onError={() => setBroken(true)}
+                onError={(e) => retryWithoutThumb(e.currentTarget, src()) || setBroken(true)}
               />
             )}
           </Show>

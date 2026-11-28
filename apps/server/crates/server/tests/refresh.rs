@@ -73,6 +73,7 @@ async fn setup(pool: sqlx::PgPool) -> Setup {
         hosts: HostLimits::new(2),
         rules: RuleCache::default(),
         push: PushSlot::default(),
+        images: None,
     });
     Setup {
         store,
@@ -237,6 +238,7 @@ async fn rsshub_routes_fall_back_and_send_keys(pool: sqlx::PgPool) {
         hosts: HostLimits::new(2),
         rules: RuleCache::default(),
         push: PushSlot::default(),
+        images: None,
     };
     let feed = s.store.upsert_feed("rsshub://github/x").await.unwrap();
     assert!(matches!(
@@ -855,6 +857,7 @@ async fn notify_rules_push_except_for_muted_and_hidden_feeds(pool: sqlx::PgPool)
         hosts: HostLimits::new(2),
         rules: RuleCache::default(),
         push,
+        images: None,
     };
     s.refresher = Arc::new(refresher);
 
@@ -1000,4 +1003,121 @@ async fn notify_rules_push_except_for_muted_and_hidden_feeds(pool: sqlx::PgPool)
     let devices = s.store.push_devices(s.user, session.id).await.unwrap();
     assert!(devices[0].last_sent_at.is_some());
     assert!(devices[0].last_error.is_none());
+}
+
+/// A photo-like JPEG, `w` × `h`.
+fn jpeg(w: u32, h: u32) -> Vec<u8> {
+    use image::{ImageEncoder, Rgb, RgbImage, codecs::jpeg::JpegEncoder};
+    let img = RgbImage::from_fn(w, h, |x, y| {
+        Rgb([(x % 251) as u8, (y % 241) as u8, ((x ^ y) % 256) as u8])
+    });
+    let mut out = Vec::new();
+    JpegEncoder::new_with_quality(&mut out, 95)
+        .write_image(img.as_raw(), w, h, image::ExtendedColorType::Rgb8)
+        .unwrap();
+    out
+}
+
+#[sqlx::test(migrator = "lumen_store::MIGRATOR")]
+async fn new_pictures_get_their_thumbnails_made(pool: sqlx::PgPool) {
+    use lumen_api::{
+        image_cache::{ImageCache, variant_key},
+        thumbnail::{ImageLoader, PREFETCH_WIDTH},
+    };
+    let mut s = setup(pool).await;
+    let server = MockServer::start().await;
+    let picture = format!("{}/photo.jpg", server.uri());
+    let rss = format!(
+        r#"<?xml version="1.0"?>
+<rss version="2.0" xmlns:media="http://search.yahoo.com/mrss/"><channel>
+  <title>Photos</title><link>https://example.com/</link>
+  <item><guid>p1</guid><title>A photo</title><link>https://example.com/p1</link>
+    <media:content url="{picture}" medium="image" type="image/jpeg"/></item>
+</channel></rss>"#
+    );
+    Mock::given(path("/feed.xml"))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .insert_header("content-type", "application/rss+xml")
+                .set_body_string(rss),
+        )
+        .mount(&server)
+        .await;
+    let original = jpeg(1600, 1200);
+    Mock::given(path("/photo.jpg"))
+        .respond_with(ResponseTemplate::new(200).set_body_raw(original.clone(), "image/jpeg"))
+        .expect(1)
+        .mount(&server)
+        .await;
+
+    let dir = std::env::temp_dir().join(format!("lumen-warm-test-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let cache = ImageCache::new(Some(dir.clone()));
+    cache.set_max_bytes(64 * 1024 * 1024);
+    let images = ImageLoader::new(cache.clone(), s.refresher.fetcher.clone());
+    s.refresher = Arc::new(Refresher {
+        store: s.store.clone(),
+        fetcher: s.refresher.fetcher.clone(),
+        settings: settings(None),
+        events: s.events.clone(),
+        hosts: HostLimits::new(2),
+        rules: RuleCache::default(),
+        push: PushSlot::default(),
+        images: Some(images.clone()),
+    });
+
+    // Shown as Articles: nothing is warmed.
+    let feed = s
+        .store
+        .upsert_feed(&format!("{}/feed.xml", server.uri()))
+        .await
+        .unwrap();
+    let sub = s
+        .store
+        .subscribe(s.user, feed.id, &NewSubscription::default())
+        .await
+        .unwrap();
+    assert_eq!(
+        s.refresher.refresh(feed.id).await.unwrap(),
+        Outcome::Updated { new_entries: 1 }
+    );
+    assert_eq!(images.warming(), 0);
+
+    // Shown as Pictures: a new entry's picture is made at the grid width.
+    s.store.unsubscribe(s.user, sub.id).await.unwrap();
+    let feed = s
+        .store
+        .upsert_feed(&format!("{}/feed.xml?v=pictures", server.uri()))
+        .await
+        .unwrap();
+    s.store
+        .subscribe(
+            s.user,
+            feed.id,
+            &NewSubscription {
+                view_type: 2,
+                ..NewSubscription::default()
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        s.refresher.refresh(feed.id).await.unwrap(),
+        Outcome::Updated { new_entries: 1 }
+    );
+    let key = variant_key(&picture, PREFETCH_WIDTH);
+    let mut made = None;
+    for _ in 0..200 {
+        made = cache.get(&key).await;
+        if made.is_some() {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+    }
+    let (content_type, body) = made.expect("the thumbnail was made");
+    assert_eq!(content_type, "image/jpeg");
+    assert!(body.len() < original.len() / 4);
+    // The original fetched for it isn't kept.
+    assert!(cache.get(&picture).await.is_none());
+    let _ = std::fs::remove_dir_all(&dir);
 }

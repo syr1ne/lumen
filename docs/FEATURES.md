@@ -49,7 +49,7 @@ phase).
 | Context menus (right-click, long-press, menu key) for feeds, folders and entries (open, quick look, play, flags, mark above / below, copy, go to the feed); multi-select, "Move to…"; rename in place (double-click) | | ✅ |
 | Sidebar: expand / collapse all, sort, group feeds by site, hide read feeds, hide unread counts, a foot with rules, OPML, shortcuts and the theme; feed health (failing feeds) in Settings › Library | | ✅ |
 | Undo for unsubscribe and folder delete (committed at once, restored on undo) | ✅ | ✅ |
-| Full-text extraction (fetched once, shared), image proxy | ✅ | ✅ |
+| Full-text extraction (fetched once, shared), image proxy, resized thumbnails for grids and cards (cached on the server and in the service worker) | ✅ | ✅ |
 | Entries update in place when a feed edits them | ✅ | |
 
 ## Reading

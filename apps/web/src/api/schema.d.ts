@@ -994,8 +994,10 @@ export interface paths {
         /**
          * Load an image through the server: for `http:` images on an `https:`
          *     page, and for people who don't want image hosts to see their address.
-         *     Signed-in only; raster images only; at most 12 MB. With `download`, the
-         *     image comes as a file to save (the lightbox's download button).
+         *     Signed-in only; raster images only; at most 12 MB. With `w`, a resized
+         *     copy for grid tiles and cards, kept in the disk cache and cacheable for a
+         *     year. With `download`, the image comes as a file to save (the lightbox's
+         *     download button).
          */
         get: operations["image"];
         put?: never;
@@ -5296,6 +5298,14 @@ export interface operations {
                  *     after the address.
                  */
                 download?: boolean;
+                /**
+                 * @description A thumbnail at most this many pixels wide instead of the original
+                 *     (rounded up to 160, 320, 480, 640, 960 or 1280). Larger pictures are
+                 *     downscaled and re-encoded (JPEG, or lossless WebP when transparent);
+                 *     smaller ones, GIFs, animations and formats the server doesn't decode
+                 *     come as they are. Ignored with `download`.
+                 */
+                w?: number;
             };
             header?: never;
             path?: never;

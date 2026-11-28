@@ -67,6 +67,26 @@ export default function Lightbox(props: { onOpenEntry: (id: number) => void; onS
     }),
   );
 
+  // The pictures before and after this one load in the background, so
+  // stepping shows them at once (kept until the next step or closing).
+  let preloads: HTMLImageElement[] = [];
+  createEffect(() => {
+    const g = gallery();
+    if (!g) return;
+    preloads = [g.slides[g.index + 1], g.slides[g.index - 1]]
+      .filter((n): n is Slide => n?.kind === "image")
+      .map((n) => {
+        const img = new Image();
+        img.referrerPolicy = "no-referrer";
+        img.decoding = "async";
+        img.src = imageSrc(n.src);
+        return img;
+      });
+  });
+  onCleanup(() => {
+    for (const img of preloads) img.removeAttribute("src");
+  });
+
   const close = () => dialog?.close();
 
   /**

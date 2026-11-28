@@ -1,7 +1,9 @@
 //! Refreshing one feed: fetch (conditional GET, through the SSRF guard),
 //! parse and sanitise (lumen-core; a page-to-feed feed's page is scraped
 //! with its selectors instead), store new entries, run subscribers'
-//! rules on them, schedule the next check, and tell subscribers.
+//! rules on them, schedule the next check, and tell subscribers. New
+//! entries of feeds shown in picture views get their first picture's
+//! thumbnail made in the background.
 
 use std::{
     collections::HashMap,
@@ -16,6 +18,7 @@ use lumen_api::{
     fetch_settings::LiveSettings,
     push::{PushSlot, push_notice},
     rules::{RuleCache, UserRules, evaluate_new, new_entry_ctx, rewritten_title, source_ctx},
+    thumbnail::{ImageLoader, MAX_WARM_PER_REFRESH, first_picture},
 };
 use lumen_core::{
     FetchError, FetchOutcome, Fetcher, ParsedEntry, Validators, fulltext, parse_feed, rsshub,
@@ -92,6 +95,8 @@ pub struct Refresher {
     pub rules: RuleCache,
     /// Web Push for rules' "notify me" (empty: push off).
     pub push: PushSlot,
+    /// Warms the image proxy's thumbnails of new entries (`None`: never).
+    pub images: Option<ImageLoader>,
 }
 
 /// Most notify events one refresh sends one user (a feed's first fetch can
@@ -326,6 +331,7 @@ impl Refresher {
                     let applied = self.apply_rules(feed_id, &inserted).await;
                     self.queue_full_text(feed_id, &inserted, &applied.full_text)
                         .await;
+                    self.warm_thumbnails(feed_id, &inserted).await;
                     let subscribers = self.store.feed_subscribers(feed_id).await?;
                     if !inserted.is_empty() {
                         // Entries a user's rule hid aren't new to them.
@@ -501,6 +507,40 @@ impl Refresher {
             if let Err(e) = enqueue_full_text_job(&self.store, id).await {
                 tracing::warn!(feed_id, entry_id = id, error = %e, "queueing full text failed");
             }
+        }
+    }
+
+    /// Starts making grid thumbnails of the newest new entries' first
+    /// pictures when someone shows the feed in a view of pictures, so the
+    /// grid has them at once. Only while the image cache is on; never holds
+    /// up or fails the refresh (failures are logged).
+    async fn warm_thumbnails(&self, feed_id: i64, ids: &[i64]) {
+        let Some(images) = self.images.as_ref().filter(|i| i.warms()) else {
+            return;
+        };
+        if ids.is_empty() {
+            return;
+        }
+        match self.store.feed_in_picture_views(feed_id).await {
+            Ok(true) => {}
+            Ok(false) => return,
+            Err(e) => {
+                tracing::debug!(feed_id, error = %e, "checking the feed's views failed");
+                return;
+            }
+        }
+        // Inserted in feed order: newest first for most feeds.
+        let newest = &ids[..ids.len().min(MAX_WARM_PER_REFRESH)];
+        match self.store.rule_entries(newest).await {
+            Ok(entries) => {
+                images.warm(
+                    entries
+                        .iter()
+                        .filter_map(|e| first_picture(&e.media))
+                        .collect(),
+                );
+            }
+            Err(e) => tracing::debug!(feed_id, error = %e, "loading new entries' pictures failed"),
         }
     }
 
