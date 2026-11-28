@@ -11,7 +11,7 @@ import { t } from "../../i18n";
 import { WAVES } from "../../lib/boxyWave";
 import { createPresence } from "../../lib/boxyWave/solid";
 import { isDark, setSidebarSide, showUnreadCounts, sidebarSide, toggleTheme } from "../../lib/prefs";
-import { displayKeys } from "../../lib/shortcuts";
+import { composing, displayKeys } from "../../lib/shortcuts";
 import { hiddenUnlocked } from "../hidden/lock";
 import { CATEGORY_ICONS, CATEGORY_KEYS, tabPath, visibleCategories } from "../layout/categories";
 import { currentTab, type ReaderState } from "../layout/state";
@@ -123,6 +123,7 @@ function RenameField(props: { value: string; label: string; onSave: (name: strin
       }
       onKeyDown={(e) => {
         e.stopPropagation();
+        if (composing(e)) return;
         if (e.key === "Enter") void finish(e.currentTarget, true);
         else if (e.key === "Escape") void finish(e.currentTarget, false);
       }}

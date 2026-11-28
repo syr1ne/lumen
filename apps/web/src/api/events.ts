@@ -54,7 +54,10 @@ export function targetsFor(event: LiveEvent): Target[] {
  * The entries whose open copy `entries_changed` should refetch: not the
  * ones this page just changed itself (already patched in the cache).
  */
-export function detailIds(event: Extract<LiveEvent, { type: "entries_changed" }>, now = Date.now()): number[] {
+export function detailIds(
+  event: Extract<LiveEvent, { type: "entries_changed" }>,
+  now = Date.now(),
+): number[] {
   return (event.ids ?? []).filter((id) => !isOwnChange(id, now));
 }
 

@@ -5,7 +5,7 @@ import { isDesktop } from "../../api/transport";
 import { Dialog } from "../../components/Dialog";
 import { Icon, type IconName } from "../../components/Icon";
 import { type Key, t, tIn } from "../../i18n";
-import { chordsOf, displayChord, displayKeys } from "../../lib/shortcuts";
+import { chordsOf, composing, displayChord, displayKeys } from "../../lib/shortcuts";
 import { useUser } from "../auth/AuthGate";
 import { CATEGORY_ICONS as CATEGORY_GLYPHS, CATEGORY_KEYS } from "../layout/categories";
 import { type ReaderState, scopeTitle } from "../layout/state";
@@ -189,6 +189,8 @@ export function Palette(props: { commands: () => Command[]; state: ReaderState }
     item.run();
   };
   const onKey = (e: KeyboardEvent) => {
+    // Enter confirming an input method's candidate isn't a choice.
+    if (composing(e)) return;
     const n = items().length;
     if (e.key === "ArrowDown") {
       e.preventDefault();

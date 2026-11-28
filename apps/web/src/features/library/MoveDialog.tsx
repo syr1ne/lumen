@@ -14,6 +14,7 @@ import { Icon } from "../../components/Icon";
 import { toast } from "../../components/Toasts";
 import { t } from "../../i18n";
 import { errorText } from "../../lib/errors";
+import { composing } from "../../lib/shortcuts";
 import { moveTarget, setMoveTarget } from "../layout/ui";
 import { bulk } from "./actions";
 import { clearSelection, expandFolder } from "./sidebarState";
@@ -122,7 +123,7 @@ export function MoveDialog() {
           aria-label={t("library.move_filter")}
           onInput={(e) => setFilter(e.currentTarget.value)}
           onKeyDown={(e) => {
-            if (e.key === "Enter") {
+            if (e.key === "Enter" && !composing(e)) {
               e.preventDefault();
               // Only a typed filter picks: unfiltered, the first row on
               // screen is "No folder", not the first folder.

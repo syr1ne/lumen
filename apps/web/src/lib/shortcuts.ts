@@ -376,6 +376,16 @@ interface InstallOptions {
   claim?: (target: HTMLElement) => boolean;
 }
 
+/**
+ * Whether a key belongs to an input method's composition (Chinese,
+ * Japanese): Enter confirms a candidate, Escape cancels one. Safari and
+ * WKWebView report the confirming Enter with `isComposing` false and
+ * keyCode 229.
+ */
+export function composing(e: KeyboardEvent): boolean {
+  return e.isComposing || e.keyCode === 229;
+}
+
 /** Listens on the document; returns a function that stops listening. */
 export function installShortcuts(
   bindings: () => readonly Shortcut[],
@@ -383,7 +393,7 @@ export function installShortcuts(
 ): () => void {
   const matcher = new ShortcutMatcher(bindings);
   const onKey = (e: KeyboardEvent) => {
-    if (e.isComposing || e.defaultPrevented) return;
+    if (composing(e) || e.defaultPrevented) return;
     const name = keyName(e);
     if (isModifierOnly(name)) return;
     const target = e.target instanceof HTMLElement ? e.target : undefined;

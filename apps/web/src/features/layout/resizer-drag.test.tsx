@@ -17,11 +17,7 @@ describe("dragging a pane's edge", () => {
     at("pointermove", 110);
     at("pointermove", 130);
     at("pointerup", 130);
-    expect(onWidth.mock.calls).toEqual([
-      [310, true],
-      [330, true],
-      [330],
-    ]);
+    expect(onWidth.mock.calls).toEqual([[310, true], [330, true], [330]]);
     dispose();
     host.remove();
   });

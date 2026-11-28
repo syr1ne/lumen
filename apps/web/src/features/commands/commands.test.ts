@@ -6,6 +6,7 @@ import {
   bindKeys,
   displayKeys,
   findConflicts,
+  composing,
   installShortcuts,
   keyName,
   keysClash,
@@ -100,6 +101,21 @@ describe("command registry", () => {
       press("x");
       press("s");
       expect(ran).toEqual(["entry.star"]);
+    } finally {
+      stop();
+    }
+  });
+
+  it("ignores keys that confirm an input method's candidate (Safari: keyCode 229)", () => {
+    const ran: string[] = [];
+    const commands = COMMAND_DEFS.map((d) => ({ ...d, run: () => ran.push(d.id) }));
+    const stop = installShortcuts(() => shortcutsFor(commands, "list", {}));
+    try {
+      document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "s", keyCode: 229, bubbles: true }));
+      expect(ran).toEqual([]);
+      expect(composing(new KeyboardEvent("keydown", { key: "Enter", keyCode: 229 }))).toBe(true);
+      expect(composing(new KeyboardEvent("keydown", { key: "Enter", isComposing: true }))).toBe(true);
+      expect(composing(new KeyboardEvent("keydown", { key: "Enter", keyCode: 13 }))).toBe(false);
     } finally {
       stop();
     }
