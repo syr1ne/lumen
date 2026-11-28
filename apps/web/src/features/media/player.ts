@@ -1,9 +1,9 @@
 // The podcast player: one <audio> element for the whole app, so playback
 // continues while people browse. Where each episode stopped is saved to the
-// account (playback.ts) on pause, on seek, every few seconds while playing
-// and when the page is hidden, so it resumes on any device. The OS media
-// controls (Media Session: media keys, lock screen, headphones) drive it
-// too.
+// account (playback.ts) on pause, once a seek settles, every few seconds
+// while playing and when the page is hidden, so it resumes on any device.
+// The OS media controls (Media Session: media keys, lock screen,
+// headphones) drive it too.
 
 import type { QueryClient } from "@tanstack/solid-query";
 import { createSignal } from "solid-js";
@@ -66,11 +66,15 @@ let metadataLoaded = false;
 let userSeeked = false;
 /** The next `seeked` is our own resume, not worth a save. */
 let resuming = false;
+/** Seeks are saved once they settle: dragging the position seeks at every step. */
+let seekSave: ReturnType<typeof setTimeout> | undefined;
+const SEEK_SAVE_MS = 600;
 
 const finite = (n: number) => (Number.isFinite(n) && n > 0 ? n : undefined);
 
 /** Saves where the current episode is (here and to the account). */
 function save(options: { completed?: boolean; keepalive?: boolean } = {}): void {
+  clearTimeout(seekSave);
   const ep = episode();
   const a = audio;
   if (!ep || !a) return;
@@ -128,8 +132,12 @@ function element(): HTMLAudioElement {
   });
   a.addEventListener("seeked", () => {
     updatePositionState();
-    if (resuming) resuming = false;
-    else save();
+    if (resuming) {
+      resuming = false;
+      return;
+    }
+    clearTimeout(seekSave);
+    seekSave = setTimeout(save, SEEK_SAVE_MS);
   });
   a.addEventListener("ratechange", updatePositionState);
   a.addEventListener("waiting", () => setBuffering(true));
