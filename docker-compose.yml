@@ -52,13 +52,17 @@ services:
 
   # Optional self-hosted RSSHub for rsshub:// feeds:
   #   docker compose --profile rsshub up -d   (and set RSSHUB_URL=http://rsshub:1200)
+  # The chromium-bundled image carries a browser for routes that need one.
   rsshub:
     profiles: ["rsshub"]
-    image: diygod/rsshub:latest
+    image: diygod/rsshub:chromium-bundled
     restart: unless-stopped
     environment:
       NODE_ENV: production
       CACHE_TYPE: memory
+      # Instagram rate-limits logged-out requests per IP (login redirect with
+      # is_from_rle). Put a logged-in session's cookie string in .env.
+      INSTAGRAM_COOKIE: ${INSTAGRAM_COOKIE:-}
 
 volumes:
   lumen-db:
