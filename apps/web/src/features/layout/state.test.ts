@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Library } from "../../api/client";
-import { CATEGORY, stepTab, stripTabs, tabPath } from "./categories";
+import { CATEGORY, collectionPath, stepTab, stripTabs, tabPath } from "./categories";
 import { isWideScope, listFilter, parseScope, scopeMarkRead, scopePath, scopeView, tabOf } from "./state";
 
 const sub = (id: number, folder: number | null, view: number, hidden = false) => ({
@@ -51,8 +51,67 @@ describe("scopes and tabs", () => {
     // Hidden feeds belong to the Hidden tab, in their own category's layout.
     expect(tabOf({ kind: "feed", feedId: 12, hidden: true }, library)).toBe("hidden");
     expect(scopeView({ kind: "feed", feedId: 12, hidden: true }, library)).toBe(CATEGORY.pictures);
-    // Lists outside the tabs keep the tab as it was.
-    expect(tabOf({ kind: "starred" }, library)).toBeUndefined();
+    // A collection is in the tab it narrows: Everything, or its category.
+    expect(tabOf({ kind: "starred" }, library)).toBe("all");
+    expect(tabOf({ kind: "highlights" }, library)).toBe("all");
+    expect(tabOf({ kind: "later", view: CATEGORY.videos }, library)).toBe(CATEGORY.videos);
+    // A feed not in the library yet keeps the tab as it was.
+    expect(tabOf({ kind: "feed", feedId: 99 }, library)).toBeUndefined();
+  });
+
+  it("parses collections, on Everything or within a category, and builds them back", () => {
+    const cases: [string, Record<string, string>][] = [
+      ["/starred", {}],
+      ["/later", {}],
+      ["/history", {}],
+      ["/highlights", {}],
+      ["/view/0/starred", { view: "0" }],
+      ["/view/2/later", { view: "2" }],
+      ["/view/3/history", { view: "3" }],
+      ["/view/4/highlights", { view: "4" }],
+    ];
+    for (const [path, params] of cases) expect(scopePath(parseScope(path, params))).toBe(path);
+    expect(parseScope("/view/2/later", { view: "2" })).toEqual({ kind: "later", view: 2 });
+    expect(parseScope("/highlights", {})).toEqual({ kind: "highlights" });
+    // No collections inside Hidden, nor in a category that doesn't exist.
+    expect(parseScope("/hidden/view/2/starred", { view: "2" })).toEqual({
+      kind: "view",
+      view: 2,
+      hidden: true,
+    });
+    expect(parseScope("/view/9/starred", { view: "9" })).toEqual({ kind: "all" });
+    // Collections have no mark-all.
+    expect(scopeMarkRead({ kind: "starred", view: 0 })).toBeUndefined();
+  });
+
+  it("a collection within a category asks for that category only", () => {
+    expect(listFilter({ kind: "starred", view: CATEGORY.articles }, library, "", true)).toEqual({
+      starred: true,
+      view: CATEGORY.articles,
+    });
+    expect(listFilter({ kind: "later" }, library, "", true)).toEqual({ readLater: true });
+    // In its category's layout: Pictures lists only what it can draw.
+    expect(listFilter({ kind: "history", view: CATEGORY.pictures }, library, "", true)).toEqual({
+      history: true,
+      view: CATEGORY.pictures,
+      pictures: true,
+    });
+    expect(listFilter({ kind: "starred", view: 0 }, library, "fox", true)).toEqual({
+      starred: true,
+      view: 0,
+      q: "fox",
+    });
+  });
+
+  it("tabs keep the collection; collections follow the tab", () => {
+    expect(tabPath(CATEGORY.articles, "starred")).toBe("/view/0/starred");
+    expect(tabPath("all", "later")).toBe("/later");
+    expect(tabPath("all")).toBe("/");
+    // Hidden has no collections: its tab leads to its list, and its
+    // collection links to Everything's.
+    expect(tabPath("hidden", "starred")).toBe("/hidden");
+    expect(collectionPath("hidden", "starred")).toBe("/starred");
+    expect(collectionPath(CATEGORY.videos, "highlights")).toBe("/view/3/highlights");
   });
 
   it("parses hidden paths and builds them back", () => {
@@ -100,9 +159,13 @@ describe("scopes and tabs", () => {
     expect(isWideScope({ kind: "feed", feedId: 12, hidden: true }, library)).toBe(true);
     expect(isWideScope({ kind: "feed", feedId: 10 }, library)).toBe(false);
     expect(isWideScope({ kind: "all" }, library)).toBe(false);
+    // Starred videos show as videos; every starred entry as a list.
+    expect(isWideScope({ kind: "starred", view: CATEGORY.videos }, library)).toBe(true);
+    expect(isWideScope({ kind: "starred" }, library)).toBe(false);
+    expect(isWideScope({ kind: "highlights", view: CATEGORY.videos }, library)).toBe(false);
   });
 
-  it("the strip: All first, Hidden last while unlocked", () => {
+  it("the strip: Everything first, Hidden last while unlocked", () => {
     expect(stripTabs([2, 0], false)).toEqual(["all", 2, 0]);
     expect(stripTabs([2, 0], true)).toEqual(["all", 2, 0, "hidden"]);
     expect(stepTab(["all", 2, 0], "all", 1)).toBe(2);

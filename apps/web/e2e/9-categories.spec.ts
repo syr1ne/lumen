@@ -64,18 +64,22 @@ test.beforeEach(async ({ page }) => {
   await signIn(page);
 });
 
-test("the All tab lists every category group; a category tab only its own", async ({ page }) => {
+test("the Everything tab lists every category group; a category tab only its own", async ({ page }) => {
   await follow(page, "/feed.xml", 0);
   await follow(page, "/clips.xml", 3);
   await follow(page, "/gallery.xml", 2);
   await page.goto("/");
-  await expect(strip(page).getByRole("link", { name: /^All/ })).toHaveAttribute("aria-current", "page");
+  await expect(strip(page).getByRole("link", { name: /^Everything/ })).toHaveAttribute(
+    "aria-current",
+    "page",
+  );
   for (const name of ["Articles", "Social", "Pictures", "Videos", "Audio", "Notifications"]) {
     await expect(group(page, name)).toBeVisible();
   }
   await expect(group(page, "Videos").getByRole("link", { name: /E2E Clips/ })).toBeVisible();
   await expect(group(page, "Articles").getByRole("link", { name: /E2E Gazette/ })).toBeVisible();
-  // "All" is a tab now, not a sidebar row; Starred and the rest stay.
+  // The tab's whole list is the sidebar's All (ADR 0021), then Starred and the rest.
+  await expect(sidebar(page).getByRole("link", { name: /^All/ })).toHaveAttribute("aria-current", "page");
   await expect(sidebar(page).getByRole("link", { name: "Starred" })).toBeVisible();
 
   await strip(page)
@@ -98,12 +102,66 @@ test("choosing a feed under Videos moves the tab to Videos", async ({ page }) =>
     .click();
   await expect(page).toHaveURL(new RegExp(`/feed/${clips.feed_id}$`));
   await expect(strip(page).getByRole("link", { name: /^Videos/ })).toHaveAttribute("aria-current", "page");
-  await expect(strip(page).getByRole("link", { name: /^All/ })).not.toHaveAttribute("aria-current", "page");
+  await expect(strip(page).getByRole("link", { name: /^Everything/ })).not.toHaveAttribute(
+    "aria-current",
+    "page",
+  );
   // Folders too, and the sidebar now lists only Videos.
   await expect(group(page, "Articles")).toHaveCount(0);
 });
 
-test("new folder: in the tab's category, or the one chosen on All", async ({ page }) => {
+test("Starred, Read later and History follow the tab (ADR 0021)", async ({ page }) => {
+  const gazette = await follow(page, "/feed.xml", 0);
+  const clips = await follow(page, "/clips.xml", 3);
+  const first = async (feedId: number): Promise<number> =>
+    (await (await page.request.get(`/api/v1/entries?feed_id=${feedId}&limit=1`)).json()).entries[0].id;
+  const article = await first(gazette.feed_id);
+  const video = await first(clips.feed_id);
+  await page.request.post("/api/v1/entries/state", { data: { ids: [article, video], starred: true } });
+  const entries = page.getByRole("region", { name: "Entries" });
+  const row = (id: number) => entries.locator(`[data-entry-id="${id}"]`);
+  const path = (want: string) => (url: URL) => url.pathname === want;
+
+  // A category tab: its whole list is the sidebar's All.
+  await page.goto("/view/0");
+  await expect(sidebar(page).getByRole("link", { name: /^All/ })).toHaveAttribute("aria-current", "page");
+  // Starred there: the starred articles only.
+  await sidebar(page).getByRole("link", { name: "Starred" }).click();
+  await expect(page).toHaveURL(path("/view/0/starred"));
+  await expect(sidebar(page).getByRole("link", { name: "Starred" })).toHaveAttribute("aria-current", "page");
+  await expect(sidebar(page).getByRole("link", { name: /^All/ })).not.toHaveAttribute("aria-current", "page");
+  await expect(strip(page).getByRole("link", { name: /^Articles/ })).toHaveAttribute("aria-current", "page");
+  await expect(row(article)).toBeVisible();
+  await expect(row(video)).toHaveCount(0);
+
+  // Another tab keeps the collection: starred videos.
+  await strip(page)
+    .getByRole("link", { name: /^Videos/ })
+    .click();
+  await expect(page).toHaveURL(path("/view/3/starred"));
+  await expect(row(video)).toBeVisible();
+  await expect(row(article)).toHaveCount(0);
+
+  // Everything: every starred entry.
+  await strip(page)
+    .getByRole("link", { name: /^Everything/ })
+    .click();
+  await expect(page).toHaveURL(path("/starred"));
+  await expect(row(article)).toBeVisible();
+  await expect(row(video)).toBeVisible();
+
+  // The other collections follow the tab the same way; All leaves them.
+  await strip(page)
+    .getByRole("link", { name: /^Articles/ })
+    .click();
+  await sidebar(page).getByRole("link", { name: "History" }).click();
+  await expect(page).toHaveURL(path("/view/0/history"));
+  await sidebar(page).getByRole("link", { name: /^All/ }).click();
+  await expect(page).toHaveURL(path("/view/0"));
+  await page.request.post("/api/v1/entries/state", { data: { ids: [article, video], starred: false } });
+});
+
+test("new folder: in the tab's category, or the one chosen on Everything", async ({ page }) => {
   await page.goto("/view/3");
   await sidebar(page).getByRole("button", { name: "New folder" }).click();
   const dialog = page.getByRole("dialog", { name: "New folder" });
@@ -145,7 +203,7 @@ test("add a feed: Category above Folder, folders follow the category, All with n
   // Category comes first, above the folder.
   const [c, f] = [await category.boundingBox(), await folderSelect.boundingBox()];
   expect(c && f && c.y < f.y).toBe(true);
-  // On the All tab: the feed's suggestion, and that category's folders only.
+  // On the Everything tab: the feed's suggestion, and that category's folders only.
   await expect(category).toHaveValue("0");
   await expect(folderSelect.locator("option", { hasText: "Reading" })).toHaveCount(1);
   await expect(folderSelect.locator("option", { hasText: "Clip shelf" })).toHaveCount(0);

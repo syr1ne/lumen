@@ -15,8 +15,15 @@ import type { Command } from "../commands/commands";
 import { hiddenUnlocked } from "../hidden/lock";
 import { lockHidden, setUnlockDialog } from "../hidden/state";
 import { allUnread, hiddenLibrary } from "../library/tree";
-import { CATEGORY_ICONS, CATEGORY_KEYS, type Tab, tabPath, visibleCategories } from "./categories";
-import type { ReaderState } from "./state";
+import {
+  CATEGORY_ICONS,
+  CATEGORY_KEYS,
+  type Collection,
+  type Tab,
+  tabPath,
+  visibleCategories,
+} from "./categories";
+import { collectionOf, type ReaderState } from "./state";
 import { setDrawerOpen } from "./ui";
 
 export function BrandCell() {
@@ -46,10 +53,15 @@ export function BrandCell() {
   );
 }
 
-/** One tab of the strip; active while its list (or a feed or folder in it) is open. */
+/**
+ * One tab of the strip; active while its list (or a feed, folder or
+ * collection in it) is open. It keeps the sidebar's collection: from
+ * Starred on Articles, Videos leads to starred videos.
+ */
 function TabCell(props: {
   tab: Tab;
   active: Tab;
+  collection: Collection | undefined;
   index: number;
   icon: IconName;
   label: string;
@@ -58,7 +70,7 @@ function TabCell(props: {
   const current = () => props.active === props.tab;
   return (
     <A
-      href={tabPath(props.tab)}
+      href={tabPath(props.tab, props.collection)}
       class="cell"
       activeClass="route-current"
       end
@@ -83,9 +95,9 @@ function TabCell(props: {
 }
 
 /**
- * All, then the categories (as chosen in Settings), then Hidden while hidden
- * feeds are unlocked: one thin row of cells. While locked, a lock cell at the
- * end unlocks them.
+ * Everything, then the categories (as chosen in Settings), then Hidden while
+ * hidden feeds are unlocked: one thin row of cells. While locked, a lock cell
+ * at the end unlocks them.
  */
 export function TabStrip(props: { state: ReaderState }) {
   const navigate = useNavigate();
@@ -96,15 +108,17 @@ export function TabStrip(props: { state: ReaderState }) {
     hiddenUnlocked() && full.data ? allUnread(hiddenLibrary(full.data)).total : 0,
   );
   const categories = () => visibleCategories();
+  const collection = () => collectionOf(props.state.scope());
   return (
     <nav class="view-strip" aria-label={t("nav.tabs")} ref={scrollHints}>
       <ScrollHint side="start" />
       <TabCell
         tab="all"
         active={props.state.tab()}
+        collection={collection()}
         index={0}
         icon="all"
-        label={t("nav.all")}
+        label={t("nav.everything")}
         count={unread().total}
       />
       <For each={categories()}>
@@ -112,6 +126,7 @@ export function TabStrip(props: { state: ReaderState }) {
           <TabCell
             tab={category}
             active={props.state.tab()}
+            collection={collection()}
             index={i() + 1}
             icon={CATEGORY_ICONS[category] ?? "article"}
             label={t(CATEGORY_KEYS[category] ?? "category.articles")}
@@ -136,6 +151,7 @@ export function TabStrip(props: { state: ReaderState }) {
         <TabCell
           tab="hidden"
           active={props.state.tab()}
+          collection={undefined}
           index={categories().length + 1}
           icon="eye-off"
           label={t("hidden.tab")}

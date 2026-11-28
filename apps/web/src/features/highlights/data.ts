@@ -16,6 +16,8 @@ export type HighlightColor = (typeof COLORS)[number];
 export interface HighlightFilter {
   q?: string;
   feedId?: number;
+  /** One category's feeds (Highlights on a category tab). */
+  view?: number;
 }
 
 export const highlightKeys = {
@@ -39,6 +41,7 @@ export function fetchHighlightPage(f: HighlightFilter, cursor: string | undefine
         query: {
           ...(f.q && { q: f.q }),
           ...(f.feedId !== undefined && { feed_id: f.feedId }),
+          ...(f.view !== undefined && { view: f.view }),
           ...(cursor && { cursor }),
           limit,
         },

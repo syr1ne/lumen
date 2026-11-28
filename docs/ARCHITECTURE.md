@@ -300,7 +300,7 @@ client counts) and which text it was made on (`feed` or `full`), plus a
 colour and a note. `GET/POST /api/v1/entries/{id}/highlights` lists and
 adds them, `PATCH/DELETE /api/v1/highlights/{id}` changes or removes one
 and `GET /api/v1/highlights` pages through all of them (newest first; words
-in the passage, note or entry title; per feed). Limits: 5,000 characters a
+in the passage, note or entry title; per feed or per category, `view`). Limits: 5,000 characters a
 passage, 10,000 a note, 500 highlights an entry, 50,000 a user. The server
 stores the anchor and never interprets it; each change sends
 `highlights_changed`. The foreign key to `entries` keeps highlighted
@@ -466,14 +466,19 @@ gzip. It is the only UI: browsers load it from the server
     in its own `<style>`; opening the app with `?safe` keeps it off for the
     session.
 - **URL.** The scope is in the path (`/`, `/view/:n`, `/feed/:id`,
-  `/folder/:id`, `/starred`, `/later`, `/history`; `/hidden`,
+  `/folder/:id`, `/starred`, `/later`, `/history`, `/highlights` and the
+  same within a category, `/view/:n/starred`; `/hidden`,
   `/hidden/view/:n`, `/hidden/feed/:id`, `/hidden/folder/:id` in the
   Hidden tab) and the open entry in `?entry=`. Back, forward and links all
   work. The tab strip's active tab follows the scope (a feed or folder
-  shows its category's tab) and decides what the sidebar lists: every
-  category group on All, one on a category tab, the hidden feeds by
-  category in the Hidden tab (`features/layout/categories.ts`,
-  `features/library/tree.ts`).
+  shows its category's tab, a collection the category it narrows) and
+  decides what the sidebar lists: every category group on Everything, one
+  on a category tab, the hidden feeds by category in the Hidden tab
+  (`features/layout/categories.ts`, `features/library/tree.ts`). The tab
+  picks the category and the sidebar's All, Starred, Read later, History
+  and Highlights the collection (ADR 0021): `scopeFilter` sends `view`
+  with `starred`, `read_later` or `history`, the Highlights view sends it
+  to `GET /highlights`, and a tab's link keeps the collection open.
 - **Hidden feeds** (`features/hidden/`): `useLibrary()` leaves them out
   (only the Hidden tab uses `useFullLibrary()`), the page locks after ten
   minutes without input and pings the server while someone is active, a

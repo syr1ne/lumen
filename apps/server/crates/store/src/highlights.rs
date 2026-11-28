@@ -130,6 +130,10 @@ pub struct HighlightQuery {
     /// appear, in any case).
     pub search: Option<String>,
     pub feed_id: Option<i64>,
+    /// Only highlights in entries of the user's subscriptions of this
+    /// category (`view_type`); an entry of a feed they no longer follow
+    /// has no category and is left out.
+    pub view: Option<i16>,
     /// Only highlights older than this one (the cursor).
     pub before_id: Option<i64>,
     pub limit: i64,
@@ -281,6 +285,9 @@ impl Store {
         q.hidden.push(&mut qb, user_id);
         if let Some(feed_id) = q.feed_id {
             qb.push(" AND e.feed_id = ").push_bind(feed_id);
+        }
+        if let Some(view) = q.view {
+            qb.push(" AND s.view_type = ").push_bind(view);
         }
         if let Some(before) = q.before_id {
             qb.push(" AND h.id < ").push_bind(before);
@@ -442,7 +449,14 @@ mod tests {
             .await
             .unwrap();
         store
-            .subscribe(a, other.id, &NewSubscription::default())
+            .subscribe(
+                a,
+                other.id,
+                &NewSubscription {
+                    view_type: 3,
+                    ..Default::default()
+                },
+            )
             .await
             .unwrap();
         let elsewhere = store
@@ -498,6 +512,29 @@ mod tests {
         // Pattern characters are literal.
         assert!(find("_", None).await.is_empty());
         assert_eq!(find("", None).await.len(), 3);
+        // A category: the videos feed's highlight only, or the articles'.
+        let in_view = |view: i16| {
+            let store = store.clone();
+            async move {
+                store
+                    .highlights(
+                        a,
+                        &HighlightQuery {
+                            view: Some(view),
+                            limit: 10,
+                            ..Default::default()
+                        },
+                    )
+                    .await
+                    .unwrap()
+                    .into_iter()
+                    .map(|h| h.highlight.quote)
+                    .collect::<Vec<_>>()
+            }
+        };
+        assert_eq!(in_view(3).await, vec!["another fox"]);
+        assert_eq!(in_view(0).await.len(), 2);
+        assert!(in_view(2).await.is_empty());
     }
 
     #[sqlx::test(migrator = "crate::MIGRATOR")]

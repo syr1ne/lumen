@@ -111,8 +111,10 @@ for (const scale of [1, 0.9]) {
     await expectNoGap(page);
     // (The pane did widen: three panes, then the grid beside the sidebar.)
     expect(narrow).toBeLessThan(((await list(page).boundingBox())?.width ?? 0) * 0.6);
-    // And again from All, after the grid had been shown.
-    await strip(page).getByRole("link", { name: /^All/ }).click();
+    // And again from Everything, after the grid had been shown.
+    await strip(page)
+      .getByRole("link", { name: /^Everything/ })
+      .click();
     await expect(list(page).locator(".entry-row").first()).toBeVisible();
     await strip(page)
       .getByRole("link", { name: /^Videos/ })

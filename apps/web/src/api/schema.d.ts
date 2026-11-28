@@ -807,7 +807,8 @@ export interface paths {
         };
         /**
          * All your highlights, newest first, with their entries.
-         * @description Search (`q`) and a feed narrow the list; `cursor` pages through it.
+         * @description Search (`q`), a feed and a category (`view`) narrow the list; `cursor`
+         *     pages through it.
          */
         get: operations["list_highlights"];
         put?: never;
@@ -4939,6 +4940,11 @@ export interface operations {
                 q?: string;
                 /** @description Only highlights in this feed's entries. */
                 feed_id?: number;
+                /**
+                 * @description Only highlights in entries of feeds you follow in this category
+                 *     (`view_type`, 0 to 5), as the category tab with Highlights shows.
+                 */
+                view?: number;
                 /** @description `next_cursor` from the previous page. */
                 cursor?: string;
                 /** @description Page size, 1 to 500 (default 50). */

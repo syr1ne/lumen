@@ -1,5 +1,5 @@
 // The six categories (the server's `view_type`) and the tab strip across
-// the top: All, then the categories people chose to show, in their order
+// the top: Everything, then the categories people chose to show, in their order
 // (Settings › Appearance), then Hidden while hidden feeds are unlocked. A
 // category hidden there is hidden everywhere: the strip and the sidebar.
 
@@ -43,19 +43,34 @@ export function isWideCategory(category: number): boolean {
   return category === CATEGORY.social || category === CATEGORY.pictures || category === CATEGORY.videos;
 }
 
-/** A tab of the strip: All, a category, or Hidden. */
+/** A tab of the strip: Everything ("all"), a category, or Hidden. */
 export type Tab = "all" | "hidden" | number;
 
-/** The strip's tabs in order: All, the shown categories, then Hidden when unlocked. */
+/** The strip's tabs in order: Everything, the shown categories, then Hidden when unlocked. */
 export function stripTabs(categories: readonly number[], unlocked: boolean): Tab[] {
   return ["all", ...categories, ...(unlocked ? (["hidden"] as const) : [])];
 }
 
-/** Where a tab leads. */
-export function tabPath(tab: Tab): string {
-  if (tab === "all") return "/";
+/**
+ * The sidebar's collections. They narrow the tab's list (ADR 0021): Starred
+ * on Articles is the starred articles, on Everything every starred entry.
+ */
+export type Collection = "starred" | "later" | "history" | "highlights";
+
+/**
+ * Where a tab leads, keeping a collection: from Starred on Articles, the
+ * Videos tab leads to starred videos. The Hidden tab has no collections.
+ */
+export function tabPath(tab: Tab, collection?: Collection): string {
   if (tab === "hidden") return "/hidden";
+  if (collection) return tab === "all" ? `/${collection}` : `/view/${tab}/${collection}`;
+  if (tab === "all") return "/";
   return `/view/${tab}`;
+}
+
+/** Where a collection leads from a tab; from Hidden, Everything's. */
+export function collectionPath(tab: Tab, collection: Collection): string {
+  return tabPath(tab === "hidden" ? "all" : tab, collection);
 }
 
 /** Tab / Shift+Tab: the next tab, wrapping; from none, the first or last. */

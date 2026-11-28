@@ -72,6 +72,11 @@ const READER_PATHS = [
   "/hidden/feed/:feedId",
   "/hidden/folder/:folderId",
   "/hidden/view/:view",
+  // A sidebar collection within a category (ADR 0021).
+  "/view/:view/starred",
+  "/view/:view/later",
+  "/view/:view/history",
+  "/view/:view/highlights",
   "/starred",
   "/later",
   "/history",

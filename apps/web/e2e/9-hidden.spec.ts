@@ -128,8 +128,10 @@ test("unlock with the account password: the Hidden tab lists hidden feeds by cat
   ).toBeVisible();
   await expect(page.getByRole("region", { name: "Reader" })).toBeHidden();
 
-  // Even unlocked, hidden entries stay out of All.
-  await strip(page).getByRole("link", { name: /^All/ }).click();
+  // Even unlocked, hidden entries stay out of Everything.
+  await strip(page)
+    .getByRole("link", { name: /^Everything/ })
+    .click();
   await expect(page.getByRole("region", { name: "Entries" }).getByText("Secret one")).toHaveCount(0);
   await expect(sidebar(page).getByRole("link", { name: /E2E Secrets/ })).toHaveCount(0);
 });

@@ -1,4 +1,4 @@
-import { useLocation, useNavigate } from "@solidjs/router";
+import { useNavigate } from "@solidjs/router";
 import {
   createComputed,
   createEffect,
@@ -77,7 +77,6 @@ const MoveDialog = lazy(() => import("../library/MoveDialog").then((m) => ({ def
  */
 export function ReaderLayout() {
   const state = useReaderState();
-  const location = useLocation();
   const navigate = useNavigate();
   const library = useFullLibrary();
   const [timeline, setTimeline] = createSignal<TimelineHandle>();
@@ -85,7 +84,7 @@ export function ReaderLayout() {
   const libraryDialogsWanted = latch(() => newFolderOpen() || editing() !== undefined);
   const moveWanted = latch(() => moveTarget() !== undefined);
   // No list in the Highlights view: list commands (mark all read) do nothing there.
-  const onHighlights = () => location.pathname === "/highlights";
+  const onHighlights = () => state.scope().kind === "highlights";
   createEffect(() => {
     if (onHighlights()) setTimeline(undefined);
   });

@@ -37,8 +37,8 @@ import {
 import { undoLast } from "../../lib/undo";
 import { signOut } from "../auth/signOut";
 import { hiddenUnlocked } from "../hidden/lock";
-import { stepTab, stripTabs, tabPath, visibleCategories } from "../layout/categories";
-import { currentTab, type ReaderState } from "../layout/state";
+import { collectionPath, stepTab, stripTabs, tabPath, visibleCategories } from "../layout/categories";
+import { collectionOf, currentTab, type ReaderState } from "../layout/state";
 import {
   drawerOpen,
   helpOpen,
@@ -285,14 +285,14 @@ export function useCommands(state: ReaderState, timeline: () => TimelineHandle |
   const view = (n: number) => () => navigate(`/view/${n}`);
   /** The strip's tabs: All, the shown categories, Hidden while unlocked. */
   const tabs = () => stripTabs(visibleCategories(), hiddenUnlocked());
-  /** The n-th tab in the strip's order. */
+  /** The n-th tab in the strip's order, keeping the collection (as its cell does). */
   const tab = (n: number) => () => {
     const v = tabs()[n];
-    if (v !== undefined) navigate(tabPath(v));
+    if (v !== undefined) navigate(tabPath(v, collectionOf(state.scope())));
   };
   const nextTab = (delta: number) => {
     const v = stepTab(tabs(), state.tab(), delta);
-    if (v !== undefined) navigate(tabPath(v));
+    if (v !== undefined) navigate(tabPath(v, collectionOf(state.scope())));
   };
 
   /** Runs `work` with the episode loaded in the player, or says nothing is. */
@@ -336,10 +336,11 @@ export function useCommands(state: ReaderState, timeline: () => TimelineHandle |
     "view.next": () => nextTab(1),
     "view.prev": () => nextTab(-1),
     "go.all": () => navigate("/"),
-    "go.starred": () => navigate("/starred"),
-    "go.later": () => navigate("/later"),
-    "go.history": () => navigate("/history"),
-    "go.highlights": () => navigate("/highlights"),
+    // Within the tab's category, as the sidebar's links (ADR 0021).
+    "go.starred": () => navigate(collectionPath(state.tab(), "starred")),
+    "go.later": () => navigate(collectionPath(state.tab(), "later")),
+    "go.history": () => navigate(collectionPath(state.tab(), "history")),
+    "go.highlights": () => navigate(collectionPath(state.tab(), "highlights")),
     "view.articles": view(0),
     "view.social": view(1),
     "view.pictures": view(2),

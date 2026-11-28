@@ -13,7 +13,13 @@ import { createPresence } from "../../lib/boxyWave/solid";
 import { isDark, setSidebarSide, showUnreadCounts, sidebarSide, toggleTheme } from "../../lib/prefs";
 import { composing, displayKeys } from "../../lib/shortcuts";
 import { hiddenUnlocked } from "../hidden/lock";
-import { CATEGORY_ICONS, CATEGORY_KEYS, tabPath, visibleCategories } from "../layout/categories";
+import {
+  CATEGORY_ICONS,
+  CATEGORY_KEYS,
+  collectionPath,
+  tabPath,
+  visibleCategories,
+} from "../layout/categories";
 import { currentTab, type ReaderState } from "../layout/state";
 import {
   setAddFeedOpen,
@@ -136,11 +142,12 @@ function RenameField(props: { value: string; label: string; onSave: (name: strin
   );
 }
 
-function NavLink(props: { href: string; icon: IconName; label: string; count?: number; end?: boolean }) {
+function NavLink(props: { href: string; icon: IconName; label: string; count?: number }) {
   return (
     <A
       href={props.href}
-      end={props.end ?? false}
+      // Exact: All (`/view/0`) isn't current on Starred (`/view/0/starred`).
+      end
       class="nav-item"
       activeClass="active"
       onClick={() => setDrawerOpen(false)}
@@ -795,10 +802,25 @@ export function Sidebar(props: { state: ReaderState }) {
         </button>
       </div>
       <div class="sidebar-scroll">
-        <NavLink href="/starred" icon="star" label={t("nav.starred")} />
-        <NavLink href="/later" icon="bookmark" label={t("nav.read_later")} />
-        <NavLink href="/history" icon="history" label={t("nav.history")} />
-        <NavLink href="/highlights" icon="highlight" label={t("nav.highlights")} />
+        {/* The tab picks the category, these the collection (ADR 0021):
+            All is every entry of the tab, Starred its starred ones. */}
+        <NavLink href={tabPath(props.state.tab())} icon="all" label={t("nav.all")} />
+        <NavLink href={collectionPath(props.state.tab(), "starred")} icon="star" label={t("nav.starred")} />
+        <NavLink
+          href={collectionPath(props.state.tab(), "later")}
+          icon="bookmark"
+          label={t("nav.read_later")}
+        />
+        <NavLink
+          href={collectionPath(props.state.tab(), "history")}
+          icon="history"
+          label={t("nav.history")}
+        />
+        <NavLink
+          href={collectionPath(props.state.tab(), "highlights")}
+          icon="highlight"
+          label={t("nav.highlights")}
+        />
         <div class="sidebar-section">
           <span>{inHidden() ? t("hidden.tab") : t("nav.subscriptions")}</span>
           <span class="section-tools">

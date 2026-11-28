@@ -2076,7 +2076,7 @@
           "highlights"
         ],
         "summary": "All your highlights, newest first, with their entries.",
-        "description": "Search (`q`) and a feed narrow the list; `cursor` pages through it.",
+        "description": "Search (`q`), a feed and a category (`view`) narrow the list; `cursor`\npages through it.",
         "operationId": "list_highlights",
         "parameters": [
           {
@@ -2096,6 +2096,16 @@
             "schema": {
               "type": "integer",
               "format": "int64"
+            }
+          },
+          {
+            "name": "view",
+            "in": "query",
+            "description": "Only highlights in entries of feeds you follow in this category\n(`view_type`, 0 to 5), as the category tab with Highlights shows.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int32"
             }
           },
           {

@@ -76,6 +76,9 @@ pub struct HighlightListQuery {
     pub q: Option<String>,
     /// Only highlights in this feed's entries.
     pub feed_id: Option<i64>,
+    /// Only highlights in entries of feeds you follow in this category
+    /// (`view_type`, 0 to 5), as the category tab with Highlights shows.
+    pub view: Option<i16>,
     /// `next_cursor` from the previous page.
     pub cursor: Option<String>,
     /// Page size, 1 to 500 (default 50).
@@ -240,7 +243,8 @@ pub async fn delete_highlight(
 
 /// All your highlights, newest first, with their entries.
 ///
-/// Search (`q`) and a feed narrow the list; `cursor` pages through it.
+/// Search (`q`), a feed and a category (`view`) narrow the list; `cursor`
+/// pages through it.
 #[utoipa::path(get, path = "/api/v1/highlights", tag = "highlights",
     params(HighlightListQuery),
     responses((status = 200, body = HighlightPage), (status = 422, body = ErrorBody)))]
@@ -269,6 +273,7 @@ pub async fn list_highlights(
             &HighlightQuery {
                 search,
                 feed_id: q.feed_id,
+                view: q.view,
                 before_id,
                 limit: limit + 1,
                 hidden: me.hidden_listing(),

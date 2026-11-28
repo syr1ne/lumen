@@ -1,17 +1,17 @@
 // The Highlights view (sidebar › Highlights, `g n`): every passage you
-// highlighted, newest first, with its note and entry; search, a feed filter
-// and a Markdown export. Opening one shows its entry in the reader, scrolled
+// highlighted, newest first, with its note and entry; on a category tab only
+// that category's (ADR 0021); search, a feed filter and a Markdown export. Opening one shows its entry in the reader, scrolled
 // to the passage. Loaded on first visit; it takes the timeline's place.
 
 import { createInfiniteQuery } from "@tanstack/solid-query";
-import { createEffect, createMemo, createSignal, createUniqueId, For, onCleanup, Show } from "solid-js";
+import { createEffect, createMemo, createSignal, createUniqueId, For, on, onCleanup, Show } from "solid-js";
 import { useLibrary } from "../../api/queries";
 import { Icon } from "../../components/Icon";
 import { Spinner } from "../../components/Spinner";
 import { toastError } from "../../components/Toasts";
 import { dateTime, t } from "../../i18n";
 import { errorText } from "../../lib/errors";
-import type { ReaderState } from "../layout/state";
+import { type ReaderState, scopeTitle } from "../layout/state";
 import { searchOpen, setPane, setSearchOpen } from "../layout/ui";
 import {
   fetchHighlightPage,
@@ -26,12 +26,21 @@ export default function HighlightsPane(props: { state: ReaderState }) {
   const library = useLibrary();
   const [q, setQ] = createSignal("");
   const [feedId, setFeedId] = createSignal<number>();
+  /** The tab's category (`/view/0/highlights`); none on Everything. */
+  const view = () => {
+    const s = props.state.scope();
+    return s.kind === "highlights" ? s.view : undefined;
+  };
+  // Another tab: its feeds, so a feed chosen on the last one no longer applies.
+  createEffect(on(view, () => setFeedId(undefined), { defer: true }));
   const filter = createMemo<HighlightFilter>(() => {
     const f: HighlightFilter = {};
     const words = q();
     const feed = feedId();
+    const category = view();
     if (words) f.q = words;
     if (feed !== undefined) f.feedId = feed;
+    if (category !== undefined) f.view = category;
     return f;
   });
   const query = createInfiniteQuery(() => ({
@@ -42,7 +51,9 @@ export default function HighlightsPane(props: { state: ReaderState }) {
   }));
   const items = createMemo(() => query.data?.pages.flatMap((p) => p.items) ?? []);
   const feeds = createMemo(() =>
-    [...(library.data?.subscriptions ?? [])].sort((a, b) => a.title.localeCompare(b.title)),
+    (library.data?.subscriptions ?? [])
+      .filter((s) => view() === undefined || s.view_type === view())
+      .sort((a, b) => a.title.localeCompare(b.title)),
   );
   const [exporting, setExporting] = createSignal(false);
 
@@ -66,7 +77,9 @@ export default function HighlightsPane(props: { state: ReaderState }) {
   return (
     <section class="timeline highlights-pane" aria-label={t("highlights.title")}>
       <header class="pane-head">
-        <h1 class="pane-title">{t("highlights.title")}</h1>
+        <h1 class="pane-title">
+          {view() === undefined ? t("highlights.title") : scopeTitle(props.state.scope(), library.data)}
+        </h1>
         <button
           type="button"
           class="icon-button"
@@ -104,6 +117,7 @@ export default function HighlightsPane(props: { state: ReaderState }) {
         <select
           class="hl-feed"
           aria-label={t("highlights.feed_filter")}
+          value={feedId() ?? ""}
           onChange={(e) => {
             const v = e.currentTarget.value;
             setFeedId(v ? Number(v) : undefined);
