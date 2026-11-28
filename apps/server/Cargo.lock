@@ -1749,6 +1749,7 @@ dependencies = [
  "dom_smoothie",
  "encoding_rs",
  "feed-rs",
+ "flate2",
  "futures",
  "getrandom 0.4.3",
  "hkdf",

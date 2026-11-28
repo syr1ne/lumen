@@ -8,7 +8,7 @@
 
 use std::{
     sync::{Arc, PoisonError, RwLock},
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 use bytes::{Bytes, BytesMut};
@@ -148,13 +148,12 @@ pub struct Fetched {
     pub moved_permanently_to: Option<String>,
 }
 
-impl Fetched {}
-
 /// An HTTP client bound to a [`Guard`]. Cheap to clone; clones share the
 /// client, so [`Fetcher::reconfigure`] reaches all of them.
 #[derive(Debug, Clone)]
 pub struct Fetcher {
-    client: Arc<RwLock<Client>>,
+    /// The client and its whole-request timeout.
+    client: Arc<RwLock<(Client, Duration)>>,
     guard: Guard,
 }
 
@@ -164,6 +163,8 @@ struct RequestOptions<'a> {
     accept: &'a str,
     max_bytes: usize,
     timeout: Option<Duration>,
+    /// Keep the first `max_bytes` of a longer body instead of failing.
+    truncate: bool,
 }
 
 impl Fetcher {
@@ -171,7 +172,10 @@ impl Fetcher {
     /// fetcher itself (each hop is checked, and permanent moves are noticed).
     pub fn new(settings: &FetchSettings, guard: Guard) -> Result<Self, FetchError> {
         Ok(Self {
-            client: Arc::new(RwLock::new(build_client(settings, &guard)?)),
+            client: Arc::new(RwLock::new((
+                build_client(settings, &guard)?,
+                request_timeout(settings),
+            ))),
             guard,
         })
     }
@@ -180,16 +184,21 @@ impl Fetcher {
     /// every clone of it. Requests already sent finish with the old client.
     pub fn reconfigure(&self, settings: &FetchSettings) -> Result<(), FetchError> {
         let client = build_client(settings, &self.guard)?;
-        *self.client.write().unwrap_or_else(PoisonError::into_inner) = client;
+        *self.client.write().unwrap_or_else(PoisonError::into_inner) =
+            (client, request_timeout(settings));
         Ok(())
     }
 
-    fn client(&self) -> Client {
+    fn client(&self) -> (Client, Duration) {
         self.client
             .read()
             .unwrap_or_else(PoisonError::into_inner)
             .clone()
     }
+}
+
+fn request_timeout(settings: &FetchSettings) -> Duration {
+    Duration::from_secs(settings.request_timeout_secs.max(MIN_TIMEOUT_SECS))
 }
 
 /// The client behind a [`Fetcher`]: redirects off (the fetcher follows
@@ -202,9 +211,7 @@ fn build_client(settings: &FetchSettings, guard: &Guard) -> Result<Client, Fetch
                 .clone()
                 .unwrap_or_else(|| DEFAULT_USER_AGENT.to_string()),
         )
-        .timeout(Duration::from_secs(
-            settings.request_timeout_secs.max(MIN_TIMEOUT_SECS),
-        ))
+        .timeout(request_timeout(settings))
         .connect_timeout(Duration::from_secs(10))
         .pool_idle_timeout(Duration::from_secs(30))
         .redirect(reqwest::redirect::Policy::none())
@@ -235,6 +242,7 @@ impl Fetcher {
                 accept: FEED_ACCEPT,
                 max_bytes: MAX_BODY_BYTES,
                 timeout: None,
+                truncate: false,
             },
         )
         .await
@@ -255,13 +263,15 @@ impl Fetcher {
                 accept: PAGE_ACCEPT,
                 max_bytes,
                 timeout: None,
+                truncate: false,
             },
         )
         .await
     }
 
     /// Fetch any document unconditionally, reading at most `max_bytes`, with
-    /// an optional timeout that replaces the client's.
+    /// an optional timeout that replaces the client's (for the whole fetch,
+    /// redirects included).
     pub async fn get(
         &self,
         url: &str,
@@ -276,10 +286,37 @@ impl Fetcher {
                     accept: "*/*",
                     max_bytes,
                     timeout,
+                    truncate: false,
                 },
             )
             .await?;
         match outcome {
+            FetchOutcome::Fetched(f) => Ok(f),
+            FetchOutcome::NotModified { .. } => Err(FetchError::Status {
+                status: StatusCode::NOT_MODIFIED,
+                retry_after: None,
+            }),
+        }
+    }
+
+    /// The first `max_bytes` of a feed address's response (the rest is
+    /// never read): enough to tell whether it is a feed. Discovery probes
+    /// many addresses at once, and each could otherwise send up to
+    /// [`MAX_BODY_BYTES`].
+    pub(crate) async fn sniff(&self, url: &str, max_bytes: usize) -> Result<Fetched, FetchError> {
+        match self
+            .request(
+                url,
+                RequestOptions {
+                    validators: None,
+                    accept: FEED_ACCEPT,
+                    max_bytes,
+                    timeout: None,
+                    truncate: true,
+                },
+            )
+            .await?
+        {
             FetchOutcome::Fetched(f) => Ok(f),
             FetchOutcome::NotModified { .. } => Err(FetchError::Status {
                 status: StatusCode::NOT_MODIFIED,
@@ -300,19 +337,26 @@ impl Fetcher {
                 current.scheme()
             )));
         }
-        let client = self.client();
+        let (client, client_timeout) = self.client();
+        // One deadline for the whole fetch: each redirect hop gets what is
+        // left, so a chain of slow hops can't hold a worker for
+        // MAX_REDIRECTS times the timeout. The last hop's timeout also
+        // covers reading its body.
+        let deadline = Instant::now() + opts.timeout.unwrap_or(client_timeout);
         let mut all_permanent = true;
         let mut hops = 0;
         let resp = loop {
             self.guard
                 .check_url(&current)
                 .map_err(FetchError::Request)?;
+            let left = deadline.saturating_duration_since(Instant::now());
+            if left.is_zero() {
+                return Err(FetchError::Request("request timed out".into()));
+            }
             let mut req = client
                 .get(current.clone())
-                .header(header::ACCEPT, opts.accept);
-            if let Some(t) = opts.timeout {
-                req = req.timeout(t);
-            }
+                .header(header::ACCEPT, opts.accept)
+                .timeout(left);
             // Validators only apply to the URL they were issued for.
             if hops == 0
                 && let Some(v) = opts.validators
@@ -374,7 +418,7 @@ impl Fetcher {
             });
         }
         let final_url = resp.url().to_string();
-        let body = read_body(resp, opts.max_bytes).await?;
+        let body = read_body(resp, opts.max_bytes, opts.truncate).await?;
         let header_str = |h: header::HeaderName| {
             headers
                 .get(h)
@@ -393,20 +437,30 @@ impl Fetcher {
     }
 }
 
-/// Read the whole body, failing as soon as it exceeds `max` bytes.
-async fn read_body(mut resp: reqwest::Response, max: usize) -> Result<Bytes, FetchError> {
+/// Read the whole body, failing as soon as it exceeds `max` bytes (or, with
+/// `truncate`, keeping the first `max` bytes and dropping the rest).
+async fn read_body(
+    mut resp: reqwest::Response,
+    max: usize,
+    truncate: bool,
+) -> Result<Bytes, FetchError> {
     let too_large = FetchError::TooLarge {
         limit_mb: max / 1024 / 1024,
     };
-    if resp
-        .content_length()
-        .is_some_and(|l| usize::try_from(l).map_or(true, |l| l > max))
+    if !truncate
+        && resp
+            .content_length()
+            .is_some_and(|l| usize::try_from(l).map_or(true, |l| l > max))
     {
         return Err(too_large);
     }
     let mut body = BytesMut::new();
     while let Some(chunk) = resp.chunk().await? {
         if body.len() + chunk.len() > max {
+            if truncate {
+                body.extend_from_slice(&chunk[..max - body.len()]);
+                break;
+            }
             return Err(too_large);
         }
         body.extend_from_slice(&chunk);

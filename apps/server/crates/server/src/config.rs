@@ -16,8 +16,9 @@ use serde::Deserialize;
 /// and grids load from it.
 pub const DEFAULT_IMAGE_CACHE_MB: u32 = 1024;
 
-/// Everything the server reads at startup.
-#[derive(Debug, Clone, PartialEq, Deserialize)]
+/// Everything the server reads at startup. `Debug` leaves the secrets
+/// out (the database password, the RSSHub key, the VAPID private key).
+#[derive(Clone, PartialEq, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Config {
     /// `postgres://user:password@host:port/database` (`DATABASE_URL`).
@@ -118,6 +119,55 @@ impl Default for Config {
             vapid_private_key: None,
             vapid_subject: None,
         }
+    }
+}
+
+impl std::fmt::Debug for Config {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let secret = |v: &Option<String>| v.as_ref().map(|_| "<redacted>");
+        f.debug_struct("Config")
+            .field("database_url", &redact_password(&self.database_url))
+            .field("database_max_connections", &self.database_max_connections)
+            .field("listen", &self.listen)
+            .field("public_url", &self.public_url)
+            .field("trust_proxy", &self.trust_proxy)
+            .field("web_dir", &self.web_dir)
+            .field("private_networks", &self.private_networks)
+            .field("allowed_private_hosts", &self.allowed_private_hosts)
+            .field("rsshub_url", &self.rsshub_url)
+            .field("rsshub_key", &secret(&self.rsshub_key))
+            .field("rsshub_fallbacks", &self.rsshub_fallbacks)
+            .field("fetch_timeout_secs", &self.fetch_timeout_secs)
+            .field("fetch_user_agent", &self.fetch_user_agent)
+            .field(
+                "fetch_proxy",
+                &self.fetch_proxy.as_deref().map(redact_password),
+            )
+            .field("fetch_workers", &self.fetch_workers)
+            .field("fetch_per_host", &self.fetch_per_host)
+            .field("refresh_min_secs", &self.refresh_min_secs)
+            .field("refresh_default_secs", &self.refresh_default_secs)
+            .field("refresh_max_secs", &self.refresh_max_secs)
+            .field("retention_days", &self.retention_days)
+            .field("data_dir", &self.data_dir)
+            .field("image_cache_mb", &self.image_cache_mb)
+            .field("image_cache_dir", &self.image_cache_dir)
+            .field("vapid_private_key", &secret(&self.vapid_private_key))
+            .field("vapid_subject", &self.vapid_subject)
+            .finish()
+    }
+}
+
+/// A URL with its password replaced (`postgres://lumen:…@db/lumen`); text
+/// that isn't a URL is hidden whole.
+fn redact_password(u: &str) -> String {
+    match url::Url::parse(u) {
+        Ok(mut parsed) if parsed.password().is_some() => {
+            let _ = parsed.set_password(Some("redacted"));
+            parsed.to_string()
+        }
+        Ok(_) => u.to_owned(),
+        Err(_) => "<redacted>".to_owned(),
     }
 }
 
@@ -288,6 +338,13 @@ impl Config {
     fn validate(&self) -> Result<(), ConfigError> {
         if self.database_url.is_empty() {
             return Err(ConfigError::MissingDatabase);
+        }
+        if self.database_max_connections == 0 {
+            // A pool of none would make startup wait out the acquire
+            // timeout and fail with "pool timed out".
+            return Err(ConfigError::Invalid(
+                "DATABASE_MAX_CONNECTIONS must be at least 1".into(),
+            ));
         }
         if self.fetch_workers == 0 || self.fetch_per_host == 0 {
             return Err(ConfigError::Invalid(
@@ -549,12 +606,40 @@ mod tests {
             ("RETENTION_DAYS", "-1"),
             ("VAPID_PRIVATE_KEY", "not-a-key"),
             ("VAPID_SUBJECT", "admin@example.com"),
+            ("DATABASE_MAX_CONNECTIONS", "0"),
         ] {
             assert!(
                 Config::from_sources(None, env(&[("DATABASE_URL", "postgres://x"), bad])).is_err(),
                 "{bad:?}"
             );
         }
+    }
+
+    #[test]
+    fn debug_output_leaves_secrets_out() {
+        let config = Config::from_sources(
+            None,
+            env(&[
+                ("DATABASE_URL", "postgres://lumen:hunter2@db:5432/lumen"),
+                ("RSSHUB_URL", "http://rsshub:1200"),
+                ("RSSHUB_KEY", "hub-secret"),
+                ("FETCH_PROXY", "http://user:proxy-secret@proxy:3128"),
+                (
+                    "VAPID_PRIVATE_KEY",
+                    "q1dXpw3UpT5VOmu_cf_v6ih07Aems3njxI-JWgLcM94",
+                ),
+            ]),
+        )
+        .unwrap();
+        let shown = format!("{config:?}");
+        for secret in ["hunter2", "hub-secret", "proxy-secret", "q1dXpw3UpT5V"] {
+            assert!(!shown.contains(secret), "{shown}");
+        }
+        assert!(
+            shown.contains("postgres://lumen:redacted@db:5432/lumen"),
+            "{shown}"
+        );
+        assert!(shown.contains("http://rsshub:1200"), "{shown}");
     }
 
     #[test]

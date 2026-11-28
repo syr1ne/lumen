@@ -254,8 +254,10 @@ pub fn parse_feed(body: &[u8], feed_url: &str) -> Result<ParsedFeed, ParseError>
             }
             apply_itunes(&mut ne, &e.id, &itunes, site_base.as_ref());
             if let Some(x) = json_extras.get(&e.id) {
-                ne.author_avatar = ne.author_avatar.or_else(|| x.avatar.clone());
-                ne.author_url = ne.author_url.or_else(|| x.author_url.clone());
+                let web =
+                    |u: &Option<String>| u.as_deref().and_then(|u| resolve(u, site_base.as_ref()));
+                ne.author_avatar = ne.author_avatar.or_else(|| web(&x.avatar));
+                ne.author_url = ne.author_url.or_else(|| web(&x.author_url));
                 ne.extra_links = x
                     .links
                     .iter()
@@ -433,7 +435,10 @@ fn collect_media(e: &model::Entry, base: Option<&Url>) -> (Vec<Media>, Vec<Attac
         let title = obj.title.as_ref().map(text_plain);
         let mut had_content = false;
         for c in &obj.content {
-            let Some(u) = c.url.as_ref().map(|u| u.to_string()) else {
+            // Through `resolve` like every other address: Media RSS (and
+            // RSS enclosures, which feed-rs reports as media) can name any
+            // scheme, `javascript:` included.
+            let Some(u) = c.url.as_ref().and_then(|u| resolve(u.as_str(), base)) else {
                 continue;
             };
             had_content = true;

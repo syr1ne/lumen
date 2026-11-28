@@ -19,6 +19,7 @@ static SELECT_SOURCE: LazyLock<Selector> =
 pub const IFRAME_SANDBOX: &str = "allow-scripts allow-same-origin allow-popups allow-presentation";
 
 fn builder(base: Option<&Url>) -> Builder<'static> {
+    let srcset_base = base.cloned();
     let mut b = Builder::default();
     b.add_tags([
         "figure",
@@ -63,7 +64,7 @@ fn builder(base: Option<&Url>) -> Builder<'static> {
     .link_rel(Some("noopener noreferrer nofollow"))
     .url_schemes(HashSet::from(["http", "https", "mailto", "magnet", "data"]))
     // Only embeds from well-known video hosts survive; everything else is dropped.
-    .attribute_filter(|element, attribute, value| {
+    .attribute_filter(move |element, attribute, value| {
         if element == "iframe" && attribute == "src" {
             return if is_allowed_embed(value) {
                 Some(value.into())
@@ -78,6 +79,11 @@ fn builder(base: Option<&Url>) -> Builder<'static> {
         }
         if attribute == "style" {
             return filter_style(value).map(Cow::Owned);
+        }
+        // ammonia checks neither the scheme nor relative addresses inside
+        // `srcset` (it isn't one of its URL attributes).
+        if attribute == "srcset" {
+            return filter_srcset(value, srcset_base.as_ref()).map(Cow::Owned);
         }
         if attribute == "class" {
             // Keep only syntax-highlighting hints like `language-rust`.
@@ -99,6 +105,46 @@ fn builder(base: Option<&Url>) -> Builder<'static> {
         b.url_relative(UrlRelative::PassThrough);
     }
     b
+}
+
+/// A `srcset` with every candidate made absolute against `base` and only
+/// http(s) candidates kept; `None` when none is left. Candidates are split
+/// as the HTML standard does: a URL is a run of non-space characters (it may
+/// contain commas), trailing commas end it, and descriptors run to the next
+/// comma.
+fn filter_srcset(value: &str, base: Option<&Url>) -> Option<String> {
+    let mut kept: Vec<String> = Vec::new();
+    let mut rest = value;
+    loop {
+        rest = rest.trim_start_matches(|c: char| c.is_ascii_whitespace() || c == ',');
+        if rest.is_empty() {
+            break;
+        }
+        let end = rest
+            .find(|c: char| c.is_ascii_whitespace())
+            .unwrap_or(rest.len());
+        let (raw, after) = rest.split_at(end);
+        let (url, descriptor) = if raw.ends_with(',') {
+            rest = after;
+            (raw.trim_end_matches(','), "")
+        } else {
+            let stop = after.find(',').unwrap_or(after.len());
+            rest = &after[stop..];
+            (raw, after[..stop].trim())
+        };
+        let absolute = match base {
+            Some(b) => b.join(url).ok(),
+            None => Url::parse(url).ok(),
+        };
+        if let Some(u) = absolute.filter(|u| matches!(u.scheme(), "http" | "https")) {
+            kept.push(if descriptor.is_empty() {
+                u.to_string()
+            } else {
+                format!("{u} {descriptor}")
+            });
+        }
+    }
+    (!kept.is_empty()).then(|| kept.join(", "))
 }
 
 /// Does this URL attribute use the `data:` scheme (any case, leading spaces)?
@@ -363,6 +409,36 @@ mod tests {
             out.to_ascii_lowercase().matches("data:").count(),
             1,
             "{out}"
+        );
+    }
+
+    #[test]
+    fn srcset_candidates_are_absolute_web_addresses() {
+        let base = Url::parse("https://blog.example/posts/1").unwrap();
+        let out = sanitize_html(
+            r#"<img src="a.png" srcset="a-2x.png 2x, javascript:alert(1) 3x, https://cdn.example/w_100,h_100/a.png 100w,/b.png">"#,
+            Some(&base),
+        );
+        assert!(
+            out.contains(r#"srcset="https://blog.example/posts/a-2x.png 2x, https://cdn.example/w_100,h_100/a.png 100w, https://blog.example/b.png""#),
+            "{out}"
+        );
+        assert_eq!(
+            filter_srcset("javascript:x 1x, data:image/png,AA 2x", None),
+            None
+        );
+        assert_eq!(
+            filter_srcset("rel.png 2x", None),
+            None,
+            "relative without a base"
+        );
+        assert_eq!(
+            filter_srcset(
+                " https://x.example/a.png,  https://x.example/b.png 2x ,",
+                None
+            )
+            .as_deref(),
+            Some("https://x.example/a.png, https://x.example/b.png 2x")
         );
     }
 

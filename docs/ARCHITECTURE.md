@@ -356,12 +356,17 @@ turned push on, a Web Push (`lumen-api::push`, `lumen-core::webpush`):
   Every outbound request goes through `Fetcher`, which checks the first URL and
   each redirect hop, and resolves names through a resolver that drops refused
   addresses.
-  - **Always refused:** link-local and metadata addresses, multicast and
-    similar, including IPv4 embedded in IPv6.
+  - **Always refused:** link-local and metadata addresses, multicast,
+    reserved (`240.0.0.0/4`) and similar, including IPv4 embedded in IPv6
+    (mapped, translated, NAT64, 6to4, Teredo, compatible).
   - **Refused once the server has two accounts:** loopback and private ranges,
-    unless the operator chooses otherwise.
+    unless the operator chooses otherwise. Hosts in `ALLOWED_PRIVATE_HOSTS`
+    stay reachable on any port; an admin's RSSHub instances only on their own
+    port (`crates/core/tests/hardening.rs` holds the hostile cases).
 - **Feed HTML** is sanitised with ammonia before storage. Links resolve to
-  `http(s)` only; iframes are kept only from `EMBED_HOSTS` and get a fixed
+  `http(s)` only, and so do every other address a feed gives (Media RSS,
+  enclosures, JSON Feed authors) and each `srcset` candidate, which ammonia
+  doesn't check; iframes are kept only from `EMBED_HOSTS` and get a fixed
   `sandbox` (no top-level navigation). The web and desktop CSPs allow exactly
   those hosts in `frame-src`, and tests keep them in step.
 - **Rules** can't grow content without bound: rewrites are capped relative to

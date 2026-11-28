@@ -151,6 +151,19 @@ impl Store {
         feed_id: i64,
         new: &NewSubscription,
     ) -> StoreResult<Subscription> {
+        self.subscribe_hidden(user_id, feed_id, new, false).await
+    }
+
+    /// [`Store::subscribe`], hidden from the start when `hidden`: one
+    /// statement, so a session with hidden feeds locked never sees the new
+    /// subscription in between.
+    pub async fn subscribe_hidden(
+        &self,
+        user_id: i64,
+        feed_id: i64,
+        new: &NewSubscription,
+        hidden: bool,
+    ) -> StoreResult<Subscription> {
         self.check_folder(user_id, new.folder_id).await?;
         crate::folders::check_category(new.view_type)?;
         if self
@@ -162,10 +175,10 @@ impl Store {
         }
         let id: i64 = sqlx::query_scalar(
             "INSERT INTO subscriptions (user_id, feed_id, folder_id, custom_title, view_type,
-                                        sort_order)
+                                        sort_order, hidden)
              VALUES ($1, $2, $3, NULLIF($4, ''), $5,
                      (SELECT COALESCE(max(sort_order), 0) + 1 FROM subscriptions
-                      WHERE user_id = $1))
+                      WHERE user_id = $1), $6)
              RETURNING id",
         )
         .bind(user_id)
@@ -173,6 +186,7 @@ impl Store {
         .bind(new.folder_id)
         .bind(&new.custom_title)
         .bind(new.view_type)
+        .bind(hidden)
         .fetch_one(&self.pool)
         .await
         .map_err(|e| match StoreError::from(e) {
@@ -550,6 +564,26 @@ fn bulk_ids(ids: &[i64]) -> StoreResult<Vec<i64>> {
 mod tests {
     use super::*;
     use crate::{FolderSettingsPatch, test_support::user};
+
+    #[sqlx::test(migrator = "crate::MIGRATOR")]
+    async fn subscribing_hidden_is_hidden_from_the_start(pool: sqlx::PgPool) {
+        let store = Store::from_pool(pool);
+        let a = user(&store, "a@example.com").await;
+        let feed = store.upsert_feed("https://x.example/feed").await.unwrap();
+        let other = store.upsert_feed("https://y.example/feed").await.unwrap();
+        let hidden = store
+            .subscribe_hidden(a.id, feed.id, &NewSubscription::default(), true)
+            .await
+            .unwrap();
+        assert!(hidden.hidden);
+        let shown = store
+            .subscribe(a.id, other.id, &NewSubscription::default())
+            .await
+            .unwrap();
+        assert!(!shown.hidden);
+        let ids = store.hidden_subscription_ids(a.id).await.unwrap();
+        assert!(ids.contains(&hidden.id) && !ids.contains(&shown.id));
+    }
 
     #[sqlx::test(migrator = "crate::MIGRATOR")]
     async fn subscribe_update_unsubscribe(pool: sqlx::PgPool) {

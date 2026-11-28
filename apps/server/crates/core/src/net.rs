@@ -5,22 +5,25 @@
 //! by name, by IP literal or by redirect.
 //!
 //! Always refused: link-local addresses (including cloud metadata services
-//! such as 169.254.169.254), unspecified, broadcast and multicast addresses,
-//! `0.0.0.0/8`, and the same addresses embedded in IPv6 (IPv4-mapped, NAT64,
-//! 6to4, IPv4-compatible).
+//! such as 169.254.169.254), unspecified, broadcast, multicast and reserved
+//! (`240.0.0.0/4`) addresses, `0.0.0.0/8`, and the same addresses embedded
+//! in IPv6 (IPv4-mapped and -translated, NAT64, 6to4, Teredo,
+//! IPv4-compatible).
 //!
 //! Loopback and private ranges: refused once the server has more than one
 //! account (any user could otherwise probe the server's own network), unless
 //! the operator chose otherwise with [`PrivateNetworks`]. Hosts the operator
-//! allows explicitly, and the RSSHub instances an admin configured, stay
-//! reachable either way.
+//! allows explicitly stay reachable either way, and so do the RSSHub
+//! instances an admin configured, but only on each instance's own port (an
+//! instance at `http://localhost:1200` mustn't open the host's other
+//! services).
 //!
 //! The policy lives in a [`Guard`] value rather than in process-wide state:
 //! the server builds one from its configuration and hands clones to whatever
 //! makes outbound requests.
 
 use std::{
-    collections::HashSet,
+    collections::{HashMap, HashSet},
     net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, ToSocketAddrs},
     sync::{
         Arc, PoisonError, RwLock,
@@ -73,8 +76,8 @@ struct GuardState {
     multi_user: AtomicBool,
     /// From the operator (`ALLOWED_PRIVATE_HOSTS`).
     operator_hosts: HashSet<String>,
-    /// The admin's RSSHub instances.
-    rsshub_hosts: RwLock<HashSet<String>>,
+    /// The admin's RSSHub instances: host → the ports they listen on.
+    rsshub_hosts: RwLock<HashMap<String, HashSet<u16>>>,
 }
 
 impl Guard {
@@ -98,7 +101,7 @@ impl Guard {
             mode,
             multi_user: AtomicBool::new(true),
             operator_hosts,
-            rsshub_hosts: RwLock::new(HashSet::new()),
+            rsshub_hosts: RwLock::new(HashMap::new()),
         }))
     }
 
@@ -109,16 +112,18 @@ impl Guard {
     }
 
     /// The admin's RSSHub instance URLs: their hosts stay reachable even on
-    /// the private network (an RSSHub sidecar). Replaces the previous list.
+    /// the private network (an RSSHub sidecar), on the instances' ports
+    /// only. Replaces the previous list.
     pub fn set_rsshub_instances<'a>(&self, urls: impl IntoIterator<Item = &'a str>) {
-        let hosts = urls
-            .into_iter()
-            .filter_map(|u| url::Url::parse(u).ok())
-            .filter_map(|u| {
-                u.host_str()
-                    .map(|h| h.trim_matches(['[', ']']).to_ascii_lowercase())
-            })
-            .collect();
+        let mut hosts: HashMap<String, HashSet<u16>> = HashMap::new();
+        for u in urls.into_iter().filter_map(|u| url::Url::parse(u).ok()) {
+            if let (Some(host), Some(port)) = (u.host_str(), u.port_or_known_default()) {
+                hosts
+                    .entry(host.trim_matches(['[', ']']).to_ascii_lowercase())
+                    .or_default()
+                    .insert(port);
+            }
+        }
         *self
             .0
             .rsshub_hosts
@@ -143,7 +148,31 @@ impl Guard {
                 .rsshub_hosts
                 .read()
                 .unwrap_or_else(PoisonError::into_inner)
-                .contains(&h)
+                .contains_key(&h)
+    }
+
+    /// `Err` when `u`'s host is reachable on the private network only as an
+    /// RSSHub instance and `u` names another port. The resolver can't see
+    /// ports, so this is checked on the URL, at every hop.
+    fn check_rsshub_port(&self, u: &url::Url) -> Result<(), String> {
+        let Some(host) = u.host_str() else {
+            return Ok(());
+        };
+        let h = host.trim_matches(['[', ']']).to_ascii_lowercase();
+        if !self.blocks_private() || self.0.operator_hosts.contains(&h) {
+            return Ok(());
+        }
+        let hosts = self
+            .0
+            .rsshub_hosts
+            .read()
+            .unwrap_or_else(PoisonError::into_inner);
+        match (hosts.get(&h), u.port_or_known_default()) {
+            (Some(ports), Some(port)) if !ports.contains(&port) => Err(format!(
+                "Lumen reaches {h} only on its RSSHub instance's port"
+            )),
+            _ => Ok(()),
+        }
     }
 
     /// May the server connect to `ip`, reached as `host`?
@@ -152,8 +181,10 @@ impl Guard {
     }
 
     /// Refuse URLs whose host is an IP address the server may not reach
-    /// (names are checked when they're resolved, by [`GuardedResolver`]).
+    /// (names are checked when they're resolved, by [`GuardedResolver`]),
+    /// and other ports of hosts allowed only as RSSHub instances.
     pub fn check_url(&self, u: &url::Url) -> Result<(), String> {
+        self.check_rsshub_port(u)?;
         let ip = match u.host() {
             Some(url::Host::Ipv4(v)) => IpAddr::V4(v),
             Some(url::Host::Ipv6(v)) => IpAddr::V6(v),
@@ -181,12 +212,18 @@ fn v4_allowed(v: Ipv4Addr, block_private: bool) -> bool {
         || v.is_broadcast()
         || v.is_multicast()
         || o[0] == 0
+        // Reserved for future use (240.0.0.0/4, which includes broadcast).
+        || o[0] >= 240
         // Alibaba Cloud's metadata service.
         || o == [100, 100, 100, 200];
     let private = v.is_loopback()
         || v.is_private()
         // Carrier-grade NAT (100.64.0.0/10), also used by Tailscale.
-        || (o[0] == 100 && (o[1] & 0xc0) == 64);
+        || (o[0] == 100 && (o[1] & 0xc0) == 64)
+        // IETF protocol assignments (192.0.0.0/24) and benchmarking
+        // (198.18.0.0/15): never public, sometimes used inside networks.
+        || (o[0] == 192 && o[1] == 0 && o[2] == 0)
+        || (o[0] == 198 && (o[1] & 0xfe) == 18);
     !(always_blocked || block_private && private)
 }
 
@@ -196,18 +233,23 @@ fn v6_allowed(v: Ipv6Addr, block_private: bool) -> bool {
     }
     let s = v.segments();
     let v4 = |a: u16, b: u16| Ipv4Addr::new((a >> 8) as u8, a as u8, (b >> 8) as u8, b as u8);
-    // Addresses that embed an IPv4 one: NAT64 (64:ff9b::/96), 6to4
-    // (2002::/16) and the old IPv4-compatible form (::a.b.c.d).
-    let embedded = if s[0] == 0x64 && s[1] == 0xff9b && s[2..6] == [0; 4] {
-        Some(v4(s[6], s[7]))
+    // Addresses that embed an IPv4 one: NAT64 (64:ff9b::/96 and the local
+    // 64:ff9b:1::/48), IPv4-translated (::ffff:0:a.b.c.d), 6to4 (2002::/16),
+    // Teredo (2001::/32: the server, and the client stored inverted) and the
+    // old IPv4-compatible form (::a.b.c.d).
+    let nat64 = s[0] == 0x64 && s[1] == 0xff9b && (s[2..6] == [0; 4] || s[2] == 1);
+    let translated = s[..4] == [0; 4] && s[4] == 0xffff && s[5] == 0;
+    let compatible = s[..6] == [0; 6] && (s[6] != 0 || s[7] > 1);
+    let embedded = if nat64 || translated || compatible {
+        vec![v4(s[6], s[7])]
     } else if s[0] == 0x2002 {
-        Some(v4(s[1], s[2]))
-    } else if s[..6] == [0; 6] && (s[6] != 0 || s[7] > 1) {
-        Some(v4(s[6], s[7]))
+        vec![v4(s[1], s[2])]
+    } else if s[0] == 0x2001 && s[1] == 0 {
+        vec![v4(s[2], s[3]), v4(!s[6], !s[7])]
     } else {
-        None
+        vec![]
     };
-    if embedded.is_some_and(|a| !v4_allowed(a, block_private)) {
+    if embedded.into_iter().any(|a| !v4_allowed(a, block_private)) {
         return false;
     }
     let always_blocked = v.is_unicast_link_local()
@@ -215,7 +257,10 @@ fn v6_allowed(v: Ipv6Addr, block_private: bool) -> bool {
         || v.is_multicast()
         // AWS's IPv6 metadata service.
         || v == Ipv6Addr::new(0xfd00, 0xec2, 0, 0, 0, 0, 0, 0x254);
-    let private = v.is_loopback() || v.is_unique_local();
+    // Site-local (fec0::/10): deprecated, but still routed inside some
+    // networks.
+    let site_local = (s[0] & 0xffc0) == 0xfec0;
+    let private = v.is_loopback() || v.is_unique_local() || site_local;
     !(always_blocked || block_private && private)
 }
 
@@ -305,10 +350,26 @@ mod tests {
         // IPv4 hidden inside IPv6.
         for a in [
             "64:ff9b::a9fe:a9fe",
+            "64:ff9b:1::a9fe:a9fe",
+            "::ffff:0:a9fe:a9fe",
             "2002:a9fe:a9fe::1",
             "::169.254.169.254",
+            // Teredo: server 169.254.169.254; client 169.254.169.254 inverted.
+            "2001:0:a9fe:a9fe::1",
+            "2001:0:5db8:1::5601:5601",
         ] {
             assert!(!ok(a, false), "{a}");
+        }
+        // Reserved and never-public IPv4 ranges.
+        for a in ["240.0.0.1", "250.1.2.3"] {
+            assert!(!ok(a, false), "{a}");
+        }
+        for a in ["192.0.0.8", "198.18.0.1", "198.19.255.1", "fec0::1"] {
+            assert!(ok(a, false) && !ok(a, true), "{a}");
+        }
+        // Their public neighbours stay reachable.
+        for a in ["192.0.2.1", "198.20.0.1", "2001:db8::1", "2001:4860::8888"] {
+            assert!(ok(a, true), "{a}");
         }
         assert!(!ok("64:ff9b::a00:1", true) && ok("64:ff9b::a00:1", false));
         let guard = Guard::new(PrivateNetworks::Auto, [""; 0]);
@@ -360,6 +421,23 @@ mod tests {
         assert!(g.allows("rsshub", "172.18.0.3".parse().unwrap()));
         assert!(g.check_url(&url("http://[fd00::2]:1200/x")).is_ok());
         assert!(g.check_url(&url("http://[fd00::3]:1200/x")).is_err());
+        // Only on the instance's port.
+        assert!(g.check_url(&url("http://rsshub:1200/x")).is_ok());
+        assert!(g.check_url(&url("http://rsshub:5432/")).is_err());
+        assert!(g.check_url(&url("http://rsshub/")).is_err());
+        assert!(g.check_url(&url("http://[fd00::2]:22/")).is_err());
+        // An operator-allowed host keeps every port; with private networks
+        // allowed, ports don't matter.
+        let open = Guard::new(PrivateNetworks::Block, ["rsshub"]);
+        open.set_rsshub_instances(["http://rsshub:1200"]);
+        assert!(open.check_url(&url("http://rsshub:8080/")).is_ok());
+        let allow = Guard::new(PrivateNetworks::Allow, [""; 0]);
+        allow.set_rsshub_instances(["http://rsshub:1200"]);
+        assert!(allow.check_url(&url("http://rsshub:8080/")).is_ok());
+        // Default ports count: https://hub.example is port 443.
+        g.set_rsshub_instances(["https://hub.example"]);
+        assert!(g.check_url(&url("https://hub.example/a")).is_ok());
+        assert!(g.check_url(&url("https://hub.example:8443/a")).is_err());
         // Replacing the list drops the old instances.
         g.set_rsshub_instances([]);
         assert!(!g.allows("rsshub", "172.18.0.3".parse().unwrap()));

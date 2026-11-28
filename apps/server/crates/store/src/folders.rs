@@ -170,6 +170,7 @@ impl Store {
         name: &str,
         category: i16,
     ) -> StoreResult<Folder> {
+        let name = folder_name(name)?;
         let existing: Option<Folder> = sqlx::query_as(sql!(
             "SELECT {FOLDER_COLUMNS} FROM folders
              WHERE user_id = $1 AND parent_id IS NOT DISTINCT FROM $2 AND name = $3
@@ -178,14 +179,14 @@ impl Store {
         ))
         .bind(user_id)
         .bind(parent_id)
-        .bind(name.trim())
+        .bind(&name)
         .bind(category)
         .fetch_optional(&self.pool)
         .await?;
         match existing {
             Some(folder) => Ok(folder),
             None => {
-                self.create_folder(user_id, parent_id, name, Some(category))
+                self.create_folder(user_id, parent_id, &name, Some(category))
                     .await
             }
         }
@@ -213,6 +214,7 @@ impl Store {
         sort_order: Option<f64>,
     ) -> StoreResult<Folder> {
         let name = name.map(folder_name).transpose()?;
+        let name = name.as_deref();
         if let Some(parent) = parent_id {
             self.check_folder(user_id, parent).await?;
             if let Some(parent) = parent {
@@ -505,20 +507,52 @@ fn folder_icon(icon: &str) -> StoreResult<String> {
     Ok(icon.to_owned())
 }
 
-fn folder_name(name: &str) -> StoreResult<&str> {
-    let name = name.trim();
+/// A folder name: control characters (newlines, tabs, escapes) removed,
+/// then trimmed, 1 to 200 characters. Typed names, renames and OPML imports
+/// all come through here.
+fn folder_name(name: &str) -> StoreResult<String> {
+    let cleaned: String = name.chars().filter(|c| !c.is_control()).collect();
+    let name = cleaned.trim();
     if name.is_empty() || name.chars().count() > 200 {
         return Err(StoreError::Invalid(
             "folder name must be 1 to 200 characters".into(),
         ));
     }
-    Ok(name)
+    Ok(name.to_owned())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::{NewSubscription, test_support::user};
+
+    /// Control characters never reach a folder name, whichever way it
+    /// arrives (create, rename, OPML import), and an import finds the
+    /// folder it made before under the cleaned name.
+    #[sqlx::test(migrator = "crate::MIGRATOR")]
+    async fn folder_names_lose_control_characters(pool: sqlx::PgPool) {
+        let store = Store::from_pool(pool);
+        let u = user(&store, "a@example.com").await;
+        let f = store
+            .create_folder(u.id, None, " News\n\t\u{1b}[31mToday\u{7} ", None)
+            .await
+            .unwrap();
+        assert_eq!(f.name, "News[31mToday");
+        let renamed = store
+            .update_folder(u.id, f.id, Some("Tech\r\nNews"), None, None)
+            .await
+            .unwrap();
+        assert_eq!(renamed.name, "TechNews");
+        let again = store
+            .ensure_folder(u.id, None, "Tech\u{0}News", 0)
+            .await
+            .unwrap();
+        assert_eq!(again.id, f.id);
+        assert!(matches!(
+            store.create_folder(u.id, None, "\n\u{1b}", None).await,
+            Err(StoreError::Invalid(_))
+        ));
+    }
 
     #[sqlx::test(migrator = "crate::MIGRATOR")]
     async fn tree_moves_and_cycles(pool: sqlx::PgPool) {
