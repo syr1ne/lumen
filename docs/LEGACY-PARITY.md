@@ -16,7 +16,7 @@ Every user-facing feature of the legacy frontend (`main`, tag `legacy-v0`) and i
   - **missing**: not in the rebuild and no document drops it.
   - **excluded**: a blueprint or ADR line drops it (cited in the row). The drop list is `docs/REBUILD-BLUEPRINT.md:108-111`, repeated in `ADR 0014:53-54`; `ADR 0015:39-40` drops webhooks, integration actions, the "when starred" trigger and inboxes; ADR 0017 drops lists and smart folders.
   - **later (5)** or **later (6)**: blueprint §9 Phase 5 (AI, scheduled tasks, MCP, TTS; `REBUILD-BLUEPRINT.md:192-193`) or Phase 6 (push, offline cache, admin tools; `:194`).
-  - **later (unscheduled)**: drag-and-drop, which `docs/FEATURES.md:29` marks "later" with no phase.
+  - **later (unscheduled)**: was drag-and-drop, which `docs/FEATURES.md` marked "later" with no phase; its four rows are now present (sidebar drag and drop, bead lu-aoh).
 - **"Server on rebuild"** names the `/api/v1` endpoint that already supports a missing or partial row, says "no endpoint" when new API is needed, or says "n/a" / "client-only" when no server work is needed.
 - **How "missing" was checked:** each claim was grepped in `apps/web/src`, `apps/desktop/src`, `apps/web/locales/en.json` and `apps/server/openapi.json` using synonyms. I re-checked a sample myself: Media Session, Vimeo, context menus, ErrorBoundary, IntersectionObserver, `navigator.share`, print, service worker, highlights, sort/history/undo, date groups and reading typography all have no hits.
 - **Not in legacy, so no rows:** reading time (`git grep` for `reading.?time|min read` finds nothing) and swipe actions on list rows. The only touch swipe is in the lightbox (`components/media.rs:90-100`), which has its own row.
@@ -26,21 +26,20 @@ Every user-facing feature of the legacy frontend (`main`, tag `legacy-v0`) and i
 
 | Status | Rows |
 |---|---|
-| present | 578 |
+| present | 582 |
 | partial | 16 |
 | missing | 5 |
 | excluded | 78 |
 | later (Phase 5) | 94 |
 | later (Phase 6) | 2 |
-| later (unscheduled: drag-and-drop) | 4 |
 | **total** | **777** |
 
-Leaving out excluded and later rows, the Phase 2-4 surface (plus the Phase 6 rows B8 and B11 ported) is 599 rows: 578 present (96%), 16 partial (3%) and 5 missing (1%).
+Leaving out excluded and later rows, the Phase 2-4 surface (plus the Phase 6 rows B8 and B11 ported, and drag and drop) is 603 rows: 582 present (97%), 16 partial (3%) and 5 missing (1%).
 
 | Area | present | partial | missing | excluded | later |
 |---|---|---|---|---|---|
 | accounts/auth | 14 | – | – | – | – |
-| sidebar/library (incl. feed manager, menus, edit dialogs) | 85 | 1 | – | 6 | 6 (5: 2, unsched: 4) |
+| sidebar/library (incl. feed manager, menus, edit dialogs) | 89 | 1 | – | 6 | 2 (5: 2) |
 | subscribing & discovery | 32 | – | – | 4 | – |
 | timeline/views | 62 | – | 1 | – | – |
 | reader | 40 | 2 | – | – | – |
@@ -236,7 +235,7 @@ Rows: present 14
 
 ### sidebar/library
 
-Rows: excluded 4, later-5 2, later-unscheduled 4, missing 1, partial 1, present 86
+Rows: excluded 4, later-5 2, missing 1, partial 1, present 90
 
 #### Tree, folders, feeds
 
@@ -269,10 +268,10 @@ Rows: excluded 4, later-5 2, later-unscheduled 4, missing 1, partial 1, present 
 | Cmd/Ctrl-click multi-select of feeds/folders | sidebar.rs:244-251, 324 | **present** | features/library/Sidebar.tsx `selectOnClick` (⌘/Ctrl toggles, Shift selects a range), sidebarState.ts; a selection bar with Actions and Clear; Escape clears | `POST /api/v1/subscriptions/bulk` |
 | Inline rename by double-click (Enter saves, Esc cancels, blur saves; empty feed name restores the feed's own title) | sidebar.rs:330, 356-360, 430-495 | **present** | Double-click a feed or folder (or Rename in its menu): Enter or leaving saves, Escape cancels, an empty feed name restores its own title (Sidebar.tsx `RenameField`, sidebarState `renaming`) (B13) | `PATCH /api/v1/subscriptions/{id}` (`title`), `PATCH /api/v1/folders/{id}` |
 | Right-click context menu on feeds/folders (menu items live in overlays.rs, other slice) | sidebar.rs:296-303 | **present** | components/Menu.tsx (right-click, long-press, menu key / Shift+F10; roving focus; mirror-safe placement); features/library/menus.ts for feeds, folders, smart folders, lists and the selection | n/a |
-| Drag and drop a feed/folder into a folder (middle of a folder row) | sidebar.rs:275-294, 507-525, 551-561 | **later (unscheduled)** | docs/FEATURES.md:29 "reorder by drag: later" (no phase number). Moving works via the edit dialogs' folder select | `PATCH subscriptions/{id}` `folder_id`, `PATCH folders/{id}` `parent_id` |
-| Drag reorder before/after (top/bottom quarter), midpoint sort values | sidebar.rs:562-582, 600-636 | **later (unscheduled)** | docs/FEATURES.md:29 | `sort_order` on both PATCH bodies |
-| Drag several selected items at once, keeping their order | sidebar.rs:260-273, 547-549 | **later (unscheduled)** | docs/FEATURES.md:29 | as above |
-| "Drop here to move to the top level" zone | sidebar.rs:143-157 | **later (unscheduled)** | docs/FEATURES.md:29 (dialogs offer "No folder") | as above |
+| Drag and drop a feed/folder into a folder (middle of a folder row) | sidebar.rs:275-294, 507-525, 551-561 | **present** | features/library/dnd.ts `dropAt`/`planDrop`, Sidebar.tsx (mouse and trackpad; not in the Hidden tab). A folder of another category, or the folder itself or one inside it, takes no drop (as MoveDialog.tsx); a closed folder held over opens; shown at once, put back with the error if the server refuses (actions.ts `saveMoves`). The desktop app turns off Tauri's file-drop handler, which hid these drags from the page | `PATCH subscriptions/{id}` `folder_id` (bulk `move`), `PATCH folders/{id}` `parent_id` |
+| Drag reorder before/after (top/bottom quarter), midpoint sort values | sidebar.rs:562-582, 600-636 | **present** | dnd.ts `zoneAt` (folder quarters, feed halves; a line before or after), `spread` (midpoints; feeds that share a sort value are renumbered). Only with the Manual sort; other sorts drop inside | `sort_order` on both PATCH bodies |
+| Drag several selected items at once, keeping their order | sidebar.rs:260-273, 547-549 | **present** | dnd.ts `dragItems` (the selection in sidebar order), `planDrop` (rows inside a dragged folder move with it) | as above |
+| "Drop here to move to the top level" zone | sidebar.rs:143-157 | **present** | Sidebar.tsx `root-drop` while dragging (each row's own category), and a category's header (that category's top level) | as above |
 | Refuse moving a folder into itself or a subfolder (client message) | sidebar.rs:556-558, 572-575, 596-598; state.rs:2012-2016 | **present** | features/library/tree.ts `folderChoices(library, exclude)` leaves out the folder's whole subtree (edit dialog and MoveDialog.tsx); the server still refuses | server check exists |
 | Empty-library hint with "add a feed" and "import OPML" links | sidebar.rs:136-142 | **present** | features/library/Sidebar.tsx: Add feed button and an Import OPML link to Settings → Library | `POST /api/v1/opml` exists |
 | Keyboard tree cursor: feed/folder actions apply to the sidebar cursor, else the open feed/folder | state.rs:1674-1684; sidebar.rs:239, 254 | **present** | commands.ts `currentRow`: feed and folder commands (`e`, `o`, `⌘O`, `z`, `⌘⌫`) act on the sidebar cursor while the sidebar has the keyboard, else on the open feed or folder. |  |

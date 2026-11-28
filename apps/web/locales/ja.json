@@ -583,6 +583,7 @@
   "library.clear_selection": "選択を解除",
   "library.collapse_all": "すべてのフォルダを閉じる",
   "library.create_and_move": "「{name}」を作成して移動",
+  "library.drop_top_level": "ここにドロップして最上位に移動",
   "library.empty": "まだフィードを購読していません。",
   "library.expand_all": "すべてのフォルダを開く",
   "library.group_sites": "同じサイトのフィードをまとめる",
