@@ -53,3 +53,13 @@ custom-protocol = ["tauri/custom-protocol"]
 [lints.rust]
 # Denied everywhere but `webkit.rs` (one checked Objective-C call on macOS).
 unsafe_code = "deny"
+
+# A thin shell: the web view does the heavy lifting and the Rust side waits
+# on the network, so size wins (macOS arm64 binary: 22.0 MB before, 9.9 MB
+# with these). Panics still unwind: a panic in one command or background
+# task shouldn't take the whole app (and its tray) down.
+[profile.release]
+opt-level = "s"
+lto = true
+codegen-units = 1
+strip = true
