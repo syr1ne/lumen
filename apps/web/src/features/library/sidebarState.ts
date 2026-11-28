@@ -1,9 +1,10 @@
 // The sidebar's own state: which folders and category groups are open, how
 // subscriptions are sorted and grouped (per device, in localStorage), and
-// the multi-selection (in memory).
+// the multi-selection and a drag in progress (in memory).
 
 import { createSignal } from "solid-js";
 import { readPref, writePref } from "../../lib/storage";
+import { type Drop, sameDrop } from "./dnd";
 import { SUBSCRIPTION_SORTS, type SubscriptionSort } from "./tree";
 
 function numberSet(name: string): Set<number> {
@@ -158,3 +159,9 @@ export const selectedIds = (kind: "s" | "f"): number[] =>
 
 /** The row being renamed in place (double-click, or Rename in its menu). */
 export const [renaming, setRenaming] = createSignal<RowKey>();
+
+/** The rows being dragged (empty when nothing is), in their order. */
+export const [dragging, setDragging] = createSignal<readonly RowKey[]>([]);
+
+/** Where the rows would land if dropped now (undefined: nowhere). */
+export const [dropHint, setDropHint] = createSignal<Drop | undefined>(undefined, { equals: sameDrop });

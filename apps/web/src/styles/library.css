@@ -166,6 +166,37 @@
 .tree-row[data-selected] .nav-item {
   color: var(--fg);
 }
+/* Drag and drop: the dragged rows fade; where they would land shows as a
+   highlight (inside a folder or at a category's top level) or as a line
+   (before or after a row). */
+.tree-row[data-dragging] {
+  opacity: 0.5;
+}
+.tree-row[data-drop="into"],
+.category-head[data-drop="into"] {
+  background: var(--accent-soft);
+  box-shadow: inset 0 0 0 1px var(--accent);
+}
+.tree-row[data-drop="before"] {
+  box-shadow: inset 0 2px 0 var(--accent);
+}
+.tree-row[data-drop="after"] {
+  box-shadow: inset 0 -2px 0 var(--accent);
+}
+.root-drop {
+  margin: 8px 18px;
+  padding: 10px 12px;
+  border: 1px dashed var(--line-strong);
+  color: var(--muted);
+  font-size: 12px;
+  text-align: center;
+}
+.root-drop[data-drop="into"] {
+  border-style: solid;
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  color: var(--fg);
+}
 .section-tools {
   display: inline-flex;
   align-items: center;

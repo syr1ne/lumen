@@ -583,6 +583,7 @@
   "library.clear_selection": "取消选择",
   "library.collapse_all": "折叠所有文件夹",
   "library.create_and_move": "新建“{name}”并移动",
+  "library.drop_top_level": "拖到这里，移到顶层",
   "library.empty": "你还没有订阅任何源。",
   "library.expand_all": "展开所有文件夹",
   "library.group_sites": "合并同一网站的订阅源",

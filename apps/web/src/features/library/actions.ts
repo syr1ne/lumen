@@ -10,6 +10,7 @@ import { keys, refreshReading } from "../../api/queries";
 import { toast, toastError } from "../../components/Toasts";
 import { t } from "../../i18n";
 import { offerUndo } from "../../lib/undo";
+import { applyMoves, type Move } from "./dnd";
 import { folderSubtree, isHiddenFolder } from "./tree";
 
 export type BulkAction = Schemas["BulkAction"];
@@ -39,6 +40,64 @@ export async function bulk(qc: QueryClient, ids: readonly number[], action: Bulk
   if (action.op === "mark_read" || action.op === "unsubscribe") await refreshReading(qc);
   await libraryChanged(qc);
   return count;
+}
+
+/**
+ * Saves what a drag in the sidebar did (dnd.ts `planDrop`). The sidebar
+ * shows it at once; if the server refuses any of it, the sidebar goes back
+ * and says why. Folder changes go first, in order (a folder may move into
+ * one that moved); new sort values then go together, and feeds that only
+ * change folder go last in one bulk move per folder, as in MoveDialog.
+ */
+export async function saveMoves(qc: QueryClient, moves: readonly Move[]): Promise<boolean> {
+  if (moves.length === 0) return true;
+  await qc.cancelQueries({ queryKey: keys.library });
+  const before = qc.getQueryData<Library>(keys.library);
+  if (before) qc.setQueryData<Library>(keys.library, applyMoves(before, moves));
+  const patch = async (m: Move): Promise<void> => {
+    const id = Number(m.key.slice(1));
+    const sort = m.sortOrder !== undefined && { sort_order: m.sortOrder };
+    if (m.key.startsWith("s")) {
+      await unwrap(
+        api.PATCH("/api/v1/subscriptions/{id}", {
+          params: { path: { id } },
+          body: { ...(m.parent !== undefined && { folder_id: m.parent }), ...sort },
+        }),
+      );
+    } else {
+      await unwrap(
+        api.PATCH("/api/v1/folders/{id}", {
+          params: { path: { id } },
+          body: { ...(m.parent !== undefined && { parent_id: m.parent }), ...sort },
+        }),
+      );
+    }
+  };
+  const toFolder = new Map<number | null, number[]>();
+  const moved: Move[] = [];
+  const sorted: Move[] = [];
+  for (const m of moves) {
+    if (m.key.startsWith("s") && m.parent !== undefined && m.sortOrder === undefined) {
+      toFolder.set(m.parent, [...(toFolder.get(m.parent) ?? []), Number(m.key.slice(1))]);
+    } else if (m.parent !== undefined) moved.push(m);
+    else sorted.push(m);
+  }
+  try {
+    for (const m of moved) await patch(m);
+    await Promise.all(sorted.map(patch));
+    for (const [folder, ids] of toFolder) {
+      for (let i = 0; i < ids.length; i += 1000) {
+        await bulk(qc, ids.slice(i, i + 1000), { op: "move", folder_id: folder });
+      }
+    }
+    return true;
+  } catch (err) {
+    if (before) qc.setQueryData<Library>(keys.library, before);
+    toastError(err);
+    return false;
+  } finally {
+    await libraryChanged(qc);
+  }
 }
 
 /** What `POST /subscriptions/restore` needs to bring a subscription back. */

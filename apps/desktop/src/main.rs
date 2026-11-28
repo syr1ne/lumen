@@ -857,6 +857,10 @@ fn build_window(app: &AppHandle, visible: bool) -> tauri::Result<WebviewWindow> 
         .inner_size(1280.0, 820.0)
         .min_inner_size(720.0, 480.0)
         .visible(visible)
+        // Tauri's file-drop handler takes every drag over the webview (on
+        // macOS too), so the page never sees the sidebar's own drags. Nothing
+        // here uses file drops: OPML import picks its file.
+        .disable_drag_drop_handler()
         .on_navigation(move |u| {
             if is_app_url(u) || is_embed_url(u) {
                 return true;

@@ -35,7 +35,7 @@ phase).
 | OPML import / export with nested folders | ✅ | ✅ |
 | OPML import preview: choose feeds (all / none / per folder / matching), followed and repeated feeds marked; import from a file or an address | ✅ | ✅ |
 | OPML export options: one folder, nested / per view / no folders, `rsshub://` or full addresses | ✅ | ✅ |
-| Nested folders, rename, move, reorder | ✅ | ✅ (reorder by drag: later) |
+| Nested folders, rename, move, reorder | ✅ | ✅ (move and reorder by drag, or Move to…) |
 | Shared feeds (fetched once for all followers) | ✅ | |
 | Adaptive refresh, ETag / Last-Modified, backoff, per-host limits | ✅ | |
 | Manual refresh: a feed, a folder, everything (list button and `r`); re-fetch ignoring caches with the result ("3 new entries", "up to date" or the error) | ✅ | ✅ |

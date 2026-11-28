@@ -583,6 +583,7 @@
   "library.clear_selection": "Clear selection",
   "library.collapse_all": "Collapse all folders",
   "library.create_and_move": "Create “{name}” and move",
+  "library.drop_top_level": "Drop here to move to the top level",
   "library.empty": "You don't follow any feeds yet.",
   "library.expand_all": "Expand all folders",
   "library.group_sites": "Group feeds from the same site",

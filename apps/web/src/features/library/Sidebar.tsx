@@ -21,13 +21,19 @@ import {
   setPaletteOpen,
 } from "../layout/ui";
 import { imageSrc } from "../media/media";
+import { saveMoves } from "./actions";
+import { type Drop, type DropZone, dragItems, dragText, dropAt, planDrop, sameDrop } from "./dnd";
 import { feedMenu, folderMenu, type MenuContext, selectionMenu, sidebarOptionsMenu } from "./menus";
 import {
   clearSelection,
   closedGroups,
   collapseAll,
   collapsed,
+  dragging,
+  dropHint,
   expandAll,
+  expandCategoryGroup,
+  expandFolder,
   groupKey,
   groupSites,
   hideReadFeeds,
@@ -36,6 +42,8 @@ import {
   renaming,
   selection,
   selectRange,
+  setDragging,
+  setDropHint,
   setRenaming,
   subscriptionSort,
   toggleCategoryGroup,
@@ -161,6 +169,22 @@ function selectOnClick(e: MouseEvent, key: RowKey, order: () => RowKey[]): boole
   return false;
 }
 
+/**
+ * Rows drag with a mouse or trackpad only: on touch screens a long press
+ * opens the row's menu, and Move to… does the same job everywhere. The
+ * Hidden tab shows only part of the tree, so nothing drags there either.
+ */
+const canDrag = (ctx: MenuContext) =>
+  !ctx.hidden && typeof matchMedia === "function" && matchMedia("(pointer: fine)").matches;
+
+/** How a row shows the drop it would take: a highlight inside, or a line before or after. */
+function dropMark(key: RowKey): DropZone | undefined {
+  const hint = dropHint();
+  if (!hint) return undefined;
+  if (hint.kind === "into") return hint.folder != null && key === `f${hint.folder}` ? "into" : undefined;
+  return hint.row === key ? hint.kind : undefined;
+}
+
 /** The menu for a row: the selection's when the row is part of it, else the row's own. */
 function rowMenu(ctx: MenuContext, key: RowKey, own: () => MenuSpec): MenuSpec {
   if (selection().size > 1 && selection().has(key)) return selectionMenu(ctx);
@@ -173,7 +197,11 @@ function FeedItem(props: RowProps & { sub: Subscription }) {
   return (
     <div
       class="tree-row"
+      data-row={key()}
       data-selected={selection().has(key()) ? "" : undefined}
+      data-dragging={dragging().includes(key()) ? "" : undefined}
+      data-drop={dropMark(key())}
+      draggable={canDrag(props.ctx) && renaming() !== key()}
       ref={(el) => menuTrigger(el, () => rowMenu(props.ctx, key(), () => feedMenu(props.ctx, props.sub)))}
     >
       <Show when={renaming() === key()}>
@@ -196,6 +224,8 @@ function FeedItem(props: RowProps & { sub: Subscription }) {
         class="nav-item feed"
         activeClass="active"
         hidden={renaming() === key()}
+        // The row drags, not the link (which would carry its address).
+        draggable={canDrag(props.ctx) ? false : undefined}
         title={props.sub.last_error ? t("feed.error", { error: props.sub.last_error }) : props.sub.title}
         onClick={(e) => selectOnClick(e, key(), props.order)}
         onDblClick={(e) => {
@@ -306,7 +336,11 @@ function FolderItem(props: RowProps & { node: FolderNode }): JSX.Element {
     <li>
       <div
         class="tree-row"
+        data-row={key()}
         data-selected={selection().has(key()) ? "" : undefined}
+        data-dragging={dragging().includes(key()) ? "" : undefined}
+        data-drop={dropMark(key())}
+        draggable={canDrag(props.ctx) && renaming() !== key()}
         ref={(el) =>
           menuTrigger(el, () => rowMenu(props.ctx, key(), () => folderMenu(props.ctx, props.node.folder)))
         }
@@ -341,6 +375,7 @@ function FolderItem(props: RowProps & { node: FolderNode }): JSX.Element {
           class="nav-item folder"
           activeClass="active"
           hidden={renaming() === key()}
+          draggable={canDrag(props.ctx) ? false : undefined}
           onClick={(e) => selectOnClick(e, key(), props.order)}
           onDblClick={(e) => {
             e.preventDefault();
@@ -428,9 +463,20 @@ function visibleRows(groups: readonly Group[]): RowKey[] {
 function CategoryGroup(props: RowProps & { group: Group }) {
   const open = () => !closedGroups().has(props.group.key);
   const label = () => t(CATEGORY_KEYS[props.group.category] ?? "category.articles");
+  /** Dropping on the head puts things at the category's top level. */
+  const dropInto = () => {
+    const hint = dropHint();
+    return hint?.kind === "into" && hint.folder === null && hint.category === props.group.category
+      ? "into"
+      : undefined;
+  };
   return (
     <li class="category-group" data-category={props.group.category}>
-      <div class="sidebar-section category-head">
+      <div
+        class="sidebar-section category-head"
+        data-drop-category={props.ctx.hidden ? undefined : props.group.category}
+        data-drop={dropInto()}
+      >
         <button
           type="button"
           class="twisty"
@@ -530,6 +576,63 @@ export function Sidebar(props: { state: ReaderState }) {
     !inHidden() &&
     (library.data?.subscriptions.length ?? 0) === 0 &&
     (library.data?.folders.length ?? 0) === 0;
+
+  // Drag and drop (dnd.ts has the rules). The browser's own drag: Escape
+  // cancels it and ends it with dragend.
+  let checked: { drop: Drop; ok: boolean } | undefined;
+  let leaveTimer: ReturnType<typeof setTimeout> | undefined;
+  let openTimer: ReturnType<typeof setTimeout> | undefined;
+  let openKey: string | undefined;
+  /** Opens a closed folder or category group held over for a moment. */
+  const openLater = (drop: Drop | undefined) => {
+    const key =
+      drop?.kind !== "into"
+        ? undefined
+        : drop.folder != null
+          ? `f${drop.folder}`
+          : drop.category !== undefined
+            ? groupKey(drop.category, false)
+            : undefined;
+    if (key === openKey) return;
+    clearTimeout(openTimer);
+    openKey = key;
+    if (key) {
+      openTimer = setTimeout(
+        () => (key.startsWith("f") ? expandFolder(Number(key.slice(1))) : expandCategoryGroup(key)),
+        600,
+      );
+    }
+  };
+  const endDrag = () => {
+    clearTimeout(leaveTimer);
+    openLater(undefined);
+    checked = undefined;
+    setDragging([]);
+    setDropHint(undefined);
+  };
+  /** The drop the pointer at `y` over `el` means, if it is allowed. */
+  const dropOver = (el: Element | null, y: number): Drop | undefined => {
+    const lib = source();
+    const items = dragging();
+    if (!lib || !el) return undefined;
+    let drop: Drop | undefined;
+    const row = el.closest<HTMLElement>("[data-row]");
+    const head = el.closest<HTMLElement>("[data-drop-category]");
+    if (row?.dataset.row) {
+      const r = row.getBoundingClientRect();
+      const manual = subscriptionSort() === "manual";
+      drop = dropAt(lib, items, row.dataset.row as RowKey, y - r.top, r.height, manual);
+    } else if (head) drop = { kind: "into", folder: null, category: Number(head.dataset.dropCategory) };
+    else if (el.closest("[data-drop-root]")) drop = { kind: "into", folder: null };
+    if (!drop) return undefined;
+    // dragover comes many times a second: check each place once.
+    if (!checked || !sameDrop(checked.drop, drop)) checked = { drop, ok: planDrop(lib, items, drop).ok };
+    return checked.ok ? drop : undefined;
+  };
+  const rootMark = () => {
+    const hint = dropHint();
+    return hint?.kind === "into" && hint.folder === null && hint.category === undefined ? "into" : undefined;
+  };
   return (
     <nav
       class="sidebar"
@@ -540,6 +643,54 @@ export function Sidebar(props: { state: ReaderState }) {
           e.stopPropagation();
         }
       }}
+      onDragStart={(e) => {
+        const row = e.target instanceof Element ? e.target.closest<HTMLElement>("[data-row]") : null;
+        const lib = source();
+        if (!row?.draggable || !row.dataset.row || !lib || !e.dataTransfer) return;
+        const items = dragItems(row.dataset.row as RowKey, selection(), order());
+        e.dataTransfer.effectAllowed = "move";
+        // WebKit (the macOS app) only starts a drag that carries some data.
+        e.dataTransfer.setData("text/plain", dragText(lib, items));
+        checked = undefined;
+        setDragging(items);
+      }}
+      onDragOver={(e) => {
+        // Not one of ours (a file, a link from elsewhere): the browser's.
+        if (dragging().length === 0) return;
+        clearTimeout(leaveTimer);
+        const drop = dropOver(e.target instanceof Element ? e.target : null, e.clientY);
+        setDropHint(drop);
+        openLater(drop);
+        if (!drop) return;
+        e.preventDefault();
+        if (e.dataTransfer) e.dataTransfer.dropEffect = "move";
+      }}
+      onDragLeave={() => {
+        // Also fired going from one row to the next; that one's dragover cancels this.
+        if (dragging().length === 0) return;
+        clearTimeout(leaveTimer);
+        leaveTimer = setTimeout(() => {
+          setDropHint(undefined);
+          openLater(undefined);
+        }, 80);
+      }}
+      onDrop={(e) => {
+        const items = dragging();
+        const drop = dropHint();
+        const lib = source();
+        if (items.length === 0) return;
+        e.preventDefault();
+        endDrag();
+        const plan = drop && lib ? planDrop(lib, items, drop) : undefined;
+        if (!drop || !plan?.ok) return;
+        clearSelection();
+        if (drop.kind === "into" && drop.folder != null) expandFolder(drop.folder);
+        else if (drop.kind === "into" && drop.category !== undefined) {
+          expandCategoryGroup(groupKey(drop.category, false));
+        }
+        void saveMoves(qc, plan.moves);
+      }}
+      onDragEnd={endDrag}
     >
       <div class="sidebar-tools cells">
         <button
@@ -633,6 +784,11 @@ export function Sidebar(props: { state: ReaderState }) {
               <ul class="tree category-groups">
                 <For each={list()}>{(group) => <CategoryGroup group={group} ctx={ctx} order={order} />}</For>
               </ul>
+              <Show when={dragging().length > 0}>
+                <div class="root-drop" data-drop-root="" data-drop={rootMark()}>
+                  {t("library.drop_top_level")}
+                </div>
+              </Show>
               <Show when={empty()}>
                 <div class="empty-hint">
                   <p>{t("library.empty")}</p>
