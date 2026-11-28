@@ -12,8 +12,8 @@ use axum::{
     http::StatusCode,
 };
 use lumen_store::{
-    HIGHLIGHT_COLORS, Highlight, HighlightBody, HighlightPatch, HighlightQuery, ListedHighlight,
-    NewHighlight,
+    HIGHLIGHT_COLORS, HiddenFeeds, Highlight, HighlightBody, HighlightPatch, HighlightQuery,
+    ListedHighlight, NewHighlight,
     highlights::{MAX_CONTEXT_CHARS, MAX_NOTE_CHARS, MAX_QUOTE_CHARS},
 };
 use serde::{Deserialize, Serialize};
@@ -24,7 +24,7 @@ use crate::{
     auth::CurrentUser,
     error::{ApiError, ApiResult, ErrorBody},
     events::Event,
-    hidden::ensure_entry_visible,
+    hidden::{ensure_entry_visible, require_unlocked},
 };
 
 const DEFAULT_PAGE: i64 = 50;
@@ -79,6 +79,12 @@ pub struct HighlightListQuery {
     /// Only highlights in entries of feeds you follow in this category
     /// (`view_type`, 0 to 5), as the category tab with Highlights shows.
     pub view: Option<i16>,
+    /// Only highlights in hidden feeds' entries (Hidden › Highlights). Needs
+    /// hidden feeds unlocked (403 `hidden_locked` otherwise). Without it,
+    /// hidden feeds' highlights are always left out, unlocked or not, as
+    /// entry lists do.
+    #[serde(default)]
+    pub hidden_feeds: bool,
     /// `next_cursor` from the previous page.
     pub cursor: Option<String>,
     /// Page size, 1 to 500 (default 50).
@@ -276,7 +282,12 @@ pub async fn list_highlights(
                 view: q.view,
                 before_id,
                 limit: limit + 1,
-                hidden: me.hidden_listing(),
+                hidden: if q.hidden_feeds {
+                    require_unlocked(&me)?;
+                    HiddenFeeds::Only
+                } else {
+                    HiddenFeeds::Exclude
+                },
             },
         )
         .await?;

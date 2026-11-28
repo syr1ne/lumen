@@ -59,18 +59,19 @@ export type Collection = "starred" | "later" | "history" | "highlights";
 
 /**
  * Where a tab leads, keeping a collection: from Starred on Articles, the
- * Videos tab leads to starred videos. The Hidden tab has no collections.
+ * Videos tab leads to starred videos, and the Hidden tab to the hidden
+ * feeds' starred entries.
  */
 export function tabPath(tab: Tab, collection?: Collection): string {
-  if (tab === "hidden") return "/hidden";
+  if (tab === "hidden") return collection ? `/hidden/${collection}` : "/hidden";
   if (collection) return tab === "all" ? `/${collection}` : `/view/${tab}/${collection}`;
   if (tab === "all") return "/";
   return `/view/${tab}`;
 }
 
-/** Where a collection leads from a tab; from Hidden, Everything's. */
+/** Where a collection leads from a tab: that tab's (Hidden's too). */
 export function collectionPath(tab: Tab, collection: Collection): string {
-  return tabPath(tab === "hidden" ? "all" : tab, collection);
+  return tabPath(tab, collection);
 }
 
 /** Tab / Shift+Tab: the next tab, wrapping; from none, the first or last. */

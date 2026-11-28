@@ -3,8 +3,8 @@
    headers and the tab strip (mono, uppercase, a hairline above) and open
    and close like folders; on a category's own tab the group is bare, as
    the tab already names it. Folders read like the feeds they hold, a
-   little stronger. The tab strip ends with Hidden and its lock while
-   unlocked, or a lock cell. In Pictures and Videos the grid takes the
+   little stronger. The tab strip ends with Hidden while unlocked
+   (its lock is in the sidebar's foot). In Pictures and Videos the grid takes the
    timeline's and the reader's columns. Logical properties only: the
    layout mirrors with the sidebar. */
 
@@ -79,18 +79,6 @@
 }
 .nav-item.folder.active {
   font-weight: 600;
-}
-
-/* The strip's lock: a square cell at its end. */
-.view-strip .lock-cell {
-  flex: none;
-  justify-content: center;
-  width: var(--strip);
-  padding: 0;
-  color: var(--muted);
-}
-.view-strip .lock-cell:hover {
-  color: var(--fg);
 }
 
 /* Social, Pictures and Videos: no reader column, the list fills the area. */

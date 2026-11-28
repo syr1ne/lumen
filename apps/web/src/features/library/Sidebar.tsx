@@ -14,6 +14,7 @@ import { isDark, setSidebarSide, showUnreadCounts, sidebarSide, toggleTheme } fr
 import { composing, displayKeys } from "../../lib/shortcuts";
 import { offerUndo } from "../../lib/undo";
 import { hiddenUnlocked } from "../hidden/lock";
+import { lockHidden, setUnlockDialog } from "../hidden/state";
 import {
   CATEGORY_ICONS,
   CATEGORY_KEYS,
@@ -78,6 +79,8 @@ import {
   type FolderNode,
   groupBySite,
   hiddenLibrary,
+  isHiddenFolder,
+  isHiddenSub,
   isSiteGroup,
   type SiteGroup,
   type Tree,
@@ -203,11 +206,20 @@ function selectOnClick(e: MouseEvent, key: RowKey, order: () => RowKey[], keepDr
 
 /**
  * Rows drag with a mouse or trackpad only: on touch screens a long press
- * opens the row's menu, and Move to… does the same job everywhere. The
- * Hidden tab shows only part of the tree, so nothing drags there either.
+ * opens the row's menu, and Move to… does the same job everywhere. In the
+ * Hidden tab only hidden rows drag (`key`): a folder shown there only for
+ * the hidden feeds inside would take its other feeds along (dnd.ts).
  */
-const canDrag = (ctx: MenuContext) =>
-  !ctx.hidden && typeof matchMedia === "function" && matchMedia("(pointer: fine)").matches;
+const canDrag = (ctx: MenuContext, key?: RowKey) => {
+  if (typeof matchMedia !== "function" || !matchMedia("(pointer: fine)").matches) return false;
+  if (!ctx.hidden || key === undefined) return true;
+  const lib = ctx.library();
+  if (!lib) return false;
+  const id = Number(key.slice(1));
+  if (key.startsWith("f")) return isHiddenFolder(lib, id);
+  const sub = lib.subscriptions.find((x) => x.id === id);
+  return sub !== undefined && isHiddenSub(lib, sub);
+};
 
 /** How a row shows the drop it would take: a highlight inside, or a line before or after. */
 function dropMark(key: RowKey): DropZone | undefined {
@@ -233,7 +245,7 @@ function FeedItem(props: RowProps & { sub: Subscription }) {
       data-selected={selection().has(key()) ? "" : undefined}
       data-dragging={dragging().includes(key()) ? "" : undefined}
       data-drop={dropMark(key())}
-      draggable={canDrag(props.ctx) && renaming() !== key()}
+      draggable={canDrag(props.ctx, key()) && renaming() !== key()}
       ref={(el) => menuTrigger(el, () => rowMenu(props.ctx, key(), () => feedMenu(props.ctx, props.sub)))}
     >
       <Show when={renaming() === key()}>
@@ -414,7 +426,7 @@ function FolderItem(props: RowProps & { node: FolderNode }): JSX.Element {
         data-selected={selection().has(key()) ? "" : undefined}
         data-dragging={dragging().includes(key()) ? "" : undefined}
         data-drop={dropMark(key())}
-        draggable={canDrag(props.ctx) && renaming() !== key()}
+        draggable={canDrag(props.ctx, key()) && renaming() !== key()}
         ref={(el) =>
           menuTrigger(el, () => rowMenu(props.ctx, key(), () => folderMenu(props.ctx, props.node.folder)))
         }
@@ -543,8 +555,9 @@ function visibleRows(groups: readonly Group[], bare: boolean): RowKey[] {
 /**
  * A category's group (styled like a sidebar section): it opens and closes
  * with its chevron or its name and shows the category's unread count; the
- * tab strip, not the name, switches to the category (ADR 0021). In the
- * Hidden tab the name opens the category's hidden feeds. Groups can't be
+ * tab strip, not the name, switches to the category (ADR 0021); the same
+ * in the Hidden tab, which lists only the categories holding hidden feeds.
+ * Groups can't be
  * renamed or deleted, only hidden in Settings › Appearance. On a
  * category's own tab the group is bare: the tab already names it, so its
  * folders and feeds stand on their own, always open.
@@ -565,7 +578,7 @@ function CategoryGroup(props: RowProps & { group: Group; bare: boolean }) {
       <Show when={!props.bare}>
         <div
           class="sidebar-section category-head"
-          data-drop-category={props.ctx.hidden ? undefined : props.group.category}
+          data-drop-category={props.group.category}
           data-drop={dropInto()}
         >
           <button
@@ -579,36 +592,16 @@ function CategoryGroup(props: RowProps & { group: Group; bare: boolean }) {
           >
             <Icon name="chevron" size={12} />
           </button>
-          <Show
-            when={props.ctx.hidden}
-            fallback={
-              <button
-                type="button"
-                class="group-link"
-                aria-expanded={open()}
-                onClick={() => toggleCategoryGroup(props.group.key)}
-              >
-                <Icon name={CATEGORY_ICONS[props.group.category] ?? "article"} size={14} />
-                <span class="group-label">{label()}</span>
-                <Count n={props.group.tree.unread} />
-              </button>
-            }
+          <button
+            type="button"
+            class="group-link"
+            aria-expanded={open()}
+            onClick={() => toggleCategoryGroup(props.group.key)}
           >
-            <A
-              href={rowPath(props.ctx, `/view/${props.group.category}`)}
-              class="group-link"
-              activeClass="active"
-              end
-              onClick={() => {
-                clearSelection();
-                setDrawerOpen(false);
-              }}
-            >
-              <Icon name={CATEGORY_ICONS[props.group.category] ?? "article"} size={14} />
-              <span class="group-label">{label()}</span>
-              <Count n={props.group.tree.unread} />
-            </A>
-          </Show>
+            <Icon name={CATEGORY_ICONS[props.group.category] ?? "article"} size={14} />
+            <span class="group-label">{label()}</span>
+            <Count n={props.group.tree.unread} />
+          </button>
         </div>
       </Show>
       <Show when={rows.shown()}>
@@ -718,7 +711,7 @@ export function Sidebar(props: { state: ReaderState }) {
         : drop.folder != null
           ? `f${drop.folder}`
           : drop.category !== undefined
-            ? groupKey(drop.category, false)
+            ? groupKey(drop.category, inHidden())
             : undefined;
     if (key === openKey) return;
     clearTimeout(openTimer);
@@ -753,7 +746,9 @@ export function Sidebar(props: { state: ReaderState }) {
     else if (el.closest("[data-drop-root]")) drop = { kind: "into", folder: null };
     if (!drop) return undefined;
     // dragover comes many times a second: check each place once.
-    if (!checked || !sameDrop(checked.drop, drop)) checked = { drop, ok: planDrop(lib, items, drop).ok };
+    if (!checked || !sameDrop(checked.drop, drop)) {
+      checked = { drop, ok: planDrop(lib, items, drop, { keepHidden: inHidden() }).ok };
+    }
     return checked.ok ? drop : undefined;
   };
   const rootMark = () => {
@@ -808,12 +803,13 @@ export function Sidebar(props: { state: ReaderState }) {
         if (items.length === 0) return;
         e.preventDefault();
         endDrag();
-        const plan = drop && lib ? planDrop(lib, items, drop) : undefined;
+        // In the Hidden tab what moves stays hidden (dnd.ts).
+        const plan = drop && lib ? planDrop(lib, items, drop, { keepHidden: inHidden() }) : undefined;
         if (!drop || !plan?.ok) return;
         clearSelection();
         if (drop.kind === "into" && drop.folder != null) expandFolder(drop.folder);
         else if (drop.kind === "into" && drop.category !== undefined) {
-          expandCategoryGroup(groupKey(drop.category, false));
+          expandCategoryGroup(groupKey(drop.category, inHidden()));
         }
         // Into another category: say so, with Undo (the moves back, from
         // the library as it was).
@@ -982,15 +978,29 @@ export function Sidebar(props: { state: ReaderState }) {
         >
           <Icon name="sliders" size={18} />
         </A>
-        <A
-          href="/settings/library"
-          class="cell"
-          aria-label={t("settings.opml")}
-          title={t("settings.opml")}
-          onClick={() => setDrawerOpen(false)}
+        {/* Hidden feeds: locked shows a closed lock (unlock asks the
+            password, then opens the Hidden tab); unlocked an open one on
+            the accent colour, which locks them again. Import and export
+            stay in Settings › Library and the palette. */}
+        <button
+          type="button"
+          class="cell hidden-lock"
+          classList={{ unlocked: hiddenUnlocked() }}
+          aria-pressed={hiddenUnlocked()}
+          aria-label={hiddenUnlocked() ? t("hidden.lock") : t("hidden.unlock_title")}
+          title={hiddenUnlocked() ? t("hidden.lock") : t("hidden.unlock_title")}
+          onClick={() => {
+            if (!hiddenUnlocked()) {
+              setDrawerOpen(false);
+              setUnlockDialog({ go: true });
+              return;
+            }
+            if (inHidden()) navigate("/");
+            void lockHidden();
+          }}
         >
-          <Icon name="download" size={18} />
-        </A>
+          <Icon name={hiddenUnlocked() ? "unlock" : "lock"} size={18} />
+        </button>
         <button
           type="button"
           class="cell"

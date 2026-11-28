@@ -101,7 +101,7 @@ All" checkbox is replaced by **Hide**.
   to the account password); each change needs the password that unlocks
   them now and locks every other session.
 - **The Hidden tab.** While unlocked, a Hidden tab follows the categories
-  in the strip, with a lock button. Its sidebar lists the hidden feeds by
+  in the strip, with a lock button (since ADR 0021, in the sidebar's foot). Its sidebar lists the hidden feeds by
   category, with the folders they are in, in the same groups. Hidden
   entries appear only there (`GET /entries?hidden_feeds=true`), never in
   All or the category tabs, even while unlocked. A hidden feed opens in its

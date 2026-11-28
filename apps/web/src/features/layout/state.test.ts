@@ -96,6 +96,21 @@ describe("scopes and tabs", () => {
     expect(scopeMarkRead({ kind: "starred", view: 0 })).toBeUndefined();
   });
 
+  it("the Hidden tab's collections ask for hidden feeds only, in its tab", () => {
+    for (const path of ["/hidden/starred", "/hidden/later", "/hidden/history", "/hidden/highlights"]) {
+      expect(scopePath(parseScope(path, {}))).toBe(path);
+    }
+    const starred = parseScope("/hidden/starred", {});
+    expect(starred).toEqual({ kind: "starred", hidden: true });
+    expect(tabOf(starred, library, "all")).toBe("hidden");
+    expect(listFilter(starred, library, "", true)).toEqual({ starred: true, hidden: true });
+    expect(listFilter({ kind: "history", hidden: true }, library, "", true)).toEqual({
+      history: true,
+      hidden: true,
+    });
+    expect(scopeMarkRead(starred)).toBeUndefined();
+  });
+
   it("a collection within a category asks for that category only", () => {
     expect(listFilter({ kind: "starred", view: CATEGORY.articles }, library, "", true)).toEqual({
       starred: true,
@@ -119,10 +134,10 @@ describe("scopes and tabs", () => {
     expect(tabPath(CATEGORY.articles, "starred")).toBe("/view/0/starred");
     expect(tabPath("all", "later")).toBe("/later");
     expect(tabPath("all")).toBe("/");
-    // Hidden has no collections: its tab leads to its list, and its
-    // collection links to Everything's.
-    expect(tabPath("hidden", "starred")).toBe("/hidden");
-    expect(collectionPath("hidden", "starred")).toBe("/starred");
+    // Hidden has its own: the hidden feeds' starred entries, and so on.
+    expect(tabPath("hidden", "starred")).toBe("/hidden/starred");
+    expect(tabPath("hidden")).toBe("/hidden");
+    expect(collectionPath("hidden", "highlights")).toBe("/hidden/highlights");
     expect(collectionPath(CATEGORY.videos, "highlights")).toBe("/view/3/highlights");
   });
 

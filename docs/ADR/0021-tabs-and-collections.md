@@ -69,6 +69,30 @@ pictures.
   and shows only on Everything). The Highlights view's feed filter lists
   that category's feeds.
 
+### The Hidden tab works like Everything
+
+The owner asked (2026-11-28) for the Hidden tab to behave as Everything
+does, listing only the categories that hold hidden feeds:
+
+- **Its collections.** Its sidebar has All, Starred, Read later, History
+  and Highlights of the hidden feeds only (`/hidden/starred`, …; entries
+  with `hidden_feeds=true`). `GET /highlights?hidden_feeds=true` lists
+  hidden feeds' highlights (unlocked only, 403 `hidden_locked` otherwise),
+  and without it the list leaves them out, unlocked or not, as entry lists
+  always did. A feed shown again joins the regular lists.
+- **Its groups and drags.** Category names open and close their group,
+  and feeds and folders drag as on Everything, between categories too.
+  What moves stays hidden: a row that would leave every hidden folder
+  without its own mark gets one in the same change (a feed in the same
+  request as its move; a folder before it moves). Only hidden rows drag:
+  a folder shown there only for the hidden feeds inside would take its
+  other feeds along. Undo takes the mark off again only once the row is
+  back inside its hidden folder.
+- **The lock** moves from the tab strip to the sidebar's foot, in place
+  of Import and export (still in Settings › Library and the palette):
+  a closed lock asks for the password and opens the Hidden tab; unlocked,
+  an open lock on the accent colour locks them again.
+
 ## Consequences
 
 - A list's first page now waits for this device's state change being sent

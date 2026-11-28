@@ -19,10 +19,11 @@ import { CATEGORY, CATEGORY_KEYS, type Collection, isWideCategory, type Tab } fr
 export type Scope =
   | { kind: "all" }
   /**
-   * A sidebar collection, on Everything (`/starred`) or narrowed to one
-   * category (`/view/0/starred`).
+   * A sidebar collection, on Everything (`/starred`), narrowed to one
+   * category (`/view/0/starred`), or of the hidden feeds (`/hidden/starred`,
+   * the Hidden tab's).
    */
-  | { kind: Collection; view?: number }
+  | { kind: Collection; view?: number; hidden?: true }
   /** Every hidden feed (the Hidden tab). */
   | { kind: "hidden" }
   | { kind: "feed"; feedId: number; hidden?: true }
@@ -45,6 +46,7 @@ export function scopePath(s: Scope): string {
     case "later":
     case "history":
     case "highlights":
+      if (s.hidden) return `/hidden/${s.kind}`;
       return s.view === undefined ? `/${s.kind}` : `/view/${s.view}/${s.kind}`;
     case "feed":
       return `${prefix}/feed/${s.feedId}`;
@@ -77,11 +79,11 @@ function scopeFilter(s: Scope, unread: boolean, oldest: boolean): TimelineFilter
     case "hidden":
       return { unread, ...order, hidden: true };
     case "starred":
-      return { starred: true, ...inView(s.view) };
+      return { starred: true, ...inView(s.view), ...hidden };
     case "later":
-      return { readLater: true, ...inView(s.view) };
+      return { readLater: true, ...inView(s.view), ...hidden };
     case "history":
-      return { history: true, ...inView(s.view) };
+      return { history: true, ...inView(s.view), ...hidden };
     // Not a timeline: the Highlights view asks for its own list.
     case "highlights":
       return {};
@@ -149,6 +151,7 @@ export function scopeTitle(s: Scope, library: Library | undefined): string {
     case "history":
     case "highlights": {
       const collection = t(COLLECTION_KEYS[s.kind]);
+      if (s.hidden) return t("nav.in_category", { collection, category: t("hidden.tab") });
       if (s.view === undefined) return collection;
       return t("nav.in_category", { collection, category: t(CATEGORY_KEYS[s.view] ?? "category.articles") });
     }
@@ -231,8 +234,10 @@ const [lastTab, setLastTab] = createSignal<Tab>("all");
 /** The strip's active tab (new folders go into its category). */
 export const currentTab = lastTab;
 
-/** A path's collection: `/starred` or `/view/0/starred` (not in Hidden). */
+/** A path's collection: `/starred` or `/view/0/starred`. */
 const COLLECTION_PATH = /^(?:\/view\/\d+)?\/(starred|later|history|highlights)$/;
+/** The Hidden tab's collections: `/hidden/starred` (no category within it). */
+const HIDDEN_COLLECTION_PATH = /^\/hidden\/(starred|later|history|highlights)$/;
 
 /** Parses the reader's path into a scope. */
 export function parseScope(
@@ -242,6 +247,8 @@ export function parseScope(
   const hidden = pathname.startsWith("/hidden") ? ({ hidden: true } as const) : {};
   if (params.feedId) return { kind: "feed", feedId: Number(params.feedId), ...hidden };
   if (params.folderId) return { kind: "folder", folderId: Number(params.folderId), ...hidden };
+  const hiddenCollection = HIDDEN_COLLECTION_PATH.exec(pathname)?.[1] as Collection | undefined;
+  if (hiddenCollection) return { kind: hiddenCollection, hidden: true };
   const collection = COLLECTION_PATH.exec(pathname)?.[1] as Collection | undefined;
   if (params.view !== undefined) {
     const view = Number(params.view);

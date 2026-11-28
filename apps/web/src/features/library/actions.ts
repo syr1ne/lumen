@@ -68,7 +68,11 @@ export async function bulk(qc: QueryClient, ids: readonly number[], action: Bulk
  * one that moved); new sort values then go together, and feeds that only
  * change folder go last in one bulk move per folder, as in MoveDialog. A
  * row that changes category sends its folder and category in one request
- * (ADR 0021), so it is never left in a folder of another category.
+ * (ADR 0021), so it is never left in a folder of another category. A
+ * hidden mark is never off while the row is out of a hidden folder: a feed
+ * sends it with its folder (one statement on the server); a folder gets
+ * the mark before it moves (the server applies it first) and loses it
+ * only after it is back inside.
  */
 export async function saveMoves(qc: QueryClient, moves: readonly Move[]): Promise<boolean> {
   if (moves.length === 0) return true;
@@ -85,6 +89,7 @@ export async function saveMoves(qc: QueryClient, moves: readonly Move[]): Promis
           body: {
             ...(m.parent !== undefined && { folder_id: m.parent }),
             ...(m.category !== undefined && { view_type: m.category }),
+            ...(m.hidden !== undefined && { hidden: m.hidden }),
             ...sort,
           },
         }),
@@ -96,10 +101,16 @@ export async function saveMoves(qc: QueryClient, moves: readonly Move[]): Promis
           body: {
             ...(m.parent !== undefined && { parent_id: m.parent }),
             ...(m.category !== undefined && { category: m.category }),
+            ...(m.hidden === true && { hidden: true }),
             ...sort,
           },
         }),
       );
+      if (m.hidden === false) {
+        await unwrap(
+          api.PATCH("/api/v1/folders/{id}", { params: { path: { id } }, body: { hidden: false } }),
+        );
+      }
     }
   };
   const toFolder = new Map<number | null, number[]>();
@@ -110,10 +121,11 @@ export async function saveMoves(qc: QueryClient, moves: readonly Move[]): Promis
       m.key.startsWith("s") &&
       m.parent !== undefined &&
       m.sortOrder === undefined &&
-      m.category === undefined
+      m.category === undefined &&
+      m.hidden === undefined
     ) {
       toFolder.set(m.parent, [...(toFolder.get(m.parent) ?? []), Number(m.key.slice(1))]);
-    } else if (m.parent !== undefined) moved.push(m);
+    } else if (m.parent !== undefined || m.hidden !== undefined) moved.push(m);
     else sorted.push(m);
   }
   try {

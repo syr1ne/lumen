@@ -4948,6 +4948,13 @@ export interface operations {
                  *     (`view_type`, 0 to 5), as the category tab with Highlights shows.
                  */
                 view?: number;
+                /**
+                 * @description Only highlights in hidden feeds' entries (Hidden › Highlights). Needs
+                 *     hidden feeds unlocked (403 `hidden_locked` otherwise). Without it,
+                 *     hidden feeds' highlights are always left out, unlocked or not, as
+                 *     entry lists do.
+                 */
+                hidden_feeds?: boolean;
                 /** @description `next_cursor` from the previous page. */
                 cursor?: string;
                 /** @description Page size, 1 to 500 (default 50). */

@@ -5,6 +5,8 @@
 import type { QueryClient } from "@tanstack/solid-query";
 import { createSignal } from "solid-js";
 import { api, type Schemas, unwrap } from "../../api/client";
+import { isHiddenLocked } from "../../api/queries";
+import { noteHiddenLocked } from "../hidden/lock";
 
 export type Highlight = Schemas["Highlight"];
 export type ListedHighlight = Schemas["ListedHighlight"];
@@ -18,6 +20,8 @@ export interface HighlightFilter {
   feedId?: number;
   /** One category's feeds (Highlights on a category tab). */
   view?: number;
+  /** Only hidden feeds' (Hidden › Highlights; needs them unlocked). */
+  hidden?: boolean;
 }
 
 export const highlightKeys = {
@@ -34,7 +38,17 @@ export const entryHighlightsQuery = (entryId: number) => ({
   staleTime: 60_000,
 });
 
-export function fetchHighlightPage(f: HighlightFilter, cursor: string | undefined, limit = 50) {
+export async function fetchHighlightPage(f: HighlightFilter, cursor: string | undefined, limit = 50) {
+  try {
+    return await fetchHighlights(f, cursor, limit);
+  } catch (e) {
+    // Locked meanwhile (another tab, the server's idle window): follow it.
+    if (f.hidden && isHiddenLocked(e)) noteHiddenLocked();
+    throw e;
+  }
+}
+
+function fetchHighlights(f: HighlightFilter, cursor: string | undefined, limit: number) {
   return unwrap(
     api.GET("/api/v1/highlights", {
       params: {
@@ -42,6 +56,7 @@ export function fetchHighlightPage(f: HighlightFilter, cursor: string | undefine
           ...(f.q && { q: f.q }),
           ...(f.feedId !== undefined && { feed_id: f.feedId }),
           ...(f.view !== undefined && { view: f.view }),
+          ...(f.hidden && { hidden_feeds: true }),
           ...(cursor && { cursor }),
           limit,
         },

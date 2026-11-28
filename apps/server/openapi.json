@@ -2109,6 +2109,15 @@
             }
           },
           {
+            "name": "hidden_feeds",
+            "in": "query",
+            "description": "Only highlights in hidden feeds' entries (Hidden › Highlights). Needs\nhidden feeds unlocked (403 `hidden_locked` otherwise). Without it,\nhidden feeds' highlights are always left out, unlocked or not, as\nentry lists do.",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          },
+          {
             "name": "cursor",
             "in": "query",
             "description": "`next_cursor` from the previous page.",

@@ -5,10 +5,12 @@
 // changes it makes. Every folder holds one category (ADR 0018); a feed or
 // folder dropped among another category's rows (Everything lists them all)
 // takes that category, a folder with its subfolders and feeds (ADR 0021).
+// In the Hidden tab what moves stays hidden: a row leaving a hidden folder
+// is hidden itself, in the same change.
 
 import type { Library } from "../../api/client";
 import type { RowKey } from "./sidebarState";
-import { folderSubtree } from "./tree";
+import { folderSubtree, isHiddenFolder, isHiddenSub } from "./tree";
 
 export type DropZone = "before" | "into" | "after";
 
@@ -32,9 +34,21 @@ export interface Move {
   parent?: number | null;
   sortOrder?: number;
   category?: number;
+  /** The row's own hidden mark (undefined: it stays as it is). */
+  hidden?: boolean;
 }
 
-type Refusal = "self" | "cycle" | "missing";
+type Refusal = "self" | "cycle" | "missing" | "shown";
+
+/** How a drop is planned. */
+export interface DropOptions {
+  /**
+   * The Hidden tab: only hidden rows move (a folder shown there only for
+   * the hidden feeds inside would take its other feeds along), and each
+   * stays hidden where it lands.
+   */
+  keepHidden?: boolean;
+}
 type Plan = { ok: true; moves: Move[] } | { ok: false; reason: Refusal };
 
 export const sameDrop = (a: Drop | undefined, b: Drop | undefined): boolean =>
@@ -66,6 +80,10 @@ interface Row {
   category: number;
   sortOrder: number;
   title: string;
+  /** Its own hidden mark. */
+  ownHidden: boolean;
+  /** Hidden by its mark or a folder above it. */
+  hidden: boolean;
 }
 
 function rows(library: Library) {
@@ -81,6 +99,8 @@ function rows(library: Library) {
       category: f.category,
       sortOrder: f.sort_order,
       title: f.name,
+      ownHidden: f.hidden,
+      hidden: isHiddenFolder(library, f.id),
     });
   }
   for (const s of library.subscriptions) {
@@ -91,6 +111,8 @@ function rows(library: Library) {
       category: s.view_type,
       sortOrder: s.sort_order,
       title: s.title,
+      ownHidden: s.hidden,
+      hidden: isHiddenSub(library, s),
     });
   }
   return all;
@@ -201,10 +223,16 @@ export function spread(values: readonly (number | undefined)[]): number[] {
  * where they land take its category (a folder's subfolders and feeds follow
  * it on the server).
  */
-export function planDrop(library: Library, items: readonly RowKey[], drop: Drop): Plan {
+export function planDrop(
+  library: Library,
+  items: readonly RowKey[],
+  drop: Drop,
+  opts: DropOptions = {},
+): Plan {
   const all = rows(library);
   const dragged = items.map((k) => all.get(k)).filter((r): r is Row => r !== undefined);
   if (dragged.length === 0) return { ok: false, reason: "missing" };
+  if (opts.keepHidden && dragged.some((r) => !r.hidden)) return { ok: false, reason: "shown" };
   const folders = new Set(dragged.filter((r) => r.key.startsWith("f")).map((r) => r.id));
   const within = new Set<number>();
   for (const id of folders) for (const x of folderSubtree(library, id)) if (x !== id) within.add(x);
@@ -244,10 +272,16 @@ export function planDrop(library: Library, items: readonly RowKey[], drop: Drop)
   const kind = target?.key[0];
   /** A row landing in another category takes it. */
   const recategorize = (r: Row) => (category !== undefined && r.category !== category ? { category } : {});
+  /**
+   * In the Hidden tab, a row that would land outside every hidden folder
+   * without its own mark is marked hidden (a folder's inside follows it).
+   */
+  const landsHidden = parent != null && isHiddenFolder(library, parent);
+  const keep = (r: Row) => (opts.keepHidden && !r.ownHidden && !landsHidden ? { hidden: true } : {});
   for (const r of moving) {
     const other = recategorize(r);
     if (r.key[0] !== kind && (r.parent !== parent || other.category !== undefined)) {
-      moves.push({ key: r.key, parent, ...other });
+      moves.push({ key: r.key, parent, ...other, ...keep(r) });
     }
   }
   if (target && drop.kind !== "into") {
@@ -270,10 +304,12 @@ export function planDrop(library: Library, items: readonly RowKey[], drop: Drop)
       const sortOrder = values[i];
       if (sortOrder === undefined || (!placing.has(r.key) && sortOrder === r.sortOrder)) return;
       const other = recategorize(r);
+      // Only the rows being placed change folder (and so may need the mark).
+      const mark = placing.has(r.key) ? keep(r) : {};
       moves.push(
         r.parent === parent && other.category === undefined
-          ? { key: r.key, sortOrder }
-          : { key: r.key, parent, sortOrder, ...other },
+          ? { key: r.key, sortOrder, ...mark }
+          : { key: r.key, parent, sortOrder, ...other, ...mark },
       );
     });
   }
@@ -303,6 +339,7 @@ export function applyMoves(library: Library, moves: readonly Move[]): Library {
         ...(m?.parent !== undefined && { parent_id: m.parent }),
         ...(m?.sortOrder !== undefined && { sort_order: m.sortOrder }),
         ...(category !== undefined && { category }),
+        ...(m?.hidden !== undefined && { hidden: m.hidden }),
       };
     }),
     subscriptions: library.subscriptions.map((s) => {
@@ -315,6 +352,7 @@ export function applyMoves(library: Library, moves: readonly Move[]): Library {
         ...(m?.parent !== undefined && { folder_id: m.parent }),
         ...(m?.sortOrder !== undefined && { sort_order: m.sortOrder }),
         ...(category !== undefined && { view_type: category }),
+        ...(m?.hidden !== undefined && { hidden: m.hidden }),
       };
     }),
   };
@@ -336,6 +374,7 @@ export function invertMoves(library: Library, moves: readonly Move[]): Move[] {
         ...(m.parent !== undefined && { parent: r.parent }),
         ...(m.sortOrder !== undefined && { sortOrder: r.sortOrder }),
         ...(m.category !== undefined && { category: r.category, parent: r.parent }),
+        ...(m.hidden !== undefined && { hidden: r.ownHidden }),
       },
     ];
   });

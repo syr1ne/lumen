@@ -167,6 +167,53 @@ describe("planDrop", () => {
     });
   });
 
+  it("in the Hidden tab, moves only hidden rows and keeps them hidden (ADR 0021)", () => {
+    // H7 hidden ⊃ H8 (hidden by it) ⊃ S9; S10 hidden itself; F11 a shown folder holding S10.
+    const hiddenLib: Library = {
+      folders: [folder(7, null, { hidden: true }), folder(8, 7), folder(11, null)],
+      subscriptions: [sub(9, { folder_id: 8 }), sub(10, { folder_id: 11, hidden: true })],
+    };
+    const keep = { keepHidden: true };
+    const plan = (items: string[], drop: Parameters<typeof planDrop>[2]) =>
+      planDrop(hiddenLib, items as never, drop, keep);
+    // Out of the hidden folder to the top level: hidden itself, in the same move.
+    expect(plan(["s9"], { kind: "into", folder: null, category: 0 })).toEqual({
+      ok: true,
+      moves: [{ key: "s9", parent: null, hidden: true }],
+    });
+    // A subfolder hidden by its parent, into the shown folder: marked too.
+    expect(plan(["f8"], { kind: "into", folder: 11 })).toEqual({
+      ok: true,
+      moves: [{ key: "f8", parent: 11, hidden: true }],
+    });
+    // Within the hidden folder, or already hidden itself: no mark needed.
+    expect(plan(["s9"], { kind: "into", folder: 7 })).toEqual({
+      ok: true,
+      moves: [{ key: "s9", parent: 7 }],
+    });
+    expect(plan(["s10"], { kind: "into", folder: null, category: 0 })).toEqual({
+      ok: true,
+      moves: [{ key: "s10", parent: null }],
+    });
+    // A shown folder (there only for the hidden feed inside) doesn't move.
+    expect(plan(["f11"], { kind: "into", folder: 7 })).toEqual({ ok: false, reason: "shown" });
+    expect(plan(["s9", "f11"], { kind: "into", folder: null, category: 0 })).toEqual({
+      ok: false,
+      reason: "shown",
+    });
+    // Elsewhere nothing is marked.
+    expect(planDrop(hiddenLib, ["s9"], { kind: "into", folder: null, category: 0 })).toEqual({
+      ok: true,
+      moves: [{ key: "s9", parent: null }],
+    });
+    // Shown at once, and Undo takes the mark off again (after moving back).
+    const after = applyMoves(hiddenLib, [{ key: "s9", parent: null, hidden: true }]);
+    expect(after.subscriptions.find((x) => x.id === 9)).toMatchObject({ folder_id: null, hidden: true });
+    expect(invertMoves(hiddenLib, [{ key: "s9", parent: null, hidden: true }])).toEqual([
+      { key: "s9", parent: 8, hidden: false },
+    ]);
+  });
+
   it("shows a folder's new category on its subfolders and feeds at once", () => {
     const after = applyMoves(library, [{ key: "f1", parent: 5, category: 2 }]);
     const cat = (id: number) => after.folders.find((f) => f.id === id)?.category;

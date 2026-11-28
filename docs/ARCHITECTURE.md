@@ -235,8 +235,9 @@ never decides.
   `lumen_store::HiddenFeeds` (`Exclude`, `Only`, `Include`) the SQL.
 - **Unlocked:** `GET /library?include_hidden=true` adds them (with
   `hidden` flags); `GET /entries?hidden_feeds=true` lists only hidden
-  feeds' entries (the Hidden tab). Without it they never appear in other
-  lists, unlocked or not. `include_hidden` on `/opml` and
+  feeds' entries (the Hidden tab, also with `starred`, `read_later` or
+  `history`), and `GET /highlights?hidden_feeds=true` their highlights.
+  Without it they never appear in other lists, unlocked or not. `include_hidden` on `/opml` and
   `/account/export` adds them; these three need an unlocked session (403
   `hidden_locked`). Unlocked answers carry `x-lumen-hidden: unlocked`.
 - Rules' "notify me" (live and push) skips hidden feeds; the desktop

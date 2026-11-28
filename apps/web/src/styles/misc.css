@@ -206,11 +206,21 @@
   height: 14px;
 }
 
-/* ── The sidebar's foot: rules, OPML, keys, theme ─────────────────────────── */
+/* ── The sidebar's foot: rules, the hidden feeds' lock, keys, theme ──────── */
 .sidebar-foot {
   display: grid;
   grid-template-columns: repeat(4, 1fr);
   border-top: 1px solid var(--line);
+}
+/* Unlocked: the lock is open and on the accent colour, so it shows. */
+.sidebar-foot .hidden-lock.unlocked {
+  background: var(--accent);
+  color: var(--accent-fg);
+}
+.sidebar-foot .hidden-lock.unlocked:hover,
+.sidebar-foot .hidden-lock.unlocked:focus-visible {
+  background: color-mix(in srgb, var(--accent) 85%, var(--fg));
+  color: var(--accent-fg);
 }
 
 /* ── Pane resizers: a thin hit strip over the rule between two panes ──────── */

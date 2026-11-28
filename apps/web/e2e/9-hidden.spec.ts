@@ -2,8 +2,9 @@ import { expect, type Page, test } from "@playwright/test";
 import { FEED_PORT } from "./global-setup";
 
 // Hidden feeds (ADR 0018): hiding from the sidebar, unlocking with the
-// account password (then a separate one), the Hidden tab by category and in
-// each category's layout, and locking again. Leaves everything shown and
+// account password (then a separate one) from the lock in the sidebar's
+// foot, the Hidden tab by category and in each category's layout, its
+// collections and drags (ADR 0021), and locking again. Leaves everything shown and
 // locked for the specs after it.
 test.describe.configure({ mode: "serial" });
 
@@ -16,6 +17,7 @@ interface Sub {
   id: number;
   feed_id: number;
   url: string;
+  folder_id?: number | null;
   hidden: boolean;
   last_success_at?: string | null;
 }
@@ -51,8 +53,12 @@ const group = (page: Page, name: string) =>
     .locator(".category-group")
     .filter({ has: page.locator(".group-label", { hasText: name }) });
 
-async function unlockFromStrip(page: Page, password: string) {
-  await strip(page).getByRole("button", { name: "Unlock hidden feeds" }).click();
+/** The lock in the sidebar's foot. */
+const lock = (page: Page) => sidebar(page).locator(".sidebar-foot .hidden-lock");
+
+async function unlockFromSidebar(page: Page, password: string) {
+  await expect(lock(page)).toHaveAccessibleName("Unlock hidden feeds");
+  await lock(page).click();
   const dialog = page.getByRole("dialog", { name: "Unlock hidden feeds" });
   await dialog.getByLabel(/Password/).fill(password);
   await dialog.getByRole("button", { name: "Unlock" }).click();
@@ -102,7 +108,8 @@ test("hide a feed from its menu: it vanishes", async ({ page }) => {
   const search = await (await page.request.get("/api/v1/entries?q=secret")).json();
   expect(search.entries).toEqual([]);
   await expect(strip(page).getByRole("link", { name: /Hidden/ })).toHaveCount(0);
-  await expect(strip(page).getByRole("button", { name: "Unlock hidden feeds" })).toBeVisible();
+  await expect(lock(page)).toHaveAccessibleName("Unlock hidden feeds");
+  await expect(lock(page)).toHaveAttribute("aria-pressed", "false");
 });
 
 test("unlock with the account password: the Hidden tab lists hidden feeds by category, in their layout", async ({
@@ -111,9 +118,13 @@ test("unlock with the account password: the Hidden tab lists hidden feeds by cat
   const gallery = await follow(page, "/gallery.xml", 2);
   await page.request.patch(`/api/v1/subscriptions/${gallery.id}`, { data: { hidden: true } });
   await page.goto("/");
-  await unlockFromStrip(page, PASSWORD);
+  await unlockFromSidebar(page, PASSWORD);
   await expect(page).toHaveURL(/\/hidden$/);
   await expect(strip(page).getByRole("link", { name: /^Hidden/ })).toHaveAttribute("aria-current", "page");
+  // Unlocked: the lock is open, on the accent colour.
+  await expect(lock(page)).toHaveAccessibleName("Lock hidden feeds");
+  await expect(lock(page)).toHaveAttribute("aria-pressed", "true");
+  await expect(lock(page)).toHaveClass(/unlocked/);
   await expect(group(page, "Articles").getByRole("link", { name: /E2E Secrets/ })).toBeVisible();
   await expect(group(page, "Pictures").getByRole("link", { name: /E2E Gallery/ })).toBeVisible();
   await expect(page.getByRole("region", { name: "Entries" }).getByText("Secret one")).toBeVisible();
@@ -136,14 +147,85 @@ test("unlock with the account password: the Hidden tab lists hidden feeds by cat
   await expect(sidebar(page).getByRole("link", { name: /E2E Secrets/ })).toHaveCount(0);
 });
 
+test("the Hidden tab works like Everything: its collections, its groups, drags that stay hidden", async ({
+  page,
+}) => {
+  // Every group on screen: a test drag doesn't scroll the sidebar.
+  await page.setViewportSize({ width: 1280, height: 2000 });
+  await page.goto("/");
+  await unlockFromSidebar(page, PASSWORD);
+  await expect(page).toHaveURL(/\/hidden$/);
+  const secrets = (await subs(page, true)).find((x) => x.url === `${BASE}/secrets.xml`) as Sub;
+  const secretPage = await (
+    await page.request.get(`/api/v1/entries?hidden_feeds=true&feed_id=${secrets.feed_id}&limit=1`)
+  ).json();
+  const secretEntry: number = secretPage.entries[0].id;
+  const res = await page.request.post("/api/v1/folders", { data: { name: "Vault", category: 0 } });
+  const vault: number = (await res.json()).id;
+  const entries = page.getByRole("region", { name: "Entries" });
+  try {
+    await page.request.post("/api/v1/entries/state", { data: { ids: [secretEntry], starred: true } });
+
+    // Hidden › Starred: the hidden feeds' starred entries, in the Hidden tab.
+    await sidebar(page).getByRole("link", { name: "Starred" }).click();
+    await expect(page).toHaveURL(/\/hidden\/starred$/);
+    await expect(strip(page).getByRole("link", { name: /^Hidden/ })).toHaveAttribute("aria-current", "page");
+    await expect(entries.locator(`[data-entry-id="${secretEntry}"]`)).toBeVisible();
+    // Everything › Starred: never a hidden feed's, unlocked or not.
+    await strip(page)
+      .getByRole("link", { name: /^Everything/ })
+      .click();
+    await expect(page).toHaveURL(/\/starred$/);
+    await expect(entries.locator(`[data-entry-id="${secretEntry}"]`)).toHaveCount(0);
+    await strip(page)
+      .getByRole("link", { name: /^Hidden/ })
+      .click();
+    await expect(page).toHaveURL(/\/hidden\/starred$/);
+
+    // A category's name opens and closes its group, as on Everything.
+    const name = group(page, "Pictures").getByRole("button", { name: /^Pictures/ });
+    await name.click();
+    await expect(name).toHaveAttribute("aria-expanded", "false");
+    await name.click();
+    await expect(name).toHaveAttribute("aria-expanded", "true");
+
+    // A feed hidden only by its folder, dragged out: it stays hidden.
+    await page.request.patch(`/api/v1/folders/${vault}`, { data: { hidden: true } });
+    await page.request.patch(`/api/v1/subscriptions/${secrets.id}`, {
+      data: { folder_id: vault, hidden: false },
+    });
+    await page.goto("/hidden");
+    const row = sidebar(page).locator(`.tree-row[data-row="s${secrets.id}"]`);
+    await expect(row).toBeVisible();
+    await row.dragTo(sidebar(page).locator('.category-head[data-drop-category="0"]'));
+    await expect(async () => {
+      const s = (await subs(page, true)).find((x) => x.id === secrets.id);
+      expect([s?.folder_id ?? null, s?.hidden]).toEqual([null, true]);
+    }).toPass({ timeout: 10_000 });
+    expect((await subs(page)).some((x) => x.id === secrets.id)).toBe(false);
+    await expect(row).toBeVisible();
+
+    // Shown again: its starred entry is a regular starred one.
+    await page.request.patch(`/api/v1/subscriptions/${secrets.id}`, { data: { hidden: false } });
+    const starred = await (await page.request.get("/api/v1/entries?starred=true")).json();
+    expect(starred.entries.map((e: { id: number }) => e.id)).toContain(secretEntry);
+  } finally {
+    await page.request.post("/api/v1/entries/state", { data: { ids: [secretEntry], starred: false } });
+    await page.request.patch(`/api/v1/subscriptions/${secrets.id}`, {
+      data: { folder_id: null, hidden: true },
+    });
+    await page.request.delete(`/api/v1/folders/${vault}`);
+  }
+});
+
 test("lock: the Hidden tab and its feeds are gone", async ({ page }) => {
   await page.goto("/");
-  await unlockFromStrip(page, PASSWORD);
+  await unlockFromSidebar(page, PASSWORD);
   await expect(page).toHaveURL(/\/hidden$/);
-  await strip(page).getByRole("button", { name: "Lock hidden feeds" }).click();
+  await lock(page).click();
   await expect(page).toHaveURL(/\/$/);
   await expect(strip(page).getByRole("link", { name: /^Hidden/ })).toHaveCount(0);
-  await expect(strip(page).getByRole("button", { name: "Unlock hidden feeds" })).toBeVisible();
+  await expect(lock(page)).toHaveAccessibleName("Unlock hidden feeds");
   await page.goto("/hidden");
   await expect(page).toHaveURL(/\/$/);
   expect((await page.request.get("/api/v1/library?include_hidden=true")).status()).toBe(403);

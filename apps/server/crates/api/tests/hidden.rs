@@ -483,6 +483,31 @@ async fn hidden_feeds_are_left_out_of_every_answer_while_locked(pool: sqlx::PgPo
             .len(),
         1
     );
+    // Hidden › Starred and Hidden › Highlights: only the hidden feeds'; the
+    // plain lists still none of them, unlocked or not (ADR 0021).
+    assert_eq!(
+        ids(&c
+            .get("/api/v1/entries?hidden_feeds=true&starred=true", &me)
+            .await
+            .body),
+        vec![secret_entry]
+    );
+    assert_eq!(
+        ids(&c.get("/api/v1/entries?starred=true", &me).await.body),
+        vec![shown_ids[0]]
+    );
+    let hidden_highlights = c
+        .get("/api/v1/highlights?hidden_feeds=true", &me)
+        .await
+        .body;
+    assert_eq!(hidden_highlights["items"].as_array().unwrap().len(), 1);
+    assert_eq!(hidden_highlights["items"][0]["quote"], "secret");
+    assert!(
+        c.get("/api/v1/highlights", &me).await.body["items"]
+            .as_array()
+            .unwrap()
+            .is_empty()
+    );
     let r = c
         .get("/api/v1/account/export?include_hidden=true", &me)
         .await;
@@ -503,6 +528,15 @@ async fn hidden_feeds_are_left_out_of_every_answer_while_locked(pool: sqlx::PgPo
             .status,
         StatusCode::FORBIDDEN
     );
+    // The Hidden tab's lists need the unlock.
+    for path in [
+        "/api/v1/entries?hidden_feeds=true&starred=true",
+        "/api/v1/highlights?hidden_feeds=true",
+    ] {
+        let r = c.get(path, &me).await;
+        assert_eq!(r.status, StatusCode::FORBIDDEN, "{path}");
+        assert_eq!(r.body["error"], "hidden_locked", "{path}");
+    }
     // Timelines: All, the category, the hidden feed and folder, starred,
     // search.
     assert_eq!(

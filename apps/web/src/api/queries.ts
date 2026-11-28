@@ -108,7 +108,7 @@ async function fetchLibrary(): Promise<Library> {
 }
 
 /** The server refused because hidden feeds are locked for this session. */
-function isHiddenLocked(e: unknown): boolean {
+export function isHiddenLocked(e: unknown): boolean {
   return e instanceof ApiError && e.status === 403 && e.code === "hidden_locked";
 }
 

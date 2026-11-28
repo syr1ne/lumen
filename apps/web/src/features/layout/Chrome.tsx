@@ -1,7 +1,7 @@
 // The frame around the panes: the brand cell, the tab strip across the
 // top, and the phone's bottom bar. All of them mirror with the sidebar side.
 
-import { A, useNavigate } from "@solidjs/router";
+import { A } from "@solidjs/router";
 import { type Accessor, createMemo, For, Show } from "solid-js";
 import { useFullLibrary, useLibrary } from "../../api/queries";
 import { Icon, type IconName } from "../../components/Icon";
@@ -13,7 +13,6 @@ import { changesWaiting } from "../../lib/offline/sync";
 import { showUnreadCounts } from "../../lib/prefs";
 import type { Command } from "../commands/commands";
 import { hiddenUnlocked } from "../hidden/lock";
-import { lockHidden, setUnlockDialog } from "../hidden/state";
 import { allUnread, hiddenLibrary } from "../library/tree";
 import {
   CATEGORY_ICONS,
@@ -96,11 +95,10 @@ function TabCell(props: {
 
 /**
  * Everything, then the categories (as chosen in Settings), then Hidden while
- * hidden feeds are unlocked: one thin row of cells. While locked, a lock cell
- * at the end unlocks them.
+ * hidden feeds are unlocked: one thin row of cells. The lock that unlocks
+ * and locks them is in the sidebar's foot (Sidebar.tsx).
  */
 export function TabStrip(props: { state: ReaderState }) {
-  const navigate = useNavigate();
   const library = useLibrary();
   const full = useFullLibrary();
   const unread = createMemo(() => (library.data ? allUnread(library.data) : { total: 0, byView: [] }));
@@ -134,41 +132,17 @@ export function TabStrip(props: { state: ReaderState }) {
           />
         )}
       </For>
-      <Show
-        when={hiddenUnlocked()}
-        fallback={
-          <button
-            type="button"
-            class="cell lock-cell"
-            aria-label={t("hidden.unlock_title")}
-            title={t("hidden.unlock_title")}
-            onClick={() => setUnlockDialog({ go: true })}
-          >
-            <Icon name="lock" size={16} />
-          </button>
-        }
-      >
+      {/* Hidden while unlocked; the lock itself is in the sidebar's foot. */}
+      <Show when={hiddenUnlocked()}>
         <TabCell
           tab="hidden"
           active={props.state.tab()}
-          collection={undefined}
+          collection={collectionOf(props.state.scope())}
           index={categories().length + 1}
           icon="eye-off"
           label={t("hidden.tab")}
           count={hiddenUnread()}
         />
-        <button
-          type="button"
-          class="cell lock-cell"
-          aria-label={t("hidden.lock")}
-          title={t("hidden.lock")}
-          onClick={() => {
-            if (props.state.tab() === "hidden") navigate("/");
-            void lockHidden();
-          }}
-        >
-          <Icon name="unlock" size={16} />
-        </button>
       </Show>
       <ScrollHint side="end" />
     </nav>
