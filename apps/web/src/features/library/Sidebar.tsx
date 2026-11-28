@@ -1,6 +1,6 @@
 import { A, useLocation, useNavigate } from "@solidjs/router";
 import { useQueryClient } from "@tanstack/solid-query";
-import { createMemo, createSignal, type JSX, Show } from "solid-js";
+import { createEffect, createMemo, createSignal, type JSX, Show } from "solid-js";
 import { api, type Folder, type Library, type Subscription, unwrap } from "../../api/client";
 import { keys, useFullLibrary, useLibrary } from "../../api/queries";
 import { ByKey } from "../../components/ByKey";
@@ -29,6 +29,7 @@ import { type Drop, type DropZone, dragItems, dragText, dropAt, planDrop, sameDr
 import { feedMenu, folderMenu, type MenuContext, selectionMenu, sidebarOptionsMenu } from "./menus";
 import {
   clearSelection,
+  pruneSelection,
   closedGroups,
   collapseAll,
   collapsed,
@@ -101,12 +102,15 @@ export function Favicon(props: { src: string | null | undefined }) {
  */
 function RenameField(props: { value: string; label: string; onSave: (name: string) => Promise<void> }) {
   let done = false;
-  const finish = async (input: HTMLInputElement, save: boolean) => {
+  const finish = async (input: HTMLInputElement, save: boolean, keyboard = false) => {
     if (done) return;
     done = true;
     const name = input.value.trim();
+    const row = input.closest(".tree-row");
     if (save && name !== props.value) await props.onSave(name).catch(toastError);
     setRenaming(undefined);
+    // Enter or Escape: the keyboard goes back to the row (not to <body>).
+    if (keyboard) row?.querySelector<HTMLElement>("a.nav-item")?.focus();
   };
   return (
     <input
@@ -124,8 +128,8 @@ function RenameField(props: { value: string; label: string; onSave: (name: strin
       onKeyDown={(e) => {
         e.stopPropagation();
         if (composing(e)) return;
-        if (e.key === "Enter") void finish(e.currentTarget, true);
-        else if (e.key === "Escape") void finish(e.currentTarget, false);
+        if (e.key === "Enter") void finish(e.currentTarget, true, true);
+        else if (e.key === "Escape") void finish(e.currentTarget, false, true);
       }}
       onBlur={(e) => void finish(e.currentTarget, true)}
     />
@@ -169,7 +173,8 @@ function selectOnClick(e: MouseEvent, key: RowKey, order: () => RowKey[]): boole
     selectRange(key, order());
     return true;
   }
-  clearSelection();
+  // A plain click starts the next Shift-click range here.
+  clearSelection(key);
   setDrawerOpen(false);
   return false;
 }
@@ -292,7 +297,12 @@ function SiteGroupItem(props: RowProps & { group: SiteGroup }) {
         >
           <Icon name="chevron" size={14} />
         </button>
-        <button type="button" class="nav-item group-label" onClick={() => toggleGroup(props.group.key)}>
+        <button
+          type="button"
+          class="nav-item group-label"
+          aria-expanded={open()}
+          onClick={() => toggleGroup(props.group.key)}
+        >
           <Favicon src={props.group.subscriptions.find((s) => s.image)?.image} />
           <span class="nav-label">
             {t("library.site_group", { n: props.group.subscriptions.length, host: props.group.host })}
@@ -444,6 +454,23 @@ interface Group {
   tree: Tree;
 }
 
+/** Every row the groups hold, open or not. */
+function allRows(groups: readonly Group[]): RowKey[] {
+  const out: RowKey[] = [];
+  const walk = (nodes: FolderNode[]) => {
+    for (const n of nodes) {
+      out.push(`f${n.folder.id}`);
+      walk(n.children);
+      for (const s of n.subscriptions) out.push(`s${s.id}`);
+    }
+  };
+  for (const g of groups) {
+    walk(g.tree.folders);
+    for (const s of g.tree.subscriptions) out.push(`s${s.id}`);
+  }
+  return out;
+}
+
 /** Visible rows top to bottom (open groups, folders and site groups), for range selection. */
 function visibleRows(groups: readonly Group[]): RowKey[] {
   const out: RowKey[] = [];
@@ -585,6 +612,12 @@ export function Sidebar(props: { state: ReaderState }) {
     return inHidden() ? out.filter((g) => g.tree.folders.length + g.tree.subscriptions.length > 0) : out;
   });
   const order = createMemo(() => visibleRows(groups() ?? []));
+  // The selection holds only rows this tab lists: switching tabs or
+  // deleting a row doesn't leave invisible rows in a drag or a bulk action.
+  createEffect(() => {
+    const listed = new Set(allRows(groups() ?? []));
+    pruneSelection((key) => listed.has(key));
+  });
   const ctx: MenuContext = {
     qc,
     library: source,
@@ -890,8 +923,10 @@ export function Sidebar(props: { state: ReaderState }) {
         </button>
       </div>
       <Show when={selection().size > 0}>
-        <div class="selection-bar cells" role="status">
-          <span class="cell selection-count">{t("library.selected", { n: selection().size })}</span>
+        <div class="selection-bar cells">
+          <span class="cell selection-count" role="status">
+            {t("library.selected", { n: selection().size })}
+          </span>
           <button
             type="button"
             class="cell"
@@ -906,7 +941,7 @@ export function Sidebar(props: { state: ReaderState }) {
             type="button"
             class="cell"
             aria-label={t("library.clear_selection")}
-            onClick={clearSelection}
+            onClick={() => clearSelection()}
           >
             <Icon name="x" size={16} />
           </button>

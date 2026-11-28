@@ -4,7 +4,7 @@ import { type Folder, type Library, type Subscription, setTransport } from "../.
 import { placeMenu } from "../../components/Menu";
 import { bulk, folderSnapshots, intervalLabel, subscriptionSnapshot } from "./actions";
 import { filterRows, managerRows, perWeekLabel } from "./manager";
-import { clearSelection, selection, selectRange, toggleSelected } from "./sidebarState";
+import { clearSelection, pruneSelection, selection, selectRange, toggleSelected } from "./sidebarState";
 import {
   allUnread,
   buildTree,
@@ -262,6 +262,22 @@ describe("selection", () => {
     expect(selection().has("s2")).toBe(false);
     clearSelection();
     expect(selection().size).toBe(0);
+  });
+
+  it("starts a Shift-click range at the row clicked plainly before", () => {
+    clearSelection("s2");
+    selectRange("s4", ["f1", "s1", "s2", "s3", "s4"]);
+    expect([...selection()].sort()).toEqual(["s2", "s3", "s4"]);
+    clearSelection();
+  });
+
+  it("forgets rows that are no longer listed", () => {
+    clearSelection();
+    toggleSelected("s1");
+    toggleSelected("f2");
+    pruneSelection((key) => key !== "f2");
+    expect([...selection()]).toEqual(["s1"]);
+    clearSelection();
   });
 });
 

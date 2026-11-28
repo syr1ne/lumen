@@ -679,6 +679,7 @@
   "nav.settings": "Settings",
   "nav.starred": "Starred",
   "nav.subscriptions": "Subscriptions",
+  "nav.tab_unread": "{label}, {count} unread",
   "nav.tabs": "Categories",
   "notify.added": "added {when}",
   "notify.allow": "Allow notifications",

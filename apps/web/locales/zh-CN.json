@@ -679,6 +679,7 @@
   "nav.settings": "设置",
   "nav.starred": "星标",
   "nav.subscriptions": "订阅",
+  "nav.tab_unread": "{label}，{count} 篇未读",
   "nav.tabs": "分类",
   "notify.added": "添加于 {when}",
   "notify.allow": "允许通知",

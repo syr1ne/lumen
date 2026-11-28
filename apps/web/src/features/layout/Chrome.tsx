@@ -64,8 +64,13 @@ function TabCell(props: {
       end
       classList={{ active: current() }}
       aria-current={current() ? "page" : undefined}
-      // On narrow screens only the active tab shows its name: keep it for screen readers.
-      aria-label={props.label}
+      // On narrow screens only the active tab shows its name: keep it (and
+      // the count, which a label alone would hide) for screen readers.
+      aria-label={
+        props.count > 0 && showUnreadCounts()
+          ? t("nav.tab_unread", { label: props.label, count: props.count })
+          : props.label
+      }
       title={`${props.label} (${props.index + 1})`}
     >
       <Icon name={props.icon} size={16} />

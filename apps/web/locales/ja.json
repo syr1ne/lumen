@@ -679,6 +679,7 @@
   "nav.settings": "設定",
   "nav.starred": "スター付き",
   "nav.subscriptions": "購読",
+  "nav.tab_unread": "{label}、未読 {count} 件",
   "nav.tabs": "カテゴリ",
   "notify.added": "{when} に追加",
   "notify.allow": "通知を許可",
