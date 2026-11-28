@@ -38,7 +38,12 @@ export function createFollowState(initialFolder: number | null, suggested: Acces
     folder,
     setFolder,
     hide,
-    setHide,
+    /** Unhiding the feed: a hidden folder picked meanwhile isn't kept (the list no longer shows it). */
+    setHide: (on: boolean) => {
+      setHide(on);
+      const id = folder();
+      if (!on && id != null && !visible.data?.folders.some((f) => f.id === id)) setFolder(null);
+    },
     library,
     suggested,
     /** What `POST /subscriptions` needs from these fields. */

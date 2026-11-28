@@ -347,9 +347,12 @@ function PageToFeed() {
   const runPreview = () =>
     run(async () => {
       setPreview(undefined);
-      setPreview(
-        await unwrap(api.POST("/api/v1/scrape/preview", { body: { url: url().trim(), config: config() } })),
-      );
+      const asked = { url: url().trim(), config: config() };
+      const answer = await unwrap(api.POST("/api/v1/scrape/preview", { body: asked }));
+      // Edited while it ran: the answer is for another page or selector,
+      // and Follow would send what is typed now.
+      if (asked.url !== url().trim() || JSON.stringify(asked.config) !== JSON.stringify(config())) return;
+      setPreview(answer);
     });
   const follow = () =>
     run(async () => {
