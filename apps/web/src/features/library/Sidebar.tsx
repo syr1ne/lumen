@@ -1,8 +1,9 @@
 import { A, useLocation, useNavigate } from "@solidjs/router";
 import { useQueryClient } from "@tanstack/solid-query";
-import { createMemo, createSignal, For, type JSX, Show } from "solid-js";
+import { createMemo, createSignal, type JSX, Show } from "solid-js";
 import { api, type Folder, type Library, type Subscription, unwrap } from "../../api/client";
 import { keys, useFullLibrary, useLibrary } from "../../api/queries";
+import { ByKey } from "../../components/ByKey";
 import { Icon, type IconName } from "../../components/Icon";
 import { type MenuSpec, menuTrigger, openMenu } from "../../components/Menu";
 import { toastError } from "../../components/Toasts";
@@ -300,13 +301,13 @@ function SiteGroupItem(props: RowProps & { group: SiteGroup }) {
       </div>
       <Show when={rows.shown()}>
         <ul ref={rows.ref} class="tree">
-          <For each={props.group.subscriptions}>
+          <ByKey each={props.group.subscriptions} by={(s) => s.id}>
             {(sub) => (
               <li>
-                <FeedItem sub={sub} ctx={props.ctx} order={props.order} />
+                <FeedItem sub={sub()} ctx={props.ctx} order={props.order} />
               </li>
             )}
-          </For>
+          </ByKey>
         </ul>
       </Show>
     </li>
@@ -316,18 +317,19 @@ function SiteGroupItem(props: RowProps & { group: SiteGroup }) {
 /** A folder's feeds, grouped by website when asked. */
 function Subscriptions(props: RowProps & { subs: Subscription[]; scope: string }) {
   const rows = () => (groupSites() ? groupBySite(props.subs, props.scope) : props.subs);
+  // A key is always the same kind of row: a site group's or a feed's.
   return (
-    <For each={rows()}>
+    <ByKey each={rows()} by={(row) => (isSiteGroup(row) ? row.key : `s${row.id}`)}>
       {(row) =>
-        isSiteGroup(row) ? (
-          <SiteGroupItem group={row} ctx={props.ctx} order={props.order} />
+        isSiteGroup(row()) ? (
+          <SiteGroupItem group={row() as SiteGroup} ctx={props.ctx} order={props.order} />
         ) : (
           <li>
-            <FeedItem sub={row} ctx={props.ctx} order={props.order} />
+            <FeedItem sub={row() as Subscription} ctx={props.ctx} order={props.order} />
           </li>
         )
       }
-    </For>
+    </ByKey>
   );
 }
 
@@ -419,9 +421,9 @@ function FolderItem(props: RowProps & { node: FolderNode }): JSX.Element {
       </div>
       <Show when={rows.shown()}>
         <ul ref={rows.ref} class="tree">
-          <For each={props.node.children}>
-            {(child) => <FolderItem node={child} ctx={props.ctx} order={props.order} />}
-          </For>
+          <ByKey each={props.node.children} by={(c) => c.folder.id}>
+            {(child) => <FolderItem node={child()} ctx={props.ctx} order={props.order} />}
+          </ByKey>
           <Subscriptions
             subs={props.node.subscriptions}
             scope={`f${props.node.folder.id}`}
@@ -519,9 +521,9 @@ function CategoryGroup(props: RowProps & { group: Group }) {
       </div>
       <Show when={rows.shown()}>
         <ul ref={rows.ref} class="tree">
-          <For each={props.group.tree.folders}>
-            {(node) => <FolderItem node={node} ctx={props.ctx} order={props.order} />}
-          </For>
+          <ByKey each={props.group.tree.folders} by={(n) => n.folder.id}>
+            {(node) => <FolderItem node={node()} ctx={props.ctx} order={props.order} />}
+          </ByKey>
           <Subscriptions
             subs={props.group.tree.subscriptions}
             scope={props.group.key}
@@ -546,27 +548,36 @@ export function Sidebar(props: { state: ReaderState }) {
     if (!inHidden()) return library.data;
     return full.data && hiddenUnlocked() ? hiddenLibrary(full.data) : undefined;
   });
-  const active = createMemo(() => {
-    const m = location.pathname.match(/^(?:\/hidden)?\/(feed|folder)\/(\d+)/);
-    return {
-      feed: m?.[1] === "feed" ? Number(m[2]) : undefined,
-      folder: m?.[1] === "folder" ? Number(m[2]) : undefined,
-    };
-  });
+  // Only a different feed or folder counts: the tree isn't rebuilt for
+  // every route change (entries open with `?entry=`, other lists).
+  const active = createMemo(
+    () => {
+      const m = location.pathname.match(/^(?:\/hidden)?\/(feed|folder)\/(\d+)/);
+      return {
+        feed: m?.[1] === "feed" ? Number(m[2]) : undefined,
+        folder: m?.[1] === "folder" ? Number(m[2]) : undefined,
+      };
+    },
+    undefined,
+    { equals: (a, b) => a.feed === b.feed && a.folder === b.folder },
+  );
   /** The groups this tab shows: every shown category on All, its own on a category tab. */
   const groups = createMemo<Group[] | undefined>(() => {
     const lib = source();
     if (!lib) return undefined;
     const tab = props.state.tab();
     const categories = typeof tab === "number" ? [tab] : visibleCategories();
+    const hideRead = hideReadFeeds();
+    // What is open stays even with hide-read on (and matters only then).
+    const keep: { feed?: number | undefined; folder?: number | undefined } = hideRead ? active() : {};
     const out = categories.map((category) => ({
       category,
       key: groupKey(category, inHidden()),
       tree: buildTree(categoryLibrary(lib, category), {
         sort: subscriptionSort(),
-        hideRead: hideReadFeeds(),
-        keepFeedId: active().feed,
-        keepFolderId: active().folder,
+        hideRead,
+        keepFeedId: keep.feed,
+        keepFolderId: keep.folder,
       }),
     }));
     // The Hidden tab lists only the categories that hold something.
@@ -584,9 +595,10 @@ export function Sidebar(props: { state: ReaderState }) {
       if (location.pathname === path) navigate(inHidden() ? "/hidden" : tabPath(currentTab()));
     },
   };
-  const shownFolders = () =>
-    (groups() ?? []).flatMap((g) => categoryLibrary(source() ?? emptyLibrary, g.category).folders);
-  const anyOpen = () => shownFolders().some((f) => !collapsed().has(f.id));
+  const shownFolders = createMemo(() =>
+    (groups() ?? []).flatMap((g) => categoryLibrary(source() ?? emptyLibrary, g.category).folders),
+  );
+  const anyOpen = createMemo(() => shownFolders().some((f) => !collapsed().has(f.id)));
   const empty = () =>
     !inHidden() &&
     (library.data?.subscriptions.length ?? 0) === 0 &&
@@ -797,7 +809,9 @@ export function Sidebar(props: { state: ReaderState }) {
           {(list) => (
             <>
               <ul class="tree category-groups">
-                <For each={list()}>{(group) => <CategoryGroup group={group} ctx={ctx} order={order} />}</For>
+                <ByKey each={list()} by={(g) => g.key}>
+                  {(group) => <CategoryGroup group={group()} ctx={ctx} order={order} />}
+                </ByKey>
               </ul>
               <Show when={dragging().length > 0}>
                 <div class="root-drop" data-drop-root="" data-drop={rootMark()}>
