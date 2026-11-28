@@ -425,9 +425,10 @@ pub(crate) async fn follow_feed(
     new: &NewSubscription,
     hidden: bool,
 ) -> ApiResult<Subscription> {
-    let mut subscription = s
+    // One statement, so a locked session never sees a feed followed as hidden.
+    let subscription = s
         .store
-        .subscribe(user_id, feed.id, new)
+        .subscribe_hidden(user_id, feed.id, new, hidden)
         .await
         .map_err(|e| match e {
             StoreError::Conflict(_) => ApiError::new(
@@ -437,19 +438,6 @@ pub(crate) async fn follow_feed(
             ),
             other => other.into(),
         })?;
-    if hidden {
-        subscription = s
-            .store
-            .update_subscription(
-                user_id,
-                subscription.id,
-                &SubscriptionPatch {
-                    hidden: Some(true),
-                    ..Default::default()
-                },
-            )
-            .await?;
-    }
     if feed.last_checked_at.is_none() {
         jobs::enqueue_refresh(s, feed.id).await?;
     }
