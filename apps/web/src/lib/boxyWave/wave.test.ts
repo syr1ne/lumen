@@ -43,6 +43,22 @@ describe("gridFor", () => {
   it("keeps small areas at the asked size", () => {
     expect(gridFor(300, 80, 12).block).toBe(12);
   });
+  it("stops growing at maxBlock, even past the cap", () => {
+    const g = gridFor(2880, 1800, 20, MAX_BLOCKS, 32);
+    expect(g.block).toBe(32);
+    expect(g.cols * g.rows).toBeGreaterThan(MAX_BLOCKS);
+  });
+  it("never goes below the asked size for maxBlock", () => {
+    expect(gridFor(300, 80, 12, MAX_BLOCKS, 8).block).toBe(12);
+  });
+  it("gives a reader pane 12–14 px blocks at 2× (10 px asked), a list pane 10–11", () => {
+    // At 1440 × 900 the reader is about 1015 × 830 CSS pixels, the list 590 × 830.
+    const reader = gridFor(2030, 1660, 20, MAX_BLOCKS, 28);
+    expect(reader.block / 2).toBeGreaterThanOrEqual(12);
+    expect(reader.block / 2).toBeLessThanOrEqual(14);
+    const list = gridFor(1180, 1660, 20, MAX_BLOCKS, 28);
+    expect(list.block / 2).toBeLessThanOrEqual(11);
+  });
 });
 
 describe("pickWave", () => {
@@ -221,5 +237,21 @@ describe("fitBox", () => {
   });
   it("stretches by default (fill)", () => {
     expect(fitBox({ w: 200, h: 100 }, box, "fill")).toMatchObject({ dw: 100, dh: 100, sw: 200 });
+  });
+});
+
+describe("cellFor (the canvas's pixel)", () => {
+  it("is a whole divisor of the block, about a quarter of it", async () => {
+    const { cellFor } = await import(".");
+    for (const block of [8, 10, 12, 16, 20, 22, 24, 28]) {
+      const c = cellFor(block);
+      expect(block % c).toBe(0);
+      expect(c).toBeLessThanOrEqual(block / 4);
+    }
+    expect(cellFor(20)).toBe(5);
+    expect(cellFor(28)).toBe(7);
+    expect(cellFor(10)).toBe(2);
+    // No divisor that small: full resolution.
+    expect(cellFor(7)).toBe(1);
   });
 });

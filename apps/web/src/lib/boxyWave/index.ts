@@ -240,6 +240,72 @@ export function boxyWave(el: HTMLElement, mode: WaveMode, options: BoxyWaveOptio
   });
 }
 
+/**
+ * The very first capture costs several times a warm one (the code isn't
+ * compiled yet, the first canvases): do a tiny one while the page is idle,
+ * so the first real one doesn't hold up a click.
+ */
+function warmUp() {
+  try {
+    if (!waveEnabled() || !document.body) return;
+    const dpr = Math.max(1, devicePixelRatio || 1);
+    const grid = gridFor(48 * dpr, 48 * dpr, 12 * dpr);
+    captureBlocks(document.body, { left: 0, top: 0, width: 48, height: 48 }, grid, dpr, "bw-hint", 4);
+    giveBack(takeCanvas());
+  } catch {
+    // Only a head start.
+  }
+}
+if (typeof window !== "undefined" && typeof document !== "undefined") {
+  const idle = (window as { requestIdleCallback?: (cb: () => void, o?: { timeout: number }) => void })
+    .requestIdleCallback;
+  const later = () => (idle ? idle(warmUp, { timeout: 4000 }) : setTimeout(warmUp, 2500));
+  if (document.readyState === "complete") later();
+  else addEventListener("load", later, { once: true });
+}
+
+/** Blocks stop growing at this size (CSS pixels): bigger stop reading as pixels. */
+const MAX_BLOCK_CSS = 14;
+
+/**
+ * The canvas's pixel ("cell") for a block of `block` device pixels: the
+ * largest whole divisor of the block up to a quarter of it, so blocks still
+ * shrink in about quarters and drift in small steps, with 16 times fewer
+ * pixels to clear, fill and composite than at full resolution.
+ */
+export function cellFor(block: number): number {
+  for (let c = Math.floor(block / 4); c > 1; c--) if (block % c === 0) return c;
+  return 1;
+}
+/**
+ * The element's mask is set at most this often (ms): every other frame at
+ * 60 Hz. Each change restyles and repaints the whole element, the dearest
+ * part of a frame; the canvas covers the in-between (it draws by the mask's
+ * time, so nothing doubles or goes missing). Longer and landed ash visibly
+ * waits for the element to take over.
+ */
+const MASK_EVERY_MS = 25;
+
+/** Display canvases, kept for the next run (creating one and its context isn't free). */
+const pool: HTMLCanvasElement[] = [];
+function takeCanvas(): HTMLCanvasElement {
+  const canvas = pool.pop() ?? document.createElement("canvas");
+  canvas.setAttribute("aria-hidden", "true");
+  return canvas;
+}
+function giveBack(canvas: HTMLCanvasElement) {
+  try {
+    if (canvas.matches(":popover-open")) canvas.hidePopover();
+  } catch {
+    // No popovers here.
+  }
+  canvas.remove();
+  // Frees its memory; the element (and its context) is reused.
+  canvas.width = 0;
+  canvas.height = 0;
+  if (pool.length < 4) pool.push(canvas);
+}
+
 function run(
   el: HTMLElement,
   mode: WaveMode,
@@ -257,17 +323,32 @@ function run(
   const W = Math.ceil(view.right * dpr) - x0;
   const H = Math.ceil(view.bottom * dpr) - y0;
   if (W < 4 || H < 4) return end();
-  const grid = gridFor(W, H, Math.round((options.blockSize ?? DEFAULT_BLOCK) * dpr));
-  const { cols, rows, block } = grid;
+  const asked = gridFor(
+    W,
+    H,
+    Math.round((options.blockSize ?? DEFAULT_BLOCK) * dpr),
+    undefined,
+    Math.round(MAX_BLOCK_CSS * dpr),
+  );
+  // The canvas has one pixel per cell (cellFor) and the page scales it up
+  // unsmoothed. An even block on high-density screens has a good cell.
+  const block = dpr >= 2 ? asked.block + (asked.block % 2) : asked.block;
+  const cell = cellFor(block);
+  /** Cells per block side. */
+  const CELLS = block / cell;
+  const grid = { block, cols: Math.ceil(W / block), rows: Math.ceil(H / block) };
+  const { cols, rows } = grid;
   const n = cols * rows;
   const area = { left: x0 / dpr, top: y0 / dpr, width: W / dpr, height: H / dpr };
   const colorMode = options.colorMode ?? "bw-hint";
   const duration = Math.max(50, options.duration ?? DEFAULT_DURATION);
 
+  // Timings for docs/PERFORMANCE.md, only when a measuring script asks (window.__boxyWaveStats).
+  const stats = (globalThis as { __boxyWaveStats?: { capture: number[]; frame: number[]; mask?: number[] } })
+    .__boxyWaveStats;
   const t0 = performance.now();
   const cap = captureBlocks(el, area, grid, dpr, colorMode);
-  // For the performance notes (docs/PERFORMANCE.md): read with performance.getEntriesByName.
-  performance.measure?.("boxyWave:capture", { start: t0 });
+  stats?.capture.push(performance.now() - t0);
 
   const rng = Math.random;
   const wave = pickWave(rng);
@@ -277,16 +358,20 @@ function run(
 
   // Each block's ash colour (an index into `palette`) and opacity; empty blocks are left out.
   const palette: string[] = [];
+  /** The same colours as RGBA words (ImageData's byte order), for the still blocks' layer. */
+  const words: number[] = [];
   const paletteIndex = new Map<number, number>();
   const colorOf = new Int32Array(n);
   const baseAlpha = new Float32Array(n);
-  const active: number[] = [];
+  const level0 = new Uint8Array(n);
+  const activeList: number[] = [];
   const sprite = cap.sprite;
   for (let i = 0; i < n; i++) {
     if (sprite && cap.spriteMask?.[i]) {
       colorOf[i] = -1;
       baseAlpha[i] = 1;
-      active.push(i);
+      level0[i] = ALPHA_LEVELS;
+      activeList.push(i);
       continue;
     }
     const a = (cap.data[i * 4 + 3] ?? 0) / 255;
@@ -297,36 +382,42 @@ function run(
     let idx = paletteIndex.get(key);
     if (idx === undefined) {
       idx = palette.push(`rgb(${r} ${g} ${b})`) - 1;
+      words.push((255 << 24) | (b << 16) | (g << 8) | r);
       paletteIndex.set(key, idx);
     }
     colorOf[i] = idx;
     baseAlpha[i] = a;
-    active.push(i);
+    level0[i] = alphaLevel(0, a);
+    activeList.push(i);
   }
   // Grouped by colour, so the fill colour changes once per colour a frame.
-  active.sort((a, b) => (colorOf[a] ?? 0) - (colorOf[b] ?? 0));
+  activeList.sort((a, b) => (colorOf[a] ?? 0) - (colorOf[b] ?? 0));
+  const active = Int32Array.from(activeList);
 
   // The canvas reaches past the element (within the window) so drifting ash isn't cut off at its edge.
-  const reach = DRIFT * block;
-  const margin = Math.ceil(reach * 1.25 + block);
-  const cx0 = Math.max(0, x0 - margin);
-  const cy0 = Math.max(0, y0 - margin);
-  const CW = Math.min(Math.floor(innerWidth * dpr), x0 + W + margin) - cx0;
-  const CH = Math.min(Math.floor(innerHeight * dpr), y0 + H + margin) - cy0;
-  const ox = x0 - cx0;
-  const oy = y0 - cy0;
-  const canvas = document.createElement("canvas");
+  // In cells from here on; the canvas's cells line up with the element's blocks.
+  const Wc = Math.ceil(W / cell);
+  const Hc = Math.ceil(H / cell);
+  const reach = DRIFT * CELLS;
+  const margin = Math.ceil(reach * 1.25 + CELLS);
+  const ox = Math.min(margin, Math.floor(x0 / cell));
+  const oy = Math.min(margin, Math.floor(y0 / cell));
+  const cx0 = x0 - ox * cell;
+  const cy0 = y0 - oy * cell;
+  const CW = Math.min(Math.floor((innerWidth * dpr - cx0) / cell), ox + Wc + margin);
+  const CH = Math.min(Math.floor((innerHeight * dpr - cy0) / cell), oy + Hc + margin);
+  const canvas = takeCanvas();
   canvas.width = CW;
   canvas.height = CH;
-  canvas.setAttribute("aria-hidden", "true");
   const cs = canvas.style;
   for (const [k, v] of [
     ["position", "fixed"],
     ["inset", "auto"],
     ["left", `${cx0 / dpr}px`],
     ["top", `${cy0 / dpr}px`],
-    ["width", `${CW / dpr}px`],
-    ["height", `${CH / dpr}px`],
+    ["width", `${(CW * cell) / dpr}px`],
+    ["height", `${(CH * cell) / dpr}px`],
+    ["image-rendering", "pixelated"],
     ["max-width", "none"],
     ["max-height", "none"],
     ["margin", "0"],
@@ -340,11 +431,13 @@ function run(
     cs.setProperty(k as string, v as string, "important");
   const ctx = canvas.getContext("2d");
   if (!ctx) return end();
+  // (Resizing the canvas reset its state.)
   ctx.imageSmoothingEnabled = false;
+  ctx.globalAlpha = 1;
   // A manual popover sits in the top layer, above modal dialogs; elsewhere the z-index does.
   if (canPopover()) canvas.setAttribute("popover", "manual");
   document.body.append(canvas);
-  cleanups.push(() => canvas.remove());
+  cleanups.push(() => giveBack(canvas));
   if (canPopover()) canvas.showPopover();
 
   // Where blocks aren't drawn the element shows itself, masked to those blocks.
@@ -378,15 +471,18 @@ function run(
   /** Whether the element is still on screen to show its own pixels. */
   const stillShown = () => el.isConnected && el.getClientRects().length > 0;
 
+  /** Whether block `i` is in place (not yet gone, or landed) at time `t`. */
+  const inPlace = (i: number, t: number) => {
+    const p = blockProgress(t, delays[i] ?? 0);
+    return mode === "disappear" ? p <= 0 : p >= 1;
+  };
+
   let lastMask = "";
   /** One layer per row of blocks: a gradient with hard stops, opaque over each run of blocks. */
   const setMask = (t: number) => {
     const layers = [...outside];
     for (let r = 0; r < rows; r++) {
-      const runs = rowRuns(cols, (c) => {
-        const p = blockProgress(t, delays[r * cols + c] ?? 0);
-        return mode === "disappear" ? p <= 0 : p >= 1;
-      });
+      const runs = rowRuns(cols, (c) => inPlace(r * cols + c, t));
       if (runs.length === 0) continue;
       const stops = ["transparent 0"];
       for (let k = 0; k < runs.length; k += 2) {
@@ -410,34 +506,84 @@ function run(
     el.style.setProperty(pRepeat, "no-repeat", "important");
   };
 
-  const draw = (t: number) => {
+  // Blocks in place, when the element can't show them itself (it's gone, or
+  // has no masks): one pixel per block in a small canvas, drawn scaled up in
+  // one go instead of a rectangle each. Built when first needed.
+  let still: {
+    canvas: HTMLCanvasElement;
+    ctx: CanvasRenderingContext2D;
+    data: ImageData;
+    px: Uint32Array;
+  } | null = null;
+  let stillDirty = false;
+  const onStill = new Uint8Array(n);
+  const stillLayer = () => {
+    if (still) return still;
+    const c = document.createElement("canvas");
+    c.width = cols;
+    c.height = rows;
+    const sctx = c.getContext("2d");
+    if (!sctx) return null;
+    const data = sctx.createImageData(cols, rows);
+    still = { canvas: c, ctx: sctx, data, px: new Uint32Array(data.data.buffer) };
+    return still;
+  };
+  const setStill = (i: number, on: boolean) => {
+    if (onStill[i] === (on ? 1 : 0)) return;
+    onStill[i] = on ? 1 : 0;
+    const layer = stillLayer();
+    const c = colorOf[i] ?? -1;
+    if (!layer || c < 0) return;
+    const alpha = Math.round(((level0[i] ?? 0) / ALPHA_LEVELS) * 255);
+    layer.px[i] = on ? ((words[c] ?? 0) & 0x00ffffff) | (alpha << 24) : 0;
+    stillDirty = true;
+  };
+
+  let maskT = 0;
+  let maskAt = Number.NEGATIVE_INFINITY;
+  const draw = (t: number, now: number) => {
+    // The element's own pixels change at most every MASK_EVERY_MS; blocks
+    // are drawn by the mask's time, so the two always meet.
+    if (crisp && (now - maskAt >= MASK_EVERY_MS || t === 0)) {
+      maskT = t;
+      maskAt = now;
+      setMask(t);
+      stats?.mask?.push(t);
+    }
     ctx.clearRect(0, 0, CW, CH);
     let fill = -2;
     let level = -1;
-    for (const i of active) {
+    for (let k = 0; k < active.length; k++) {
+      const i = active[k] ?? 0;
       const p = blockProgress(t, delays[i] ?? 0);
       let q: number;
-      if (mode === "disappear") {
-        if (p >= 1) continue;
-        if (p <= 0) {
-          if (crisp) continue;
-          q = 0;
-        } else q = p;
+      if (crisp) {
+        // The element shows it (as of the mask's time): nothing to draw.
+        if (inPlace(i, maskT)) continue;
+        if (mode === "disappear") {
+          if (p >= 1) continue;
+          q = Math.max(0, p);
+        } else {
+          if (p <= 0) continue;
+          q = 1 - Math.min(1, p);
+        }
       } else {
-        if (p <= 0) continue;
-        if (p >= 1) {
-          if (crisp) continue;
+        const placed = mode === "disappear" ? p <= 0 : p >= 1;
+        setStill(i, placed);
+        if (placed || (mode === "disappear" ? p >= 1 : p <= 0)) {
+          // On the still layer; sprite blocks (cross-origin pictures) can't go there.
+          if (!placed || (colorOf[i] ?? 0) >= 0) continue;
           q = 0;
-        } else q = 1 - p;
+        } else q = mode === "disappear" ? p : 1 - p;
       }
-      const a = alphaLevel(q, baseAlpha[i] ?? 1);
+      const a = q === 0 ? (level0[i] ?? 0) : alphaLevel(q, baseAlpha[i] ?? 1);
       if (a <= 0) continue;
       const col = i % cols;
       const row = (i - col) / cols;
-      const bx = col * block;
-      const by = row * block;
-      const bw = Math.min(block, W - bx);
-      const bh = Math.min(block, H - by);
+      const bx = col * CELLS;
+      const by = row * CELLS;
+      const bw = Math.min(CELLS, Wc - bx);
+      const bh = Math.min(CELLS, Hc - by);
       const scale = SIZE_STEPS[sizeStep(q)] ?? 1;
       const sw = Math.max(1, Math.round(bw * scale));
       const sh = Math.max(1, Math.round(bh * scale));
@@ -459,7 +605,20 @@ function run(
       }
       ctx.fillRect(x, y, sw, sh);
     }
-    if (crisp) setMask(t);
+    if (!crisp && still) {
+      if (stillDirty) {
+        still.ctx.putImageData(still.data, 0, 0);
+        stillDirty = false;
+      }
+      // Scaled up block for block (no smoothing), cut at the element's edge.
+      ctx.save();
+      ctx.globalAlpha = 1;
+      ctx.beginPath();
+      ctx.rect(ox, oy, Wc, Hc);
+      ctx.clip();
+      ctx.drawImage(still.canvas, 0, 0, cols, rows, ox, oy, cols * CELLS, rows * CELLS);
+      ctx.restore();
+    }
   };
 
   const begin = performance.now();
@@ -475,7 +634,9 @@ function run(
         crisp = false;
         restore();
       }
-      draw(t);
+      const f0 = stats ? performance.now() : 0;
+      draw(t, now);
+      if (stats) stats.frame.push(performance.now() - f0);
       frameId = requestAnimationFrame(frame);
     } catch {
       end();
@@ -496,14 +657,14 @@ function run(
   });
 
   // The first frame now, so no frame shows neither the element nor the blocks.
-  draw(0);
+  draw(0, begin);
   if (mode === "disappear" && !detached) {
     // Whether the caller removes the element is known once its code has run.
     queueMicrotask(() => {
       if (!crisp || stillShown()) return;
       crisp = false;
       restore();
-      draw(0);
+      draw(0, begin);
     });
   }
   frameId = requestAnimationFrame(frame);

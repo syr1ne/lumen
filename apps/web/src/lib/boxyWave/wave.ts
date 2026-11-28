@@ -10,8 +10,13 @@ export type ColorMode = "bw-hint" | "bw" | "true-color";
 export type Rng = () => number;
 export type Rgb = readonly [number, number, number];
 
-/** More blocks than this and the frame cost grows past budget; blocks grow instead. */
-export const MAX_BLOCKS = 6000;
+/**
+ * Blocks grow to keep the count under this (a reader pane at 1440 × 900
+ * gets 12–14 px blocks instead of 10); more cost capture, drawing and mask
+ * time on every frame. Blocks stop growing at `maxBlock`, so a window-sized
+ * area may have more.
+ */
+export const MAX_BLOCKS = 4500;
 /** Each block's own trip takes this share of the whole animation. */
 export const LIFE = 0.55;
 /** How much of a block's start is random rather than set by the wave. */
@@ -32,14 +37,23 @@ export interface Grid {
 
 /**
  * The block grid over `width` × `height` device pixels. Blocks start at
- * `block` and grow until the grid has at most `max` blocks; the last
- * column and row may be cut short by the edge.
+ * `block` and grow until the grid has at most `max` blocks, but not past
+ * `maxBlock` (big blocks stop reading as pixels); the last column and row
+ * may be cut short by the edge.
  */
-export function gridFor(width: number, height: number, block: number, max = MAX_BLOCKS): Grid {
+export function gridFor(
+  width: number,
+  height: number,
+  block: number,
+  max = MAX_BLOCKS,
+  maxBlock = Number.POSITIVE_INFINITY,
+): Grid {
   const w = Math.max(1, Math.round(width));
   const h = Math.max(1, Math.round(height));
-  let b = Math.max(1, Math.round(block), Math.ceil(Math.sqrt((w * h) / max)));
-  while (Math.ceil(w / b) * Math.ceil(h / b) > max) b++;
+  const asked = Math.max(1, Math.round(block));
+  const cap = Math.max(asked, Math.floor(maxBlock));
+  let b = Math.min(cap, Math.max(asked, Math.ceil(Math.sqrt((w * h) / max))));
+  while (b < cap && Math.ceil(w / b) * Math.ceil(h / b) > max) b++;
   return { block: b, cols: Math.ceil(w / b), rows: Math.ceil(h / b) };
 }
 

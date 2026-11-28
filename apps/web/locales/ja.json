@@ -104,7 +104,7 @@
   "appearance.on": "オン",
   "appearance.phone_only": "このスマートフォンのみ",
   "appearance.pixel_dissolve": "ピクセル分解アニメーション",
-  "appearance.pixel_dissolve_hint": "ダイアログ、画像ビューア、通知、開いた記事がピクセルに分かれて現れ、消えます。「動きを減らす」がオンのときは再生されません。",
+  "appearance.pixel_dissolve_hint": "リスト、メニュー、バー、ダイアログ、画像ビューア、通知、開いた記事がピクセルに分かれて現れ、消えます。「動きを減らす」がオンのときは再生されません。",
   "appearance.pointer": "クリックできるものに手の形のカーソル",
   "appearance.preview_text": "記事はこのように表示されます。上のフォント、サイズ、行の高さ、幅、色は変えるとすぐに反映されます。",
   "appearance.px": "{n} px",
