@@ -96,6 +96,7 @@ phase).
 | Old (legacy) addresses redirect: `/pictures`, `/articles/feed/3/entry/42`, `…/search/x` | ✅ |
 | Crash screen: Reload, Copy details, safe mode, Report the problem | ✅ |
 | First-run hints for a new account (add a feed, Discover, OPML, shortcuts, starter feeds, look, when things count as read), dismissed for the account | ✅ |
+| Settings search: finds a section on any tab by its heading or a setting inside (every language), opens it and marks it; `/` to search; sections tinted with the accent colour (the danger zone with red) | ✅ |
 | Settings › About: versions (app, server, desktop), licence, credits, What's new / Source / Report links, Copy diagnostics, tips; "Lumen was updated" note | ✅ |
 | Resizable sidebar and list (drag or arrow keys; per device); error toasts that stand out; favicon and theme colours | ✅ |
 

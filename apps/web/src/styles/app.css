@@ -1355,25 +1355,152 @@ kbd {
   padding: 32px 20px 80px;
   animation: fade var(--slow) var(--ease);
 }
+/* Each section is washed with the accent colour (whatever the person
+   chose, light or dark): strongest on its header, fading across it, and a
+   faint diagonal wash over the box, so sections stand apart at a glance.
+   `--tint` is the colour; the danger zone uses red. */
 .settings-section {
+  --tint: var(--accent);
   max-width: 620px;
   margin: 0 auto 36px;
   padding: 20px;
-  border: 1px solid var(--line);
-  background: var(--surface);
+  border: 1px solid color-mix(in srgb, var(--tint) 24%, var(--line));
+  background: linear-gradient(160deg, color-mix(in srgb, var(--tint) 6%, var(--surface)), var(--surface) 60%);
 }
 .settings-section h2 {
   margin: -20px -20px 18px;
   padding: 14px 20px;
-  border-bottom: 1px solid var(--line);
+  border-bottom: 1px solid color-mix(in srgb, var(--tint) 24%, var(--line));
+  background: linear-gradient(
+    90deg,
+    color-mix(in srgb, var(--tint) 15%, var(--surface)),
+    color-mix(in srgb, var(--tint) 3%, var(--surface))
+  );
+  color: color-mix(in srgb, var(--tint) 45%, var(--fg));
   font: 500 11px / 1.2 var(--mono);
   letter-spacing: 0.16em;
   text-transform: uppercase;
+}
+/* A section a settings search led to: marked for a moment. */
+/* Scrolled to from a search: clear of the sticky search bar. */
+.settings-section {
+  scroll-margin-top: 104px;
+}
+.settings-section.found {
+  outline: 2px solid var(--tint);
+  outline-offset: 2px;
+  transition: outline-color var(--slow) var(--ease);
+}
+
+/* Settings search: above the section's content, filtering every tab. */
+.settings-search {
+  /* <search> is new: older engines treat it as inline. */
+  display: block;
+  position: sticky;
+  top: -32px;
+  z-index: 2;
+  max-width: 720px;
+  margin: -32px auto 24px;
+  padding: 32px 0 12px;
+  background: var(--bg);
+}
+.settings-search input {
+  width: 100%;
+  min-height: var(--cell);
+  padding-block: 0;
+  padding-inline: 40px var(--cell);
+  border: 1px solid color-mix(in srgb, var(--accent) 24%, var(--line));
+  background: var(--surface);
+  color: var(--fg);
+  font: inherit;
+}
+/* Our own clear button (the browser's doesn't take the theme). */
+.settings-search input::-webkit-search-cancel-button {
+  appearance: none;
+}
+.settings-search .search-clear {
+  position: absolute;
+  inset-inline-end: 4px;
+  bottom: 12px;
+  display: grid;
+  place-items: center;
+  width: var(--cell);
+  height: var(--cell);
+  border: 0;
+  background: none;
+  color: var(--faint);
+  cursor: pointer;
+}
+.settings-search .search-clear:hover,
+.settings-search .search-clear:focus-visible {
+  color: var(--fg);
+}
+.settings-search .search-clear .icon {
+  position: static;
+  color: inherit;
+}
+.settings-search input:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -1px;
+}
+.settings-search .icon {
+  position: absolute;
+  inset-inline-start: 14px;
+  bottom: calc(12px + (var(--cell) - 16px) / 2);
+  color: var(--faint);
+  pointer-events: none;
+}
+.settings-results {
+  max-width: 720px;
+  margin: 0 auto;
+  padding: 0;
+  list-style: none;
+  border: 1px solid color-mix(in srgb, var(--accent) 24%, var(--line));
+  background: var(--surface);
+}
+.settings-results li + li {
+  border-top: 1px solid var(--line);
+}
+.settings-results button {
+  display: grid;
+  gap: 4px;
+  width: 100%;
+  padding: 12px 16px;
+  border: 0;
+  background: none;
+  color: var(--fg);
+  font: inherit;
+  text-align: start;
+  cursor: pointer;
+}
+.settings-results button:hover,
+.settings-results button:focus-visible {
+  background: color-mix(in srgb, var(--accent) 8%, var(--surface));
+}
+.settings-results .result-where {
+  color: color-mix(in srgb, var(--accent) 45%, var(--muted));
+  font: 500 10px / 1.2 var(--mono);
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+}
+.settings-results .result-match {
+  color: var(--muted);
+  font-size: 13px;
+}
+.settings-empty {
+  max-width: 720px;
+  margin: 0 auto;
+  color: var(--muted);
 }
 .file-button input {
   display: none;
 }
 @media (max-width: 700px) {
+  .settings-search {
+    top: -16px;
+    margin-top: -16px;
+    padding-top: 16px;
+  }
   .settings-page {
     grid-template-columns: minmax(0, 1fr);
     grid-template-rows: auto minmax(0, 1fr) auto;

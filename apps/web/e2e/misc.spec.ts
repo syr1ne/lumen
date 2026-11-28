@@ -240,3 +240,32 @@ test("Settings opens (a lazy page) and RSSHub keeps what is typed when another s
   await expect(refresh.getByText("Saved. It applies now.")).toBeVisible();
   await expect(address).toHaveValue("https://rsshub.example.org");
 });
+
+test("Settings search finds a setting on another tab and opens its section", async ({ page }) => {
+  await signIn(page);
+  await page.goto("/settings/account");
+  const search = page.getByRole("searchbox", { name: "Search settings" });
+  await expect(search).toBeVisible();
+  // `/` jumps to the search.
+  await page.keyboard.press("/");
+  await expect(search).toBeFocused();
+  await search.fill("accent");
+  const results = page.getByRole("list", { name: "Matching settings" });
+  const look = results.getByRole("button", { name: /Look/ });
+  await expect(look).toContainText("Accent colour");
+  await look.click();
+  await expect(page).toHaveURL(/\/settings\/appearance$/);
+  await expect(search).toHaveValue("");
+  // The section is on screen, marked for a moment, with the focus on its heading.
+  const section = page.getByRole("region", { name: /^Look/ });
+  await expect(section).toBeInViewport();
+  await expect(section.getByRole("heading", { name: /^Look/ })).toBeFocused();
+  // Escape clears; nothing found says so; Enter opens the first result.
+  await search.fill("zzz no such thing");
+  await expect(page.getByText("No settings match “zzz no such thing”.")).toBeVisible();
+  await search.press("Escape");
+  await expect(search).toHaveValue("");
+  await search.fill("rsshub");
+  await search.press("Enter");
+  await expect(page).toHaveURL(/\/settings\/(library|server)$/);
+});

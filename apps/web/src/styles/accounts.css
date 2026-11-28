@@ -85,7 +85,9 @@
 .device-row > .cell.danger {
   color: var(--danger);
 }
+/* The danger zone's wash (app.css) is red, and its border stronger. */
 .danger-zone {
+  --tint: var(--danger);
   border-color: color-mix(in srgb, var(--danger) 45%, var(--line));
 }
 
