@@ -10,7 +10,7 @@ import { Icon } from "../../components/Icon";
 import { toastError } from "../../components/Toasts";
 import { t } from "../../i18n";
 import { safeUrl } from "../../lib/html";
-import { guardLink } from "../reader/links";
+import { guardLink, openExternal } from "../reader/links";
 import { setQuickLook } from "../reader/peek";
 
 export function EntryActions(props: {
@@ -80,5 +80,48 @@ export function EntryActions(props: {
         )}
       </Show>
     </div>
+  );
+}
+
+/** Star, read later and "open the original" as toolbar icon buttons (quick look, lightbox). */
+export function EntryFlagButtons(props: { entry: EntrySummary }) {
+  const qc = useQueryClient();
+  const flip = (flag: EntryFlag) => void toggleEntryFlag(qc, props.entry, flag).catch(toastError);
+  return (
+    <>
+      <button
+        type="button"
+        class="icon-button"
+        aria-pressed={!!props.entry.starred_at}
+        aria-label={props.entry.starred_at ? t("entry.unstar") : t("entry.star")}
+        title={props.entry.starred_at ? t("entry.unstar") : t("entry.star")}
+        onClick={() => flip("starred")}
+      >
+        <Icon name="star" filled={!!props.entry.starred_at} />
+      </button>
+      <button
+        type="button"
+        class="icon-button"
+        aria-pressed={!!props.entry.read_later_at}
+        aria-label={props.entry.read_later_at ? t("entry.remove_later") : t("entry.read_later")}
+        title={props.entry.read_later_at ? t("entry.remove_later") : t("entry.read_later")}
+        onClick={() => flip("read_later")}
+      >
+        <Icon name="bookmark" filled={!!props.entry.read_later_at} />
+      </button>
+      <Show when={safeUrl(props.entry.url)}>
+        {(url) => (
+          <button
+            type="button"
+            class="icon-button"
+            aria-label={t("entry.open_original")}
+            title={t("entry.open_original")}
+            onClick={() => openExternal(url())}
+          >
+            <Icon name="external" />
+          </button>
+        )}
+      </Show>
+    </>
   );
 }

@@ -4,19 +4,17 @@
 // focus moves in, stays in and goes back when it closes. Loaded on first use
 // (gallery.tsx hosts it).
 
-import { useQueryClient } from "@tanstack/solid-query";
 import { createEffect, createSignal, Match, on, onCleanup, onMount, Show, Switch } from "solid-js";
-import { toggleEntryFlag } from "../../api/queries";
 import { isDesktop } from "../../api/transport";
 import { Icon } from "../../components/Icon";
-import { toastError } from "../../components/Toasts";
 import { t } from "../../i18n";
 import { boxyWave, WAVES, waveTrigger } from "../../lib/boxyWave";
 import { safeUrl } from "../../lib/html";
 import { autoplayVideo } from "../../lib/prefs";
 import { uiZoom } from "../../lib/uiZoom";
 import { focusOwnsKey } from "../reader/extras";
-import { guardLink, openExternal } from "../reader/links";
+import { guardLink } from "../reader/links";
+import { EntryFlagButtons } from "../timeline/EntryActions";
 import { closeLightbox, copyLink, gallery, type Slide, shareLink, slideEntry, stepLightbox } from "./gallery";
 import { imageSrc } from "./media";
 import {
@@ -45,7 +43,6 @@ function downloadUrl(original: string): string | undefined {
 }
 
 export default function Lightbox(props: { onOpenEntry: (id: number) => void; onSeen: (id: number) => void }) {
-  const qc = useQueryClient();
   let dialog: HTMLDialogElement | undefined;
   let frame: HTMLDivElement | undefined;
   const [zoom, setZoom] = createSignal<Zoom>(FIT);
@@ -300,45 +297,7 @@ export default function Lightbox(props: { onOpenEntry: (id: number) => void; onS
                     <Icon name="zoom-in" />
                   </button>
                 </Show>
-                <Show when={entry()}>
-                  {(e) => (
-                    <>
-                      <button
-                        type="button"
-                        class="icon-button"
-                        aria-pressed={!!e().starred_at}
-                        aria-label={e().starred_at ? t("entry.unstar") : t("entry.star")}
-                        title={e().starred_at ? t("entry.unstar") : t("entry.star")}
-                        onClick={() => void toggleEntryFlag(qc, e(), "starred").catch(toastError)}
-                      >
-                        <Icon name="star" filled={!!e().starred_at} />
-                      </button>
-                      <button
-                        type="button"
-                        class="icon-button"
-                        aria-pressed={!!e().read_later_at}
-                        aria-label={e().read_later_at ? t("entry.remove_later") : t("entry.read_later")}
-                        title={e().read_later_at ? t("entry.remove_later") : t("entry.read_later")}
-                        onClick={() => void toggleEntryFlag(qc, e(), "read_later").catch(toastError)}
-                      >
-                        <Icon name="bookmark" filled={!!e().read_later_at} />
-                      </button>
-                      <Show when={safeUrl(e().url)}>
-                        {(url) => (
-                          <button
-                            type="button"
-                            class="icon-button"
-                            aria-label={t("entry.open_original")}
-                            title={t("entry.open_original")}
-                            onClick={() => openExternal(url())}
-                          >
-                            <Icon name="external" />
-                          </button>
-                        )}
-                      </Show>
-                    </>
-                  )}
-                </Show>
+                <Show when={entry()}>{(e) => <EntryFlagButtons entry={e()} />}</Show>
                 <Show when={s().entryId}>
                   {(id) => (
                     <button

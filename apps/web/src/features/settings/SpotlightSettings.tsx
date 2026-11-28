@@ -8,7 +8,7 @@ import { t } from "../../i18n";
 import { moveCell } from "../../lib/cells";
 import { type SpotRule, setSpotRules, spotRules } from "../../lib/prefs";
 import { newRule, ruleError, SPOT_COLORS } from "../../lib/spotlight";
-import { RadioCell } from "./controls";
+import { CustomSwatch, RadioCell } from "./controls";
 
 function update(i: number, patch: Partial<SpotRule>) {
   setSpotRules(spotRules().map((r, j) => (j === i ? { ...r, ...patch } : r)));
@@ -106,22 +106,13 @@ function RuleRow(props: { rule: SpotRule; index: number; count: number }) {
             </RadioCell>
           )}
         </For>
-        <label
-          class="swatch swatch-custom"
-          data-checked={custom() ? "" : undefined}
-          title={t("appearance.accent_custom")}
-          style={{ "--swatch": props.rule.color }}
-        >
-          <Show when={custom()} fallback={<Icon name="plus" size={14} />}>
-            <span class="swatch-fill" />
-          </Show>
-          <input
-            type="color"
-            aria-label={t("appearance.accent_custom")}
-            value={props.rule.color}
-            onChange={(e) => update(props.index, { color: e.currentTarget.value.toLowerCase() })}
-          />
-        </label>
+        <CustomSwatch
+          picked={custom()}
+          swatch={props.rule.color}
+          value={props.rule.color}
+          iconSize={14}
+          onPick={(color) => update(props.index, { color })}
+        />
       </fieldset>
       <Show when={error()}>
         {(message) => (

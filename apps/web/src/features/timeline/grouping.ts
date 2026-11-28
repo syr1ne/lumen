@@ -4,6 +4,7 @@
 
 import type { EntrySummary, Library } from "../../api/client";
 import type { Scope } from "../layout/state";
+import { folderSubtree } from "../library/tree";
 
 /** One row of a timeline: a date header or an entry. */
 export type TimelineItem =
@@ -147,22 +148,6 @@ export interface Arrival {
   at: number;
 }
 
-/** A folder and all its subfolders. */
-function folderAndBelow(library: Library, id: number): Set<number> {
-  const out = new Set([id]);
-  let grew = true;
-  while (grew) {
-    grew = false;
-    for (const f of library.folders) {
-      if (f.parent_id != null && out.has(f.parent_id) && !out.has(f.id)) {
-        out.add(f.id);
-        grew = true;
-      }
-    }
-  }
-  return out;
-}
-
 /**
  * How many entries arrived for this list since it loaded (`since`, ms).
  * `library` holds the feeds the list can show: without hidden feeds, or
@@ -194,7 +179,7 @@ export function newCount(
       break;
     }
     case "folder": {
-      const folders = library ? folderAndBelow(library, scope.folderId) : new Set<number>();
+      const folders = library ? folderSubtree(library, scope.folderId) : new Set<number>();
       const set = new Set(
         subs.filter((s) => s.folder_id != null && folders.has(s.folder_id)).map((s) => s.feed_id),
       );

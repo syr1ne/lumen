@@ -34,6 +34,35 @@ function useSave() {
   };
 }
 
+/** A form's status line, then Save and (when changed here) Use the default. */
+function SaveOrReset(props: {
+  status: ReturnType<typeof useFormStatus>;
+  customized: boolean;
+  onReset: () => Promise<unknown>;
+  actions?: JSX.Element;
+}) {
+  return (
+    <>
+      <FormStatus ok={props.status.ok()} error={props.status.error()} />
+      <FormActions>
+        <button class="cell primary" type="submit">
+          {t("action.save")}
+        </button>
+        <Show when={props.customized}>
+          <button
+            type="button"
+            class="cell"
+            onClick={() => void props.status.run(props.onReset, t("server.reset_done"))}
+          >
+            {t("server.use_default")}
+          </button>
+        </Show>
+        {props.actions}
+      </FormActions>
+    </>
+  );
+}
+
 /** A section's form: its fields, then Save and (when changed here) Use the default. */
 function SectionForm(props: {
   id: string;
@@ -64,22 +93,12 @@ function SectionForm(props: {
         }}
       >
         {props.children}
-        <FormStatus ok={status.ok()} error={status.error()} />
-        <FormActions>
-          <button class="cell primary" type="submit">
-            {t("action.save")}
-          </button>
-          <Show when={customized()}>
-            <button
-              type="button"
-              class="cell"
-              onClick={() => void status.run(() => save({ reset: [props.section] }), t("server.reset_done"))}
-            >
-              {t("server.use_default")}
-            </button>
-          </Show>
-          {props.actions}
-        </FormActions>
+        <SaveOrReset
+          status={status}
+          customized={customized()}
+          onReset={() => save({ reset: [props.section] })}
+          actions={props.actions}
+        />
       </form>
     </section>
   );
@@ -292,21 +311,7 @@ function Rsshub(props: { view: View }) {
             </button>
           </Show>
         </div>
-        <FormStatus ok={status.ok()} error={status.error()} />
-        <FormActions>
-          <button class="cell primary" type="submit">
-            {t("action.save")}
-          </button>
-          <Show when={customized()}>
-            <button
-              type="button"
-              class="cell"
-              onClick={() => void status.run(() => save({ reset: ["rsshub"] }), t("server.reset_done"))}
-            >
-              {t("server.use_default")}
-            </button>
-          </Show>
-        </FormActions>
+        <SaveOrReset status={status} customized={customized()} onReset={() => save({ reset: ["rsshub"] })} />
       </form>
     </section>
   );

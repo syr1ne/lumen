@@ -2,6 +2,7 @@
 // is a whole row you can hit anywhere.
 
 import { createUniqueId, For, type JSX, Show } from "solid-js";
+import { Icon } from "../../components/Icon";
 import { t } from "../../i18n";
 
 /** A setting's name (and an optional hint or value) above its control. */
@@ -43,6 +44,36 @@ export function RadioCell(props: {
         onChange={(e) => e.currentTarget.checked && props.onSelect()}
       />
       {props.children}
+    </label>
+  );
+}
+
+/** The last swatch in a row: a colour picker, showing the colour once one is picked. */
+export function CustomSwatch(props: {
+  picked: boolean;
+  /** What the swatch shows. */
+  swatch: string;
+  /** Where the picker starts. */
+  value: string;
+  iconSize: number;
+  onPick: (colour: string) => void;
+}) {
+  return (
+    <label
+      class="swatch swatch-custom"
+      data-checked={props.picked ? "" : undefined}
+      title={t("appearance.accent_custom")}
+      style={{ "--swatch": props.swatch }}
+    >
+      <Show when={props.picked} fallback={<Icon name="plus" size={props.iconSize} />}>
+        <span class="swatch-fill" />
+      </Show>
+      <input
+        type="color"
+        aria-label={t("appearance.accent_custom")}
+        value={props.value}
+        onChange={(e) => props.onPick(e.currentTarget.value.toLowerCase())}
+      />
     </label>
   );
 }

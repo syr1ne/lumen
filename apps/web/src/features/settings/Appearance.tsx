@@ -4,7 +4,6 @@
 
 import { createUniqueId, For, lazy, Match, Show, Switch } from "solid-js";
 import { confirmAction } from "../../components/Confirm";
-import { Icon } from "../../components/Icon";
 import { toast } from "../../components/Toasts";
 import { type Key, LOCALES, locale, setLocale, t } from "../../i18n";
 import {
@@ -82,7 +81,7 @@ import { syncError, syncStatus } from "../../lib/prefsync";
 import { clearDevice } from "../../lib/storage";
 import { TimelineSettings } from "../timeline/TimelineSettings";
 import { CategoryTabSettings, ReaderToolbarSettings } from "./CellSettings";
-import { Choice, RadioCell, Setting, SwitchRow } from "./controls";
+import { Choice, CustomSwatch, RadioCell, Setting, SwitchRow } from "./controls";
 import { SpotlightSettings } from "./SpotlightSettings";
 
 // Audio and video settings (features/media), loaded with the page.
@@ -184,22 +183,13 @@ function AccentSetting() {
             </RadioCell>
           )}
         </For>
-        <label
-          class="swatch swatch-custom"
-          data-checked={accent().startsWith("#") ? "" : undefined}
-          title={t("appearance.accent_custom")}
-          style={{ "--swatch": accentShades(accent())?.light ?? "transparent" }}
-        >
-          <Show when={accent().startsWith("#")} fallback={<Icon name="plus" size={16} />}>
-            <span class="swatch-fill" />
-          </Show>
-          <input
-            type="color"
-            aria-label={t("appearance.accent_custom")}
-            value={custom()}
-            onChange={(e) => setAccent(e.currentTarget.value.toLowerCase())}
-          />
-        </label>
+        <CustomSwatch
+          picked={accent().startsWith("#")}
+          swatch={accentShades(accent())?.light ?? "transparent"}
+          value={custom()}
+          iconSize={16}
+          onPick={setAccent}
+        />
       </fieldset>
     </Setting>
   );

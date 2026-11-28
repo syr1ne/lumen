@@ -29,7 +29,7 @@ export interface Move {
 }
 
 type Refusal = "self" | "cycle" | "category" | "missing";
-export type Plan = { ok: true; moves: Move[] } | { ok: false; reason: Refusal };
+type Plan = { ok: true; moves: Move[] } | { ok: false; reason: Refusal };
 
 export const sameDrop = (a: Drop | undefined, b: Drop | undefined): boolean =>
   a === b ||

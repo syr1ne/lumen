@@ -7,19 +7,18 @@
 import { createQuery, useQueryClient } from "@tanstack/solid-query";
 import { createEffect, createMemo, createSignal, on, Show } from "solid-js";
 import type { EntrySummary } from "../../api/client";
-import { fetchEntry, keys, setEntryState, toggleEntryFlag } from "../../api/queries";
+import { fetchEntry, keys, setEntryState } from "../../api/queries";
 import { Dialog } from "../../components/Dialog";
 import { Icon } from "../../components/Icon";
 import { Spinner } from "../../components/Spinner";
-import { toastError } from "../../components/Toasts";
 import { t } from "../../i18n";
 import { errorText } from "../../lib/errors";
-import { safeUrl, textParagraph } from "../../lib/html";
+import { textParagraph } from "../../lib/html";
 import { inlineStyles, markReadOnOpen } from "../../lib/prefs";
 import { prepareHtml } from "../media/article";
+import { EntryFlagButtons } from "../timeline/EntryActions";
 import { Article } from "./Article";
 import { focusOwnsKey } from "./extras";
-import { openExternal } from "./links";
 import { quickLook, setQuickLook } from "./peek";
 
 export default function QuickLook(props: {
@@ -109,39 +108,7 @@ export default function QuickLook(props: {
           <Show when={query.data}>
             {(e) => (
               <>
-                <button
-                  type="button"
-                  class="icon-button"
-                  aria-pressed={!!e().starred_at}
-                  aria-label={e().starred_at ? t("entry.unstar") : t("entry.star")}
-                  title={e().starred_at ? t("entry.unstar") : t("entry.star")}
-                  onClick={() => void toggleEntryFlag(qc, e(), "starred").catch(toastError)}
-                >
-                  <Icon name="star" filled={!!e().starred_at} />
-                </button>
-                <button
-                  type="button"
-                  class="icon-button"
-                  aria-pressed={!!e().read_later_at}
-                  aria-label={e().read_later_at ? t("entry.remove_later") : t("entry.read_later")}
-                  title={e().read_later_at ? t("entry.remove_later") : t("entry.read_later")}
-                  onClick={() => void toggleEntryFlag(qc, e(), "read_later").catch(toastError)}
-                >
-                  <Icon name="bookmark" filled={!!e().read_later_at} />
-                </button>
-                <Show when={safeUrl(e().url)}>
-                  {(url) => (
-                    <button
-                      type="button"
-                      class="icon-button"
-                      aria-label={t("entry.open_original")}
-                      title={t("entry.open_original")}
-                      onClick={() => openExternal(url())}
-                    >
-                      <Icon name="external" />
-                    </button>
-                  )}
-                </Show>
+                <EntryFlagButtons entry={e()} />
                 <Show when={!props.media}>
                   <button
                     type="button"
