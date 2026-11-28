@@ -198,13 +198,7 @@ export function Reader(props: { state: ReaderState; step: (delta: number) => voi
         run.signal.addEventListener("abort", () => stop.abort(), { once: true });
         for (const type of ["wheel", "touchstart", "pointerdown", "keydown"])
           addEventListener(type, () => stop.abort(), { capture: true, passive: true, signal: stop.signal });
-        // Its own rise (from transparent) would hide it from the capture and move it under the blocks.
-        const inner = el.querySelector<HTMLElement>(":scope > .article");
-        inner?.classList.add("waving");
-        void boxyWave(el, "appear", { ...WAVES.article, signal: stop.signal }).finally(() => {
-          stop.abort();
-          inner?.classList.remove("waving");
-        });
+        void boxyWave(el, "appear", { ...WAVES.article, signal: stop.signal }).finally(() => stop.abort());
       });
     }),
   );
