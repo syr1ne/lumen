@@ -121,6 +121,45 @@ describe("command registry", () => {
     }
   });
 
+  it("leaves AltGr characters alone (Windows reports them as Ctrl+Alt)", () => {
+    const ran: string[] = [];
+    const stop = installShortcuts(() => [{ keys: "mod+alt+s", run: () => ran.push("share") }]);
+    try {
+      const e = new KeyboardEvent("keydown", { key: "ś", code: "KeyS", ctrlKey: true, altKey: true, bubbles: true });
+      Object.defineProperty(e, "getModifierState", { value: (k: string) => k === "AltGraph" });
+      document.body.dispatchEvent(e);
+      expect(ran).toEqual([]);
+    } finally {
+      stop();
+    }
+  });
+
+  it("uses the bindings of the dialog with the focus, wherever it is in the page", () => {
+    const ran: string[] = [];
+    const lightbox = document.createElement("dialog");
+    lightbox.className = "lightbox";
+    const quick = document.createElement("dialog");
+    quick.className = "quick";
+    const button = document.createElement("button");
+    lightbox.append(button);
+    document.body.append(lightbox, quick);
+    lightbox.setAttribute("open", "");
+    quick.setAttribute("open", "");
+    button.focus();
+    const stop = installShortcuts(() => [
+      { keys: "p", dialog: ".quick", run: () => ran.push("quick") },
+      { keys: "p", dialog: ".lightbox", run: () => ran.push("lightbox") },
+    ]);
+    try {
+      button.dispatchEvent(new KeyboardEvent("keydown", { key: "p", bubbles: true }));
+      expect(ran).toEqual(["lightbox"]);
+    } finally {
+      stop();
+      lightbox.remove();
+      quick.remove();
+    }
+  });
+
   it("lets ⌘K and ? close the dialogs they opened, and nothing else", () => {
     const ran: string[] = [];
     const commands = COMMAND_DEFS.map((d) => ({ ...d, run: () => ran.push(d.id) }));

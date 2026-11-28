@@ -124,7 +124,10 @@ const dateFormatIn = (lang: Locale, style: "medium" | "long") =>
 
 /** "3 minutes ago"-style text in the current locale; older dates follow the date format. */
 export function relativeTime(iso: string, now: number = Date.now()): string {
-  const seconds = Math.round((new Date(iso).getTime() - now) / 1000);
+  const at = new Date(iso).getTime();
+  // A date the server couldn't give (Intl throws on it, crashing the list).
+  if (!Number.isFinite(at)) return "";
+  const seconds = Math.round((at - now) / 1000);
   const rtf = relativeFormat(locale());
   const abs = Math.abs(seconds);
   if (abs < 60) return rtf.format(seconds, "second");
@@ -138,6 +141,7 @@ export function relativeTime(iso: string, now: number = Date.now()): string {
 
 /** A full date and time in the current locale (or the date format). */
 export function dateTime(iso: string): string {
+  if (!Number.isFinite(new Date(iso).getTime())) return "";
   const format = dateFormat();
   if (format) return numericDate(new Date(iso), format, true);
   return dateFormatIn(locale(), "long").format(new Date(iso));

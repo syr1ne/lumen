@@ -41,3 +41,12 @@ describe("setLocale", () => {
     expect(locale()).toBe("en");
   });
 });
+
+describe("dates", () => {
+  it("show nothing for a date that isn't one, instead of throwing", async () => {
+    const { dateTime, relativeTime } = await import("./index");
+    expect(relativeTime("not a date")).toBe("");
+    expect(dateTime("")).toBe("");
+    expect(relativeTime(new Date(Date.now() - 120_000).toISOString())).not.toBe("");
+  });
+});

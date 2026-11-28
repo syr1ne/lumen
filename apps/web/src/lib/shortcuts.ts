@@ -394,6 +394,8 @@ export function installShortcuts(
   const matcher = new ShortcutMatcher(bindings);
   const onKey = (e: KeyboardEvent) => {
     if (composing(e) || e.defaultPrevented) return;
+    // AltGr (reported as Ctrl+Alt on Windows) types a character: "ś" isn't ⌘⌥S.
+    if (e.getModifierState?.("AltGraph")) return;
     const name = keyName(e);
     if (isModifierOnly(name)) return;
     const target = e.target instanceof HTMLElement ? e.target : undefined;
@@ -405,8 +407,10 @@ export function installShortcuts(
       !(options.claim?.(target) ?? false)
     )
       return;
+    // The top dialog: the one with the focus (a modal keeps it), not the
+    // last in the page (the lightbox over quick look comes before it).
     const dialogs = document.querySelectorAll("dialog[open]");
-    const dialog = dialogs[dialogs.length - 1];
+    const dialog = document.activeElement?.closest("dialog[open]") ?? dialogs[dialogs.length - 1];
     const inField = typing(e.target);
     const list = bindings().filter(
       (b) =>
