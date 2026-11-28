@@ -7,6 +7,7 @@
 import { createSignal } from "solid-js";
 import { t } from "../../i18n";
 import { readPref, writePref } from "../../lib/storage";
+import { uiZoom } from "../../lib/uiZoom";
 
 interface PaneSize {
   min: number;
@@ -51,9 +52,10 @@ function paneWidth(name: string, size: PaneSize) {
   const [get, set] = createSignal<number | undefined>(read());
   return [
     get,
-    (v: number | undefined) => {
+    /** `live`: while dragging, shown but saved only when the drag ends. */
+    (v: number | undefined, live = false) => {
       set(v);
-      writePref(name, v);
+      if (!live) writePref(name, v);
     },
   ] as const;
 }
@@ -66,7 +68,7 @@ export function Resizer(props: {
   pane: "sidebar" | "list";
   side: "left" | "right";
   width: number | undefined;
-  onWidth: (w: number | undefined) => void;
+  onWidth: (w: number | undefined, live?: boolean) => void;
 }) {
   const size = () => (props.pane === "sidebar" ? SIDEBAR_SIZE : LIST_SIZE);
   // The sidebar grows away from its side; the list grows towards the reader.
@@ -80,22 +82,22 @@ export function Resizer(props: {
   // zoomed, so on-screen measures (bounding boxes, pointer moves) differ by
   // that scale: use the pane's CSS width, and convert pointer movement.
   const current = () => props.width ?? pane()?.offsetWidth ?? size().fallback;
-  const scale = () => {
-    const target = pane();
-    const css = target?.offsetWidth ?? 0;
-    return css > 0 && target ? target.getBoundingClientRect().width / css || 1 : 1;
-  };
   const onPointerDown = (e: PointerEvent) => {
     if (e.button !== 0 || !el) return;
     e.preventDefault();
     const startX = e.clientX;
     const start = current();
-    const k = scale();
+    const k = uiZoom(pane() ?? undefined) || 1;
     el.setPointerCapture(e.pointerId);
     el.dataset.dragging = "";
-    const move = (ev: PointerEvent) =>
-      props.onWidth(clampWidth(size(), start + ((ev.clientX - startX) / k) * sign()));
+    let last: number | undefined;
+    // Saved once, when the drag ends (not on every pointer move).
+    const move = (ev: PointerEvent) => {
+      last = clampWidth(size(), start + ((ev.clientX - startX) / k) * sign());
+      props.onWidth(last, true);
+    };
     const up = () => {
+      if (last !== undefined) props.onWidth(last);
       el?.removeEventListener("pointermove", move);
       el?.removeEventListener("pointerup", up);
       el?.removeEventListener("pointercancel", up);
