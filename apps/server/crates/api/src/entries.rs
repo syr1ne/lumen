@@ -261,7 +261,11 @@ pub async fn set_state(
         .set_entry_state(me.id, &body.ids, patch, me.hidden_unlocked)
         .await?;
     if let Some(hidden) = body.hidden {
-        ids.extend(s.store.set_hidden(me.id, &body.ids, hidden).await?);
+        ids.extend(
+            s.store
+                .set_hidden(me.id, &body.ids, hidden, me.hidden_unlocked)
+                .await?,
+        );
         ids.sort_unstable();
         ids.dedup();
     }

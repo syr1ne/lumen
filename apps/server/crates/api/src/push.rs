@@ -399,13 +399,7 @@ pub async fn push_subscribe(
             "push is on in {MAX_DEVICES} browsers already; turn it off in one first"
         )));
     }
-    let name: String = body
-        .name
-        .trim()
-        .chars()
-        .filter(|c| !c.is_control())
-        .take(100)
-        .collect();
+    let name = crate::account::clean_name(&body.name);
     let id = s
         .store
         .upsert_push_subscription(

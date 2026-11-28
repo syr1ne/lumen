@@ -695,18 +695,23 @@ impl Store {
 }
 
 impl Store {
-    /// Hides or un-hides entries the user can see. Returns the ids changed.
+    /// Hides or un-hides entries the user can see. Entries of the user's
+    /// hidden feeds only with `include_hidden` (a locked session can't
+    /// touch them, as with [`Store::set_entry_state`]). Returns the ids
+    /// changed.
     pub async fn set_hidden(
         &self,
         user_id: i64,
         ids: &[i64],
         hidden: bool,
+        include_hidden: bool,
     ) -> StoreResult<Vec<i64>> {
         Ok(sqlx::query_scalar(sql!(
             "INSERT INTO entry_states AS st (user_id, entry_id, hidden_at)
              SELECT $1, e.id, CASE WHEN $3 THEN now() END
              FROM entries e
              WHERE e.id = ANY($2) AND {VISIBLE_TO_USER_1}
+               AND ($4 OR e.feed_id NOT IN (SELECT feed_id FROM hidden_feeds($1)))
              ON CONFLICT (user_id, entry_id) DO UPDATE SET
                 hidden_at = CASE WHEN $3 THEN COALESCE(st.hidden_at, now()) END
              RETURNING entry_id"
@@ -714,6 +719,7 @@ impl Store {
         .bind(user_id)
         .bind(ids)
         .bind(hidden)
+        .bind(include_hidden)
         .fetch_all(&self.pool)
         .await?)
     }
@@ -1021,7 +1027,7 @@ mod tests {
             .set_entry_state(u, &ids[..1], read, true)
             .await
             .unwrap();
-        store.set_hidden(u, &ids[1..2], true).await.unwrap();
+        store.set_hidden(u, &ids[1..2], true, true).await.unwrap();
         assert_eq!(store.subscriptions(u).await.unwrap()[0].unread_count, 0);
     }
 
@@ -2196,7 +2202,13 @@ mod tests {
 
         // A stranger can't touch any of it; a can un-hide.
         let c = user(&store, "c@example.com").await.id;
-        assert!(store.set_hidden(c, &ids, true).await.unwrap().is_empty());
+        assert!(
+            store
+                .set_hidden(c, &ids, true, true)
+                .await
+                .unwrap()
+                .is_empty()
+        );
         assert!(
             store
                 .apply_rule_effects(
@@ -2212,7 +2224,7 @@ mod tests {
                 .is_empty()
         );
         assert_eq!(
-            store.set_hidden(a, &[ids[1]], false).await.unwrap(),
+            store.set_hidden(a, &[ids[1]], false, true).await.unwrap(),
             vec![ids[1]]
         );
         assert_eq!(store.entries(a, &all).await.unwrap().len(), 3);

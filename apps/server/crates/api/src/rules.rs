@@ -50,6 +50,7 @@ use crate::{
     auth::CurrentUser,
     error::{ApiError, ApiResult, ErrorBody},
     events::Event,
+    hidden::ensure_entry_visible,
 };
 
 /// Entries "run on existing" looks at, newest first.
@@ -318,7 +319,7 @@ pub async fn rewrite_summaries(
             || c.uses(Field::EntryCategory)
             || c.uses(Field::AttachmentDuration)
     });
-    let details: HashMap<i64, RuleEntry> = if needs_details {
+    let mut details: HashMap<i64, RuleEntry> = if needs_details {
         let ids: Vec<i64> = entries.iter().map(|e| e.id).collect();
         s.store
             .rule_entries(&ids)
@@ -330,6 +331,28 @@ pub async fn rewrite_summaries(
         HashMap::new()
     };
     let with_content = rewriters.iter().any(|r| r.conditions().needs_content());
+    // Turning a page of HTML into text is CPU work: off the async threads,
+    // as for scans (`batch_contexts`). The HTML isn't needed after.
+    let mut texts = if with_content {
+        let pages: Vec<(Option<String>, Option<String>)> = entries
+            .iter()
+            .map(|sum| {
+                let html = details.get_mut(&sum.id).and_then(|d| d.content_html.take());
+                (html, sum.summary.clone())
+            })
+            .collect();
+        tokio::task::spawn_blocking(move || {
+            pages
+                .iter()
+                .map(|(html, summary)| EntryCtx::content_text(html.as_deref(), summary.as_deref()))
+                .collect::<Vec<String>>()
+        })
+        .await
+        .map_err(ApiError::internal)?
+    } else {
+        Vec::new()
+    }
+    .into_iter();
     for sum in entries.iter_mut() {
         let detail = details.get(&sum.id);
         let (media_count, attachment_secs) = EntryCtx::media_stats(
@@ -338,14 +361,7 @@ pub async fn rewrite_summaries(
         );
         let ctx = EntryCtx {
             title: sum.title.clone().unwrap_or_default(),
-            content: if with_content {
-                EntryCtx::content_text(
-                    detail.and_then(|d| d.content_html.as_deref()),
-                    sum.summary.as_deref(),
-                )
-            } else {
-                String::new()
-            },
+            content: texts.next().unwrap_or_default(),
             url: sum.url.clone().unwrap_or_default(),
             author: sum.author.clone().unwrap_or_default(),
             categories: detail.map(|d| d.categories.clone()).unwrap_or_default(),
@@ -780,6 +796,8 @@ pub async fn test_rule(
 ) -> ApiResult<Json<RuleTestResult>> {
     let rule = CompiledRule::preview(0, body.scope, &body.conditions, body.actions)
         .map_err(|e| ApiError::invalid(e.0))?;
+    // The preview shows the entry's text: a hidden feed's only while unlocked.
+    ensure_entry_visible(&s, &me, body.entry_id).await?;
     let mut entry = s.store.entry(me.id, body.entry_id).await?;
     let src = s
         .store

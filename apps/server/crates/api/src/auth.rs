@@ -6,7 +6,7 @@
 //! `Authorization: Bearer`. Both are 256-bit random secrets of which only the
 //! SHA-256 is stored.
 
-use std::{net::SocketAddr, time::Duration};
+use std::{net::SocketAddr, sync::LazyLock, time::Duration};
 
 use argon2::{
     Argon2,
@@ -106,10 +106,25 @@ pub fn token_hash(token: &str) -> Vec<u8> {
     Sha256::digest(token.as_bytes()).to_vec()
 }
 
+/// Argon2 runs at once, server-wide. Each one holds about 19 MB and a core
+/// for a moment; unbounded, a burst of sign-ins from many addresses (each
+/// within its own rate limit) would fill the blocking pool and the memory.
+/// Waiting requests queue in order.
+static HASHING: LazyLock<tokio::sync::Semaphore> =
+    LazyLock::new(|| tokio::sync::Semaphore::new(hashing_permits()));
+
+fn hashing_permits() -> usize {
+    std::thread::available_parallelism()
+        .map_or(2, std::num::NonZero::get)
+        .clamp(2, 8)
+}
+
 /// Hashes a password with Argon2id (default parameters) off the async
 /// runtime.
 pub async fn hash_password(password: String) -> ApiResult<String> {
+    let permit = HASHING.acquire().await.map_err(ApiError::internal)?;
     tokio::task::spawn_blocking(move || {
+        let _permit = permit;
         Argon2::default()
             .hash_password(password.as_bytes())
             .map(|h| h.to_string())
@@ -120,7 +135,11 @@ pub async fn hash_password(password: String) -> ApiResult<String> {
 }
 
 pub async fn verify_password(password: String, hash: String) -> bool {
+    let Ok(permit) = HASHING.acquire().await else {
+        return false;
+    };
     tokio::task::spawn_blocking(move || {
+        let _permit = permit;
         PasswordHash::new(&hash).is_ok_and(|h| {
             Argon2::default()
                 .verify_password(password.as_bytes(), &h)
@@ -509,6 +528,29 @@ mod tests {
         assert!(check_password("short").is_err());
         assert!(check_password("long enough pw").is_ok());
         assert!(check_password(&"x".repeat(2000)).is_err());
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn password_hashing_is_bounded() {
+        let permits = hashing_permits();
+        assert!((2..=8).contains(&permits), "{permits}");
+        let hash = hash_password("correct horse".into()).await.unwrap();
+        // Far more checks than permits: they queue, and all finish.
+        let checks: Vec<_> = (0..permits * 3)
+            .map(|i| {
+                let hash = hash.clone();
+                tokio::spawn(async move {
+                    let password = if i % 2 == 0 { "correct horse" } else { "wrong" };
+                    (i, verify_password(password.into(), hash).await)
+                })
+            })
+            .collect();
+        for check in checks {
+            let (i, ok) = check.await.unwrap();
+            assert_eq!(ok, i % 2 == 0);
+        }
+        // Other tests may hash meanwhile; permits are never over-issued.
+        assert!(HASHING.available_permits() <= permits);
     }
 
     #[tokio::test]

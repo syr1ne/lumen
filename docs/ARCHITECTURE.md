@@ -70,9 +70,15 @@ One Cargo workspace, five crates, layered so each knows only the ones below:
   (`Sec-Fetch-Site`, else `Origin` against `Host`).
 - **Apps** (desktop, later mobile) sign in with a `device_name` and get a
   bearer token instead. Tokens last until revoked in Settings.
+- Every error is `{ "error": code, "message": text }` JSON, also the ones
+  Axum writes before a handler runs (a malformed body, a path id that isn't
+  a number, a body over the limit). Every `/api/` answer carries
+  `Content-Security-Policy: default-src 'none'; frame-ancestors 'none';
+  sandbox` (unless it sets its own, as the image proxy does) and `nosniff`.
 - Only SHA-256 hashes of session tokens and invite codes are stored. Passwords
-  use Argon2id. Failed sign-ins are limited per address and per email, and
-  sign-ups per address.
+  use Argon2id, a few hashes at a time server-wide (each takes 19 MiB).
+  Failed sign-ins are limited per address and per email, and sign-ups per
+  address.
 - Accounts: the first one is the admin. After that, registration is open,
   invite-only (the default) or closed, as the admin sets. The last enabled
   admin can't be removed, demoted, disabled or delete their own account.
@@ -217,8 +223,10 @@ never decides.
   locked. `POST /account/hidden/lock`, signing out or revoking the session
   end it. Each change sends `hidden_changed`.
 - **Locked:** the library, entries (search, starred, read later, history),
-  single entries and their highlights, playback, full text and transcript
-  (404), mark-read, stats, refresh, playback and highlight listings, the
+  single entries and their highlights (also changing or deleting one by its
+  id), playback, full text, transcript and the rule editor's test on one
+  entry (404), hiding entries, mark-read, stats, refresh, playback and
+  highlight listings, the
   OPML and data exports, the OPML and feed previews, and changes to hidden
   feeds or folders (404) all leave them out. `CurrentUser::hidden_unlocked`
   carries the state; `lumen-api::hidden` has the checks and
@@ -324,7 +332,9 @@ changed, carry no data, and clients refetch:
 
 The hub is an in-process broadcast channel. Multiple replicas would need
 Postgres `LISTEN/NOTIFY` here. Streams end at shutdown so graceful shutdown
-doesn't hang.
+doesn't hang, and within a minute of their session ending (signed out,
+revoked, a password change, the account disabled), so a stream opened
+before doesn't go on receiving events.
 
 ### Web Push (Phase 6)
 

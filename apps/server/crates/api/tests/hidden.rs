@@ -699,3 +699,148 @@ async fn folders_hold_one_category(pool: sqlx::PgPool) {
     assert_eq!(r.body["view_type"], 1);
     assert_eq!(r.body["folder_id"], Value::Null);
 }
+
+/// Routes that name an entry or a highlight by id treat a hidden feed's as
+/// unknown while locked: hiding entries, changing or deleting highlights
+/// (whose answer carries the quote and note) and the rule editor's test
+/// (whose answer carries the entry's text).
+#[sqlx::test(migrator = "lumen_store::MIGRATOR")]
+async fn locked_sessions_cant_reach_hidden_entries_by_id(pool: sqlx::PgPool) {
+    let c = Client::new(pool);
+    let me = c.signup("me@example.com").await;
+    let shown = c
+        .follow(&me, json!({"url": "https://shown.example/feed"}))
+        .await;
+    let hidden = c
+        .follow(
+            &me,
+            json!({"url": "https://secret.example/feed", "hidden": true}),
+        )
+        .await;
+    let shown_ids = c.entries(shown["feed_id"].as_i64().unwrap(), "shown").await;
+    let secret = c
+        .entries(hidden["feed_id"].as_i64().unwrap(), "secret")
+        .await[0];
+
+    assert_eq!(c.unlock(&me, PASSWORD).await.status, StatusCode::OK);
+    let r = c
+        .send(
+            "POST",
+            &format!("/api/v1/entries/{secret}/highlights"),
+            &me,
+            Some(
+                json!({"quote": "secret", "start_offset": 0, "end_offset": 6,
+                        "note": "private note"}),
+            ),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::CREATED, "{:?}", r.body);
+    let highlight = r.body["id"].as_i64().unwrap();
+    c.send("POST", "/api/v1/account/hidden/lock", &me, None)
+        .await;
+
+    // Hiding: only the visible entry changes.
+    let r = c
+        .send(
+            "POST",
+            "/api/v1/entries/state",
+            &me,
+            Some(json!({"ids": [secret, shown_ids[0]], "hidden": true})),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::OK);
+    assert_eq!(r.body["ids"], json!([shown_ids[0]]));
+
+    // The highlight: as if it didn't exist, and left as it was.
+    let r = c
+        .send(
+            "PATCH",
+            &format!("/api/v1/highlights/{highlight}"),
+            &me,
+            Some(json!({"note": "changed"})),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::NOT_FOUND, "{:?}", r.body);
+    assert!(!r.text.contains("private note"));
+    let r = c
+        .send(
+            "DELETE",
+            &format!("/api/v1/highlights/{highlight}"),
+            &me,
+            None,
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::NOT_FOUND);
+
+    // The rule test, even with a rewrite that would echo the text back.
+    let r = c
+        .send(
+            "POST",
+            "/api/v1/rules/test",
+            &me,
+            Some(json!({
+                "entry_id": secret,
+                "actions": [{"type": "rewrite", "from": "story", "to": "story"}],
+            })),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::NOT_FOUND, "{:?}", r.body);
+    assert!(!r.text.contains("secret story"));
+
+    // Importing playback: only the visible entry's.
+    let r = c
+        .send(
+            "POST",
+            "/api/v1/playback/import",
+            &me,
+            Some(json!({"items": [
+                {"entry_id": secret, "position_secs": 5},
+                {"entry_id": shown_ids[1], "position_secs": 5},
+            ]})),
+        )
+        .await;
+    assert_eq!(r.body["imported"], 1, "{:?}", r.body);
+
+    // Unlocked, all of it works and nothing was changed meanwhile.
+    assert_eq!(c.unlock(&me, PASSWORD).await.status, StatusCode::OK);
+    let r = c.get(&format!("/api/v1/entries/{secret}"), &me).await;
+    assert!(r.body["hidden_at"].is_null(), "{:?}", r.body);
+    let r = c
+        .get(&format!("/api/v1/entries/{secret}/playback"), &me)
+        .await;
+    assert!(r.body["updated_at"].is_null(), "{:?}", r.body);
+    let r = c
+        .send(
+            "PATCH",
+            &format!("/api/v1/highlights/{highlight}"),
+            &me,
+            Some(json!({"color": "green"})),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::OK, "{:?}", r.body);
+    assert_eq!(r.body["note"], "private note");
+    let r = c
+        .send(
+            "POST",
+            "/api/v1/rules/test",
+            &me,
+            Some(json!({
+                "entry_id": secret,
+                "actions": [{"type": "rewrite", "from": "story", "to": "story"}],
+            })),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::OK, "{:?}", r.body);
+    assert!(r.text.contains("secret story"), "{:?}", r.body);
+    assert_eq!(
+        c.send(
+            "DELETE",
+            &format!("/api/v1/highlights/{highlight}"),
+            &me,
+            None
+        )
+        .await
+        .status,
+        StatusCode::NO_CONTENT
+    );
+}

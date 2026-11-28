@@ -156,8 +156,14 @@ impl Store {
 
     /// Adds positions saved before playback reached the server (entry id,
     /// seconds). Entries that already have playback, that the user can't
-    /// see, or at position 0 are skipped. Returns how many were added.
-    pub async fn import_playback(&self, user_id: i64, items: &[(i64, f64)]) -> StoreResult<u64> {
+    /// see, or at position 0 are skipped, and so are the user's hidden
+    /// feeds' unless `include_hidden`. Returns how many were added.
+    pub async fn import_playback(
+        &self,
+        user_id: i64,
+        items: &[(i64, f64)],
+        include_hidden: bool,
+    ) -> StoreResult<u64> {
         let (ids, positions): (Vec<i64>, Vec<f64>) = items.iter().copied().unzip();
         Ok(sqlx::query(sql!(
             "INSERT INTO entry_playback (user_id, entry_id, position_secs)
@@ -165,11 +171,13 @@ impl Store {
              FROM UNNEST($2::BIGINT[], $3::FLOAT8[]) AS x(id, pos)
              JOIN entries e ON e.id = x.id
              WHERE x.pos > 0 AND {VISIBLE_TO_USER_1}
+               AND ($4 OR e.feed_id NOT IN (SELECT feed_id FROM hidden_feeds($1)))
              ON CONFLICT (user_id, entry_id) DO NOTHING"
         ))
         .bind(user_id)
         .bind(&ids)
         .bind(&positions)
+        .bind(include_hidden)
         .execute(&self.pool)
         .await?
         .rows_affected())
@@ -317,7 +325,7 @@ mod tests {
             .await
             .unwrap();
         let added = store
-            .import_playback(a, &[(ids[0], 10.0), (ids[1], 20.0), (999_999, 5.0)])
+            .import_playback(a, &[(ids[0], 10.0), (ids[1], 20.0), (999_999, 5.0)], true)
             .await
             .unwrap();
         assert_eq!(added, 1);
@@ -325,9 +333,18 @@ mod tests {
         assert_eq!(store.playback(a, ids[1]).await.unwrap().position_secs, 20.0);
         // Not someone else's entries, and nothing at 0.
         assert_eq!(
-            store.import_playback(b, &[(ids[1], 20.0)]).await.unwrap(),
+            store
+                .import_playback(b, &[(ids[1], 20.0)], true)
+                .await
+                .unwrap(),
             0
         );
-        assert_eq!(store.import_playback(a, &[(ids[1], 0.0)]).await.unwrap(), 0);
+        assert_eq!(
+            store
+                .import_playback(a, &[(ids[1], 0.0)], true)
+                .await
+                .unwrap(),
+            0
+        );
     }
 }

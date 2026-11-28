@@ -4,7 +4,9 @@
 
 use axum::{
     Json,
-    http::StatusCode,
+    extract::Request,
+    http::{StatusCode, header},
+    middleware::Next,
     response::{IntoResponse, Response},
 };
 use lumen_store::StoreError;
@@ -107,4 +109,62 @@ impl From<StoreError> for ApiError {
             other => Self::internal(other),
         }
     }
+}
+
+/// Longest message kept from an answer Axum wrote itself.
+const MAX_REJECTION_MESSAGE: usize = 300;
+
+/// The code for an error answer that didn't come from a handler.
+fn status_code_name(status: StatusCode) -> &'static str {
+    match status {
+        StatusCode::BAD_REQUEST => "bad_request",
+        StatusCode::UNAUTHORIZED => "unauthorized",
+        StatusCode::NOT_FOUND => "not_found",
+        StatusCode::METHOD_NOT_ALLOWED => "method_not_allowed",
+        StatusCode::PAYLOAD_TOO_LARGE => "too_large",
+        StatusCode::UNSUPPORTED_MEDIA_TYPE => "unsupported_media_type",
+        StatusCode::UNPROCESSABLE_ENTITY => "invalid",
+        s if s.is_server_error() => "internal",
+        _ => "error",
+    }
+}
+
+/// Answers every `/api/` error as [`ErrorBody`] JSON, also the ones Axum
+/// writes itself as plain text before a handler runs: a body that isn't
+/// valid JSON or is over the size limit, a path id that isn't a number, a
+/// method the route doesn't take. Clients can then always branch on
+/// `error`.
+pub async fn json_errors(req: Request, next: Next) -> Response {
+    if !req.uri().path().starts_with("/api/") {
+        return next.run(req).await;
+    }
+    let resp = next.run(req).await;
+    let status = resp.status();
+    let is_json = resp
+        .headers()
+        .get(header::CONTENT_TYPE)
+        .and_then(|v| v.to_str().ok())
+        .is_some_and(|t| t.starts_with("application/json"));
+    if !(status.is_client_error() || status.is_server_error()) || is_json {
+        return resp;
+    }
+    let (mut parts, body) = resp.into_parts();
+    // Axum's own texts are short; anything longer isn't one of them.
+    let text = axum::body::to_bytes(body, 4096).await.unwrap_or_default();
+    let text = String::from_utf8_lossy(&text);
+    let text = text.trim();
+    let message = if text.is_empty() {
+        status.canonical_reason().unwrap_or("error").to_lowercase()
+    } else {
+        text.chars().take(MAX_REJECTION_MESSAGE).collect()
+    };
+    parts.headers.remove(header::CONTENT_TYPE);
+    parts.headers.remove(header::CONTENT_LENGTH);
+    let mut resp = ApiError::new(status, status_code_name(status), message).into_response();
+    for (name, value) in parts.headers {
+        if let Some(name) = name {
+            resp.headers_mut().entry(name).or_insert(value);
+        }
+    }
+    resp
 }

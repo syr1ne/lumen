@@ -21,9 +21,12 @@ use crate::{
     auth::CurrentUser,
     error::{ApiError, ApiResult, ErrorBody},
     hidden::ensure_entry_visible,
-    thumbnail::LoadError,
+    thumbnail::{LoadError, image_type},
 };
 
+/// Longest image address the proxy takes (signed CDN addresses can run to
+/// a few kilobytes).
+pub const MAX_IMAGE_URL: usize = 8 * 1024;
 /// Pages larger than this aren't read for full text.
 const MAX_PAGE_BYTES: usize = 5 * 1024 * 1024;
 const FETCH_TIMEOUT: Duration = Duration::from_secs(20);
@@ -258,6 +261,9 @@ pub async fn image(
     _: CurrentUser,
     Query(q): Query<ImageQuery>,
 ) -> ApiResult<Response> {
+    if q.url.len() > MAX_IMAGE_URL {
+        return Err(ApiError::invalid("that image address is too long"));
+    }
     let parsed =
         url::Url::parse(&q.url).map_err(|_| ApiError::invalid("not a valid image address"))?;
     if !matches!(parsed.scheme(), "http" | "https") {
@@ -270,19 +276,27 @@ pub async fn image(
         Some(w) => s.images.thumbnail(parsed.as_str(), w).await,
         None => s.images.original(parsed.as_str()).await,
     };
-    let (content_type, body) = loaded.map_err(|e| match e {
-        LoadError::Fetch(e) => fetch_error(&e),
-        LoadError::NotAnImage => ApiError::new(
+    let not_an_image = || {
+        ApiError::new(
             StatusCode::UNSUPPORTED_MEDIA_TYPE,
             "not_an_image",
             "that address isn't a supported image",
-        ),
+        )
+    };
+    let (content_type, body) = loaded.map_err(|e| match e {
+        LoadError::Fetch(e) => fetch_error(&e),
+        LoadError::NotAnImage => not_an_image(),
     })?;
+    // Checked again here: a cache file written by an older version may
+    // carry the host's own spelling.
+    let content_type = image_type(&content_type).ok_or_else(not_an_image)?;
     let mut resp = Body::from(body).into_response();
     let h = resp.headers_mut();
+    h.insert(header::CONTENT_TYPE, HeaderValue::from_static(content_type));
+    // The type is the host's word, never sniffed into something else.
     h.insert(
-        header::CONTENT_TYPE,
-        HeaderValue::from_str(&content_type).map_err(ApiError::internal)?,
+        header::X_CONTENT_TYPE_OPTIONS,
+        HeaderValue::from_static("nosniff"),
     );
     // Private: the request carried the person's cookie. A thumbnail of an
     // address doesn't change (a new picture gets a new address).

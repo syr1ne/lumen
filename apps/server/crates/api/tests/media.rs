@@ -332,3 +332,37 @@ async fn image_proxy_makes_thumbnails(pool: sqlx::PgPool) {
     assert_eq!(headers[header::CACHE_CONTROL], "private, max-age=86400");
     assert_eq!(body, photo);
 }
+
+/// The proxy answers with its own spelling of the image type (never the
+/// host's parameters), forbids sniffing, and refuses absurdly long
+/// addresses before fetching anything.
+#[sqlx::test(migrator = "lumen_store::MIGRATOR")]
+async fn image_proxy_sends_its_own_headers(pool: sqlx::PgPool) {
+    let e = env(pool).await;
+    let origin = MockServer::start().await;
+    let png: &[u8] = b"\x89PNG\r\n\x1a\nfake";
+    Mock::given(path("/b.png"))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .insert_header("content-type", "IMAGE/PNG; charset=binary; x=\"<y>\"")
+                .set_body_bytes(png),
+        )
+        .expect(1)
+        .mount(&origin)
+        .await;
+    let uri = format!("/api/v1/proxy/image?url={}/b.png", origin.uri());
+    let (status, headers, body) = e.send("GET", &uri).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(headers[header::CONTENT_TYPE], "image/png");
+    assert_eq!(headers[header::X_CONTENT_TYPE_OPTIONS], "nosniff");
+    assert_eq!(body, png);
+
+    let long = format!(
+        "/api/v1/proxy/image?url=https://x.example/{}",
+        "a".repeat(lumen_api::media::MAX_IMAGE_URL)
+    );
+    let (status, _, body) = e.send("GET", &long).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+    let body: Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(body["error"], "invalid");
+}

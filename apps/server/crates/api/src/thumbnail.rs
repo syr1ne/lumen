@@ -68,26 +68,33 @@ pub fn snap_width(width: u32) -> u32 {
         .unwrap_or(WIDTHS[WIDTHS.len() - 1])
 }
 
-/// Is this a raster image type the proxy may pass on? SVG is refused: it can
-/// carry scripts, and the proxy serves from Lumen's own origin.
-pub fn allowed_image_type(content_type: &str) -> bool {
+/// The raster image type the proxy may pass on for a `Content-Type`, as
+/// one of its own strings: the host's parameters and spelling are never
+/// sent back. SVG is refused: it can carry scripts, and the proxy serves
+/// from Lumen's own origin.
+pub fn image_type(content_type: &str) -> Option<&'static str> {
     let t = content_type
         .split(';')
         .next()
         .unwrap_or_default()
         .trim()
         .to_ascii_lowercase();
-    matches!(
-        t.as_str(),
-        "image/jpeg"
-            | "image/png"
-            | "image/gif"
-            | "image/webp"
-            | "image/avif"
-            | "image/bmp"
-            | "image/x-icon"
-            | "image/vnd.microsoft.icon"
-    )
+    Some(match t.as_str() {
+        "image/jpeg" => "image/jpeg",
+        "image/png" => "image/png",
+        "image/gif" => "image/gif",
+        "image/webp" => "image/webp",
+        "image/avif" => "image/avif",
+        "image/bmp" => "image/bmp",
+        "image/x-icon" => "image/x-icon",
+        "image/vnd.microsoft.icon" => "image/vnd.microsoft.icon",
+        _ => return None,
+    })
+}
+
+/// Is this a raster image type the proxy may pass on (see [`image_type`])?
+pub fn allowed_image_type(content_type: &str) -> bool {
+    image_type(content_type).is_some()
 }
 
 /// The picture an entry shows in a grid or list (the web client's
@@ -315,9 +322,10 @@ impl ImageLoader {
             .map_err(LoadError::Fetch)?;
         let content_type = img
             .content_type
-            .filter(|t| allowed_image_type(t))
+            .as_deref()
+            .and_then(image_type)
             .ok_or(LoadError::NotAnImage)?;
-        Ok((content_type, img.body))
+        Ok((content_type.to_owned(), img.body))
     }
 
     /// Makes [`PREFETCH_WIDTH`] thumbnails of these pictures in the

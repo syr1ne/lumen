@@ -199,7 +199,10 @@ mod tests {
             .set_entry_state(b.id, &old[4..], read(b.id), true)
             .await
             .unwrap();
-        store.set_hidden(b.id, &old[3..4], true).await.unwrap();
+        store
+            .set_hidden(b.id, &old[3..4], true, true)
+            .await
+            .unwrap();
         store
             .set_entry_state(
                 b.id,

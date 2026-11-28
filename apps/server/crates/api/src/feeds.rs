@@ -26,7 +26,8 @@ use crate::{
     events::Event,
     hidden::require_unlocked,
     jobs,
-    library::{check_feed_cap, load_library, normalize_feed_url},
+    library::{feed_limit_error, load_library, normalize_feed_url},
+    settings::ServerSettings,
 };
 
 /// Largest OPML upload accepted.
@@ -202,6 +203,11 @@ async fn import_doc(s: &AppState, me: &CurrentUser, doc: OpmlDoc) -> ApiResult<I
         s.store.hidden_folder_ids(user_id).await?
     };
     let mut made: HashMap<(Vec<String>, i16), i64> = HashMap::new();
+    // The feed cap, read once rather than twice per feed.
+    let mut cap = FeedCap {
+        max: ServerSettings::load(s).await?.max_feeds_per_user,
+        count: s.store.subscription_count(user_id).await?,
+    };
     let mut stack: Vec<(Vec<OpmlNode>, Vec<String>)> = vec![(doc.root, Vec::new())];
     while let Some((nodes, path)) = stack.pop() {
         for node in nodes {
@@ -216,7 +222,7 @@ async fn import_doc(s: &AppState, me: &CurrentUser, doc: OpmlDoc) -> ApiResult<I
                         .view
                         .map_or(0, |v| i16::try_from(v.as_i64()).unwrap_or(0));
                     let folder = import_folder(s, user_id, &path, view, &hidden, &mut made).await?;
-                    match import_feed(s, user_id, folder, &feed, view).await {
+                    match import_feed(s, user_id, folder, &feed, view, &mut cap).await {
                         Ok(true) => report.added += 1,
                         Ok(false) => report.existing += 1,
                         Err(e) => report.failed.push(ImportFailure {
@@ -419,6 +425,13 @@ fn walk_preview(
     }
 }
 
+/// The account's feed cap during an import: its limit (0: none) and its
+/// subscriptions so far.
+struct FeedCap {
+    max: u32,
+    count: i64,
+}
+
 /// Subscribes to one OPML feed. `Ok(false)` when already subscribed;
 /// `Err` carries the reason shown in the report.
 async fn import_feed(
@@ -427,6 +440,7 @@ async fn import_feed(
     folder_id: Option<i64>,
     feed: &OpmlFeed,
     view: i16,
+    cap: &mut FeedCap,
 ) -> Result<bool, String> {
     let url = feed_address(s, &feed.xml_url).map_err(|e| message(&e))?;
     let row = s
@@ -442,9 +456,9 @@ async fn import_feed(
     {
         return Ok(false);
     }
-    check_feed_cap(s, user_id, 1)
-        .await
-        .map_err(|e| message(&e))?;
+    if cap.max > 0 && cap.count >= i64::from(cap.max) {
+        return Err(message(&feed_limit_error(cap.max)));
+    }
     match s
         .store
         .subscribe(
@@ -458,7 +472,7 @@ async fn import_feed(
         )
         .await
     {
-        Ok(_) => {}
+        Ok(_) => cap.count += 1,
         Err(StoreError::Conflict(_)) => return Ok(false),
         Err(e) => return Err(message(&e.into())),
     }

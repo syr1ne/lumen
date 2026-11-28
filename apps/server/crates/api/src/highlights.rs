@@ -145,6 +145,16 @@ pub fn validate(body: &HighlightCreate) -> ApiResult<NewHighlight> {
     })
 }
 
+/// Fails with 404 when the session is locked and the highlight is on an
+/// entry of a hidden feed: its quote and note are as hidden as the entry.
+async fn ensure_highlight_visible(s: &AppState, me: &CurrentUser, id: i64) -> ApiResult<()> {
+    if me.hidden_unlocked {
+        return Ok(());
+    }
+    let entry_id = s.store.highlight_entry_id(me.id, id).await?;
+    ensure_entry_visible(s, me, entry_id).await
+}
+
 /// Your highlights in an entry.
 ///
 /// In reading order (by where they start).
@@ -202,6 +212,7 @@ pub async fn update_highlight(
         color: color(body.color.as_deref())?,
         note: note(body.note.as_deref())?,
     };
+    ensure_highlight_visible(&s, &me, id).await?;
     let updated = s.store.update_highlight(me.id, id, &patch).await?;
     s.events.send(
         me.id,
@@ -221,6 +232,7 @@ pub async fn delete_highlight(
     me: CurrentUser,
     Path(id): Path<i64>,
 ) -> ApiResult<StatusCode> {
+    ensure_highlight_visible(&s, &me, id).await?;
     let entry_id = s.store.delete_highlight(me.id, id).await?;
     s.events.send(me.id, Event::HighlightsChanged { entry_id });
     Ok(StatusCode::NO_CONTENT)

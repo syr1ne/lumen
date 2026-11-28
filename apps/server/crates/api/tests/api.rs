@@ -982,3 +982,276 @@ async fn discovery_goes_through_the_ssrf_guard(pool: sqlx::PgPool) {
         );
     }
 }
+
+/// Every `/api/` answer is safe to open directly (no scripts, no framing, no
+/// sniffing), and every error is the JSON error body, also the ones Axum
+/// writes before a handler runs.
+#[sqlx::test(migrator = "lumen_store::MIGRATOR")]
+async fn errors_are_json_and_answers_carry_safe_headers(pool: sqlx::PgPool) {
+    let c = Client::new(pool);
+    let me = c.signup("me@example.com", json!({})).await.cookie.unwrap();
+
+    let raw = |method: &str, path: &str, auth: bool, ctype: Option<&str>, body: Vec<u8>| {
+        let mut req = Request::builder()
+            .method(method)
+            .uri(path)
+            .header("sec-fetch-site", "same-origin");
+        if auth {
+            req = req.header(header::COOKIE, &me);
+        }
+        if let Some(t) = ctype {
+            req = req.header(header::CONTENT_TYPE, t);
+        }
+        let req = req.body(Body::from(body)).unwrap();
+        let app = c.app.clone();
+        async move {
+            let resp = app.oneshot(req).await.unwrap();
+            let (parts, body) = resp.into_parts();
+            let bytes = body.collect().await.unwrap().to_bytes();
+            (
+                parts,
+                serde_json::from_slice::<Value>(&bytes).unwrap_or(Value::Null),
+            )
+        }
+    };
+
+    for (method, path, auth, ctype, body, status, code) in [
+        // Not JSON at all, and JSON of the wrong shape.
+        (
+            "POST",
+            "/api/v1/auth/login",
+            false,
+            Some("application/json"),
+            b"{".to_vec(),
+            StatusCode::BAD_REQUEST,
+            "bad_request",
+        ),
+        (
+            "POST",
+            "/api/v1/auth/login",
+            false,
+            Some("application/json"),
+            b"{}".to_vec(),
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "invalid",
+        ),
+        (
+            "POST",
+            "/api/v1/auth/login",
+            false,
+            Some("text/plain"),
+            b"{}".to_vec(),
+            StatusCode::UNSUPPORTED_MEDIA_TYPE,
+            "unsupported_media_type",
+        ),
+        // A path id that isn't a number; a method the route doesn't take.
+        (
+            "GET",
+            "/api/v1/entries/abc",
+            true,
+            None,
+            vec![],
+            StatusCode::BAD_REQUEST,
+            "bad_request",
+        ),
+        (
+            "DELETE",
+            "/api/v1/library",
+            true,
+            None,
+            vec![],
+            StatusCode::METHOD_NOT_ALLOWED,
+            "method_not_allowed",
+        ),
+        // Over the body limit.
+        (
+            "POST",
+            "/api/v1/entries/state",
+            true,
+            Some("application/json"),
+            vec![b' '; lumen_api::BODY_LIMIT + 1],
+            StatusCode::PAYLOAD_TOO_LARGE,
+            "too_large",
+        ),
+        // Ours already: unknown routes and signed-out requests.
+        (
+            "GET",
+            "/api/v1/nowhere",
+            true,
+            None,
+            vec![],
+            StatusCode::NOT_FOUND,
+            "not_found",
+        ),
+        (
+            "GET",
+            "/api/v1/library",
+            false,
+            None,
+            vec![],
+            StatusCode::UNAUTHORIZED,
+            "unauthorized",
+        ),
+    ] {
+        let (parts, json) = raw(method, path, auth, ctype, body).await;
+        assert_eq!(parts.status, status, "{method} {path}: {json}");
+        assert_eq!(json["error"], code, "{method} {path}: {json}");
+        assert!(
+            json["message"].as_str().is_some_and(|m| !m.is_empty()),
+            "{json}"
+        );
+        assert_eq!(
+            parts.headers[header::CONTENT_SECURITY_POLICY],
+            lumen_api::API_CSP,
+            "{method} {path}"
+        );
+        assert_eq!(parts.headers[header::X_CONTENT_TYPE_OPTIONS], "nosniff");
+    }
+    // 405 still says which methods work.
+    let (parts, _) = raw("DELETE", "/api/v1/library", true, None, vec![]).await;
+    assert!(parts.headers.contains_key(header::ALLOW));
+    // Success answers carry the headers too.
+    let (parts, _) = raw("GET", "/api/v1/library", true, None, vec![]).await;
+    assert_eq!(parts.status, StatusCode::OK);
+    assert_eq!(
+        parts.headers[header::CONTENT_SECURITY_POLICY],
+        lumen_api::API_CSP
+    );
+    // A doubled slash doesn't slip past the sign-in check to a route.
+    let (parts, json) = raw("GET", "//api/v1/library", false, None, vec![]).await;
+    assert_ne!(parts.status, StatusCode::OK, "{json}");
+    assert!(json.get("folders").is_none());
+}
+
+/// Names people type (their own, a device's) are stored without control
+/// characters, which would otherwise reach logs and other people's screens.
+#[sqlx::test(migrator = "lumen_store::MIGRATOR")]
+async fn typed_names_lose_control_characters(pool: sqlx::PgPool) {
+    let c = Client::new(pool);
+    let r = c
+        .signup("me@example.com", json!({"name": " Ann\u{7}\u{1b}[31m \n"}))
+        .await;
+    assert_eq!(r.body["user"]["name"], "Ann[31m");
+    let me = r.cookie.unwrap();
+    let r = c
+        .send(
+            "PATCH",
+            "/api/v1/account",
+            Some(&me),
+            Some(json!({"name": "Bo\u{0}b\r\n"})),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::OK);
+    assert_eq!(r.body["name"], "Bob");
+    let r = c
+        .send(
+            "POST",
+            "/api/v1/auth/login",
+            None,
+            Some(
+                json!({"email": "me@example.com", "password": "a long password",
+                        "device_name": "Lap\u{8}top\u{85}"}),
+            ),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::OK);
+    let token = r.body["token"].as_str().unwrap().to_owned();
+    let sessions = c
+        .send("GET", "/api/v1/account/sessions", Some(&token), None)
+        .await;
+    let names: Vec<&str> = sessions
+        .body
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|x| x["name"].as_str())
+        .collect();
+    assert!(names.contains(&"Laptop"), "{names:?}");
+}
+
+/// An OPML import stops adding at the feed cap (reading it once) and still
+/// counts feeds already followed as existing, not as failures. The data
+/// export's OPML, like `GET /opml`, leaves out page-to-feed feeds.
+#[sqlx::test(migrator = "lumen_store::MIGRATOR")]
+async fn opml_import_honours_the_cap_and_export_leaves_out_pages(pool: sqlx::PgPool) {
+    let c = Client::new(pool);
+    let me = c.signup("me@example.com", json!({})).await.cookie.unwrap();
+    c.send(
+        "PUT",
+        "/api/v1/admin/settings",
+        Some(&me),
+        Some(json!({"max_feeds_per_user": 2})),
+    )
+    .await;
+    let r = c
+        .send(
+            "POST",
+            "/api/v1/subscriptions",
+            Some(&me),
+            Some(json!({"url": "https://a.example/feed"})),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::CREATED);
+    let opml = r#"<?xml version="1.0"?><opml version="2.0"><head/><body>
+  <outline type="rss" text="A" xmlUrl="https://a.example/feed"/>
+  <outline type="rss" text="B" xmlUrl="https://b.example/feed"/>
+  <outline type="rss" text="C" xmlUrl="https://c.example/feed"/>
+</body></opml>"#;
+    let r = c
+        .send(
+            "POST",
+            "/api/v1/opml/import",
+            Some(&me),
+            Some(json!({ "opml": opml })),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::OK, "{:?}", r.body);
+    assert_eq!(r.body["added"], 1, "{:?}", r.body);
+    assert_eq!(r.body["existing"], 1, "{:?}", r.body);
+    assert_eq!(r.body["failed"][0]["url"], "https://c.example/feed");
+    assert_eq!(r.body["failed"][0]["reason"], "feed_limit (403)");
+
+    // A page-to-feed subscription: in the export's subscriptions, not its OPML.
+    c.send(
+        "PUT",
+        "/api/v1/admin/settings",
+        Some(&me),
+        Some(json!({"max_feeds_per_user": 0})),
+    )
+    .await;
+    let user = c
+        .store
+        .user_by_email("me@example.com")
+        .await
+        .unwrap()
+        .unwrap()
+        .0;
+    let feed = c
+        .store
+        .upsert_scrape_feed(
+            "scrape://page",
+            "https://p.example/",
+            &json!({"item": "li"}),
+            "p.example",
+        )
+        .await
+        .unwrap();
+    c.store
+        .subscribe(user.id, feed.id, &lumen_store::NewSubscription::default())
+        .await
+        .unwrap();
+    let r = c
+        .send("GET", "/api/v1/account/export", Some(&me), None)
+        .await;
+    assert_eq!(r.status, StatusCode::OK);
+    let opml = r.body["subscriptions_opml"].as_str().unwrap();
+    assert!(opml.contains("https://b.example/feed"), "{opml}");
+    assert!(!opml.contains("scrape://"), "{opml}");
+    assert!(
+        r.body["subscriptions"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|x| x["url"] == "scrape://page")
+    );
+}

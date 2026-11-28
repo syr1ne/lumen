@@ -313,7 +313,32 @@ pub fn router(state: AppState) -> Router {
             auth::require_auth,
         ))
         .layer(DefaultBodyLimit::max(BODY_LIMIT))
+        .layer(middleware::from_fn(error::json_errors))
+        .layer(middleware::from_fn(api_headers))
         .with_state(state)
+}
+
+/// What every `/api/` answer may do when a browser opens it directly:
+/// nothing (no scripts, styles or frames, never framed itself), and its
+/// type is never sniffed. The image proxy sets its own; the web client's
+/// files (`serve.rs`) keep theirs.
+pub const API_CSP: &str = "default-src 'none'; frame-ancestors 'none'; sandbox";
+
+async fn api_headers(
+    req: axum::extract::Request,
+    next: middleware::Next,
+) -> axum::response::Response {
+    use axum::http::{HeaderValue, header};
+    if !req.uri().path().starts_with("/api/") {
+        return next.run(req).await;
+    }
+    let mut resp = next.run(req).await;
+    let h = resp.headers_mut();
+    h.entry(header::CONTENT_SECURITY_POLICY)
+        .or_insert(HeaderValue::from_static(API_CSP));
+    h.entry(header::X_CONTENT_TYPE_OPTIONS)
+        .or_insert(HeaderValue::from_static("nosniff"));
+    resp
 }
 
 /// The OpenAPI document for `/api/v1`.

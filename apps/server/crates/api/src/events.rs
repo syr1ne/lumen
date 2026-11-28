@@ -12,6 +12,7 @@ use axum::{
     response::sse::{Event as SseEvent, KeepAlive, Sse},
 };
 use futures::{Stream, StreamExt};
+use lumen_store::Store;
 use serde::Serialize;
 use tokio::sync::{broadcast, watch};
 use tokio_stream::wrappers::{BroadcastStream, errors::BroadcastStreamRecvError};
@@ -148,6 +149,30 @@ impl Events {
     }
 }
 
+/// How often an open stream checks that its session still exists. Signing
+/// out, revoking the session or token, a password change and disabling the
+/// account end the session's streams within this long; without the check a
+/// stream opened before would go on receiving events.
+pub const SESSION_CHECK: Duration = Duration::from_secs(60);
+
+/// Resolves once the session is gone (signed out, revoked, expired, or the
+/// account disabled or deleted), checking every `every`. A failed check
+/// keeps the stream: the database being away isn't a sign-out.
+pub async fn session_ended(store: Store, user_id: i64, session_id: i64, every: Duration) {
+    let mut tick = tokio::time::interval(every);
+    tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+    // The first tick is immediate; the session was just checked.
+    tick.tick().await;
+    loop {
+        tick.tick().await;
+        match store.sessions(user_id).await {
+            Ok(sessions) if !sessions.iter().any(|x| x.id == session_id) => return,
+            Ok(_) => {}
+            Err(e) => tracing::debug!(error = %e, "checking an event stream's session failed"),
+        }
+    }
+}
+
 /// The signed-in user's live events (Server-Sent Events). Each SSE `event:`
 /// name matches the JSON `type`.
 #[utoipa::path(get, path = "/api/v1/events", tag = "events",
@@ -157,7 +182,9 @@ pub async fn events(
     State(s): State<AppState>,
     user: CurrentUser,
 ) -> Sse<impl Stream<Item = Result<SseEvent, Infallible>>> {
-    let stream = s.events.stream(user.id).map(|event| {
+    // The stream ends when its session does.
+    let ended = session_ended(s.store.clone(), user.id, user.session_id, SESSION_CHECK);
+    let stream = s.events.stream(user.id).take_until(ended).map(|event| {
         Ok(SseEvent::default()
             .event(event.name())
             .json_data(&event)
@@ -187,6 +214,50 @@ mod tests {
         assert_eq!(a.next().await, None);
     }
 
+    #[sqlx::test(migrator = "lumen_store::MIGRATOR")]
+    async fn streams_end_with_their_session(pool: sqlx::PgPool) {
+        let store = Store::from_pool(pool);
+        let user = store
+            .create_user(lumen_store::NewUser {
+                email: "me@example.com".into(),
+                name: String::new(),
+                password_hash: "x".into(),
+                invite_code_hash: None,
+                first_only: false,
+            })
+            .await
+            .unwrap();
+        let (_, hash) = crate::auth::new_token();
+        let session = store
+            .create_session(
+                user.id,
+                &hash,
+                lumen_store::SessionKind::Device,
+                "d",
+                None,
+                None,
+            )
+            .await
+            .unwrap();
+        let events = Events::default();
+        let every = Duration::from_millis(20);
+        let mut stream = Box::pin(events.stream(user.id).take_until(session_ended(
+            store.clone(),
+            user.id,
+            session.id,
+            every,
+        )));
+        events.send(user.id, Event::LibraryChanged);
+        assert_eq!(stream.next().await, Some(Event::LibraryChanged));
+        // Still signed in: the stream stays open across several checks.
+        let open = tokio::time::timeout(Duration::from_millis(150), stream.next()).await;
+        assert!(open.is_err(), "the stream ended early: {open:?}");
+        // Revoked: it ends at the next check.
+        store.delete_session(user.id, session.id).await.unwrap();
+        let ended = tokio::time::timeout(Duration::from_secs(5), stream.next()).await;
+        assert_eq!(ended, Ok(None));
+    }
+
     #[test]
     fn names_match_json_type() {
         let all = [
@@ -198,6 +269,11 @@ mod tests {
             Event::EntriesBulkChanged,
             Event::LibraryChanged,
             Event::FeedUpdated { feed_id: 1 },
+            Event::FeedRefreshed {
+                feed_id: 1,
+                new_entries: Some(2),
+                error: None,
+            },
             Event::PreferencesChanged { version: 3 },
             Event::PlaybackChanged { entry_id: 4 },
             Event::PlaybackBulkChanged,
@@ -208,6 +284,7 @@ mod tests {
                 title: None,
                 feed_title: String::new(),
             },
+            Event::HiddenChanged,
             Event::Resync,
         ];
         for e in all {
