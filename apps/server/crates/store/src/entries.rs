@@ -1183,7 +1183,17 @@ mod tests {
             .set_entry_state(a, &ids[1..3], patch(Some(true), None), true)
             .await
             .unwrap();
-        store.set_hidden(a, &ids[3..], true).await.unwrap();
+        store
+            .apply_rule_effects(
+                a,
+                &[RuleEffect {
+                    entry_id: ids[3],
+                    hide: true,
+                    ..Default::default()
+                }],
+            )
+            .await
+            .unwrap();
         let unread = |user| {
             let store = store.clone();
             async move {
