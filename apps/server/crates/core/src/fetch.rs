@@ -148,8 +148,6 @@ pub struct Fetched {
     pub moved_permanently_to: Option<String>,
 }
 
-impl Fetched {}
-
 /// An HTTP client bound to a [`Guard`]. Cheap to clone; clones share the
 /// client, so [`Fetcher::reconfigure`] reaches all of them.
 #[derive(Debug, Clone)]
