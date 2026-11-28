@@ -309,3 +309,43 @@ async fn decompression_is_bounded() {
         .await;
     assert!(matches!(r, Err(FetchError::TooLarge { .. })), "{r:?}");
 }
+
+/// One deadline covers the whole fetch: a chain of slow redirects can't get
+/// a fresh timeout at every hop.
+#[tokio::test]
+async fn the_timeout_covers_every_redirect_hop() {
+    use std::time::{Duration, Instant};
+    let server = MockServer::start().await;
+    for hop in 0..4 {
+        Mock::given(method("GET"))
+            .and(path(format!("/hop{hop}")))
+            .respond_with(
+                ResponseTemplate::new(302)
+                    .insert_header("location", format!("/hop{}", hop + 1).as_str())
+                    .set_delay(Duration::from_millis(400)),
+            )
+            .mount(&server)
+            .await;
+    }
+    Mock::given(method("GET"))
+        .and(path("/hop4"))
+        .respond_with(ResponseTemplate::new(200).set_body_string("ok"))
+        .mount(&server)
+        .await;
+    let f = Fetcher::new(
+        &FetchSettings::default(),
+        Guard::new(PrivateNetworks::Block, ["127.0.0.1"]),
+    )
+    .unwrap();
+    let url = format!("{}/hop0", server.uri());
+    // Each hop alone is well within a second; all four together aren't.
+    let started = Instant::now();
+    let r = f.get(&url, 1024, Some(Duration::from_secs(1))).await;
+    assert!(matches!(r, Err(FetchError::Request(_))), "{r:?}");
+    assert!(started.elapsed() < Duration::from_millis(1500));
+    assert!(
+        f.get(&url, 1024, Some(Duration::from_secs(5)))
+            .await
+            .is_ok()
+    );
+}

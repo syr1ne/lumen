@@ -8,7 +8,7 @@
 
 use std::{
     sync::{Arc, PoisonError, RwLock},
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 use bytes::{Bytes, BytesMut};
@@ -152,7 +152,8 @@ pub struct Fetched {
 /// client, so [`Fetcher::reconfigure`] reaches all of them.
 #[derive(Debug, Clone)]
 pub struct Fetcher {
-    client: Arc<RwLock<Client>>,
+    /// The client and its whole-request timeout.
+    client: Arc<RwLock<(Client, Duration)>>,
     guard: Guard,
 }
 
@@ -169,7 +170,10 @@ impl Fetcher {
     /// fetcher itself (each hop is checked, and permanent moves are noticed).
     pub fn new(settings: &FetchSettings, guard: Guard) -> Result<Self, FetchError> {
         Ok(Self {
-            client: Arc::new(RwLock::new(build_client(settings, &guard)?)),
+            client: Arc::new(RwLock::new((
+                build_client(settings, &guard)?,
+                request_timeout(settings),
+            ))),
             guard,
         })
     }
@@ -178,16 +182,21 @@ impl Fetcher {
     /// every clone of it. Requests already sent finish with the old client.
     pub fn reconfigure(&self, settings: &FetchSettings) -> Result<(), FetchError> {
         let client = build_client(settings, &self.guard)?;
-        *self.client.write().unwrap_or_else(PoisonError::into_inner) = client;
+        *self.client.write().unwrap_or_else(PoisonError::into_inner) =
+            (client, request_timeout(settings));
         Ok(())
     }
 
-    fn client(&self) -> Client {
+    fn client(&self) -> (Client, Duration) {
         self.client
             .read()
             .unwrap_or_else(PoisonError::into_inner)
             .clone()
     }
+}
+
+fn request_timeout(settings: &FetchSettings) -> Duration {
+    Duration::from_secs(settings.request_timeout_secs.max(MIN_TIMEOUT_SECS))
 }
 
 /// The client behind a [`Fetcher`]: redirects off (the fetcher follows
@@ -200,9 +209,7 @@ fn build_client(settings: &FetchSettings, guard: &Guard) -> Result<Client, Fetch
                 .clone()
                 .unwrap_or_else(|| DEFAULT_USER_AGENT.to_string()),
         )
-        .timeout(Duration::from_secs(
-            settings.request_timeout_secs.max(MIN_TIMEOUT_SECS),
-        ))
+        .timeout(request_timeout(settings))
         .connect_timeout(Duration::from_secs(10))
         .pool_idle_timeout(Duration::from_secs(30))
         .redirect(reqwest::redirect::Policy::none())
@@ -259,7 +266,8 @@ impl Fetcher {
     }
 
     /// Fetch any document unconditionally, reading at most `max_bytes`, with
-    /// an optional timeout that replaces the client's.
+    /// an optional timeout that replaces the client's (for the whole fetch,
+    /// redirects included).
     pub async fn get(
         &self,
         url: &str,
@@ -298,19 +306,26 @@ impl Fetcher {
                 current.scheme()
             )));
         }
-        let client = self.client();
+        let (client, client_timeout) = self.client();
+        // One deadline for the whole fetch: each redirect hop gets what is
+        // left, so a chain of slow hops can't hold a worker for
+        // MAX_REDIRECTS times the timeout. The last hop's timeout also
+        // covers reading its body.
+        let deadline = Instant::now() + opts.timeout.unwrap_or(client_timeout);
         let mut all_permanent = true;
         let mut hops = 0;
         let resp = loop {
             self.guard
                 .check_url(&current)
                 .map_err(FetchError::Request)?;
+            let left = deadline.saturating_duration_since(Instant::now());
+            if left.is_zero() {
+                return Err(FetchError::Request("request timed out".into()));
+            }
             let mut req = client
                 .get(current.clone())
-                .header(header::ACCEPT, opts.accept);
-            if let Some(t) = opts.timeout {
-                req = req.timeout(t);
-            }
+                .header(header::ACCEPT, opts.accept)
+                .timeout(left);
             // Validators only apply to the URL they were issued for.
             if hops == 0
                 && let Some(v) = opts.validators
