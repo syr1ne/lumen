@@ -2,7 +2,7 @@
 // Audio), a card (Social), a tile (Pictures, Videos).
 
 import { useQueryClient } from "@tanstack/solid-query";
-import { createEffect, createMemo, createSignal, onCleanup, Show } from "solid-js";
+import { createEffect, createMemo, createSignal, type JSX, Match, onCleanup, Show, Switch } from "solid-js";
 import type { EntrySummary, Library } from "../../api/client";
 import { keys } from "../../api/queries";
 import { Icon } from "../../components/Icon";
@@ -45,6 +45,42 @@ interface CardProps {
   onOpen: () => void;
   /** In the first row on screen: its picture loads first. */
   priority?: boolean;
+}
+
+/** How a list shows its entries. */
+export type CardLayout = "list" | "audio" | "social" | "pictures" | "videos" | "notifications";
+
+/**
+ * One entry in the layout's look. The virtual list keeps a row's element
+ * when another entry moves into its place (new entries above, marking read
+ * in "unread only"), so the card is made again for each entry: a card's own
+ * state (a picture that failed, "Show more", a picture's shape, a video
+ * preview) belongs to the entry it was made for, not to the next one.
+ */
+export function EntryCard(props: { layout: CardLayout } & CardProps): JSX.Element {
+  return (
+    <Show when={props.entry.id} keyed>
+      {(_id) => (
+        <Switch fallback={<Row {...props} />}>
+          <Match when={props.layout === "audio"}>
+            <Row {...props} audio />
+          </Match>
+          <Match when={props.layout === "notifications"}>
+            <Row {...props} compact />
+          </Match>
+          <Match when={props.layout === "social"}>
+            <SocialCard {...props} />
+          </Match>
+          <Match when={props.layout === "pictures"}>
+            <PictureTile {...props} />
+          </Match>
+          <Match when={props.layout === "videos"}>
+            <VideoTile {...props} />
+          </Match>
+        </Switch>
+      )}
+    </Show>
+  );
 }
 
 /** `hideFeed`: a Social post whose author is its feed names it once, in bold. */
