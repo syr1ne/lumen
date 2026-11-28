@@ -198,65 +198,65 @@ impl RateLimits {
 }
 
 impl RateLimits {
+    /// Counts one use of `counter` by `user_id`, or answers 429 with
+    /// `message`.
+    fn take_per_user(
+        counter: &Counter,
+        kind: &str,
+        user_id: i64,
+        limit: u32,
+        message: &'static str,
+    ) -> Result<(), ApiError> {
+        if counter.try_take(&[(key(kind, &user_id.to_string()), limit)]) {
+            Ok(())
+        } else {
+            Err(ApiError::too_many(message))
+        }
+    }
+
     /// Counts a fetch the user asked for (a feed or page preview, an OPML
     /// download).
     pub fn take_fetch(&self, user_id: i64) -> Result<(), ApiError> {
-        if self
-            .fetch
-            .try_take(&[(key("user", &user_id.to_string()), FETCHES)])
-        {
-            Ok(())
-        } else {
-            Err(ApiError::too_many(
-                "too many previews and downloads; try again in a minute",
-            ))
-        }
+        Self::take_per_user(
+            &self.fetch,
+            "user",
+            user_id,
+            FETCHES,
+            "too many previews and downloads; try again in a minute",
+        )
     }
 
     /// Counts a data export by `user_id`.
     pub fn take_export(&self, user_id: i64) -> Result<(), ApiError> {
-        if self
-            .export
-            .try_take(&[(key("export", &user_id.to_string()), EXPORTS)])
-        {
-            Ok(())
-        } else {
-            Err(ApiError::too_many(
-                "you exported your data several times this hour; try again later",
-            ))
-        }
+        Self::take_per_user(
+            &self.export,
+            "export",
+            user_id,
+            EXPORTS,
+            "you exported your data several times this hour; try again later",
+        )
     }
-}
 
-impl RateLimits {
     /// Counts a rule preview by `user_id`.
     pub fn take_rule_preview(&self, user_id: i64) -> Result<(), ApiError> {
-        if self
-            .rule_preview
-            .try_take(&[(key("rule_preview", &user_id.to_string()), RULE_PREVIEWS)])
-        {
-            Ok(())
-        } else {
-            Err(ApiError::too_many(
-                "too many rule previews; wait a moment and try again",
-            ))
-        }
+        Self::take_per_user(
+            &self.rule_preview,
+            "rule_preview",
+            user_id,
+            RULE_PREVIEWS,
+            "too many rule previews; wait a moment and try again",
+        )
     }
-}
 
-impl RateLimits {
     /// Counts a test notification by `user_id`.
     pub fn take_push_test(&self, user_id: i64) -> Result<(), ApiError> {
-        if self
-            .push_test
-            .try_take(&[(key("push_test", &user_id.to_string()), PUSH_TESTS)])
-        {
-            Ok(())
-        } else {
-            Err(ApiError::too_many(
-                "too many test notifications; wait a minute and try again",
-            ))
-        }
+        Self::take_per_user(
+            &self.push_test,
+            "push_test",
+            user_id,
+            PUSH_TESTS,
+            "too many test notifications; wait a minute and try again",
+        )
     }
 }
 
