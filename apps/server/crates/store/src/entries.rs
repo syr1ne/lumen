@@ -539,7 +539,14 @@ impl Store {
         if q.history {
             qb.push(" AND st.read_at IS NOT NULL");
         } else if q.unread_only {
-            qb.push(" AND st.read_at IS NULL");
+            // Not `st.read_at IS NULL`: most state rows are read ones, so
+            // the planner takes that as matching almost nothing and picks a
+            // plan that reads the whole library (5 s instead of 4 ms on
+            // 200,000 entries, docs/PERFORMANCE.md). An anti-join is
+            // estimated right.
+            qb.push(" AND NOT EXISTS (SELECT 1 FROM entry_states r WHERE r.entry_id = e.id AND r.user_id = ")
+                .push_bind(user_id)
+                .push(" AND r.read_at IS NOT NULL)");
         }
         if q.starred_only {
             qb.push(" AND st.starred_at IS NOT NULL");
@@ -1131,6 +1138,79 @@ mod tests {
         assert_eq!(starred.len(), 1);
         // The feed has a starred entry, so the orphan sweep keeps it.
         assert_eq!(store.delete_orphan_feeds().await.unwrap(), 0);
+    }
+
+    /// Unread is the user's own read state only: another subscriber's
+    /// reading, or a star without reading, leaves an entry unread; reading
+    /// it (also on a starred one) takes it out. Hidden entries stay out.
+    #[sqlx::test(migrator = "crate::MIGRATOR")]
+    async fn unread_lists_follow_only_the_users_read_state(pool: sqlx::PgPool) {
+        let store = Store::from_pool(pool);
+        let (a, feed, _) = setup(&store).await;
+        let b = user(&store, "b@example.com").await.id;
+        store
+            .subscribe(b, feed, &NewSubscription::default())
+            .await
+            .unwrap();
+        let now = Utc::now();
+        let ids = store
+            .insert_entries(
+                feed,
+                &[
+                    item(1, now),
+                    item(2, now - Duration::minutes(1)),
+                    item(3, now - Duration::minutes(2)),
+                    item(4, now - Duration::minutes(3)),
+                ],
+            )
+            .await
+            .unwrap();
+        let patch = |read: Option<bool>, starred: Option<bool>| EntryStatePatch {
+            read,
+            starred,
+            ..Default::default()
+        };
+        // b read everything; a starred 1 and 2, read 2 and 3, hid 4.
+        store
+            .set_entry_state(b, &ids, patch(Some(true), None), true)
+            .await
+            .unwrap();
+        store
+            .set_entry_state(a, &ids[..2], patch(None, Some(true)), true)
+            .await
+            .unwrap();
+        store
+            .set_entry_state(a, &ids[1..3], patch(Some(true), None), true)
+            .await
+            .unwrap();
+        store.set_hidden(a, &ids[3..], true).await.unwrap();
+        let unread = |user| {
+            let store = store.clone();
+            async move {
+                store
+                    .entries(
+                        user,
+                        &EntryQuery {
+                            unread_only: true,
+                            limit: 10,
+                            ..Default::default()
+                        },
+                    )
+                    .await
+                    .unwrap()
+                    .into_iter()
+                    .map(|e| e.id)
+                    .collect::<Vec<_>>()
+            }
+        };
+        assert_eq!(unread(a).await, vec![ids[0]]);
+        assert!(unread(b).await.is_empty());
+        // Marking unread again brings it back.
+        store
+            .set_entry_state(a, &ids[1..2], patch(Some(false), None), true)
+            .await
+            .unwrap();
+        assert_eq!(unread(a).await, vec![ids[0], ids[1]]);
     }
 
     #[sqlx::test(migrator = "crate::MIGRATOR")]
