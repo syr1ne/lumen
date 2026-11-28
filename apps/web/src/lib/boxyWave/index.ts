@@ -1,8 +1,9 @@
 // The pixel dissolve: an element breaks into square blocks of ash that a
 // random wave blows away ('disappear'), or the blocks fly in and settle into
-// it ('appear'). A canvas over the element draws the blocks; the element
-// itself is never moved or resized, only masked (or hidden) while it runs.
-// The wave maths is in wave.ts, the sampling in capture.ts.
+// it ('appear'). The blocks are a flipbook over the element, drawn when the
+// run starts and played by the compositor (flipbook.ts); the element itself
+// is never moved or resized, only masked (or hidden) while it runs. The
+// wave maths is in wave.ts, the sampling in capture.ts.
 //
 // - Off with the "Pixel dissolve" setting, the app's "Reduce motion" or the
 //   system's: it then resolves at once and the element just shows or hides.
