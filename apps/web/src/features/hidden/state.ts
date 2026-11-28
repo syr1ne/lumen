@@ -24,7 +24,9 @@ import {
 } from "./lock";
 
 /** Hidden feeds have a password of their own (else the account's unlocks them). */
-export const [separatePassword, setSeparatePassword] = createSignal(false);
+const [separatePassword, setSeparatePassword] = createSignal(false);
+
+export { separatePassword };
 /** The unlock dialog, while open; `go` opens the Hidden tab once unlocked. */
 export const [unlockDialog, setUnlockDialog] = createSignal<{ go: boolean }>();
 

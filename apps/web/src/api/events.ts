@@ -72,7 +72,9 @@ export function onFeedRefreshed(listener: (e: FeedRefreshed) => void): () => voi
 }
 
 /** Whether the live stream is connected (the "live" mark in the header). */
-export const [liveConnected, setLiveConnected] = createSignal(false);
+const [liveConnected, setLiveConnected] = createSignal(false);
+
+export { liveConnected };
 
 const EVENT_NAMES = [
   "entries_added",

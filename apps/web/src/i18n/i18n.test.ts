@@ -19,7 +19,7 @@ describe("tIn", () => {
   it("translates and fills placeholders in every locale", async () => {
     await loadLocale("zh-CN");
     await loadLocale("ja");
-    expect(tIn("ja", "app.title")).toBe("Lumen");
+    expect(tIn("ja", "nav.all")).not.toBe(tIn("en", "nav.all"));
     expect(tIn("zh-CN", "nav.all")).not.toBe(tIn("en", "nav.all"));
     expect(tIn("en", "feed.edit", { name: "Blog" })).toBe("Edit Blog");
     expect(tIn("ja", "feed.edit", { name: "Blog" })).toContain("Blog");

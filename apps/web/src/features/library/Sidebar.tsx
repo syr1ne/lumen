@@ -29,7 +29,6 @@ import { type Drop, type DropZone, dragItems, dragText, dropAt, planDrop, sameDr
 import { feedMenu, folderMenu, type MenuContext, selectionMenu, sidebarOptionsMenu } from "./menus";
 import {
   clearSelection,
-  pruneSelection,
   closedGroups,
   collapseAll,
   collapsed,
@@ -42,6 +41,7 @@ import {
   groupSites,
   hideReadFeeds,
   openGroups,
+  pruneSelection,
   type RowKey,
   renaming,
   selection,

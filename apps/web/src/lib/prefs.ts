@@ -85,7 +85,10 @@ export function toggleTheme(): void {
 
 /** Phones (the layout breakpoint), where the sidebar side is per device. */
 const phoneQuery = typeof matchMedia === "function" ? matchMedia("(max-width: 700px)") : undefined;
-export const [isPhone, setIsPhone] = createSignal(phoneQuery?.matches ?? false);
+const [isPhone, setIsPhone] = createSignal(phoneQuery?.matches ?? false);
+
+export { isPhone };
+
 phoneQuery?.addEventListener("change", (e) => setIsPhone(e.matches));
 
 const [accountSide, setAccountSide] = pref<Side>("sidebarSide", "right", isSide);

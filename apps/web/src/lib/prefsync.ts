@@ -108,8 +108,10 @@ export function afterSave(state: SyncState, sent: Prefs, saved: ServerPrefs, loc
 
 type SyncStatus = "idle" | "syncing" | "offline" | "error";
 /** For Settings: whether preferences are saved to the account. */
-export const [syncStatus, setSyncStatus] = createSignal<SyncStatus>("idle");
-export const [syncError, setSyncError] = createSignal<string>();
+const [syncStatus, setSyncStatus] = createSignal<SyncStatus>("idle");
+const [syncError, setSyncError] = createSignal<string>();
+
+export { syncError, syncStatus };
 
 let user: number | undefined;
 let current: Promise<void> | undefined;

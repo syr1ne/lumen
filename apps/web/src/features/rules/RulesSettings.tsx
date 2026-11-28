@@ -18,7 +18,7 @@ import { RuleEditor } from "./RuleEditor";
 type ImportReport = { rules: unknown[]; errors: { index: number; name?: string | null; message: string }[] };
 
 /** "3 actions · new entries", "Off · 1 action · new entries". */
-export function ruleSummary(rule: Pick<Rule, "enabled" | "actions">): string {
+function ruleSummary(rule: Pick<Rule, "enabled" | "actions">): string {
   const what = t("rules.summary", { n: rule.actions.length });
   return rule.enabled ? what : t("rules.summary_off", { summary: what });
 }

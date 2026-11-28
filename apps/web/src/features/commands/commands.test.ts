@@ -125,7 +125,13 @@ describe("command registry", () => {
     const ran: string[] = [];
     const stop = installShortcuts(() => [{ keys: "mod+alt+s", run: () => ran.push("share") }]);
     try {
-      const e = new KeyboardEvent("keydown", { key: "ś", code: "KeyS", ctrlKey: true, altKey: true, bubbles: true });
+      const e = new KeyboardEvent("keydown", {
+        key: "ś",
+        code: "KeyS",
+        ctrlKey: true,
+        altKey: true,
+        bubbles: true,
+      });
       Object.defineProperty(e, "getModifierState", { value: (k: string) => k === "AltGraph" });
       document.body.dispatchEvent(e);
       expect(ran).toEqual([]);

@@ -26,7 +26,9 @@ export const [editing, setEditing] = createSignal<Editing>();
 /** The sidebar drawer on narrow screens. */
 export const [drawerOpen, setDrawerOpen] = createSignal(false);
 /** Entries that arrived live (the timeline counts those for the list on screen). */
-export const [arrivals, setArrivals] = createSignal<Arrival[]>([]);
+const [arrivals, setArrivals] = createSignal<Arrival[]>([]);
+
+export { arrivals };
 /** Notes an `entries_added` event (the last 200 are kept). */
 export function noteArrival(feedId: number, count: number): void {
   setArrivals((all) => [...all.slice(-199), { feedId, count, at: Date.now() }]);
