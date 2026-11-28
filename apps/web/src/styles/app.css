@@ -452,6 +452,45 @@ kbd {
   opacity: 0.7;
 }
 
+/* Rows that scroll sideways when their cells don't fit (the view strip, the
+   reader toolbar; components/ScrollHints.tsx). An edge with more beyond it
+   fades into a small chevron that slides the row. The chevrons are sticky
+   and take no room: they lie over the cells at the row's ends. */
+.scroll-hint {
+  position: sticky;
+  z-index: 1;
+  flex: none;
+  display: none;
+  place-items: center;
+  align-self: stretch;
+  width: 28px;
+  padding: 0;
+  border: 0;
+  color: var(--muted);
+  cursor: pointer;
+  transition: color var(--fast) var(--ease);
+}
+.scroll-hint[data-side="start"] {
+  inset-inline-start: 0;
+  margin-inline-end: -28px;
+  background: linear-gradient(to right, var(--bg) 45%, transparent);
+}
+.scroll-hint[data-side="end"] {
+  inset-inline-end: 0;
+  margin-inline-start: -28px;
+  background: linear-gradient(to left, var(--bg) 45%, transparent);
+}
+.scroll-hint[data-side="start"] .icon {
+  transform: rotate(180deg);
+}
+[data-more-start] > .scroll-hint[data-side="start"],
+[data-more-end] > .scroll-hint[data-side="end"] {
+  display: grid;
+}
+.scroll-hint:hover {
+  color: var(--fg);
+}
+
 /* Medium screens, or the "wide" layout: sidebar plus one pane (the reader
    replaces the timeline while an entry is open). */
 @media (max-width: 1100px) {
@@ -989,8 +1028,22 @@ kbd {
 }
 
 /* ── Reader ───────────────────────────────────────────────────────────────── */
+/* Every shown cell keeps its size; when they don't fit, the row scrolls
+   sideways (with the hints above) instead of squeezing them together. */
 .reader-tools {
   justify-content: space-between;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+.reader-tools::-webkit-scrollbar {
+  display: none;
+}
+.reader-tools > *,
+.tool-group > * {
+  flex: none;
+}
+.tool-group .cell {
+  white-space: nowrap;
 }
 .tool-group {
   display: flex;

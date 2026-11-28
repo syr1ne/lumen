@@ -5,6 +5,7 @@ import { A, useNavigate } from "@solidjs/router";
 import { type Accessor, createMemo, For, Show } from "solid-js";
 import { useFullLibrary, useLibrary } from "../../api/queries";
 import { Icon, type IconName } from "../../components/Icon";
+import { ScrollHint, scrollHints } from "../../components/ScrollHints";
 import { toast } from "../../components/Toasts";
 import { t } from "../../i18n";
 import { offline } from "../../lib/offline/network";
@@ -91,7 +92,8 @@ export function TabStrip(props: { state: ReaderState }) {
   );
   const categories = () => visibleCategories();
   return (
-    <nav class="view-strip" aria-label={t("nav.tabs")}>
+    <nav class="view-strip" aria-label={t("nav.tabs")} ref={scrollHints}>
+      <ScrollHint side="start" />
       <TabCell
         tab="all"
         active={props.state.tab()}
@@ -147,6 +149,7 @@ export function TabStrip(props: { state: ReaderState }) {
           <Icon name="unlock" size={16} />
         </button>
       </Show>
+      <ScrollHint side="end" />
     </nav>
   );
 }
