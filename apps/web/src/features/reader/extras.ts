@@ -1,6 +1,7 @@
 // The reader's helpers that don't need a component: the table of contents,
 // find in article, the external-link check, the selection toolbar's
-// placement and the text it copies, and the attachment list's facts.
+// placement and the text it copies, the attachment list's facts, and which
+// keys the focused control keeps (quick look, the lightbox).
 
 // ── Table of contents ────────────────────────────────────────────────────
 
@@ -253,4 +254,19 @@ export function humanSize(bytes: number): string {
   if (bytes < 1_000_000) return `${Math.round(bytes / 1e3)} KB`;
   if (bytes < 1_000_000_000) return `${(bytes / 1e6).toFixed(1)} MB`;
   return `${(bytes / 1e9).toFixed(2)} GB`;
+}
+
+// ── Keys in windows over the list ───────────────────────────────────────
+
+/**
+ * Whether the focused element keeps `key` from a window's own shortcuts
+ * (quick look's and the lightbox's arrows, j / k, Space): a video or audio
+ * player's controls take every key, text fields too, and Space or Enter on
+ * a button or link presses it.
+ */
+export function focusOwnsKey(target: EventTarget | null, key: string): boolean {
+  if (!(target instanceof Element)) return false;
+  if (target instanceof HTMLMediaElement) return true;
+  if (target.closest("input, textarea, select, [contenteditable]:not([contenteditable=false])")) return true;
+  return (key === " " || key === "Enter") && !!target.closest("button, a[href], summary");
 }

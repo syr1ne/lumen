@@ -10,6 +10,7 @@ import {
   currentHeading,
   fileName,
   findRanges,
+  focusOwnsKey,
   hostOf,
   humanSize,
   markdownLink,
@@ -286,5 +287,21 @@ describe("toolbar cells hidden by default", () => {
     expect(hidden.shown).toBeUndefined();
     // Ordinary cells don't collect a `shown` list.
     expect(toggleCell(toggleCell(none, "a", false), "a", true, ["b"])).toEqual(none);
+  });
+});
+
+describe("focusOwnsKey", () => {
+  it("leaves media controls and text fields their keys, and Space / Enter to buttons", () => {
+    const root = html(
+      '<video></video><input><button>b</button><a href="https://x.example">a</a><div tabindex="-1">d</div>',
+    );
+    const [video, input, button, link, div] = [...root.children];
+    expect(focusOwnsKey(video ?? null, "ArrowRight")).toBe(true);
+    expect(focusOwnsKey(input ?? null, "j")).toBe(true);
+    expect(focusOwnsKey(button ?? null, " ")).toBe(true);
+    expect(focusOwnsKey(link ?? null, "Enter")).toBe(true);
+    expect(focusOwnsKey(button ?? null, "ArrowRight")).toBe(false);
+    expect(focusOwnsKey(div ?? null, " ")).toBe(false);
+    expect(focusOwnsKey(null, " ")).toBe(false);
   });
 });
