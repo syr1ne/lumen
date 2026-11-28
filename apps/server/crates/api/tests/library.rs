@@ -641,3 +641,264 @@ async fn refetch_queues_a_reported_job_and_is_rate_limited(pool: sqlx::PgPool) {
     assert_eq!(r.status, StatusCode::TOO_MANY_REQUESTS);
     assert_eq!(r.body["error"], "rate_limited");
 }
+
+/// Another account's subscriptions, folders, entries, highlights, rules,
+/// sessions and push devices can't be read or changed by id, used as a
+/// folder or a rule's scope, or swept up by bulk changes and undo: each is
+/// "not found" or refused, and stays as it was.
+#[sqlx::test(migrator = "lumen_store::MIGRATOR")]
+async fn ids_from_another_account_reach_nothing(pool: sqlx::PgPool) {
+    let c = Client::new(pool);
+    let (a, b) = c.two_users().await;
+    // A's things.
+    let folder = c.folder(&a, "Mine", None).await;
+    let sub = c
+        .follow(
+            &a,
+            "https://a-only.example/feed",
+            json!({"folder_id": folder}),
+        )
+        .await;
+    let sub_id = sub["id"].as_i64().unwrap();
+    let feed_id = sub["feed_id"].as_i64().unwrap();
+    let entry = c
+        .store
+        .insert_entries(
+            feed_id,
+            &[NewEntry {
+                guid: "a1".into(),
+                dedupe_hash: "a1".into(),
+                title: Some("A's story".into()),
+                ..Default::default()
+            }],
+        )
+        .await
+        .unwrap()[0];
+    let r = c
+        .send(
+            "POST",
+            &format!("/api/v1/entries/{entry}/highlights"),
+            &a,
+            Some(json!({"quote": "story", "start_offset": 0, "end_offset": 5, "note": "a's note"})),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::CREATED, "{:?}", r.body);
+    let highlight = r.body["id"].as_i64().unwrap();
+    let r = c
+        .send(
+            "POST",
+            "/api/v1/rules",
+            &a,
+            Some(json!({"name": "A's rule", "actions": [{"type": "star"}]})),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::CREATED, "{:?}", r.body);
+    let rule = r.body["id"].as_i64().unwrap();
+    let a_session = c.send("GET", "/api/v1/auth/session", &a, None).await.body["session_id"]
+        .as_i64()
+        .unwrap();
+
+    // B's own folder and feed, for moves.
+    let b_folder = c.folder(&b, "Theirs", None).await;
+    let b_sub = c.follow(&b, "https://b-only.example/feed", json!({})).await["id"]
+        .as_i64()
+        .unwrap();
+
+    let refused = |r: &Reply| {
+        matches!(
+            r.status,
+            StatusCode::NOT_FOUND | StatusCode::UNPROCESSABLE_ENTITY | StatusCode::FORBIDDEN
+        )
+    };
+    for (method, path, body) in [
+        (
+            "PATCH",
+            format!("/api/v1/subscriptions/{sub_id}"),
+            Some(json!({"title": "x"})),
+        ),
+        ("DELETE", format!("/api/v1/subscriptions/{sub_id}"), None),
+        (
+            "POST",
+            format!("/api/v1/subscriptions/{sub_id}/refresh"),
+            None,
+        ),
+        (
+            "PATCH",
+            format!("/api/v1/folders/{folder}"),
+            Some(json!({"name": "x"})),
+        ),
+        ("DELETE", format!("/api/v1/folders/{folder}"), None),
+        ("GET", format!("/api/v1/entries/{entry}"), None),
+        ("GET", format!("/api/v1/entries/{entry}/highlights"), None),
+        ("GET", format!("/api/v1/entries/{entry}/playback"), None),
+        (
+            "PUT",
+            format!("/api/v1/entries/{entry}/playback"),
+            Some(json!({"position_secs": 3})),
+        ),
+        ("POST", format!("/api/v1/entries/{entry}/fulltext"), None),
+        (
+            "POST",
+            format!("/api/v1/entries/{entry}/highlights"),
+            Some(json!({"quote": "story", "start_offset": 0, "end_offset": 5})),
+        ),
+        (
+            "PATCH",
+            format!("/api/v1/highlights/{highlight}"),
+            Some(json!({"note": "x"})),
+        ),
+        ("DELETE", format!("/api/v1/highlights/{highlight}"), None),
+        ("GET", format!("/api/v1/rules/{rule}"), None),
+        (
+            "PUT",
+            format!("/api/v1/rules/{rule}"),
+            Some(json!({"name": "x", "actions": [{"type": "star"}]})),
+        ),
+        ("DELETE", format!("/api/v1/rules/{rule}"), None),
+        ("POST", format!("/api/v1/rules/{rule}/run"), None),
+        (
+            "POST",
+            "/api/v1/rules/test".to_owned(),
+            Some(json!({"entry_id": entry})),
+        ),
+        (
+            "POST",
+            "/api/v1/rules".to_owned(),
+            Some(
+                json!({"name": "x", "scope": {"kind": "folder", "id": folder},
+                        "actions": [{"type": "star"}]}),
+            ),
+        ),
+        (
+            "DELETE",
+            format!("/api/v1/account/sessions/{a_session}"),
+            None,
+        ),
+        (
+            "POST",
+            "/api/v1/folders".to_owned(),
+            Some(json!({"name": "x", "parent_id": folder})),
+        ),
+        (
+            "PATCH",
+            format!("/api/v1/folders/{b_folder}"),
+            Some(json!({"parent_id": folder})),
+        ),
+        (
+            "PATCH",
+            format!("/api/v1/subscriptions/{b_sub}"),
+            Some(json!({"folder_id": folder})),
+        ),
+        (
+            "POST",
+            "/api/v1/subscriptions".to_owned(),
+            Some(json!({"url": "https://new.example/feed", "folder_id": folder})),
+        ),
+        (
+            "POST",
+            "/api/v1/subscriptions/bulk".to_owned(),
+            Some(json!({"ids": [sub_id], "action": {"op": "unsubscribe"}})),
+        ),
+        (
+            "POST",
+            "/api/v1/subscriptions/bulk".to_owned(),
+            Some(json!({"ids": [b_sub], "action": {"op": "move", "folder_id": folder}})),
+        ),
+        (
+            "POST",
+            "/api/v1/refresh".to_owned(),
+            Some(json!({"folder_id": folder})),
+        ),
+        ("GET", format!("/api/v1/opml?folder={folder}"), None),
+    ] {
+        let r = c.send(method, &path, &b, body).await;
+        assert!(refused(&r), "{method} {path}: {} {:?}", r.status, r.body);
+        let text = r.body.to_string();
+        assert!(
+            !text.contains("a's note") && !text.contains("A's story"),
+            "{method} {path}"
+        );
+    }
+
+    // State changes and marks skip what B can't see.
+    let r = c
+        .send(
+            "POST",
+            "/api/v1/entries/state",
+            &b,
+            Some(json!({"ids": [entry], "starred": true, "hidden": true})),
+        )
+        .await;
+    assert_eq!(r.body["ids"], json!([]));
+    let r = c
+        .send(
+            "POST",
+            "/api/v1/playback/import",
+            &b,
+            Some(json!({"items": [{"entry_id": entry, "position_secs": 3}]})),
+        )
+        .await;
+    assert_eq!(r.body["imported"], 0);
+    let r = c
+        .send(
+            "POST",
+            "/api/v1/entries/mark-read",
+            &b,
+            Some(json!({"scope": "feed", "id": feed_id})),
+        )
+        .await;
+    assert_eq!(r.body["count"], 0);
+    // Undo can't move A's subscription into a folder B restores.
+    let r = c
+        .send(
+            "POST",
+            "/api/v1/folders/restore",
+            &b,
+            Some(json!({"folders": [{"id": 1, "name": "R"}],
+                        "subscriptions": [{"subscription_id": sub_id, "folder_id": 1}]})),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::CREATED, "{:?}", r.body);
+
+    // A's things are as they were.
+    let lib = c.library(&a).await;
+    assert_eq!(subs(&lib).len(), 1);
+    assert_eq!(subs(&lib)[0]["folder_id"], folder);
+    assert!(subs(&lib)[0]["custom_title"].is_null());
+    assert_eq!(lib["folders"][0]["name"], "Mine");
+    let e = c
+        .send("GET", &format!("/api/v1/entries/{entry}"), &a, None)
+        .await;
+    assert!(e.body["starred_at"].is_null() && e.body["hidden_at"].is_null());
+    let h = c
+        .send(
+            "GET",
+            &format!("/api/v1/entries/{entry}/highlights"),
+            &a,
+            None,
+        )
+        .await;
+    assert_eq!(h.body["items"][0]["note"], "a's note");
+    let r = c
+        .send("GET", &format!("/api/v1/rules/{rule}"), &a, None)
+        .await;
+    assert_eq!(r.body["name"], "A's rule");
+    assert_eq!(
+        c.send("GET", "/api/v1/auth/session", &a, None).await.status,
+        StatusCode::OK
+    );
+    // And B's lists hold none of it.
+    for path in [
+        "/api/v1/entries",
+        "/api/v1/highlights",
+        "/api/v1/rules",
+        "/api/v1/playback",
+    ] {
+        let r = c.send("GET", path, &b, None).await;
+        let text = r.body.to_string();
+        assert!(
+            !text.contains("A's story") && !text.contains("a's note"),
+            "{path}: {text}"
+        );
+    }
+}
