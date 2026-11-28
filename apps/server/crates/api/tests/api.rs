@@ -982,3 +982,143 @@ async fn discovery_goes_through_the_ssrf_guard(pool: sqlx::PgPool) {
         );
     }
 }
+
+/// Every `/api/` answer is safe to open directly (no scripts, no framing, no
+/// sniffing), and every error is the JSON error body, also the ones Axum
+/// writes before a handler runs.
+#[sqlx::test(migrator = "lumen_store::MIGRATOR")]
+async fn errors_are_json_and_answers_carry_safe_headers(pool: sqlx::PgPool) {
+    let c = Client::new(pool);
+    let me = c.signup("me@example.com", json!({})).await.cookie.unwrap();
+
+    let raw = |method: &str, path: &str, auth: bool, ctype: Option<&str>, body: Vec<u8>| {
+        let mut req = Request::builder()
+            .method(method)
+            .uri(path)
+            .header("sec-fetch-site", "same-origin");
+        if auth {
+            req = req.header(header::COOKIE, &me);
+        }
+        if let Some(t) = ctype {
+            req = req.header(header::CONTENT_TYPE, t);
+        }
+        let req = req.body(Body::from(body)).unwrap();
+        let app = c.app.clone();
+        async move {
+            let resp = app.oneshot(req).await.unwrap();
+            let (parts, body) = resp.into_parts();
+            let bytes = body.collect().await.unwrap().to_bytes();
+            (
+                parts,
+                serde_json::from_slice::<Value>(&bytes).unwrap_or(Value::Null),
+            )
+        }
+    };
+
+    for (method, path, auth, ctype, body, status, code) in [
+        // Not JSON at all, and JSON of the wrong shape.
+        (
+            "POST",
+            "/api/v1/auth/login",
+            false,
+            Some("application/json"),
+            b"{".to_vec(),
+            StatusCode::BAD_REQUEST,
+            "bad_request",
+        ),
+        (
+            "POST",
+            "/api/v1/auth/login",
+            false,
+            Some("application/json"),
+            b"{}".to_vec(),
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "invalid",
+        ),
+        (
+            "POST",
+            "/api/v1/auth/login",
+            false,
+            Some("text/plain"),
+            b"{}".to_vec(),
+            StatusCode::UNSUPPORTED_MEDIA_TYPE,
+            "unsupported_media_type",
+        ),
+        // A path id that isn't a number; a method the route doesn't take.
+        (
+            "GET",
+            "/api/v1/entries/abc",
+            true,
+            None,
+            vec![],
+            StatusCode::BAD_REQUEST,
+            "bad_request",
+        ),
+        (
+            "DELETE",
+            "/api/v1/library",
+            true,
+            None,
+            vec![],
+            StatusCode::METHOD_NOT_ALLOWED,
+            "method_not_allowed",
+        ),
+        // Over the body limit.
+        (
+            "POST",
+            "/api/v1/entries/state",
+            true,
+            Some("application/json"),
+            vec![b' '; lumen_api::BODY_LIMIT + 1],
+            StatusCode::PAYLOAD_TOO_LARGE,
+            "too_large",
+        ),
+        // Ours already: unknown routes and signed-out requests.
+        (
+            "GET",
+            "/api/v1/nowhere",
+            true,
+            None,
+            vec![],
+            StatusCode::NOT_FOUND,
+            "not_found",
+        ),
+        (
+            "GET",
+            "/api/v1/library",
+            false,
+            None,
+            vec![],
+            StatusCode::UNAUTHORIZED,
+            "unauthorized",
+        ),
+    ] {
+        let (parts, json) = raw(method, path, auth, ctype, body).await;
+        assert_eq!(parts.status, status, "{method} {path}: {json}");
+        assert_eq!(json["error"], code, "{method} {path}: {json}");
+        assert!(
+            json["message"].as_str().is_some_and(|m| !m.is_empty()),
+            "{json}"
+        );
+        assert_eq!(
+            parts.headers[header::CONTENT_SECURITY_POLICY],
+            lumen_api::API_CSP,
+            "{method} {path}"
+        );
+        assert_eq!(parts.headers[header::X_CONTENT_TYPE_OPTIONS], "nosniff");
+    }
+    // 405 still says which methods work.
+    let (parts, _) = raw("DELETE", "/api/v1/library", true, None, vec![]).await;
+    assert!(parts.headers.contains_key(header::ALLOW));
+    // Success answers carry the headers too.
+    let (parts, _) = raw("GET", "/api/v1/library", true, None, vec![]).await;
+    assert_eq!(parts.status, StatusCode::OK);
+    assert_eq!(
+        parts.headers[header::CONTENT_SECURITY_POLICY],
+        lumen_api::API_CSP
+    );
+    // A doubled slash doesn't slip past the sign-in check to a route.
+    let (parts, json) = raw("GET", "//api/v1/library", false, None, vec![]).await;
+    assert_ne!(parts.status, StatusCode::OK, "{json}");
+    assert!(json.get("folders").is_none());
+}

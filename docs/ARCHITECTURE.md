@@ -70,6 +70,11 @@ One Cargo workspace, five crates, layered so each knows only the ones below:
   (`Sec-Fetch-Site`, else `Origin` against `Host`).
 - **Apps** (desktop, later mobile) sign in with a `device_name` and get a
   bearer token instead. Tokens last until revoked in Settings.
+- Every error is `{ "error": code, "message": text }` JSON, also the ones
+  Axum writes before a handler runs (a malformed body, a path id that isn't
+  a number, a body over the limit). Every `/api/` answer carries
+  `Content-Security-Policy: default-src 'none'; frame-ancestors 'none';
+  sandbox` (unless it sets its own, as the image proxy does) and `nosniff`.
 - Only SHA-256 hashes of session tokens and invite codes are stored. Passwords
   use Argon2id, a few hashes at a time server-wide (each takes 19 MiB).
   Failed sign-ins are limited per address and per email, and sign-ups per
