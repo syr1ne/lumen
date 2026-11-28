@@ -630,6 +630,10 @@ kbd {
     visibility: visible;
     transition: transform var(--slow) var(--ease);
   }
+  /* The pixel dissolve brings the drawer in and takes it away instead (lib/boxyWave). */
+  .reader-layout[data-dissolve] > .sidebar {
+    transition: none;
+  }
   .reader-layout[data-drawer] .drawer-scrim {
     display: block;
     position: fixed;
@@ -1205,11 +1209,11 @@ kbd {
   animation: rise var(--slow) var(--ease);
 }
 /* The pixel dissolve (lib/boxyWave) brings these in; their own entrance
-   would move them out from under its blocks. */
-.dialog.waving[open],
-.lightbox.waving[open],
-.toast.waving {
-  animation: none;
+   would move them out from under its blocks. Whatever their own rule is
+   (`.menu[data-placed]`, `.expanded-player[open]`…), this wins. */
+.waving {
+  /* biome-ignore lint/complexity/noImportantStyles: must beat each element's own entrance rule, whatever its specificity. */
+  animation: none !important;
 }
 .dialog::backdrop {
   background: var(--scrim);

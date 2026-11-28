@@ -11,7 +11,7 @@ import { isDesktop } from "../../api/transport";
 import { Icon } from "../../components/Icon";
 import { toastError } from "../../components/Toasts";
 import { t } from "../../i18n";
-import { boxyWave, waveEnabled } from "../../lib/boxyWave";
+import { boxyWave, WAVES, waveTrigger } from "../../lib/boxyWave";
 import { safeUrl } from "../../lib/html";
 import { autoplayVideo } from "../../lib/prefs";
 import { uiZoom } from "../../lib/uiZoom";
@@ -57,17 +57,18 @@ export default function Lightbox(props: { onOpenEntry: (id: number) => void; onS
   // longer than dialogs: it fills the window.
   onMount(() => {
     if (!dialog || dialog.open) return;
-    const waving = waveEnabled();
-    dialog.classList.toggle("waving", waving);
+    const run = waveTrigger("viewer");
+    dialog.classList.toggle("waving", run.animate);
     dialog.showModal();
-    if (waving) void boxyWave(dialog, "appear", { duration: 460, blockSize: 12 });
+    if (run.animate) void boxyWave(dialog, "appear", { ...WAVES.viewerIn, signal: run.signal });
   });
   // Closed from elsewhere (or unmounted): close the dialog so focus goes
   // back. Cleanups run before Solid removes the nodes, so the dissolve can
   // still capture it.
   onCleanup(() => {
     if (!dialog?.open) return;
-    void boxyWave(dialog, "disappear", { duration: 420, blockSize: 12 });
+    const run = waveTrigger("viewer");
+    if (run.animate) void boxyWave(dialog, "disappear", { ...WAVES.viewerOut, signal: run.signal });
     dialog.close();
   });
   // Each slide opens fitted, and counts as seen.

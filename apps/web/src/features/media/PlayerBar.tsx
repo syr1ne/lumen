@@ -1,6 +1,8 @@
-import { lazy, Show } from "solid-js";
+import { createMemo, lazy, Show } from "solid-js";
 import { Icon } from "../../components/Icon";
 import { t } from "../../i18n";
+import { WAVES } from "../../lib/boxyWave";
+import { createPresence } from "../../lib/boxyWave/solid";
 import { safeUrl } from "../../lib/html";
 import { skipBack, skipForward } from "../../lib/prefs";
 import { clock, imageSrc } from "./media";
@@ -171,11 +173,22 @@ export function Artwork(props: { src?: string | undefined; class: string }) {
 
 /** The podcast player, docked under the panes while an episode is loaded. */
 export function PlayerBar(props: { onOpenEntry: (id: number) => void }) {
+  // The bar is a row of the layout (the panes shrink for it): it stays in
+  // place, showing the last episode, until its ash is gone.
+  const bar = createPresence(() => episode() !== undefined, "player-bar", WAVES.quick);
+  const shownEpisode = createMemo<ReturnType<typeof episode>>(
+    (last) => episode() ?? (bar.closing() ? last : undefined),
+  );
   return (
-    <Show when={episode()}>
+    <Show when={bar.shown() && shownEpisode()}>
       {(ep) => (
         <>
-          <section class="player-bar" classList={{ failed: failed() }} aria-label={t("player.label")}>
+          <section
+            ref={bar.ref}
+            class="player-bar"
+            classList={{ failed: failed() }}
+            aria-label={t("player.label")}
+          >
             <Transport />
             <button
               type="button"
@@ -214,7 +227,7 @@ export function PlayerBar(props: { onOpenEntry: (id: number) => void }) {
               </button>
             </div>
           </section>
-          <Show when={expanded()}>
+          <Show when={expanded() && episode()}>
             <ExpandedPlayer onOpenEntry={props.onOpenEntry} />
           </Show>
         </>

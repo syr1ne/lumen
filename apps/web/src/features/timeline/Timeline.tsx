@@ -2,6 +2,7 @@ import { useNavigate } from "@solidjs/router";
 import { createInfiniteQuery, useQueryClient } from "@tanstack/solid-query";
 import { createVirtualizer } from "@tanstack/solid-virtual";
 import {
+  createComputed,
   createEffect,
   createMemo,
   createSignal,
@@ -23,6 +24,8 @@ import { menuTrigger } from "../../components/Menu";
 import { Spinner } from "../../components/Spinner";
 import { toastError } from "../../components/Toasts";
 import { locale, t } from "../../i18n";
+import { WAVES } from "../../lib/boxyWave";
+import { createPresence, swapWave } from "../../lib/boxyWave/solid";
 import { errorText } from "../../lib/errors";
 import {
   groupByDate,
@@ -228,6 +231,22 @@ export function Timeline(props: {
       void query.fetchNextPage();
     }
   });
+  // Another list (tab, category, feed, folder): the old rows leave as ash
+  // while the new ones settle in the same box. Not for searching, filters,
+  // new entries or marking read: only when the list itself changes. A
+  // computed, so it runs before the page shows the new list.
+  createComputed(
+    on(
+      () => JSON.stringify(scope()),
+      () =>
+        swapWave(scroller, "timeline", WAVES.quick, {
+          ready: () =>
+            !query.isPending && (entries().length === 0 || !!scroller?.querySelector(".virtual-row")),
+          endOnInput: true,
+        }),
+      { defer: true },
+    ),
+  );
   // Back to the top when the scope changes.
   createEffect(
     on(
@@ -342,6 +361,12 @@ export function Timeline(props: {
   // A new account's empty list holds the welcome hints until they're dismissed.
   const firstRun = () =>
     !welcomeDone() && !isHiddenScope(scope()) && visible.data?.subscriptions.length === 0;
+  // It fills the list: in place until its ash is gone, then the empty list's text.
+  const welcome = createPresence(
+    () => query.isSuccess && entries().length === 0 && firstRun(),
+    "welcome",
+    WAVES.large,
+  );
 
   return (
     <section class="timeline" aria-label={t("timeline.label")}>
@@ -451,10 +476,10 @@ export function Timeline(props: {
             </button>
           </div>
         </Show>
-        <Show when={query.isSuccess && entries().length === 0 && firstRun()}>
-          <WelcomePanel />
+        <Show when={welcome.shown()}>
+          <WelcomePanel ref={welcome.ref} />
         </Show>
-        <Show when={query.isSuccess && entries().length === 0 && !firstRun()}>
+        <Show when={query.isSuccess && entries().length === 0 && !firstRun() && !welcome.shown()}>
           <div class="pane-center muted">
             <p>
               {emptyText(props.state, !isHiddenScope(scope()) && visible.data?.subscriptions.length === 0)}

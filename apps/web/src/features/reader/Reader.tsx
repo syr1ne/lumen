@@ -9,7 +9,8 @@ import { ScrollHint, scrollHints } from "../../components/ScrollHints";
 import { Spinner } from "../../components/Spinner";
 import { toast, toastError } from "../../components/Toasts";
 import { t } from "../../i18n";
-import { boxyWave, waveEnabled } from "../../lib/boxyWave";
+import { boxyWave, isWaving, WAVES, waveEnabled, waveTrigger } from "../../lib/boxyWave";
+import { createPresence } from "../../lib/boxyWave/solid";
 import { errorText } from "../../lib/errors";
 import { safeUrl, textParagraph } from "../../lib/html";
 import { autoHideToolbar, inlineStyles, markReadOnOpen } from "../../lib/prefs";
@@ -70,6 +71,8 @@ export function Reader(props: { state: ReaderState; step: (delta: number) => voi
   const [findOpen, setFindOpen] = createSignal(false);
   const [findFocus, setFindFocus] = createSignal(0);
   const [barHidden, setBarHidden] = createSignal(false);
+  // The find bar pushes the article down: it stays in place until its ash is gone.
+  const findBar = createPresence(() => findOpen() && !!query.data, "find-bar", WAVES.quickSmall);
   const leadTools = createMemo(() => shownTools().filter((id) => WIDE.has(id)));
   const iconTools = createMemo(() => shownTools().filter((id) => !WIDE.has(id)));
   // Full text: shown instead of the feed's text once fetched; per opening.
@@ -187,7 +190,8 @@ export function Reader(props: { state: ReaderState; step: (delta: number) => voi
   );
 
   // An opened article comes in with the pixel dissolve (lib/boxyWave). Any
-  // scroll, key or tap shows it at once: reading comes first.
+  // scroll, key or tap shows it at once: reading comes first. Articles
+  // opened in quick succession (j j j) show at once.
   createEffect(
     on(openId, (id) => {
       if (id === undefined || !waveEnabled()) return;
@@ -195,10 +199,14 @@ export function Reader(props: { state: ReaderState; step: (delta: number) => voi
       queueMicrotask(() => {
         const el = article();
         if (!el?.isConnected || openId() !== id) return;
+        const run = waveTrigger("article");
+        // The narrow layout's pane switch already brings the whole reader in.
+        if (!run.animate || isWaving(el)) return;
         const stop = new AbortController();
+        run.signal.addEventListener("abort", () => stop.abort(), { once: true });
         for (const type of ["wheel", "touchstart", "pointerdown", "keydown"])
           addEventListener(type, () => stop.abort(), { capture: true, passive: true, signal: stop.signal });
-        void boxyWave(el, "appear", { duration: 420, signal: stop.signal }).finally(() => stop.abort());
+        void boxyWave(el, "appear", { ...WAVES.article, signal: stop.signal }).finally(() => stop.abort());
       });
     }),
   );
@@ -380,8 +388,9 @@ export function Reader(props: { state: ReaderState; step: (delta: number) => voi
           </Show>
           <ScrollHint side="end" />
         </header>
-        <Show when={findOpen() && query.data}>
+        <Show when={findBar.shown()}>
           <FindBar
+            ref={findBar.ref}
             root={body}
             scroller={scroller}
             version={html}

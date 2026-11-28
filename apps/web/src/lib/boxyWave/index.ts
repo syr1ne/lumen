@@ -13,8 +13,14 @@
 //   resolves (its styles are put back just before).
 // - A second call for the same element, the signal, a hidden page or an
 //   error ends the running one at once.
+// - `detached` disappears draw the element's look from the capture alone and
+//   leave the element be: its content is being replaced in the same box (a
+//   list swap), and an 'appear' on it may run at the same time.
+// - Call sites take their timing from WAVES and go through waveTrigger(),
+//   which applies the rapid-switch rule (calm.ts) per area.
 
 import { pixelDissolve, reduceMotion } from "../prefs";
+import { createCalm } from "./calm";
 import { captureBlocks, parseColor } from "./capture";
 import {
   ALPHA_LEVELS,
@@ -47,10 +53,35 @@ export interface BoxyWaveOptions {
   colorMode?: ColorMode | undefined;
   /** Ends the animation at once (the element shows as it is). */
   signal?: AbortSignal | undefined;
+  /**
+   * 'disappear' only: the element's content is being replaced, not removed.
+   * Everything is drawn from the capture, the element is left alone, and
+   * other waves on it (the new content's 'appear') don't end this one.
+   */
+  detached?: boolean | undefined;
 }
 
 const DEFAULT_BLOCK = 10;
 const DEFAULT_DURATION = 480;
+
+/**
+ * Every call site's timing, in one place. Frequent areas are short; big,
+ * rare ones (dialogs, the viewer, an opened article) take longer.
+ */
+export const WAVES = {
+  /** List swaps, Settings sections, menus, small bars, folders, the palette, narrow panes. */
+  quick: { duration: 250 },
+  /** Small bars and menus: a little finer, they are small. */
+  quickSmall: { duration: 250, blockSize: 8 },
+  dialogIn: { duration: 360 },
+  dialogOut: { duration: 320 },
+  viewerIn: { duration: 460, blockSize: 12 },
+  viewerOut: { duration: 420, blockSize: 12 },
+  article: { duration: 420 },
+  toast: { duration: 400, blockSize: 8 },
+  /** The full-screen player and the welcome panel. */
+  large: { duration: 400 },
+} as const satisfies Record<string, BoxyWaveOptions>;
 
 const reducedQuery =
   typeof matchMedia === "function" ? matchMedia("(prefers-reduced-motion: reduce)") : undefined;
@@ -67,6 +98,36 @@ export function waveEnabled(): boolean {
 }
 
 const running = new Map<Element, () => void>();
+/** Detached disappears (not keyed by their element). */
+const detachedRuns = new Set<() => void>();
+
+/** Whether a wave runs on `el` or one of its ancestors (so a nested one can stay out). */
+export function isWaving(el: Element | null | undefined): boolean {
+  for (let node = el; node; node = node.parentElement) if (running.has(node)) return true;
+  return false;
+}
+
+const calm = createCalm(() => performance.now());
+const areaRuns = new Map<string, AbortController>();
+
+/**
+ * A trigger for area `key` (a list, the menu, a bar…): ends whatever still
+ * runs there and says whether this one may animate: the setting and reduced
+ * motion allow it, and the area has been quiet for RAPID_MS (otherwise it
+ * shows at once). Pass `signal` to the area's boxyWave calls.
+ */
+export function waveTrigger(key: string): { animate: boolean; signal: AbortSignal; end: () => void } {
+  areaRuns.get(key)?.abort();
+  const run = new AbortController();
+  areaRuns.set(key, run);
+  const quiet = calm(key);
+  return { animate: quiet && waveEnabled(), signal: run.signal, end: () => run.abort() };
+}
+
+/** Ends whatever runs in area `key` at once (the area shows its final state). */
+export function endArea(key: string): void {
+  areaRuns.get(key)?.abort();
+}
 
 let listening = false;
 /** A hidden page gets no frames: end everything so nothing stays half done. */
@@ -74,7 +135,7 @@ function listen() {
   if (listening) return;
   listening = true;
   const endAll = () => {
-    for (const end of [...running.values()]) end();
+    for (const end of [...running.values(), ...detachedRuns]) end();
   };
   addEventListener("pagehide", endAll);
   document.addEventListener("visibilitychange", () => {
@@ -152,7 +213,8 @@ function styleSaver(el: HTMLElement, names: string[]) {
  * motion is off).
  */
 export function boxyWave(el: HTMLElement, mode: WaveMode, options: BoxyWaveOptions = {}): Promise<void> {
-  running.get(el)?.();
+  const detached = mode === "disappear" && !!options.detached;
+  if (!detached) running.get(el)?.();
   if (!waveEnabled() || options.signal?.aborted) return Promise.resolve();
   return new Promise<void>((resolve) => {
     let ended = false;
@@ -160,7 +222,7 @@ export function boxyWave(el: HTMLElement, mode: WaveMode, options: BoxyWaveOptio
     const end = () => {
       if (ended) return;
       ended = true;
-      if (running.get(el) === end) running.delete(el);
+      if (!detached && running.get(el) === end) running.delete(el);
       for (const c of cleanups.reverse()) {
         try {
           c();
@@ -202,7 +264,10 @@ function run(
   const colorMode = options.colorMode ?? "bw-hint";
   const duration = Math.max(50, options.duration ?? DEFAULT_DURATION);
 
+  const t0 = performance.now();
   const cap = captureBlocks(el, area, grid, dpr, colorMode);
+  // For the performance notes (docs/PERFORMANCE.md): read with performance.getEntriesByName.
+  performance.measure?.("boxyWave:capture", { start: t0 });
 
   const rng = Math.random;
   const wave = pickWave(rng);
@@ -284,7 +349,8 @@ function run(
 
   // Where blocks aren't drawn the element shows itself, masked to those blocks.
   const pre = masks();
-  let crisp = pre !== null;
+  const detached = mode === "disappear" && !!options.detached;
+  let crisp = pre !== null && !detached;
   const maskProps = ["image", "position", "size", "repeat"].map((p) => `${pre ?? ""}mask-${p}`);
   const restore = styleSaver(el, [...maskProps, "opacity", "visibility"]);
   cleanups.push(restore);
@@ -308,7 +374,7 @@ function run(
   }
   // Without masks the element hides for the whole run (opacity keeps it clickable).
   if (!crisp && mode === "appear") el.style.setProperty("opacity", "0", "important");
-  if (!crisp && mode === "disappear") el.style.setProperty("visibility", "hidden", "important");
+  if (!crisp && mode === "disappear" && !detached) el.style.setProperty("visibility", "hidden", "important");
   /** Whether the element is still on screen to show its own pixels. */
   const stillShown = () => el.isConnected && el.getClientRects().length > 0;
 
@@ -416,7 +482,9 @@ function run(
     }
   };
 
-  running.set(el, end);
+  if (!detached) running.set(el, end);
+  else detachedRuns.add(end);
+  cleanups.push(() => detachedRuns.delete(end));
   listen();
   const timer = setTimeout(end, duration + 1000);
   const onAbort = () => end();
@@ -429,7 +497,7 @@ function run(
 
   // The first frame now, so no frame shows neither the element nor the blocks.
   draw(0);
-  if (mode === "disappear") {
+  if (mode === "disappear" && !detached) {
     // Whether the caller removes the element is known once its code has run.
     queueMicrotask(() => {
       if (!crisp || stillShown()) return;

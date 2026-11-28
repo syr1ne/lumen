@@ -6,6 +6,8 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 const seen: { mode: string; text: string; open: boolean }[] = [];
 vi.mock("../lib/boxyWave", () => ({
   waveEnabled: () => true,
+  waveTrigger: () => ({ animate: true, signal: new AbortController().signal, end: () => {} }),
+  WAVES: { quick: {}, dialogIn: {}, dialogOut: {} },
   boxyWave: (el: HTMLDialogElement, mode: string) => {
     seen.push({ mode, text: el.textContent ?? "", open: el.open });
     return Promise.resolve();

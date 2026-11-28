@@ -44,6 +44,22 @@ export function makeQueryClient(): QueryClient {
   return client;
 }
 
+/** Every path the reader (sidebar, list, article) shows. */
+const READER_PATHS = [
+  "/",
+  "/feed/:feedId",
+  "/folder/:folderId",
+  "/view/:view",
+  "/hidden",
+  "/hidden/feed/:feedId",
+  "/hidden/folder/:folderId",
+  "/hidden/view/:view",
+  "/starred",
+  "/later",
+  "/history",
+  "/highlights",
+];
+
 function Signed(props: RouteSectionProps) {
   return (
     <NeedsServer>
@@ -173,19 +189,10 @@ export function App(props: { client?: QueryClient }) {
           <Route path="/login" component={GuardedSignIn} />
           <Route path="/signup" component={GuardedSignUp} />
           <Route path="/" component={Signed}>
-            <Route path="/" component={ReaderLayout} />
-            <Route path="/feed/:feedId" component={ReaderLayout} />
-            <Route path="/folder/:folderId" component={ReaderLayout} />
-            <Route path="/view/:view" component={ReaderLayout} />
-            {/* The Hidden tab (hidden feeds, while unlocked). */}
-            <Route path="/hidden" component={ReaderLayout} />
-            <Route path="/hidden/feed/:feedId" component={ReaderLayout} />
-            <Route path="/hidden/folder/:folderId" component={ReaderLayout} />
-            <Route path="/hidden/view/:view" component={ReaderLayout} />
-            <Route path="/starred" component={ReaderLayout} />
-            <Route path="/later" component={ReaderLayout} />
-            <Route path="/history" component={ReaderLayout} />
-            <Route path="/highlights" component={ReaderLayout} />
+            {/* One route for every list, so the reader stays mounted from list to
+                list (separate routes would build the whole layout again on
+                each tab switch); the Hidden tab's lists are the /hidden ones. */}
+            <Route path={READER_PATHS} component={ReaderLayout} />
             <Route path="/settings/:tab?" component={SettingsPage} />
             {/* Old bookmarks (legacy paths) land on today's route; anything else on All. */}
             <Route path="*" component={() => <Navigate href={legacyPath(useLocation().pathname)} />} />

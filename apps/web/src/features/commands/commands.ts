@@ -100,10 +100,16 @@ export interface TimelineHandle {
 
 const phone = () => typeof matchMedia !== "undefined" && matchMedia("(max-width: 700px)").matches;
 
-/** The sidebar's rows (links, category groups too), in screen order: the keyboard cursor moves over them. */
+/**
+ * The sidebar's rows (links, category groups too), in screen order: the
+ * keyboard cursor moves over them. Not the rows of a folder that is closing
+ * (inert while its dissolve plays).
+ */
 function treeLinks(): HTMLElement[] {
   return [
-    ...document.querySelectorAll<HTMLElement>(".reader-layout .sidebar-scroll :is(.nav-item, .group-link)"),
+    ...document.querySelectorAll<HTMLElement>(
+      ".reader-layout .sidebar-scroll :is(.nav-item, .group-link):not([inert], [inert] *)",
+    ),
   ];
 }
 
