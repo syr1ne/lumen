@@ -55,6 +55,9 @@ export function UnlockHost() {
           <p class="muted">
             {separatePassword() ? t("hidden.unlock_hint_separate") : t("hidden.unlock_hint")}
           </p>
+          <Show when={separatePassword()}>
+            <HiddenPasswordUser />
+          </Show>
           <label>
             {separatePassword() ? t("hidden.password") : t("auth.password")}
             <input name="password" type="password" autocomplete="current-password" required autofocus />
@@ -66,5 +69,25 @@ export function UnlockHost() {
         </form>
       </Show>
     </Dialog>
+  );
+}
+
+/**
+ * The hidden feeds' own password is filed under a name of its own, so a
+ * password manager doesn't take it for the sign-in password (and offer to
+ * replace that with it).
+ */
+export function HiddenPasswordUser() {
+  return (
+    <input
+      type="text"
+      name="username"
+      autocomplete="username"
+      value="lumen-hidden-feeds"
+      class="visually-hidden"
+      tabIndex={-1}
+      aria-hidden="true"
+      readOnly
+    />
   );
 }

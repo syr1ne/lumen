@@ -27,7 +27,9 @@ describe("RSSHub routes", () => {
     expect(fillRoute(path, { user: " ", repo: "b" })).toBeUndefined();
   });
   it("escapes what would end the path: a value can't add a query or cut the address", () => {
-    expect(fillRoute("/twitter/user/:id", { id: "a?limit=1#x" })).toBe("rsshub://twitter/user/a%3Flimit=1%23x");
+    expect(fillRoute("/twitter/user/:id", { id: "a?limit=1#x" })).toBe(
+      "rsshub://twitter/user/a%3Flimit=1%23x",
+    );
     expect(fillRoute("/twitter/user/:id", { id: "a/b%20c" })).toBe("rsshub://twitter/user/a/b%20c");
   });
   it("keeps parameter names with patterns and spaces encoded", () => {

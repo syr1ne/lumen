@@ -32,6 +32,8 @@ export const [unlockDialog, setUnlockDialog] = createSignal<{ go: boolean }>();
 let idleMs = 600_000;
 /** Keep the server's window open at most this often while someone is active. */
 const PING_MS = 120_000;
+/** Tell the other tabs someone is active here at most this often. */
+const SHARE_MS = 30_000;
 /** This page unlocked hidden feeds (sessionStorage: gone when the tab or app closes). */
 const MARK = "lumen.hidden";
 const CHANNEL = "lumen-hidden";
@@ -174,6 +176,9 @@ export function startHidden(qc: QueryClient): () => void {
   const channel = typeof BroadcastChannel === "undefined" ? undefined : new BroadcastChannel(CHANNEL);
   const answer = (e: MessageEvent) => {
     if (e.data === "ask" && hiddenUnlocked()) channel?.postMessage("unlocked");
+    // Someone is reading in another tab: this idle one mustn't lock the
+    // session's hidden feeds (that locks them for every tab).
+    if (e.data === "active") lastActivity = Date.now();
   };
   channel?.addEventListener("message", answer);
 
@@ -187,8 +192,13 @@ export function startHidden(qc: QueryClient): () => void {
     noteHiddenStatusKnown(true);
   })();
 
+  let lastShared = 0;
   const active = () => {
     lastActivity = Date.now();
+    if (hiddenUnlocked() && lastActivity - lastShared > SHARE_MS) {
+      lastShared = lastActivity;
+      channel?.postMessage("active");
+    }
     if (hiddenUnlocked() && lastActivity - lastPing > PING_MS) {
       lastPing = lastActivity;
       void refreshHiddenStatus();

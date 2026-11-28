@@ -4,9 +4,9 @@ import { toggledTheme } from "../../lib/prefs";
 import {
   allConflicts,
   bindKeys,
+  composing,
   displayKeys,
   findConflicts,
-  composing,
   installShortcuts,
   keyName,
   keysClash,

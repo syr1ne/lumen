@@ -11,6 +11,7 @@ import { Icon } from "../../components/Icon";
 import { t } from "../../i18n";
 import { hiddenUnlocked } from "../hidden/lock";
 import { lockHidden, separatePassword, setHiddenPassword, setUnlockDialog } from "../hidden/state";
+import { HiddenPasswordUser } from "../hidden/UnlockHost";
 import { FieldCell, FormActions } from "./forms";
 
 /** A wrong current password reads as such. */
@@ -71,6 +72,9 @@ function PasswordChoice() {
           {t("hidden.use_separate_password")}
         </label>
       </fieldset>
+      <Show when={separate()}>
+        <HiddenPasswordUser />
+      </Show>
       <Show when={separate() || separatePassword()}>
         <FieldCell
           label={separatePassword() ? t("hidden.current_hidden_password") : t("settings.current_password")}
