@@ -23,6 +23,8 @@ mod links;
 mod menu;
 mod notify;
 mod updates;
+#[cfg(target_os = "macos")]
+mod webkit;
 
 use std::{
     collections::HashMap,
@@ -1042,7 +1044,13 @@ fn main() {
                 notify_throttle: Mutex::new(notify::Throttle::default()),
                 image_slots: Semaphore::new(images::MAX_IN_FLIGHT),
             });
-            build_window(&handle, !hidden)?;
+            let window = build_window(&handle, !hidden)?;
+            #[cfg(target_os = "macos")]
+            if let Err(e) = window.with_webview(|w| webkit::inherit_media_gestures(w.inner())) {
+                tracing::info!(error = %e, "couldn't reach the web view");
+            }
+            #[cfg(not(target_os = "macos"))]
+            let _ = window;
             install_menu(&handle)?;
             build_tray(&handle)?;
             install_notification_clicks(&handle);

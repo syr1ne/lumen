@@ -36,6 +36,11 @@ tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter", "fmt"] }
 url = { version = "2", features = ["serde"] }
 
+# macOS: the WebKit preference in `webkit.rs` (both already come with wry).
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2 = "0.6"
+objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSArray", "NSString"] }
+
 [dev-dependencies]
 tempfile = "3"
 tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
@@ -46,4 +51,5 @@ wiremock = "0.6"
 custom-protocol = ["tauri/custom-protocol"]
 
 [lints.rust]
-unsafe_code = "forbid"
+# Denied everywhere but `webkit.rs` (one checked Objective-C call on macOS).
+unsafe_code = "deny"
