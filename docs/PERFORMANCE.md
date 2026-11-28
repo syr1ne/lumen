@@ -11,7 +11,7 @@ Budgets Lumen is held to, how each is checked, and the latest measurement. `scri
 | Timeline scrolling at 10,000 entries | 60 fps | by hand: Playwright, all 10,000 entries loaded, scrolled top to bottom over 600 animation frames | median frame 16.7 ms, p95 17.6 ms, worst 20.4 ms; about 30 rows in the DOM at any time (TanStack Virtual). Chromium, Apple-silicon Mac. |
 | End-to-end suite | < 2 min | **check.sh** (`scripts/check.sh e2e`, informational) | 1.5 min locally (58 tests) after the legacy-parity work; 16 s at 15 tests |
 | Timeline first page (server) | < 50 ms | by hand: `EXPLAIN ANALYZE` on a generated library of 200,000 entries | 37 ms; the existing indexes serve it, so no new one was added |
-| Library (subscriptions with unread counts) | < 50 ms | by hand: as above | 40 ms, after counting read and hidden entries per feed in one pass (was 950 ms) |
+| Library (subscriptions with unread counts) | < 50 ms | by hand: as above | 40 ms, after counting read and hidden entries per feed in one pass (was 950 ms). Pictures feeds count only entries with a picture, probing each entry's state: on 100,000 entries with 20 Pictures feeds of 500, 39 → 70 ms (throwaway Postgres in Docker, Apple-silicon Mac); no cost without Pictures feeds |
 
 ## Legacy build (tag `legacy-v0`)
 

@@ -417,6 +417,7 @@ export function PictureTile(props: CardProps) {
         onClick={open}
       >
         <span class="tile-media" style={ratio() ? { "aspect-ratio": ratio() } : undefined}>
+          {/* Rare: the server lists only entries with a picture here (`with_pictures`). */}
           <Show when={thumb()} fallback={<span class="tile-empty">{t("entry.no_media")}</span>}>
             {(src) => (
               <img

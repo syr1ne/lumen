@@ -8,6 +8,9 @@ use scraper::{Html, Selector};
 use url::Url;
 
 static SELECT_IMG: LazyLock<Selector> = LazyLock::new(|| Selector::parse("img[src]").unwrap());
+static SELECT_VIDEO: LazyLock<Selector> = LazyLock::new(|| Selector::parse("video").unwrap());
+static SELECT_SOURCE: LazyLock<Selector> =
+    LazyLock::new(|| Selector::parse("source[src]").unwrap());
 
 /// The ammonia policy: a generous set of content tags, inline styles reduced
 /// to [`STYLE_PROPS`], iframes only from [`is_allowed_embed`] hosts, and
@@ -283,6 +286,52 @@ pub fn extract_images(html: &str, limit: usize) -> Vec<String> {
     out
 }
 
+/// A `<video>` found in content: its file and its poster, either of which
+/// may be missing (never both).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct InlineVideo {
+    /// `src`, else the first `<source src>`.
+    pub src: Option<String>,
+    /// The `<source>`'s `type`, when the file came from one.
+    pub mime: Option<String>,
+    /// The picture shown before it plays.
+    pub poster: Option<String>,
+}
+
+/// Videos in (already sanitised, absolute) HTML that have a web address to
+/// play or a poster to show. Feeds such as RSSHub's Instagram reels carry
+/// their only picture as a poster, so this is how those get one.
+pub fn extract_videos(html: &str, limit: usize) -> Vec<InlineVideo> {
+    let doc = Html::parse_fragment(html);
+    let web = |v: Option<&str>| v.filter(|v| v.starts_with("http")).map(String::from);
+    let mut out: Vec<InlineVideo> = vec![];
+    for video in doc.select(&SELECT_VIDEO) {
+        if out.len() >= limit {
+            break;
+        }
+        let el = video.value();
+        let source = video
+            .select(&SELECT_SOURCE)
+            .find(|s| web(s.attr("src")).is_some());
+        let (src, mime) = match web(el.attr("src")) {
+            Some(src) => (Some(src), None),
+            None => (
+                source.and_then(|s| web(s.attr("src"))),
+                source.and_then(|s| s.attr("type")).map(String::from),
+            ),
+        };
+        let found = InlineVideo {
+            src,
+            mime,
+            poster: web(el.attr("poster")),
+        };
+        if (found.src.is_some() || found.poster.is_some()) && !out.contains(&found) {
+            out.push(found);
+        }
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -374,5 +423,39 @@ mod tests {
             5,
         );
         assert_eq!(imgs, vec!["https://x/a.jpg"]);
+    }
+
+    #[test]
+    fn videos_with_a_file_or_a_poster() {
+        let html = sanitize_html(
+            r#"<video controls poster="https://x/p.jpg" src="https://x/v.mp4"></video>
+               <video poster="https://x/only.jpg"></video>
+               <video><source src="v.webm" type="video/webm"><source src="https://x/v2.webm" type="video/webm"></video>
+               <video src="data:video/mp4,x"></video>
+               <video controls poster="https://x/p.jpg" src="https://x/v.mp4"></video>"#,
+            None,
+        );
+        let videos = extract_videos(&html, 5);
+        assert_eq!(
+            videos,
+            vec![
+                InlineVideo {
+                    src: Some("https://x/v.mp4".into()),
+                    mime: None,
+                    poster: Some("https://x/p.jpg".into()),
+                },
+                InlineVideo {
+                    src: None,
+                    mime: None,
+                    poster: Some("https://x/only.jpg".into()),
+                },
+                InlineVideo {
+                    src: Some("https://x/v2.webm".into()),
+                    mime: Some("video/webm".into()),
+                    poster: None,
+                },
+            ]
+        );
+        assert_eq!(extract_videos(&html, 1).len(), 1);
     }
 }

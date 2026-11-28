@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { Library } from "../../api/client";
 import { CATEGORY, stepTab, stripTabs, tabPath } from "./categories";
-import { isWideScope, parseScope, scopeMarkRead, scopePath, scopeView, tabOf } from "./state";
+import { isWideScope, listFilter, parseScope, scopeMarkRead, scopePath, scopeView, tabOf } from "./state";
 
 const sub = (id: number, folder: number | null, view: number, hidden = false) => ({
   id,
@@ -72,6 +72,25 @@ describe("scopes and tabs", () => {
       hidden_feeds: true,
     });
     expect(scopeMarkRead({ kind: "hidden" })).toEqual({ scope: "all", hidden_feeds: true });
+  });
+
+  it("the Pictures layout asks only for entries with a picture", () => {
+    expect(listFilter({ kind: "view", view: CATEGORY.pictures }, library, "", true)).toEqual({
+      view: CATEGORY.pictures,
+      unread: true,
+      pictures: true,
+    });
+    expect(listFilter({ kind: "feed", feedId: 12, hidden: true }, library, "cat", true)).toEqual({
+      feedId: 12,
+      unread: false,
+      hidden: true,
+      q: "cat",
+      pictures: true,
+    });
+    // Other layouts, and lists that mix categories, show everything.
+    expect(listFilter({ kind: "feed", feedId: 11 }, library, "", false).pictures).toBeUndefined();
+    expect(listFilter({ kind: "all" }, library, "", false).pictures).toBeUndefined();
+    expect(listFilter({ kind: "starred" }, library, "", false).pictures).toBeUndefined();
   });
 
   it("Social, Pictures and Videos lists take the whole area", () => {

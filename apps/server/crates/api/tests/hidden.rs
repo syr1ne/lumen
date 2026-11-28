@@ -136,6 +136,8 @@ impl Client {
                 guid: format!("{name}-{n}"),
                 dedupe_hash: format!("{name}-{n}"),
                 title: Some(format!("{name} story {n}")),
+                // A picture each: a Pictures feed counts only those.
+                media: json!([{"kind": "image", "url": format!("https://{name}.example/{n}.jpg")}]),
                 ..Default::default()
             })
             .collect();
