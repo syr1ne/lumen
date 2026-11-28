@@ -1,5 +1,6 @@
 import { render } from "solid-js/web";
 import { App, makeQueryClient } from "./App";
+import { installImageFallback } from "./features/media/media";
 import { loadLocale, locale } from "./i18n";
 import { applyAppearance } from "./lib/appearance";
 import { seedFromDevice } from "./lib/offline/seed";
@@ -30,6 +31,7 @@ if (!root) throw new Error("missing #root");
 document.documentElement.lang = locale();
 applyTheme();
 applyAppearance();
+installImageFallback();
 // The page's language loads first (English is bundled); a failed load falls back to English.
 // The last session and library saved on this device paint at once (then refresh).
 const client = makeQueryClient();

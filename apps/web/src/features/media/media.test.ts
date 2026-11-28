@@ -10,6 +10,7 @@ import {
   embedUrl,
   hasTranscript,
   imageSrc,
+  installImageFallback,
   isDirectVideo,
   isShort,
   readerGallery,
@@ -278,5 +279,39 @@ describe("video tile details", () => {
     expect(videoDurationOf(e)).toBe(95);
     expect(directVideoOf(e)).toBe("https://v.example/c.mp4");
     expect(videoDurationOf({ media: [] })).toBeUndefined();
+  });
+});
+
+describe("installImageFallback", () => {
+  it("retries a failed picture from another site once through the server", () => {
+    installImageFallback(document);
+    const img = document.createElement("img");
+    img.setAttribute("srcset", "https://portswigger.net/a-2x.png 2x");
+    img.src = "https://portswigger.net/a.png";
+    document.body.append(img);
+    let heard = 0;
+    img.addEventListener("error", () => heard++);
+
+    img.dispatchEvent(new Event("error"));
+    expect(img.getAttribute("src")).toBe(
+      `/api/v1/proxy/image?url=${encodeURIComponent("https://portswigger.net/a.png")}`,
+    );
+    expect(img.hasAttribute("srcset")).toBe(false);
+    // The picture's own handler doesn't hear the first failure…
+    expect(heard).toBe(0);
+    // …but does hear the second, and nothing is retried again.
+    img.dispatchEvent(new Event("error"));
+    expect(heard).toBe(1);
+    expect(img.getAttribute("src")).toContain("/api/v1/proxy/image");
+    img.remove();
+  });
+
+  it("leaves the server's own pictures alone", () => {
+    const img = document.createElement("img");
+    img.src = `${location.origin}/api/v1/proxy/image?url=x`;
+    document.body.append(img);
+    img.dispatchEvent(new Event("error"));
+    expect(img.dataset.proxyRetried).toBeUndefined();
+    img.remove();
   });
 });

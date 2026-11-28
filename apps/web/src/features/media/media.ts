@@ -236,6 +236,40 @@ export function retryWithoutThumb(img: HTMLImageElement, url: string): boolean {
   return true;
 }
 
+/**
+ * Pictures from other sites that fail to load are tried once more through
+ * the server. Some hosts refuse to be shown on other sites (PortSwigger
+ * sends `Cross-Origin-Resource-Policy: same-site`, so browsers cancel the
+ * load) or check the referrer; the server's fetch isn't bound by either.
+ * One listener covers article text, galleries and tiles. It runs while the
+ * event is still on its way to the picture, so a component that hides
+ * broken pictures only hears about the second failure. Not in the desktop
+ * app: its requests carry no cookie for the server.
+ */
+export function installImageFallback(doc: Document = document): void {
+  if (isDesktop()) return;
+  doc.addEventListener(
+    "error",
+    (e) => {
+      const img = e.target;
+      if (!(img instanceof HTMLImageElement) || img.dataset.proxyRetried) return;
+      const src = img.currentSrc || img.src;
+      let url: URL;
+      try {
+        url = new URL(src);
+      } catch {
+        return;
+      }
+      if (!/^https?:$/.test(url.protocol) || url.origin === doc.location.origin) return;
+      img.dataset.proxyRetried = "1";
+      e.stopPropagation();
+      img.removeAttribute("srcset");
+      img.src = `/api/v1/proxy/image?url=${encodeURIComponent(url.href)}`;
+    },
+    true,
+  );
+}
+
 /** "1:02:03" / "4:05". */
 export function clock(seconds: number): string {
   const s = Math.max(0, Math.floor(seconds));
