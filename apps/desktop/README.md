@@ -34,7 +34,8 @@ mode.
 - **Rust holds the live event stream** and re-emits each event to the page
   (`lumen://event`). It recounts unread entries after each burst, so the
   tray tooltip and the Dock or taskbar badge stay right with the window
-  closed.
+  closed. A stream silent for 80 seconds (the server sends a keep-alive
+  every 25) is opened again, so it recovers after the computer sleeps.
 - **Notifications:** a rule's "notify me" (`notify` event) shows a system
   notification while the window is hidden or in the background (at most
   four a minute); clicking it opens the entry. Off switch in Settings ›
@@ -79,6 +80,14 @@ mode.
   load only that origin's `/embed/youtube/` pages. Connecting to a server
   reloads the page so the CSP names it. A server at an IPv6 literal
   can't be named in a CSP, so YouTube doesn't play there.
+- **Videos start by themselves in Low Power Mode (macOS)** (`src/webkit.rs`):
+  WebKit then refuses `play()` on any video not started by a click in its
+  own frame, so the players the page frames (YouTube two frames down)
+  never autoplayed, while Chrome has no such rule. The shell turns on
+  WebKit's `MediaUserGestureInheritsFromDocument`: once the person has
+  clicked or typed in the window, a frame's `play()` counts as theirs.
+  It is the one place with `unsafe` code (an Objective-C call, each
+  private selector checked first).
 - **Capabilities:** `capabilities/default.json` grants the window only
   `core:event:allow-listen`/`allow-unlisten` and the shell's own commands;
   a test checks the exact list. The CSP allows no

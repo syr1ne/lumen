@@ -23,13 +23,15 @@ mod links;
 mod menu;
 mod notify;
 mod updates;
+#[cfg(target_os = "macos")]
+mod webkit;
 
 use std::{
     collections::HashMap,
     path::PathBuf,
     sync::{
         Arc, Mutex,
-        atomic::{AtomicBool, AtomicU32, Ordering},
+        atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering},
     },
 };
 
@@ -84,6 +86,25 @@ struct TrayLabels {
     refresh: String,
 }
 
+impl TrayLabels {
+    /// The page's texts without control characters and at most 80
+    /// characters long; an empty one keeps the English default.
+    fn cleaned(self) -> Self {
+        let d = Self::default();
+        let clean = |v: String, fallback: String| {
+            let v: String = v.chars().filter(|c| !c.is_control()).take(80).collect();
+            let v = v.trim();
+            if v.is_empty() { fallback } else { v.to_owned() }
+        };
+        Self {
+            open: clean(self.open, d.open),
+            quit: clean(self.quit, d.quit),
+            unread: clean(self.unread, d.unread),
+            refresh: clean(self.refresh, d.refresh),
+        }
+    }
+}
+
 impl Default for TrayLabels {
     fn default() -> Self {
         Self {
@@ -102,6 +123,9 @@ struct Shell {
     store: Arc<dyn TokenStore>,
     conn: RwLock<Option<Arc<Connection>>>,
     events_stop: Mutex<Option<Arc<Notify>>>,
+    /// Which event stream is current: a stopped one may still be finishing
+    /// a request, and what it reports then is ignored.
+    events_gen: AtomicU64,
     unread: AtomicU32,
     labels: Mutex<TrayLabels>,
     menu_labels: Mutex<menu::Labels>,
@@ -332,24 +356,44 @@ fn find_check(menu: &Menu<tauri::Wry>, id: &str) -> Option<tauri::menu::CheckMen
 
 // ── Live events and notifications ────────────────────────────────────────────
 
-struct TauriSink(AppHandle);
+struct TauriSink {
+    app: AppHandle,
+    generation: u64,
+}
+
+impl TauriSink {
+    /// Still the current stream (not stopped by a sign-out or a server
+    /// switch while it was finishing a request)?
+    fn current(&self) -> bool {
+        shell(&self.app).events_gen.load(Ordering::SeqCst) == self.generation
+    }
+}
 
 impl events::Sink for TauriSink {
     fn event(&self, json: &str) {
+        if !self.current() {
+            return;
+        }
         if let Ok(value) = serde_json::from_str::<serde_json::Value>(json) {
             if let Some(n) = notify::parse(&value) {
-                show_notification(&self.0, &n);
+                show_notification(&self.app, &n);
             }
-            let _ = self.0.emit_to(MAIN, "lumen://event", value);
+            let _ = self.app.emit_to(MAIN, "lumen://event", value);
         }
     }
 
     fn unread(&self, total: u32) {
-        set_unread(&self.0, total);
+        // Counted after every burst; the tray, menu and badge only change
+        // when the number does.
+        if self.current() && shell(&self.app).unread.load(Ordering::Relaxed) != total {
+            set_unread(&self.app, total);
+        }
     }
 
     fn signed_out(&self) {
-        signed_out(&self.0);
+        if self.current() {
+            signed_out(&self.app);
+        }
     }
 }
 
@@ -414,16 +458,28 @@ fn signed_out(app: &AppHandle) {
 }
 
 fn stop_events(app: &AppHandle) {
-    if let Some(stop) = shell(app).events_stop.lock().unwrap().take() {
+    let s = shell(app);
+    let mut current = s.events_stop.lock().unwrap();
+    s.events_gen.fetch_add(1, Ordering::SeqCst);
+    if let Some(stop) = current.take() {
         stop.notify_one();
     }
 }
 
 fn start_events(app: &AppHandle, conn: Arc<Connection>) {
-    stop_events(app);
+    let s = shell(app);
+    let mut current = s.events_stop.lock().unwrap();
+    let generation = s.events_gen.fetch_add(1, Ordering::SeqCst) + 1;
+    if let Some(old) = current.take() {
+        old.notify_one();
+    }
     let stop = Arc::new(Notify::new());
-    *shell(app).events_stop.lock().unwrap() = Some(stop.clone());
-    let sink = Arc::new(TauriSink(app.clone()));
+    *current = Some(stop.clone());
+    drop(current);
+    let sink = Arc::new(TauriSink {
+        app: app.clone(),
+        generation,
+    });
     tauri::async_runtime::spawn(events::run(conn, sink, stop));
 }
 
@@ -530,7 +586,9 @@ async fn connect_server(app: AppHandle, url: String) -> Result<serde_json::Value
 async fn disconnect_server(app: AppHandle) -> Result<(), String> {
     let s = shell(&app);
     stop_events(&app);
-    if let Some(conn) = s.conn.write().await.take() {
+    // Taken out first, so the logout below doesn't hold up other requests.
+    let conn = s.conn.write().await.take();
+    if let Some(conn) = conn {
         if conn.signed_in().await {
             let logout = ShellRequest {
                 method: "POST".into(),
@@ -557,7 +615,14 @@ async fn api_request(app: AppHandle, request: ShellRequest) -> Result<ShellRespo
         .await
         .clone()
         .ok_or("connect to a Lumen server first")?;
-    let (method, path) = (request.method.clone(), request.path.clone());
+    // The query is left out of the log (search terms and the like).
+    let method = request.method.clone();
+    let path = request
+        .path
+        .split('?')
+        .next()
+        .unwrap_or_default()
+        .to_owned();
     let (resp, change) = conn.request(request, &connection::device_name()).await?;
     tracing::debug!(%method, %path, status = resp.status, ?change, "api_request");
     match change {
@@ -606,7 +671,7 @@ fn set_start_at_login(app: AppHandle, value: bool) -> Result<(), String> {
 
 #[tauri::command]
 fn set_tray_labels(app: AppHandle, labels: TrayLabels) {
-    *shell(&app).labels.lock().unwrap() = labels;
+    *shell(&app).labels.lock().unwrap() = labels.cleaned();
     if let (Some(tray), Ok(menu)) = (app.tray_by_id(TRAY), tray_menu(&app)) {
         let _ = tray.set_menu(Some(menu));
     }
@@ -707,8 +772,9 @@ const FILE_NAME_HEADER: &str = "x-lumen-file-name";
 /// Saves a file the page made (the account's data, rules, a quote card) to
 /// the Downloads folder and returns its path. The body is the file's raw
 /// bytes; the name (cleaned up, allowed types only) is a header.
+/// Async, so writing a large file doesn't hold up the window.
 #[tauri::command]
-fn save_export(app: AppHandle, request: tauri::ipc::Request<'_>) -> Result<String, String> {
+async fn save_export(app: AppHandle, request: tauri::ipc::Request<'_>) -> Result<String, String> {
     let tauri::ipc::InvokeBody::Raw(body) = request.body() else {
         return Err("send the file's bytes".into());
     };
@@ -1030,6 +1096,7 @@ fn main() {
                 store,
                 conn: RwLock::new(conn.clone()),
                 events_stop: Mutex::new(None),
+                events_gen: AtomicU64::new(0),
                 unread: AtomicU32::new(0),
                 labels: Mutex::new(TrayLabels::default()),
                 menu_labels: Mutex::new(menu::Labels::default()),
@@ -1042,7 +1109,13 @@ fn main() {
                 notify_throttle: Mutex::new(notify::Throttle::default()),
                 image_slots: Semaphore::new(images::MAX_IN_FLIGHT),
             });
-            build_window(&handle, !hidden)?;
+            let window = build_window(&handle, !hidden)?;
+            #[cfg(target_os = "macos")]
+            if let Err(e) = window.with_webview(|w| webkit::inherit_media_gestures(w.inner())) {
+                tracing::info!(error = %e, "couldn't reach the web view");
+            }
+            #[cfg(not(target_os = "macos"))]
+            let _ = window;
             install_menu(&handle)?;
             build_tray(&handle)?;
             install_notification_clicks(&handle);
@@ -1392,6 +1465,16 @@ mod tests {
                 .unwrap();
         assert_eq!(unread_text(&l, 2), "2 未读");
         assert_eq!(l.refresh, "Refresh all feeds");
+        let l = TrayLabels {
+            open: "Open\u{0}\nLumen".into(),
+            quit: " ".into(),
+            unread: "x".repeat(500),
+            refresh: "Refresh".into(),
+        }
+        .cleaned();
+        assert_eq!(l.open, "OpenLumen");
+        assert_eq!(l.quit, "Quit Lumen");
+        assert_eq!(l.unread.chars().count(), 80);
     }
 
     /// Podcasts and videos over plain `http:` play, as on the web (the

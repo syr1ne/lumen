@@ -18,21 +18,29 @@ pub struct SseMessage {
 }
 
 /// An incremental `text/event-stream` parser (comments and keep-alives are
-/// skipped; multi-line `data:` fields are joined with newlines).
+/// skipped; multi-line `data:` fields are joined with newlines). It splits
+/// lines on bytes and decodes whole lines, so a character cut in two by a
+/// chunk boundary still arrives intact.
 #[derive(Debug, Default)]
 pub struct SseParser {
-    buffer: String,
+    buffer: Vec<u8>,
     event: String,
     data: Vec<String>,
 }
 
+/// Longest line kept: a server that never sends a newline can't grow the
+/// buffer without bound.
+const MAX_LINE: usize = 1 << 20;
+
 impl SseParser {
-    pub fn push(&mut self, chunk: &str) -> Vec<SseMessage> {
-        self.buffer.push_str(chunk);
+    pub fn push(&mut self, chunk: &[u8]) -> Vec<SseMessage> {
+        self.buffer.extend_from_slice(chunk);
         let mut out = Vec::new();
-        while let Some(end) = self.buffer.find('\n') {
-            let line: String = self.buffer.drain(..=end).collect();
-            let line = line.trim_end_matches(['\n', '\r']);
+        let mut start = 0;
+        while let Some(end) = self.buffer[start..].iter().position(|b| *b == b'\n') {
+            let line = &self.buffer[start..start + end];
+            start += end + 1;
+            let line = String::from_utf8_lossy(line.strip_suffix(b"\r").unwrap_or(line));
             if line.is_empty() {
                 if !self.data.is_empty() {
                     out.push(SseMessage {
@@ -51,7 +59,7 @@ impl SseParser {
             if line.starts_with(':') {
                 continue;
             }
-            let (field, value) = line.split_once(':').unwrap_or((line, ""));
+            let (field, value) = line.split_once(':').unwrap_or((&line, ""));
             let value = value.strip_prefix(' ').unwrap_or(value);
             match field {
                 "event" => self.event = value.to_owned(),
@@ -59,8 +67,8 @@ impl SseParser {
                 _ => {}
             }
         }
-        // A server that never sends newlines can't grow this without bound.
-        if self.buffer.len() > 1 << 20 {
+        self.buffer.drain(..start);
+        if self.buffer.len() > MAX_LINE {
             self.buffer.clear();
         }
         out
@@ -86,9 +94,18 @@ pub trait Sink: Send + Sync + 'static {
     fn signed_out(&self);
 }
 
+/// The server sends a keep-alive every 25 seconds; a stream silent for
+/// three of them is dead (the computer slept, the network changed, a proxy
+/// dropped it) and is opened again.
+const IDLE: Duration = Duration::from_secs(80);
+
+/// After an event that changes unread counts, how long to wait for the rest
+/// of the burst before counting.
+const COUNT_AFTER: Duration = Duration::from_millis(700);
+
 /// Runs until `stop` is notified (use `notify_one`, which is kept if the loop
 /// isn't waiting at that moment) or the token stops working. Reconnects with
-/// backoff (1 s doubling to 60 s).
+/// backoff (1 s doubling to 60 s), and when the stream goes silent.
 pub async fn run(conn: Arc<Connection>, sink: Arc<dyn Sink>, stop: Arc<Notify>) {
     let mut backoff = Duration::from_secs(1);
     let mut first = true;
@@ -113,23 +130,37 @@ pub async fn run(conn: Arc<Connection>, sink: Arc<dyn Sink>, stop: Arc<Notify>) 
                 first = false;
                 let mut parser = SseParser::default();
                 let mut stream = resp.bytes_stream();
-                let mut pending_unread = false;
+                // When to count unread entries: a while after the first
+                // event of a burst (a steady trickle can't put it off).
+                let mut count_at: Option<tokio::time::Instant> = None;
                 loop {
                     let next = tokio::select! {
-                        chunk = stream.next() => chunk,
+                        chunk = tokio::time::timeout(IDLE, stream.next()) => chunk,
                         () = stop.notified() => return,
-                        // Coalesce bursts: count once things go quiet.
-                        () = tokio::time::sleep(Duration::from_millis(700)), if pending_unread => {
-                            pending_unread = false;
+                        () = tokio::time::sleep_until(count_at.unwrap_or_else(tokio::time::Instant::now)), if count_at.is_some() => {
+                            count_at = None;
                             refresh_unread(&conn, sink.as_ref()).await;
                             continue;
                         }
                     };
-                    let Some(Ok(bytes)) = next else { break };
-                    for msg in parser.push(&String::from_utf8_lossy(&bytes)) {
+                    let bytes = match next {
+                        Ok(Some(Ok(bytes))) => bytes,
+                        Ok(Some(Err(e))) => {
+                            tracing::info!(error = %e, "event stream broke off");
+                            break;
+                        }
+                        Ok(None) => break,
+                        Err(_) => {
+                            tracing::info!("event stream went silent");
+                            break;
+                        }
+                    };
+                    for msg in parser.push(&bytes) {
                         tracing::debug!(event = %msg.event, "live event");
                         sink.event(&msg.data);
-                        pending_unread |= affects_unread(&msg.event);
+                        if affects_unread(&msg.event) && count_at.is_none() {
+                            count_at = Some(tokio::time::Instant::now() + COUNT_AFTER);
+                        }
                     }
                 }
             }
@@ -176,10 +207,10 @@ mod tests {
     fn parses_chunked_streams() {
         let mut p = SseParser::default();
         assert!(
-            p.push(": keep-alive\n\nevent: entries_added\nda")
+            p.push(b": keep-alive\n\nevent: entries_added\nda")
                 .is_empty()
         );
-        let got = p.push("ta: {\"type\":\"entries_added\"}\r\n\r\nevent: x\ndata: a\ndata: b\n\n");
+        let got = p.push(b"ta: {\"type\":\"entries_added\"}\r\n\r\nevent: x\ndata: a\ndata: b\n\n");
         assert_eq!(
             got,
             vec![
@@ -193,6 +224,31 @@ mod tests {
                 },
             ]
         );
+    }
+
+    /// A character split across two chunks (common with non-Latin titles)
+    /// comes out whole.
+    #[test]
+    fn characters_split_across_chunks_stay_whole() {
+        let msg = "event: notify\ndata: {\"title\":\"日本語 ünï\"}\n\n".as_bytes();
+        for cut in 1..msg.len() {
+            let mut p = SseParser::default();
+            let mut got = p.push(&msg[..cut]);
+            got.extend(p.push(&msg[cut..]));
+            assert_eq!(got.len(), 1, "cut at {cut}");
+            assert_eq!(got[0].data, "{\"title\":\"日本語 ünï\"}", "cut at {cut}");
+        }
+    }
+
+    #[test]
+    fn endless_lines_dont_grow_the_buffer() {
+        let mut p = SseParser::default();
+        for _ in 0..3 {
+            assert!(p.push(&vec![b'x'; MAX_LINE]).is_empty());
+        }
+        assert!(p.buffer.len() <= MAX_LINE);
+        // A line after the junk still parses.
+        assert_eq!(p.push(b"\ndata: 1\n\n").len(), 1);
     }
 
     #[derive(Default)]
@@ -256,7 +312,9 @@ mod tests {
     async fn stops_when_the_token_is_revoked() {
         let server = MockServer::start().await;
         Mock::given(path("/api/v1/library"))
-            .respond_with(ResponseTemplate::new(401))
+            .respond_with(
+                ResponseTemplate::new(401).set_body_json(json!({"error": "unauthorized"})),
+            )
             .mount(&server)
             .await;
         let base = url::Url::parse(&format!("{}/", server.uri())).unwrap();
