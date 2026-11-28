@@ -3146,7 +3146,11 @@ export interface components {
             sort_order: number;
             /** @description The user's title, else the feed's own, else its URL. */
             title: string;
-            /** Format: int64 */
+            /**
+             * Format: int64
+             * @description Unread entries; in Pictures (2) only those with a picture, as its
+             *     timeline lists them (`with_pictures`).
+             */
             unread_count: number;
             url: string;
             /**
@@ -4361,6 +4365,12 @@ export interface operations {
                  *     entries are always left out, unlocked or not.
                  */
                 hidden_feeds?: boolean;
+                /**
+                 * @description Only entries with a picture to show: an image, or a video with a
+                 *     poster (any media item with a `preview_url`). The Pictures layout
+                 *     asks for this; entries it couldn't draw are left out.
+                 */
+                with_pictures?: boolean;
                 /**
                  * @description Only unread entries. Ignored while searching (`q`): a search covers
                  *     the whole list on screen, read or not.

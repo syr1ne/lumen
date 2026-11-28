@@ -456,7 +456,10 @@ gzip. It is the only UI: browsers load it from the server
     have no reader column: the list fills the area (Social as one centred
     column of posts, as in Folo), pictures open the lightbox, videos play
     in it, and the full entry opens in quick look over the list
-    (`styles/categories.css`, `styles/timeline.css`)
+    (`styles/categories.css`, `styles/timeline.css`). The Pictures layout
+    asks for `with_pictures`, so it lists only entries with a picture (an
+    image, or a video's poster), and a Pictures feed's unread count counts
+    only those
 
   Panes scroll inside a `minmax(0, 1fr)` grid row (legacy ADR 0012).
 - **Keyboard.** One registry (`features/commands/registry.ts`) lists every

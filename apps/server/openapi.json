@@ -1311,6 +1311,15 @@
             }
           },
           {
+            "name": "with_pictures",
+            "in": "query",
+            "description": "Only entries with a picture to show: an image, or a video with a\nposter (any media item with a `preview_url`). The Pictures layout\nasks for this; entries it couldn't draw are left out.",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          },
+          {
             "name": "unread",
             "in": "query",
             "description": "Only unread entries. Ignored while searching (`q`): a search covers\nthe whole list on screen, read or not.",
@@ -8118,7 +8127,8 @@
           },
           "unread_count": {
             "type": "integer",
-            "format": "int64"
+            "format": "int64",
+            "description": "Unread entries; in Pictures (2) only those with a picture, as its\ntimeline lists them (`with_pictures`)."
           },
           "url": {
             "type": "string"

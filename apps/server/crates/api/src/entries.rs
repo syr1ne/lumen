@@ -49,6 +49,11 @@ pub struct EntryListQuery {
     /// entries are always left out, unlocked or not.
     #[serde(default)]
     pub hidden_feeds: bool,
+    /// Only entries with a picture to show: an image, or a video with a
+    /// poster (any media item with a `preview_url`). The Pictures layout
+    /// asks for this; entries it couldn't draw are left out.
+    #[serde(default)]
+    pub with_pictures: bool,
     /// Only unread entries. Ignored while searching (`q`): a search covers
     /// the whole list on screen, read or not.
     #[serde(default)]
@@ -197,6 +202,7 @@ pub async fn list_entries(
         // One extra row tells whether another page exists.
         limit: limit + 1,
         hidden: hidden_scope(q.hidden_feeds),
+        with_pictures: q.with_pictures,
     };
     let mut entries = s.store.entries(me.id, &query).await?;
     let more = entries.len() as i64 > limit;

@@ -128,6 +128,8 @@ pub struct EntryQuery {
     /// Hidden feeds' entries: left out (the default), or only those (the
     /// Hidden tab).
     pub hidden: HiddenFeeds,
+    /// Only entries with a picture to show: the Pictures layout.
+    pub with_pictures: bool,
 }
 
 /// Which state flags to change; `None` leaves a flag as it is.
@@ -394,6 +396,22 @@ fn from_visible(qb: &mut QueryBuilder<Postgres>, user_id: i64, subscribed_only: 
         .push("))");
 }
 
+/// SQL: entry `e` has a picture to show, an image or anything with a
+/// preview (a video's poster). The same test as the web's `thumbnailOf`, so
+/// the Pictures layout lists only entries it can draw. A JSON path rather
+/// than `jsonb_array_elements`: as cheap per row, but the planner's estimate
+/// for the latter pushed the library query over the JIT threshold (250 ms
+/// instead of 70). A macro so that constant queries can `concat!` it.
+macro_rules! has_picture {
+    () => {
+        r#"(jsonb_typeof(e.media) = 'array' AND e.media @? '$[*] ? (@.url.type() == "string"
+             && (@.kind == "image" || (@.preview_url.type() == "string" && @.preview_url != "")))')"#
+    };
+}
+pub(crate) use has_picture;
+
+const HAS_PICTURE: &str = has_picture!();
+
 /// The entry is one `user_id` can see: a subscribed feed's, or saved, or
 /// highlighted.
 pub(crate) const VISIBLE_TO_USER_1: &str = "(EXISTS (SELECT 1 FROM subscriptions s
@@ -528,6 +546,9 @@ impl Store {
         }
         if q.read_later_only {
             qb.push(" AND st.read_later_at IS NOT NULL");
+        }
+        if q.with_pictures {
+            qb.push(" AND ").push(HAS_PICTURE);
         }
         if let Some(text) = q.search.as_deref().and_then(search_text) {
             SearchPlan::new(&text).push(&mut qb);
@@ -927,6 +948,74 @@ mod tests {
                 .as_deref(),
             Some("<p>Hello</p>")
         );
+    }
+
+    #[sqlx::test(migrator = "crate::MIGRATOR")]
+    async fn pictures_layout_lists_and_counts_entries_with_a_picture(pool: sqlx::PgPool) {
+        use serde_json::json;
+        let store = Store::from_pool(pool);
+        let (u, feed, sub) = setup(&store).await;
+        let now = Utc::now();
+        let with = |n: u32, media: serde_json::Value| NewEntry {
+            media,
+            ..item(n, now - Duration::minutes(i64::from(n)))
+        };
+        let items = [
+            with(0, json!([{"kind": "image", "url": "https://x/a.jpg"}])),
+            // A video with a poster (Instagram reels).
+            with(
+                1,
+                json!([{"kind": "video", "url": "https://x/v.mp4", "preview_url": "https://x/p.jpg"}]),
+            ),
+            with(2, json!([{"kind": "video", "url": "https://x/v.mp4"}])),
+            with(3, json!([])),
+            with(4, json!({"kind": "image", "url": "https://x/a.jpg"})),
+            with(
+                5,
+                json!([{"kind": "image"}, {"kind": "audio", "url": "https://x/a.mp3", "preview_url": ""}]),
+            ),
+        ];
+        let ids = store.insert_entries(feed, &items).await.unwrap();
+        let pictures = EntryQuery {
+            with_pictures: true,
+            limit: 10,
+            ..Default::default()
+        };
+        let titles = |list: Vec<EntrySummary>| -> Vec<String> {
+            list.into_iter().map(|e| e.title.unwrap()).collect()
+        };
+        assert_eq!(
+            titles(store.entries(u, &pictures).await.unwrap()),
+            ["Item 0", "Item 1"]
+        );
+        // Without the flag, everything.
+        let all = EntryQuery {
+            limit: 10,
+            ..Default::default()
+        };
+        assert_eq!(store.entries(u, &all).await.unwrap().len(), 6);
+
+        // Counts: every unread entry, except in Pictures.
+        assert_eq!(store.subscription(u, sub).await.unwrap().unread_count, 6);
+        let to_pictures = crate::SubscriptionPatch {
+            view_type: Some(2),
+            ..Default::default()
+        };
+        store
+            .update_subscription(u, sub, &to_pictures)
+            .await
+            .unwrap();
+        assert_eq!(store.subscription(u, sub).await.unwrap().unread_count, 2);
+        let read = EntryStatePatch {
+            read: Some(true),
+            ..Default::default()
+        };
+        store
+            .set_entry_state(u, &ids[..1], read, true)
+            .await
+            .unwrap();
+        store.set_hidden(u, &ids[1..2], true).await.unwrap();
+        assert_eq!(store.subscriptions(u).await.unwrap()[0].unread_count, 0);
     }
 
     #[sqlx::test(migrator = "crate::MIGRATOR")]

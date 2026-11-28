@@ -4,7 +4,9 @@
 import { createQuery, type InfiniteData, type QueryClient } from "@tanstack/solid-query";
 import { toast } from "../components/Toasts";
 import { hiddenUnlocked, noteHiddenLocked } from "../features/hidden/lock";
+import { CATEGORY } from "../features/layout/categories";
 import { visibleLibrary } from "../features/library/tree";
+import { thumbnailOf } from "../features/media/media";
 import { t } from "../i18n";
 import { queueStateChange } from "../lib/offline/sync";
 import { ApiError, api, type Entry, type EntryPage, type EntrySummary, type Library, unwrap } from "./client";
@@ -25,6 +27,8 @@ export interface TimelineFilter {
   history?: boolean;
   /** Only hidden feeds' entries (the Hidden tab; needs them unlocked). */
   hidden?: boolean;
+  /** Only entries with a picture to show (the Pictures layout). */
+  pictures?: boolean;
 }
 
 export const keys = {
@@ -146,6 +150,7 @@ function fetchEntryPage(f: TimelineFilter, cursor: string | undefined): Promise<
           ...(f.order && { order: f.order }),
           ...(f.history && { history: true }),
           ...(f.hidden && { hidden_feeds: true }),
+          ...(f.pictures && { with_pictures: true }),
           ...(cursor !== undefined && { cursor }),
           limit: PAGE_SIZE,
         },
@@ -180,16 +185,22 @@ function applyPatch<T extends EntrySummary>(e: T, patch: StatePatch, now: string
 export function patchEntriesInCache(qc: QueryClient, ids: readonly number[], patch: StatePatch): void {
   const wanted = new Set(ids);
   const now = new Date().toISOString();
-  // feed id → change in unread count
+  // feed id → change in unread count; a Pictures feed counts only entries
+  // with a picture, as the server does.
   const unreadDelta = new Map<number, number>();
+  const pictureDelta = new Map<number, number>();
   const seen = new Set<number>();
+  const add = (deltas: Map<number, number>, feed: number, n: number) =>
+    deltas.set(feed, (deltas.get(feed) ?? 0) + n);
   const track = (before: EntrySummary, after: EntrySummary) => {
     if (seen.has(before.id)) return;
     seen.add(before.id);
     const wasUnread = !before.read_at;
     const isUnread = !after.read_at;
     if (wasUnread !== isUnread) {
-      unreadDelta.set(before.feed_id, (unreadDelta.get(before.feed_id) ?? 0) + (isUnread ? 1 : -1));
+      const n = isUnread ? 1 : -1;
+      add(unreadDelta, before.feed_id, n);
+      if (thumbnailOf(before)) add(pictureDelta, before.feed_id, n);
     }
   };
   for (const id of ids) {
@@ -221,7 +232,7 @@ export function patchEntriesInCache(qc: QueryClient, ids: readonly number[], pat
         ? {
             ...old,
             subscriptions: old.subscriptions.map((s) => {
-              const delta = unreadDelta.get(s.feed_id);
+              const delta = (s.view_type === CATEGORY.pictures ? pictureDelta : unreadDelta).get(s.feed_id);
               return delta ? { ...s, unread_count: Math.max(0, s.unread_count + delta) } : s;
             }),
           }

@@ -81,6 +81,25 @@ function scopeFilter(s: Scope, unread: boolean, oldest: boolean): TimelineFilter
   }
 }
 
+/**
+ * What a list asks the server for. A search narrows the list on screen (ADR
+ * 0013): unread-only doesn't apply to results, which keep newest first
+ * (legacy hid the sort while searching). The Pictures layout lists only
+ * entries it can draw; the server filters, so pages stay full and the
+ * counts agree.
+ */
+export function listFilter(
+  s: Scope,
+  library: Library | undefined,
+  q: string,
+  unread: boolean,
+): TimelineFilter {
+  const base = q
+    ? { ...scopeFilter(s, false, false), q }
+    : scopeFilter(s, unread, effectiveOrder(s, library) === "oldest");
+  return scopeView(s, library) === CATEGORY.pictures ? { ...base, pictures: true } : base;
+}
+
 export function scopeMarkRead(s: Scope): MarkReadScope | undefined {
   const hidden = isHiddenScope(s) ? { hidden_feeds: true } : {};
   switch (s.kind) {
@@ -217,19 +236,9 @@ export function useReaderState() {
   /** The strip's active tab, which also decides what the sidebar lists. */
   const tab = createMemo<Tab>(() => ownTab() ?? lastTab());
   const query = () => (search.q ?? "").trim();
-  // A search narrows the list on screen (ADR 0013); unread-only doesn't apply to results.
-  const filter = createMemo(
-    () => {
-      const q = query();
-      const s = scope();
-      // Search results keep newest first (legacy hid the sort while searching).
-      return q
-        ? { ...scopeFilter(s, false, false), q }
-        : scopeFilter(s, unreadOnly(), effectiveOrder(s, library.data) === "oldest");
-    },
-    undefined,
-    { equals: (a, b) => JSON.stringify(a) === JSON.stringify(b) },
-  );
+  const filter = createMemo(() => listFilter(scope(), library.data, query(), unreadOnly()), undefined, {
+    equals: (a, b) => JSON.stringify(a) === JSON.stringify(b),
+  });
   const selectedId = () => {
     const raw = search.entry;
     const n = raw ? Number(raw) : Number.NaN;

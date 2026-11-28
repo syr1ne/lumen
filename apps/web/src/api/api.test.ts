@@ -24,7 +24,7 @@ function entry(id: number, feed: number, read = false): EntrySummary {
   };
 }
 
-function library(unread: number): Library {
+function library(unread: number, view = 0): Library {
   return {
     folders: [],
     subscriptions: [
@@ -33,7 +33,7 @@ function library(unread: number): Library {
         feed_id: 10,
         title: "F",
         url: "https://f.example/feed",
-        view_type: 0,
+        view_type: view,
         sort_order: 1,
         created_at: "2026-11-27T00:00:00Z",
         unread_count: unread,
@@ -71,6 +71,21 @@ describe("patchEntriesInCache", () => {
     expect(qc.getQueryData<Library>(keys.library)?.subscriptions[0]?.unread_count).toBe(2);
   });
 
+  it("a Pictures feed's count follows only entries with a picture", () => {
+    const qc = new QueryClient();
+    const pictured = { ...entry(2, 10), media: [{ kind: "image", url: "https://x/a.jpg" }] } as never;
+    qc.setQueryData<InfiniteData<EntryPage>>(keys.entries({}), {
+      pages: [{ entries: [entry(1, 10), pictured] }],
+      pageParams: [undefined],
+    });
+    qc.setQueryData(keys.library, library(1, 2));
+
+    patchEntriesInCache(qc, [1], { read: true });
+    expect(qc.getQueryData<Library>(keys.library)?.subscriptions[0]?.unread_count).toBe(1);
+    patchEntriesInCache(qc, [2], { read: true });
+    expect(qc.getQueryData<Library>(keys.library)?.subscriptions[0]?.unread_count).toBe(0);
+  });
+
   it("puts the server's state back when the request fails", async () => {
     const qc = new QueryClient();
     const invalidate = vi.spyOn(qc, "invalidateQueries");
@@ -95,6 +110,9 @@ describe("fetchEntries", () => {
     expect(q.get("unread")).toBe("true");
     expect(q.get("cursor")).toBe("123_4");
     expect(q.has("feed_id")).toBe(false);
+    expect(q.has("with_pictures")).toBe(false);
+    await fetchEntries({ view: 2, pictures: true }, undefined);
+    expect(new URL(url).searchParams.get("with_pictures")).toBe("true");
   });
 });
 
