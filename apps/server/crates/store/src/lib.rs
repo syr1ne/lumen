@@ -168,9 +168,24 @@ impl Store {
 
     /// Applies pending migrations. Safe to run on every start; concurrent
     /// servers serialise on sqlx's advisory lock.
+    ///
+    /// Runs on a connection of its own without the pool's statement
+    /// timeout: building an index on a large library can take longer than a
+    /// query may, and a migration cut off half-way would stop the server
+    /// from starting. The connection is closed afterwards rather than
+    /// returned to the pool with the timeout off.
     pub async fn migrate(&self) -> StoreResult<()> {
-        MIGRATOR.run(&self.pool).await?;
-        Ok(())
+        let mut conn = self.pool.acquire().await?.detach();
+        let result = async {
+            sqlx::query("SET statement_timeout = 0")
+                .execute(&mut conn)
+                .await?;
+            MIGRATOR.run(&mut conn).await?;
+            Ok(())
+        }
+        .await;
+        let _ = sqlx::Connection::close(conn).await;
+        result
     }
 
     /// Checks the database answers (used by the health endpoint).
@@ -195,6 +210,35 @@ pub(crate) fn expect_one(result: sqlx::postgres::PgQueryResult) -> StoreResult<(
 
 #[cfg(test)]
 mod migration_tests;
+
+#[cfg(test)]
+mod migrate_tests {
+    use sqlx::postgres::{PgConnectOptions, PgPoolOptions};
+
+    use super::*;
+
+    /// Migrations aren't held to the statement timeout queries get: one that
+    /// builds an index on a large library must not be cut off at startup.
+    #[sqlx::test(migrations = false)]
+    async fn migrations_ignore_the_statement_timeout(
+        pool_options: PgPoolOptions,
+        connect: PgConnectOptions,
+    ) {
+        let pool = pool_options
+            .max_connections(2)
+            .connect_with(connect.options([("statement_timeout", "1ms")]))
+            .await
+            .unwrap();
+        let store = Store::from_pool(pool.clone());
+        store.migrate().await.unwrap();
+        // The pool keeps its timeout.
+        let timeout: String = sqlx::query_scalar("SHOW statement_timeout")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+        assert_eq!(timeout, "1ms");
+    }
+}
 
 #[cfg(test)]
 pub(crate) mod test_support {
