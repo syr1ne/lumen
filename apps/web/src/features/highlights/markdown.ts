@@ -4,6 +4,7 @@
 
 import { toast } from "../../components/Toasts";
 import { t } from "../../i18n";
+import { safeUrl } from "../../lib/html";
 import { saveBlob } from "../../lib/save";
 import { markdownLink } from "../reader/extras";
 import { fetchHighlightPage, type HighlightFilter, type ListedHighlight } from "./data";
@@ -34,7 +35,9 @@ function passages(list: readonly Passage[]): string {
 
 function heading(level: string, entry: EntryInfo, untitled: string): string {
   const title = entry.title?.trim() || untitled;
-  const head = `${level} ${entry.url ? markdownLink(title, entry.url) : title}`;
+  // A feed's link only when it's a web or mail address (never `javascript:`).
+  const url = safeUrl(entry.url);
+  const head = `${level} ${url ? markdownLink(title, url) : title}`;
   return entry.feedTitle ? `${head}\n\n*${entry.feedTitle}*` : head;
 }
 
