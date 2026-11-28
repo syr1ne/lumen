@@ -31,7 +31,7 @@ export async function saveQuoteCard(quote: string, source: string): Promise<void
   const ink = color("--fg", "#1c1b19");
   const muted = color("--muted", "#6f6a61");
   const accent = color("--accent", "#c2410c");
-  const reading = color("--reading", "Georgia, serif");
+  const reading = color("--reading", "system-ui, sans-serif");
   const mono = color("--mono", "ui-monospace, monospace");
 
   const canvas = document.createElement("canvas");
