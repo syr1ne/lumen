@@ -55,6 +55,7 @@ url = { version = "2", features = ["serde"] }
 utoipa = { version = "6", features = ["chrono", "axum_extras"] }
 
 # Tests only.
+flate2 = "1"
 wiremock = "0.6"
 
 [workspace.lints.rust]
