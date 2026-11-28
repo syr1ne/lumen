@@ -177,6 +177,29 @@ describe("prepareHtml", () => {
       setProxyImages(false);
     }
   });
+  it("routes pictures given only by srcset, and video posters", () => {
+    setProxyImages(true);
+    try {
+      const out = prepareHtml(
+        '<img srcset="https://img.example/s.jpg 1x, https://img.example/s2.jpg 2x">' +
+          '<video src="https://cdn.example/v.mp4" poster="https://img.example/p.jpg"></video>',
+      );
+      const doc = new DOMParser().parseFromString(out, "text/html");
+      const img = doc.querySelector("img");
+      expect(img?.getAttribute("src")).toBe(
+        `/api/v1/proxy/image?url=${encodeURIComponent("https://img.example/s.jpg")}`,
+      );
+      expect(img?.hasAttribute("srcset")).toBe(false);
+      expect(img?.dataset.src).toBe("https://img.example/s.jpg");
+      expect(doc.querySelector("video")?.getAttribute("poster")).toBe(
+        `/api/v1/proxy/image?url=${encodeURIComponent("https://img.example/p.jpg")}`,
+      );
+      // The video file itself isn't a picture.
+      expect(doc.querySelector("video")?.getAttribute("src")).toBe("https://cdn.example/v.mp4");
+    } finally {
+      setProxyImages(false);
+    }
+  });
   it("leaves images alone without the proxy", () => {
     const out = prepareHtml('<img src="https://img.example/a.jpg">');
     expect(out).toContain('src="https://img.example/a.jpg"');
