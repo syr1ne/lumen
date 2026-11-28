@@ -1122,3 +1122,49 @@ async fn errors_are_json_and_answers_carry_safe_headers(pool: sqlx::PgPool) {
     assert_ne!(parts.status, StatusCode::OK, "{json}");
     assert!(json.get("folders").is_none());
 }
+
+/// Names people type (their own, a device's) are stored without control
+/// characters, which would otherwise reach logs and other people's screens.
+#[sqlx::test(migrator = "lumen_store::MIGRATOR")]
+async fn typed_names_lose_control_characters(pool: sqlx::PgPool) {
+    let c = Client::new(pool);
+    let r = c
+        .signup("me@example.com", json!({"name": " Ann\u{7}\u{1b}[31m \n"}))
+        .await;
+    assert_eq!(r.body["user"]["name"], "Ann[31m");
+    let me = r.cookie.unwrap();
+    let r = c
+        .send(
+            "PATCH",
+            "/api/v1/account",
+            Some(&me),
+            Some(json!({"name": "Bo\u{0}b\r\n"})),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::OK);
+    assert_eq!(r.body["name"], "Bob");
+    let r = c
+        .send(
+            "POST",
+            "/api/v1/auth/login",
+            None,
+            Some(
+                json!({"email": "me@example.com", "password": "a long password",
+                        "device_name": "Lap\u{8}top\u{85}"}),
+            ),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::OK);
+    let token = r.body["token"].as_str().unwrap().to_owned();
+    let sessions = c
+        .send("GET", "/api/v1/account/sessions", Some(&token), None)
+        .await;
+    let names: Vec<&str> = sessions
+        .body
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|x| x["name"].as_str())
+        .collect();
+    assert!(names.contains(&"Laptop"), "{names:?}");
+}

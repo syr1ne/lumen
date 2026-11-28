@@ -106,6 +106,16 @@ pub struct SessionView {
     pub current: bool,
 }
 
+/// A name someone typed (theirs, a device's or a token's), as stored:
+/// trimmed, control characters dropped, at most 100 characters.
+pub(crate) fn clean_name(name: &str) -> String {
+    name.trim()
+        .chars()
+        .filter(|c| !c.is_control())
+        .take(100)
+        .collect()
+}
+
 /// Starts a browser session (cookie) or issues a device token.
 async fn sign_in(
     s: &AppState,
@@ -118,7 +128,7 @@ async fn sign_in(
     s.store.touch_login(user.id).await?;
     match device_name {
         Some(name) => {
-            let name: String = name.trim().chars().take(100).collect();
+            let name = clean_name(name);
             let name = if name.is_empty() {
                 "Device".to_owned()
             } else {
@@ -203,7 +213,7 @@ pub async fn signup(
         .store
         .create_user(NewUser {
             email,
-            name: body.name.chars().take(100).collect(),
+            name: clean_name(&body.name),
             password_hash,
             invite_code_hash,
             first_only: first,
@@ -306,8 +316,11 @@ pub async fn update_profile(
     me: CurrentUser,
     Json(body): Json<ProfilePatch>,
 ) -> ApiResult<Json<User>> {
-    let name: String = body.name.chars().take(100).collect();
-    Ok(Json(s.store.set_user_name(me.id, &name).await?))
+    Ok(Json(
+        s.store
+            .set_user_name(me.id, &clean_name(&body.name))
+            .await?,
+    ))
 }
 
 /// Change your password. Signs out every other session and device.
@@ -321,17 +334,7 @@ pub async fn change_password(
     Json(body): Json<PasswordChange>,
 ) -> ApiResult<StatusCode> {
     check_password(&body.new)?;
-    let user = s.store.user(me.id).await?;
-    let attempt = s.limits.begin_login(&user.email, &addr)?;
-    let hash = s.store.password_hash(me.id).await?;
-    if !verify_password(body.current, hash).await {
-        return Err(ApiError::new(
-            StatusCode::UNAUTHORIZED,
-            "bad_credentials",
-            "the current password is wrong",
-        ));
-    }
-    attempt.succeeded();
+    confirm_password(&s, &me, &addr, body.current).await?;
     let new_hash = hash_password(body.new).await?;
     s.store.set_password_hash(me.id, &new_hash).await?;
     s.store.delete_sessions(me.id, Some(me.session_id)).await?;
