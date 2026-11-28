@@ -29,31 +29,48 @@ export function sameDay(a: Date, b: Date): boolean {
   return startOfDay(a) === startOfDay(b);
 }
 
+/** Date formats, made once per language and style (making one is slow). */
+const formats = new Map<string, Intl.DateTimeFormat>();
+function format(locale: string, options: Intl.DateTimeFormatOptions): Intl.DateTimeFormat {
+  const key = `${locale}|${JSON.stringify(options)}`;
+  let f = formats.get(key);
+  if (!f) {
+    f = new Intl.DateTimeFormat(locale, options);
+    formats.set(key, f);
+  }
+  return f;
+}
+
+const WEEKDAY: Intl.DateTimeFormatOptions = { weekday: "long" };
+const THIS_YEAR: Intl.DateTimeFormatOptions = { weekday: "short", month: "short", day: "numeric" };
+const OTHER_YEAR: Intl.DateTimeFormatOptions = { year: "numeric", month: "short", day: "numeric" };
+
+/** The label of the day starting at `day` (local midnight, ms). */
+function dayLabel(day: number, now: Date, words: DayWords): string {
+  // Rounded: a day is 23 or 25 hours long when the clocks change.
+  const days = Math.round((startOfDay(now) - day) / DAY);
+  if (days <= 0) return words.today;
+  if (days === 1) return words.yesterday;
+  const at = new Date(day);
+  if (days < 7) return format(words.locale, WEEKDAY).format(at);
+  return format(words.locale, at.getFullYear() === now.getFullYear() ? THIS_YEAR : OTHER_YEAR).format(at);
+}
+
 /**
  * The day an entry falls on, as a key and a label: "Today", "Yesterday", a
  * weekday within the last week, then a date (with the year when it isn't
  * this year). Future times count as today. Local time.
  */
 export function dayGroup(iso: string, now: Date, words: DayWords): { key: string; label: string } {
-  const at = new Date(iso);
-  const day = startOfDay(at);
-  const key = String(day);
-  // Rounded: a day is 23 or 25 hours long when the clocks change.
-  const days = Math.round((startOfDay(now) - day) / DAY);
-  if (days <= 0) return { key, label: words.today };
-  if (days === 1) return { key, label: words.yesterday };
-  if (days < 7) return { key, label: new Intl.DateTimeFormat(words.locale, { weekday: "long" }).format(at) };
-  const sameYear = at.getFullYear() === now.getFullYear();
-  const options: Intl.DateTimeFormatOptions = sameYear
-    ? { weekday: "short", month: "short", day: "numeric" }
-    : { year: "numeric", month: "short", day: "numeric" };
-  return { key, label: new Intl.DateTimeFormat(words.locale, options).format(at) };
+  const day = startOfDay(new Date(iso));
+  return { key: String(day), label: dayLabel(day, now, words) };
 }
 
 /**
  * The rows of a timeline. With `group`, a header goes before the first
  * entry of each day; `dateOf` picks the time that orders the list (when it
- * was read, in History).
+ * was read, in History). Only headers get a label (lists run to thousands
+ * of entries).
  */
 export function timelineItems(
   entries: readonly EntrySummary[],
@@ -63,15 +80,15 @@ export function timelineItems(
   words: DayWords,
 ): TimelineItem[] {
   const out: TimelineItem[] = [];
-  let last: string | undefined;
+  let last: number | undefined;
   for (const entry of entries) {
     if (group) {
-      const day = dayGroup(dateOf(entry), now, words);
-      if (day.key !== last) {
+      const day = startOfDay(new Date(dateOf(entry)));
+      if (!Object.is(day, last)) {
         // Keys must be unique: a list ordered by another time can come back
         // to a day it already showed.
-        out.push({ kind: "header", key: `d${day.key}-${out.length}`, label: day.label });
-        last = day.key;
+        out.push({ kind: "header", key: `d${day}-${out.length}`, label: dayLabel(day, now, words) });
+        last = day;
       }
     }
     out.push({ kind: "entry", entry, key: `e${entry.id}` });
