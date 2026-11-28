@@ -326,7 +326,9 @@ changed, carry no data, and clients refetch:
 
 The hub is an in-process broadcast channel. Multiple replicas would need
 Postgres `LISTEN/NOTIFY` here. Streams end at shutdown so graceful shutdown
-doesn't hang.
+doesn't hang, and within a minute of their session ending (signed out,
+revoked, a password change, the account disabled), so a stream opened
+before doesn't go on receiving events.
 
 ### Web Push (Phase 6)
 
