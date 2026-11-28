@@ -3,7 +3,7 @@
 
 import type { EntrySummary } from "../../api/client";
 import { isDesktop } from "../../api/transport";
-import { proxyImages } from "../../lib/prefs";
+import { proxyImages, thumbsViaServer } from "../../lib/prefs";
 
 interface Media {
   kind: "image" | "video" | "audio";
@@ -197,6 +197,43 @@ export function imageSrc(url: string): string {
   const insecure =
     url.startsWith("http:") && typeof location !== "undefined" && location.protocol === "https:";
   return proxyImages() || insecure ? `/api/v1/proxy/image?url=${encodeURIComponent(url)}` : url;
+}
+
+/** The widths the server makes thumbnails at (lumen-api `thumbnail::WIDTHS`). */
+export const THUMB_WIDTHS = [160, 320, 480, 640, 960, 1280] as const;
+const MAX_THUMB_WIDTH = 1280;
+
+/** The thumbnail width for `px` device pixels: the next size up, at most the largest. */
+export function snapWidth(px: number): number {
+  return THUMB_WIDTHS.find((w) => w >= px) ?? MAX_THUMB_WIDTH;
+}
+
+/**
+ * The address of a picture shown `cssWidth` pixels wide in a tile, card or
+ * list: a thumbnail the server makes (downscaled, cached; so image hosts
+ * don't see the reader's address either), unless that is turned off. The
+ * desktop app loads pictures directly (its requests carry no cookie).
+ * Full-size views use `imageSrc`.
+ */
+export function thumbSrc(url: string, cssWidth: number): string {
+  if (!thumbsViaServer() || isDesktop() || !/^https?:/i.test(url)) return imageSrc(url);
+  const dpr = typeof devicePixelRatio === "number" && devicePixelRatio > 0 ? devicePixelRatio : 1;
+  const w = snapWidth(Math.ceil(Math.max(1, cssWidth) * dpr));
+  return `/api/v1/proxy/image?url=${encodeURIComponent(url)}&w=${w}`;
+}
+
+/**
+ * For a picture's `error` event: when a thumbnail failed (the server
+ * couldn't fetch it, or it isn't a raster image), tries the picture the
+ * usual way once, and returns true. False: it failed for good.
+ */
+export function retryWithoutThumb(img: HTMLImageElement, url: string): boolean {
+  if (img.dataset.thumbRetried) return false;
+  img.dataset.thumbRetried = "1";
+  const next = imageSrc(url);
+  if (img.getAttribute("src") === next) return false;
+  img.src = next;
+  return true;
 }
 
 /** "1:02:03" / "4:05". */

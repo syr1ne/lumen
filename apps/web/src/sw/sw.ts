@@ -2,14 +2,20 @@
 // Lumen's service worker (browsers only; the desktop app never registers
 // it). Built on its own by vite.config.ts into dist/sw.js, scope `/`.
 //
+// - Thumbnails (`/api/v1/proxy/image?…&w=`): cache first, in their own
+//   cache capped by count and size, so grids show at once on a revisit and
+//   offline. Full-size images, media and everything else not listed here
+//   go straight to the network.
 // - Offline reading: the app shell (this build's files) and recent
 //   read-only API answers (session, library, lists of entries, opened
 //   entries, preferences, playback) are kept, network first. Whenever
 //   the network fails (not only when the browser says it is offline), the
 //   last stored answer is served, marked `x-lumen-offline: 1`. Caches are
 //   capped by count and size; the least recently used answers go first.
-// - Account safety: cached API answers are dropped on sign-out (the page
-//   asks), on any 401, and when another account signs in (owner marker).
+// - Account safety: cached API answers and thumbnails are dropped on
+//   sign-out (the page asks), on any 401, and when another account signs
+//   in (owner marker). Neither keeps answers to a session that unlocked
+//   hidden feeds.
 // - Web Push: shows the server's notifications; a click focuses Lumen and
 //   opens the entry.
 //
@@ -29,6 +35,8 @@ import {
   OWNER_KEY,
   routeFor,
   SHELL_PREFIX,
+  THUMB_CACHE,
+  THUMB_LIMITS,
 } from "./rules";
 
 declare const self: ServiceWorkerGlobalScope;
@@ -63,7 +71,7 @@ self.addEventListener("activate", (event) => {
     (async () => {
       for (const name of await caches.keys()) {
         // Older builds' files; any other cache this origin's workers made.
-        if (name !== SHELL && name !== API_CACHE) await caches.delete(name);
+        if (name !== SHELL && name !== API_CACHE && name !== THUMB_CACHE) await caches.delete(name);
       }
       await self.clients.claim();
     })(),
@@ -149,7 +157,7 @@ async function apiNetworkFirst(event: FetchEvent): Promise<Response> {
     if (response.status === 401) {
       // Signed out on the server (expired, revoked, password changed):
       // forget this account's data. The page keeps its queued changes.
-      event.waitUntil(caches.delete(API_CACHE));
+      event.waitUntil(forgetAccount());
     } else if (response.status === 200 && mayKeep(new URL(req.url), response.headers)) {
       event.waitUntil(
         putSized(cache, req, response.clone(), API_LIMITS.itemBytes).then(() =>
@@ -165,6 +173,32 @@ async function apiNetworkFirst(event: FetchEvent): Promise<Response> {
     return fromDevice(hit);
   }
   return response ?? offlineJson();
+}
+
+/** Drops everything kept for the signed-in account. */
+async function forgetAccount() {
+  await Promise.all([caches.delete(API_CACHE), caches.delete(THUMB_CACHE)]);
+}
+
+/** A thumbnail: the same address is always the same picture, so the stored copy is used. */
+async function thumbnail(event: FetchEvent): Promise<Response> {
+  const req = event.request;
+  const cache = await caches.open(THUMB_CACHE);
+  const hit = await cache.match(req);
+  if (hit) {
+    event.waitUntil(touch(cache, req, hit).catch(() => {}));
+    return hit;
+  }
+  const response = await fetch(req);
+  if (response.status === 401) event.waitUntil(forgetAccount());
+  else if (response.status === 200 && mayKeep(new URL(req.url), response.headers)) {
+    event.waitUntil(
+      putSized(cache, req, response.clone(), THUMB_LIMITS.itemBytes).then(() =>
+        trimSoon(THUMB_CACHE, THUMB_LIMITS),
+      ),
+    );
+  }
+  return response;
 }
 
 const OFFLINE_PAGE = `<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width">
@@ -212,9 +246,12 @@ self.addEventListener("fetch", (event) => {
   const req = event.request;
   const url = new URL(req.url);
   if (url.origin !== self.location.origin) return;
-  switch (routeFor(req.method, url.pathname, req.mode)) {
+  switch (routeFor(req.method, url.pathname, req.mode, url.search)) {
     case "api-cache":
       event.respondWith(apiNetworkFirst(event));
+      return;
+    case "thumb":
+      event.respondWith(thumbnail(event));
       return;
     case "navigate":
       event.respondWith(navigate(event));
@@ -223,7 +260,7 @@ self.addEventListener("fetch", (event) => {
       event.respondWith(asset(event));
       return;
     default:
-      // The live stream, writes, images, media: straight to the network.
+      // The live stream, writes, full-size images, media: straight to the network.
       return;
   }
 });
@@ -233,13 +270,13 @@ async function claimOwner(id: number) {
   const cache = await caches.open(API_CACHE);
   const owner = await (await cache.match(OWNER_KEY))?.text();
   if (owner === String(id)) return;
-  if (owner !== undefined) await caches.delete(API_CACHE);
+  if (owner !== undefined) await forgetAccount();
   await (await caches.open(API_CACHE)).put(OWNER_KEY, new Response(String(id)));
 }
 
 self.addEventListener("message", (event) => {
   const msg = event.data as { type?: string; id?: number } | undefined;
-  if (msg?.type === "clear-api") event.waitUntil(caches.delete(API_CACHE));
+  if (msg?.type === "clear-api") event.waitUntil(forgetAccount());
   if (msg?.type === "owner" && typeof msg.id === "number") event.waitUntil(claimOwner(msg.id));
 });
 

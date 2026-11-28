@@ -44,6 +44,12 @@ export function effectiveMasonry(scope: Scope, library: Library | undefined): bo
 /** The Pictures layout of the list on screen (the timeline keeps it current; tiles read it). */
 export const [masonryOn, setMasonryOn] = createSignal(picturesMasonry());
 
+/**
+ * How wide one column of the list on screen is, in CSS pixels (a grid
+ * tile, or the whole list): what tiles and cards size their thumbnails by.
+ */
+export const [columnWidth, setColumnWidth] = createSignal(240);
+
 function sayFolderDecides(folder: Folder) {
   toast({
     title: t("timeline.folder_overrides", { name: folder.name }),

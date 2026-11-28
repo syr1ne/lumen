@@ -2,14 +2,21 @@
 // the cache is over its limits. Plain functions (no worker globals), so the
 // unit tests run them.
 
-/** Cache names. The shell cache is per build; the API cache is shared. */
+/** Cache names. The shell cache is per build; the API and thumbnail caches are shared. */
 export const API_CACHE = "lumen-api-v1";
+export const THUMB_CACHE = "lumen-thumbs-v1";
 export const SHELL_PREFIX = "lumen-shell-";
 /** Where the API cache records whose data it holds. */
 export const OWNER_KEY = "/__lumen/owner";
 
 /** Limits for cached API answers (legacy's, sw.js:19-22). */
 export const API_LIMITS = { count: 600, bytes: 32 * 1024 * 1024, itemBytes: 4 * 1024 * 1024 };
+/**
+ * Thumbnails from the image proxy (`?w=`): a few thousand small pictures,
+ * so grids show at once on a revisit and offline. Bigger ones (a GIF passed
+ * through as it is) aren't kept.
+ */
+export const THUMB_LIMITS = { count: 1500, bytes: 160 * 1024 * 1024, itemBytes: 2 * 1024 * 1024 };
 /** Lazy chunks, fonts and other build files cached as they load. */
 export const ASSET_LIMITS = { count: 300, bytes: 48 * 1024 * 1024, itemBytes: 8 * 1024 * 1024 };
 
@@ -39,11 +46,23 @@ export function mayKeep(url: URL, headers: Headers): boolean {
   return !url.searchParams.has("hidden_feeds") && !url.searchParams.has("include_hidden");
 }
 
-/** How the worker handles a same-origin request. */
-type Route = "api-cache" | "pass" | "navigate" | "asset";
+/**
+ * A thumbnail the server made (`/api/v1/proxy/image?url=…&w=…`): the same
+ * address always answers the same picture. Full-size images (no `w`) and
+ * downloads go to the network.
+ */
+export function isThumbnail(pathname: string, search: string): boolean {
+  if (pathname !== "/api/v1/proxy/image") return false;
+  const q = new URLSearchParams(search);
+  return q.has("url") && /^[1-9]\d*$/.test(q.get("w") ?? "") && !q.has("download");
+}
 
-export function routeFor(method: string, pathname: string, mode: string): Route {
+/** How the worker handles a same-origin request. */
+type Route = "api-cache" | "thumb" | "pass" | "navigate" | "asset";
+
+export function routeFor(method: string, pathname: string, mode: string, search = ""): Route {
   if (method !== "GET") return "pass";
+  if (isThumbnail(pathname, search)) return "thumb";
   if (pathname.startsWith("/api/")) return isCacheableApi(pathname) ? "api-cache" : "pass";
   if (mode === "navigate") return "navigate";
   if (pathname.startsWith("/assets/")) return "asset";

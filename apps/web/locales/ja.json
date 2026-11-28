@@ -1087,6 +1087,7 @@
   "settings.theme_light": "ライト",
   "settings.theme_system": "システムに合わせる",
   "settings.this_device": "このデバイス",
+  "settings.thumbs_via_server": "サムネイルをサーバー経由で読み込む（速く、画像のホストにアドレスを知られない）",
   "settings.transcript_view": "文字起こしの表示",
   "shell.about": "Lumen について",
   "shell.account": "アカウント…",

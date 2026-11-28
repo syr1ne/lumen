@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { escapeHtml, safeUrl, textParagraph } from "../../lib/html";
-import { setProxyImages } from "../../lib/prefs";
+import { setProxyImages, setThumbsViaServer } from "../../lib/prefs";
 import { articleSlides, prepareHtml } from "./article";
 import {
   audioOf,
@@ -13,7 +13,10 @@ import {
   isDirectVideo,
   isShort,
   readerGallery,
+  retryWithoutThumb,
+  snapWidth,
   thumbnailOf,
+  thumbSrc,
   videoDurationOf,
   videoOf,
   youtubeId,
@@ -78,6 +81,45 @@ describe("media helpers", () => {
       "&#60;img src=x onerror=&#34;a()&#34;&#62;&#38;&#39;",
     );
     expect(textParagraph("a < b")).toBe("<p>a &#60; b</p>");
+  });
+});
+
+describe("thumbnails through the server", () => {
+  it("snaps widths up to the sizes the server makes", () => {
+    expect(snapWidth(0)).toBe(160);
+    expect(snapWidth(160)).toBe(160);
+    expect(snapWidth(161)).toBe(320);
+    expect(snapWidth(400)).toBe(480);
+    expect(snapWidth(1281)).toBe(1280);
+    expect(snapWidth(10_000)).toBe(1280);
+  });
+
+  it("asks for the column's width in device pixels, unless turned off", () => {
+    const dpr = globalThis.devicePixelRatio;
+    try {
+      Object.defineProperty(globalThis, "devicePixelRatio", { value: 2, configurable: true });
+      const url = "https://cdn.example/p/a b.jpg?x=1&w=9";
+      expect(thumbSrc(url, 200)).toBe(`/api/v1/proxy/image?url=${encodeURIComponent(url)}&w=480`);
+      expect(thumbSrc(url, 36)).toContain("&w=160");
+      // Not a web address: as it is.
+      expect(thumbSrc("data:image/png;base64,AAAA", 200)).toBe("data:image/png;base64,AAAA");
+      setThumbsViaServer(false);
+      expect(thumbSrc(url, 200)).toBe(url);
+      setProxyImages(true);
+      expect(thumbSrc(url, 200)).toBe(`/api/v1/proxy/image?url=${encodeURIComponent(url)}`);
+    } finally {
+      setThumbsViaServer(true);
+      setProxyImages(false);
+      Object.defineProperty(globalThis, "devicePixelRatio", { value: dpr, configurable: true });
+    }
+  });
+
+  it("falls back to the picture itself once when a thumbnail fails", () => {
+    const img = document.createElement("img");
+    img.src = thumbSrc("https://cdn.example/a.jpg", 200);
+    expect(retryWithoutThumb(img, "https://cdn.example/a.jpg")).toBe(true);
+    expect(img.getAttribute("src")).toBe("https://cdn.example/a.jpg");
+    expect(retryWithoutThumb(img, "https://cdn.example/a.jpg")).toBe(false);
   });
 });
 
