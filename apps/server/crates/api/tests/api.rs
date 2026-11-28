@@ -1168,3 +1168,90 @@ async fn typed_names_lose_control_characters(pool: sqlx::PgPool) {
         .collect();
     assert!(names.contains(&"Laptop"), "{names:?}");
 }
+
+/// An OPML import stops adding at the feed cap (reading it once) and still
+/// counts feeds already followed as existing, not as failures. The data
+/// export's OPML, like `GET /opml`, leaves out page-to-feed feeds.
+#[sqlx::test(migrator = "lumen_store::MIGRATOR")]
+async fn opml_import_honours_the_cap_and_export_leaves_out_pages(pool: sqlx::PgPool) {
+    let c = Client::new(pool);
+    let me = c.signup("me@example.com", json!({})).await.cookie.unwrap();
+    c.send(
+        "PUT",
+        "/api/v1/admin/settings",
+        Some(&me),
+        Some(json!({"max_feeds_per_user": 2})),
+    )
+    .await;
+    let r = c
+        .send(
+            "POST",
+            "/api/v1/subscriptions",
+            Some(&me),
+            Some(json!({"url": "https://a.example/feed"})),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::CREATED);
+    let opml = r#"<?xml version="1.0"?><opml version="2.0"><head/><body>
+  <outline type="rss" text="A" xmlUrl="https://a.example/feed"/>
+  <outline type="rss" text="B" xmlUrl="https://b.example/feed"/>
+  <outline type="rss" text="C" xmlUrl="https://c.example/feed"/>
+</body></opml>"#;
+    let r = c
+        .send(
+            "POST",
+            "/api/v1/opml/import",
+            Some(&me),
+            Some(json!({ "opml": opml })),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::OK, "{:?}", r.body);
+    assert_eq!(r.body["added"], 1, "{:?}", r.body);
+    assert_eq!(r.body["existing"], 1, "{:?}", r.body);
+    assert_eq!(r.body["failed"][0]["url"], "https://c.example/feed");
+    assert_eq!(r.body["failed"][0]["reason"], "feed_limit (403)");
+
+    // A page-to-feed subscription: in the export's subscriptions, not its OPML.
+    c.send(
+        "PUT",
+        "/api/v1/admin/settings",
+        Some(&me),
+        Some(json!({"max_feeds_per_user": 0})),
+    )
+    .await;
+    let user = c
+        .store
+        .user_by_email("me@example.com")
+        .await
+        .unwrap()
+        .unwrap()
+        .0;
+    let feed = c
+        .store
+        .upsert_scrape_feed(
+            "scrape://page",
+            "https://p.example/",
+            &json!({"item": "li"}),
+            "p.example",
+        )
+        .await
+        .unwrap();
+    c.store
+        .subscribe(user.id, feed.id, &lumen_store::NewSubscription::default())
+        .await
+        .unwrap();
+    let r = c
+        .send("GET", "/api/v1/account/export", Some(&me), None)
+        .await;
+    assert_eq!(r.status, StatusCode::OK);
+    let opml = r.body["subscriptions_opml"].as_str().unwrap();
+    assert!(opml.contains("https://b.example/feed"), "{opml}");
+    assert!(!opml.contains("scrape://"), "{opml}");
+    assert!(
+        r.body["subscriptions"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|x| x["url"] == "scrape://page")
+    );
+}

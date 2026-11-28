@@ -245,13 +245,18 @@ pub fn normalize_feed_url(raw: &str) -> ApiResult<String> {
 pub async fn check_feed_cap(s: &AppState, user_id: i64, adding: i64) -> ApiResult<()> {
     let cap = ServerSettings::load(s).await?.max_feeds_per_user;
     if cap > 0 && s.store.subscription_count(user_id).await? + adding > i64::from(cap) {
-        return Err(ApiError::new(
-            StatusCode::FORBIDDEN,
-            "feed_limit",
-            format!("this server allows at most {cap} subscriptions per account"),
-        ));
+        return Err(feed_limit_error(cap));
     }
     Ok(())
+}
+
+/// 403 `feed_limit`: the account has the most subscriptions it may have.
+pub fn feed_limit_error(cap: u32) -> ApiError {
+    ApiError::new(
+        StatusCode::FORBIDDEN,
+        "feed_limit",
+        format!("this server allows at most {cap} subscriptions per account"),
+    )
 }
 
 /// Your folders and subscriptions, with unread counts.

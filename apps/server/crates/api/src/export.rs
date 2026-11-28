@@ -20,6 +20,7 @@ use utoipa::{IntoParams, ToSchema};
 use crate::{
     AppState,
     auth::CurrentUser,
+    discovery::SCRAPE_SCHEME,
     error::{ApiResult, ErrorBody},
     feeds::{ExportOptions, opml_level},
     hidden::require_unlocked,
@@ -91,9 +92,22 @@ pub async fn export(
     let user = s.store.user(me.id).await?;
     let library = load_library(&s, me.id, q.include_hidden).await?;
     let (folders, subscriptions) = (library.folders, library.subscriptions);
+    // As `GET /opml`: page-to-feed feeds only work in Lumen (they are in
+    // `subscriptions` below).
+    let opml_subscriptions: Vec<Subscription> = subscriptions
+        .iter()
+        .filter(|sub| !sub.url.starts_with(SCRAPE_SCHEME))
+        .cloned()
+        .collect();
     let subscriptions_opml = opml::export(&OpmlDoc {
         title: Some("Lumen subscriptions".into()),
-        root: opml_level(&s, ExportOptions::default(), None, &folders, &subscriptions),
+        root: opml_level(
+            &s,
+            ExportOptions::default(),
+            None,
+            &folders,
+            &opml_subscriptions,
+        ),
     });
     let body = DataExport {
         format: "lumen-export",
