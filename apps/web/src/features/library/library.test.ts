@@ -302,7 +302,7 @@ describe("bulk actions", () => {
       });
     });
     const ids = Array.from({ length: 2345 }, (_, i) => i + 1);
-    expect(await bulk(new QueryClient(), ids, { op: "pause" })).toBe(2345);
+    expect(await bulk(new QueryClient(), ids, { op: "refresh" })).toBe(2345);
     expect(sizes).toEqual([1000, 1000, 345]);
   });
 });
