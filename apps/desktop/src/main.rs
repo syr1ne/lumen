@@ -31,7 +31,7 @@ use std::{
     path::PathBuf,
     sync::{
         Arc, Mutex,
-        atomic::{AtomicBool, AtomicU32, Ordering},
+        atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering},
     },
 };
 
@@ -104,6 +104,9 @@ struct Shell {
     store: Arc<dyn TokenStore>,
     conn: RwLock<Option<Arc<Connection>>>,
     events_stop: Mutex<Option<Arc<Notify>>>,
+    /// Which event stream is current: a stopped one may still be finishing
+    /// a request, and what it reports then is ignored.
+    events_gen: AtomicU64,
     unread: AtomicU32,
     labels: Mutex<TrayLabels>,
     menu_labels: Mutex<menu::Labels>,
@@ -334,24 +337,44 @@ fn find_check(menu: &Menu<tauri::Wry>, id: &str) -> Option<tauri::menu::CheckMen
 
 // ── Live events and notifications ────────────────────────────────────────────
 
-struct TauriSink(AppHandle);
+struct TauriSink {
+    app: AppHandle,
+    generation: u64,
+}
+
+impl TauriSink {
+    /// Still the current stream (not stopped by a sign-out or a server
+    /// switch while it was finishing a request)?
+    fn current(&self) -> bool {
+        shell(&self.app).events_gen.load(Ordering::SeqCst) == self.generation
+    }
+}
 
 impl events::Sink for TauriSink {
     fn event(&self, json: &str) {
+        if !self.current() {
+            return;
+        }
         if let Ok(value) = serde_json::from_str::<serde_json::Value>(json) {
             if let Some(n) = notify::parse(&value) {
-                show_notification(&self.0, &n);
+                show_notification(&self.app, &n);
             }
-            let _ = self.0.emit_to(MAIN, "lumen://event", value);
+            let _ = self.app.emit_to(MAIN, "lumen://event", value);
         }
     }
 
     fn unread(&self, total: u32) {
-        set_unread(&self.0, total);
+        // Counted after every burst; the tray, menu and badge only change
+        // when the number does.
+        if self.current() && shell(&self.app).unread.load(Ordering::Relaxed) != total {
+            set_unread(&self.app, total);
+        }
     }
 
     fn signed_out(&self) {
-        signed_out(&self.0);
+        if self.current() {
+            signed_out(&self.app);
+        }
     }
 }
 
@@ -416,16 +439,28 @@ fn signed_out(app: &AppHandle) {
 }
 
 fn stop_events(app: &AppHandle) {
-    if let Some(stop) = shell(app).events_stop.lock().unwrap().take() {
+    let s = shell(app);
+    let mut current = s.events_stop.lock().unwrap();
+    s.events_gen.fetch_add(1, Ordering::SeqCst);
+    if let Some(stop) = current.take() {
         stop.notify_one();
     }
 }
 
 fn start_events(app: &AppHandle, conn: Arc<Connection>) {
-    stop_events(app);
+    let s = shell(app);
+    let mut current = s.events_stop.lock().unwrap();
+    let generation = s.events_gen.fetch_add(1, Ordering::SeqCst) + 1;
+    if let Some(old) = current.take() {
+        old.notify_one();
+    }
     let stop = Arc::new(Notify::new());
-    *shell(app).events_stop.lock().unwrap() = Some(stop.clone());
-    let sink = Arc::new(TauriSink(app.clone()));
+    *current = Some(stop.clone());
+    drop(current);
+    let sink = Arc::new(TauriSink {
+        app: app.clone(),
+        generation,
+    });
     tauri::async_runtime::spawn(events::run(conn, sink, stop));
 }
 
@@ -1032,6 +1067,7 @@ fn main() {
                 store,
                 conn: RwLock::new(conn.clone()),
                 events_stop: Mutex::new(None),
+                events_gen: AtomicU64::new(0),
                 unread: AtomicU32::new(0),
                 labels: Mutex::new(TrayLabels::default()),
                 menu_labels: Mutex::new(menu::Labels::default()),
