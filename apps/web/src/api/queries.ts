@@ -254,12 +254,32 @@ export async function toggleEntryFlag(qc: QueryClient, entry: EntrySummary, flag
   if (flag === "read_later") toast({ title: on ? t("entry.later_removed") : t("entry.later_saved") });
 }
 
+/**
+ * Entries whose state this page changed lately (id → when). The server
+ * echoes each change as `entries_changed`; the cached copies already show
+ * it, so the echo needn't fetch the open article's full text again.
+ */
+const ownChanges = new Map<number, number>();
+const OWN_ECHO_MS = 10_000;
+
+function noteOwnChanges(ids: readonly number[], now = Date.now()): void {
+  for (const [id, at] of ownChanges) if (now - at > OWN_ECHO_MS) ownChanges.delete(id);
+  for (const id of ids) ownChanges.set(id, now);
+}
+
+/** Whether `entries_changed` for this entry is most likely this page's own change coming back. */
+export function isOwnChange(id: number, now = Date.now()): boolean {
+  const at = ownChanges.get(id);
+  return at !== undefined && now - at <= OWN_ECHO_MS;
+}
+
 export async function setEntryState(
   qc: QueryClient,
   ids: readonly number[],
   patch: StatePatch,
 ): Promise<void> {
   if (ids.length === 0) return;
+  noteOwnChanges(ids);
   patchEntriesInCache(qc, ids, patch);
   try {
     // Saved on the device first, then sent (lib/offline/sync.ts): offline,

@@ -2,7 +2,7 @@ import { type InfiniteData, QueryClient } from "@tanstack/solid-query";
 import { describe, expect, it, vi } from "vitest";
 import { errorText } from "../lib/errors";
 import { ApiError, type EntryPage, type EntrySummary, type Library, setTransport } from "./client";
-import { targetsFor } from "./events";
+import { detailIds, targetsFor } from "./events";
 import {
   fetchEntries,
   keys,
@@ -122,6 +122,17 @@ describe("live events", () => {
     expect(targetsFor({ type: "library_changed" })).toEqual(["library"]);
     expect(targetsFor({ type: "resync" })).toContain("details");
     expect(targetsFor({ type: "highlights_changed", entry_id: 3 })).toEqual(["highlights"]);
+  });
+  it("doesn't refetch the article this page just changed when the server echoes it", async () => {
+    setTransport(async () => new Response(JSON.stringify({ ids: [41] }), { status: 200 }));
+    const qc = new QueryClient();
+    await setEntryState(qc, [41], { read: true });
+    const now = Date.now();
+    // Another device's change (42) refetches; the echo of this page's (41) doesn't.
+    expect(detailIds({ type: "entries_changed", ids: [41, 42] }, now)).toEqual([42]);
+    expect(targetsFor({ type: "entries_changed", ids: [41] })).toEqual(["lists", "library"]);
+    // Long after, a change to 41 comes from somewhere else.
+    expect(detailIds({ type: "entries_changed", ids: [41] }, now + 60_000)).toEqual([41]);
   });
   it("refetches everything for events this client doesn't know", () => {
     expect(targetsFor({ type: "something_new" } as unknown as Parameters<typeof targetsFor>[0])).toEqual([
