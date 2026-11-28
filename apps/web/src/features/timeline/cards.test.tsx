@@ -3,7 +3,10 @@ import { createSignal } from "solid-js";
 import { render } from "solid-js/web";
 import { afterEach, describe, expect, it } from "vitest";
 import type { EntrySummary } from "../../api/client";
+import { setLinkWarning } from "../../lib/prefs";
+import { clearPendingLink, pendingLink } from "../reader/links";
 import { EntryCard } from "./Cards";
+import { EntryActions } from "./EntryActions";
 
 const entry = (id: number, picture: string): EntrySummary =>
   ({
@@ -71,5 +74,32 @@ describe("EntryCard", () => {
     setCurrent({ ...current(), read_at: "2026-11-02T00:00:00Z" });
     expect(document.querySelector(".entry-row")).toBe(row);
     expect(row?.classList.contains("unread")).toBe(false);
+  });
+});
+
+describe("EntryActions", () => {
+  afterEach(() => {
+    setLinkWarning(false);
+    clearPendingLink();
+    document.body.innerHTML = "";
+  });
+
+  it("asks before a Social post's original opens, as the post's own links do", () => {
+    setLinkWarning(true);
+    const e = entry(3, "https://a.example/p.jpg");
+    const dispose = render(
+      () => (
+        <QueryClientProvider client={new QueryClient()}>
+          <EntryActions entry={e} variant="hover" original />
+        </QueryClientProvider>
+      ),
+      document.body,
+    );
+    const link = document.querySelector<HTMLAnchorElement>("a.entry-action");
+    const click = new MouseEvent("click", { bubbles: true, cancelable: true });
+    link?.dispatchEvent(click);
+    expect(click.defaultPrevented).toBe(true);
+    expect(pendingLink()).toBe("https://example.com/3");
+    dispose();
   });
 });

@@ -16,7 +16,7 @@ import { safeUrl } from "../../lib/html";
 import { autoplayVideo } from "../../lib/prefs";
 import { uiZoom } from "../../lib/uiZoom";
 import { focusOwnsKey } from "../reader/extras";
-import { openExternal } from "../reader/links";
+import { guardLink, openExternal } from "../reader/links";
 import { closeLightbox, copyLink, gallery, type Slide, shareLink, slideEntry, stepLightbox } from "./gallery";
 import { imageSrc } from "./media";
 import {
@@ -364,6 +364,7 @@ export default function Lightbox(props: { onOpenEntry: (id: number) => void; onS
                         href={url()}
                         target="_blank"
                         rel="noopener noreferrer"
+                        onClick={guardLink}
                         aria-label={t("lightbox.open_original")}
                         title={t("lightbox.open_original")}
                       >
