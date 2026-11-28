@@ -81,16 +81,23 @@ export function findRanges(root: Node, query: string): Range[] {
     starts.push(text.length);
     text += n.nodeValue ?? "";
   }
-  // The text node holding global offset `at` (an end offset may sit at a node's end).
+  // The text node holding global offset `at` (an end offset may sit at a
+  // node's end): the last one starting before it (binary search).
   const locate = (at: number, end: boolean): [Text, number] | undefined => {
-    for (let i = nodes.length - 1; i >= 0; i--) {
-      const s = starts[i] ?? 0;
+    let lo = 0;
+    let hi = nodes.length - 1;
+    let found = -1;
+    while (lo <= hi) {
+      const mid = (lo + hi) >> 1;
+      const s = starts[mid] ?? 0;
       if (end ? s < at : s <= at) {
-        const node = nodes[i] as Text;
-        return [node, Math.min(at - s, node.length)];
-      }
+        found = mid;
+        lo = mid + 1;
+      } else hi = mid - 1;
     }
-    return undefined;
+    if (found < 0) return undefined;
+    const node = nodes[found] as Text;
+    return [node, Math.min(at - (starts[found] ?? 0), node.length)];
   };
   const ranges: Range[] = [];
   for (const [s, e] of matchOffsets(text, query)) {

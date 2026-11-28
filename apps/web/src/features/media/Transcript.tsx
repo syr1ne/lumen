@@ -4,7 +4,17 @@
 // Loaded with the first transcript shown.
 
 import { createQuery } from "@tanstack/solid-query";
-import { createEffect, createMemo, createSignal, For, Match, on, Show, Switch } from "solid-js";
+import {
+  createEffect,
+  createMemo,
+  createSelector,
+  createSignal,
+  For,
+  Match,
+  on,
+  Show,
+  Switch,
+} from "solid-js";
 import type { Schemas } from "../../api/client";
 import { transcriptQuery } from "../../api/queries";
 import { Icon } from "../../components/Icon";
@@ -66,6 +76,8 @@ function TranscriptView(props: { entryId: number; onPlay: (at?: number) => void 
   const cues = () => query.data?.cues ?? [];
   const thisPlaying = () => episode()?.entryId === props.entryId;
   const current = createMemo(() => (thisPlaying() ? cueAt(cues(), time()) : -1));
+  // Only the lines that start or stop being current update (not every line).
+  const isCurrent = createSelector(current);
   const turns = createMemo(() => speakerTurns(cues()));
   const [search, setSearch] = createSignal("");
   const [follow, setFollow] = createSignal(true);
@@ -177,7 +189,7 @@ function TranscriptView(props: { entryId: number; onPlay: (at?: number) => void 
                 {(i) => {
                   const cue = () => cues()[i];
                   return (
-                    <li data-cue={i} classList={{ current: i === current() }}>
+                    <li data-cue={i} classList={{ current: isCurrent(i) }}>
                       <button type="button" class="cue" onClick={() => playFrom(cue()?.start ?? 0)}>
                         <time>{clock(cue()?.start ?? 0)}</time>
                         <span>

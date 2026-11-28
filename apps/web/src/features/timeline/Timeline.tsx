@@ -58,7 +58,7 @@ import { markAll, markRelative } from "./actions";
 import { type CardLayout, EntryCard } from "./Cards";
 import { effectiveMasonry, setColumnWidth, setMasonryOn, toggleMasonry, toggleOrder } from "./display";
 import { type EntryMenuContext, entryMenu } from "./entryMenu";
-import { entriesToMark, newCount, type Placed, type TimelineItem, timelineItems } from "./grouping";
+import { entriesToMark, newCount, type Placed, sameDay, type TimelineItem, timelineItems } from "./grouping";
 import { rowMeasurer } from "./measure";
 
 // First-run hints: only new accounts see them.
@@ -132,7 +132,8 @@ export function Timeline(props: {
 
   // Date headers in row and Social lists (not while searching); History
   // groups by when entries were read.
-  const [now, setNow] = createSignal(new Date());
+  // Checked every minute; the headers are rebuilt only when the day changes.
+  const [now, setNow] = createSignal(new Date(), { equals: sameDay });
   const clock = setInterval(() => setNow(new Date()), 60_000);
   onCleanup(() => clearInterval(clock));
   const grouped = () =>

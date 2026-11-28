@@ -8,6 +8,7 @@ import {
   loadedAround,
   newCount,
   relativeBound,
+  sameDay,
   timelineItems,
 } from "./grouping";
 
@@ -30,6 +31,11 @@ function entry(id: number, sortAt: string, read = false): EntrySummary {
 describe("date groups", () => {
   // Friday 27 November 2026, mid-afternoon.
   const now = new Date(2026, 10, 27, 15);
+
+  it("knows when the day changes (the list's clock rebuilds headers only then)", () => {
+    expect(sameDay(now, new Date(2026, 10, 27, 23, 59))).toBe(true);
+    expect(sameDay(now, new Date(2026, 10, 28, 0, 0))).toBe(false);
+  });
 
   it("names today, yesterday, this week's days, then dates", () => {
     expect(dayGroup(local(2026, 11, 27, 1), now, WORDS).label).toBe("Today");

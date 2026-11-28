@@ -97,6 +97,22 @@ describe("find in article", () => {
     expect(findRanges(root, "story").length).toBe(2);
   });
 
+  it("finds matches at node edges and across empty and many text nodes", () => {
+    const root = html("<p>ab</p>");
+    const p = root.firstChild as HTMLElement;
+    p.append(document.createTextNode(""), "cd", document.createTextNode(""));
+    for (let i = 0; i < 200; i++) p.append(document.createElement("i"), `w${i} `);
+    const [bc] = findRanges(root, "bc");
+    expect(bc?.toString()).toBe("bc");
+    expect((bc?.startContainer as Text | undefined)?.data).toBe("ab");
+    expect(bc?.startOffset).toBe(1);
+    expect((bc?.endContainer as Text | undefined)?.data).toBe("cd");
+    expect(bc?.endOffset).toBe(1);
+    expect(findRanges(root, "abcd")[0]?.toString()).toBe("abcd");
+    expect(findRanges(root, "w199")[0]?.toString()).toBe("w199");
+    expect(findRanges(root, "w1").length).toBe(111);
+  });
+
   it("steps through matches, wrapping around", () => {
     expect(stepMatch(-1, 0, 1)).toBe(-1);
     expect(stepMatch(-1, 3, 1)).toBe(0);

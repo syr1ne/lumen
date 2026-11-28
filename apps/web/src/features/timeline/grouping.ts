@@ -24,6 +24,11 @@ function startOfDay(at: Date): number {
   return new Date(at.getFullYear(), at.getMonth(), at.getDate()).getTime();
 }
 
+/** Whether two times fall on the same local day (date headers change only then). */
+export function sameDay(a: Date, b: Date): boolean {
+  return startOfDay(a) === startOfDay(b);
+}
+
 /**
  * The day an entry falls on, as a key and a label: "Today", "Yesterday", a
  * weekday within the last week, then a date (with the year when it isn't
