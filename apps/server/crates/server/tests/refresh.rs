@@ -1107,7 +1107,9 @@ async fn new_pictures_get_their_thumbnails_made(pool: sqlx::PgPool) {
     );
     let key = variant_key(&picture, PREFETCH_WIDTH);
     let mut made = None;
-    for _ in 0..200 {
+    // Up to 20 s: decoding and resizing in a debug build, while the rest of
+    // the workspace's tests run, took over the 5 s this used to allow.
+    for _ in 0..800 {
         made = cache.get(&key).await;
         if made.is_some() {
             break;
