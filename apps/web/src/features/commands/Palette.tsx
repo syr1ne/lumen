@@ -10,7 +10,7 @@ import { useUser } from "../auth/AuthGate";
 import { CATEGORY_ICONS as CATEGORY_GLYPHS, CATEGORY_KEYS } from "../layout/categories";
 import { type ReaderState, scopeTitle } from "../layout/state";
 import { helpOpen, paletteOpen, setHelpOpen, setPaletteOpen, setSearchOpen } from "../layout/ui";
-import { TABS } from "../settings/SettingsPage";
+import { TABS } from "../settings/tabs";
 import { isCustom, keysOf } from "./bindings";
 import type { Command } from "./commands";
 import { CATEGORIES, CATEGORY_LABELS, type Category } from "./registry";

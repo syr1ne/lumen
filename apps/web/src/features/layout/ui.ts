@@ -1,7 +1,7 @@
 // UI-only state shared across the reader (which dialog is open, the phone
 // drawer). Server data never lives here.
 
-import { createSignal } from "solid-js";
+import { createMemo, createSignal } from "solid-js";
 import type { Pane } from "../commands/registry";
 import type { Arrival } from "../timeline/grouping";
 
@@ -37,3 +37,8 @@ export const [searchOpen, setSearchOpen] = createSignal(false);
 export const [pane, setPane] = createSignal<Pane>("list");
 /** The welcome hints, opened again from Settings › About (they also show by themselves in an empty library). */
 export const [welcomeOpen, setWelcomeOpen] = createSignal(false);
+
+/** True from the first time `when` is, for good (mount a lazy part once it is first wanted). */
+export function latch(when: () => unknown): () => boolean {
+  return createMemo<boolean>((was) => was || !!when(), false);
+}

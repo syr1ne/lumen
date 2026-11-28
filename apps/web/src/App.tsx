@@ -1,6 +1,6 @@
 import { Navigate, Route, Router, type RouteSectionProps, useLocation, useNavigate } from "@solidjs/router";
 import { QueryCache, QueryClient, QueryClientProvider } from "@tanstack/solid-query";
-import { createEffect, ErrorBoundary, onCleanup, onMount } from "solid-js";
+import { createEffect, ErrorBoundary, lazy, onCleanup, onMount } from "solid-js";
 import { ApiError } from "./api/client";
 import { type DeepLink, desktop, onShellEvent, shellLabels, type UpdateNotice } from "./api/desktop";
 import { keys } from "./api/queries";
@@ -17,8 +17,26 @@ import { UnlockHost } from "./features/hidden/UnlockHost";
 import { legacyPath } from "./features/layout/legacy";
 import { ReaderLayout } from "./features/layout/ReaderLayout";
 import { setAddFeedInput, setAddFeedOpen } from "./features/layout/ui";
-import { SettingsPage } from "./features/settings/SettingsPage";
 import { locale, t } from "./i18n";
+
+const loadSettings = () => import("./features/settings/SettingsPage");
+// Settings and the library dialogs aren't needed for the first paint: they
+// load once the page is idle (and so are on the device for offline use).
+const SettingsPage = lazy(() => loadSettings().then((m) => ({ default: m.SettingsPage })));
+const LATER = [
+  loadSettings,
+  () => import("./features/library/LibraryDialogs"),
+  () => import("./features/library/MoveDialog"),
+];
+
+/** Loads the parts the first paint left out, when the browser is idle. */
+function loadLater(): void {
+  const run = () => {
+    for (const load of LATER) void load().catch(() => {});
+  };
+  if (typeof requestIdleCallback === "function") requestIdleCallback(run, { timeout: 5_000 });
+  else setTimeout(run, 2_000);
+}
 
 export function makeQueryClient(): QueryClient {
   const client: QueryClient = new QueryClient({
@@ -177,6 +195,7 @@ function TrayLabels() {
 
 export function App(props: { client?: QueryClient }) {
   const client = props.client ?? makeQueryClient();
+  onMount(loadLater);
   return (
     // An error nothing else caught replaces the page with a way out (reload,
     // copy the details, safe mode) instead of leaving it blank.
