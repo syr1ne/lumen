@@ -44,6 +44,8 @@ export default function FindBar(props: {
   /** Asks for the input to take focus again (⌘F while open). */
   focusSignal: () => number;
   onClose: () => void;
+  /** The bar's element (for its dissolve). */
+  ref?: (el: HTMLElement) => void;
 }) {
   const [query, setQuery] = createSignal("");
   const [ranges, setRanges] = createSignal<Range[]>([]);
@@ -92,7 +94,7 @@ export default function FindBar(props: {
   };
 
   return (
-    <search class="find-bar cells" aria-label={t("reader.find")}>
+    <search ref={(el) => props.ref?.(el)} class="find-bar cells" aria-label={t("reader.find")}>
       <input
         ref={input}
         type="search"

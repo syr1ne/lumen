@@ -1,11 +1,13 @@
 // Settings: one tab per area; each tab lives in its own file here.
 
 import { A, useParams } from "@solidjs/router";
-import { For, lazy, Match, Switch } from "solid-js";
+import { createComputed, For, lazy, Match, on, Switch } from "solid-js";
 import { isDesktop } from "../../api/transport";
 import { Icon } from "../../components/Icon";
 import { MenuHost } from "../../components/Menu";
 import { type Key, t } from "../../i18n";
+import { WAVES } from "../../lib/boxyWave";
+import { swapWave } from "../../lib/boxyWave/solid";
 import { useUser } from "../auth/AuthGate";
 import { Account } from "./Account";
 import { Appearance } from "./Appearance";
@@ -41,6 +43,18 @@ export function SettingsPage() {
   const params = useParams<{ tab?: string }>();
   const user = useUser();
   const tab = () => params.tab ?? "account";
+  let main: HTMLElement | undefined;
+  // Another section: the old one leaves as ash while the new one settles in
+  // (once a lazily loaded one has arrived). Before the page changes.
+  createComputed(
+    on(
+      tab,
+      () => swapWave(main, "settings", WAVES.quick, { ready: () => (main?.childElementCount ?? 0) > 0 }),
+      {
+        defer: true,
+      },
+    ),
+  );
   return (
     <div class="settings-page">
       <nav class="settings-nav" aria-label={t("nav.settings")}>
@@ -56,7 +70,7 @@ export function SettingsPage() {
           )}
         </For>
       </nav>
-      <main class="settings-main">
+      <main class="settings-main" ref={main}>
         <Switch>
           <Match when={tab() === "account"}>
             <Account />

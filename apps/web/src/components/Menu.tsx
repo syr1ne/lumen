@@ -4,9 +4,11 @@
 // a letter jumps to the next item starting with it, Escape closes and gives
 // focus back. It opens beside the pointer or the row, flipping to stay on
 // screen, and toward the middle of the window when the sidebar is on the
-// right (the layout mirrors).
+// right (the layout mirrors). It comes and goes with the pixel dissolve
+// (lib/boxyWave); choosing an item acts at once, the ash is only a picture.
 
 import { createEffect, createSignal, For, Match, onCleanup, Show, Switch } from "solid-js";
+import { boxyWave, WAVES, waveTrigger } from "../lib/boxyWave";
 import { uiZoom } from "../lib/uiZoom";
 import { Icon, type IconName } from "./Icon";
 
@@ -39,6 +41,8 @@ interface Open extends MenuSpec {
 }
 
 const [open, setOpen] = createSignal<Open>();
+/** The open menu's element, captured for its dissolve as it closes. */
+let menuEl: HTMLDivElement | undefined;
 
 /** Opens a menu at a pointer position or beside an element. */
 export function openMenu(spec: MenuSpec, at: { x: number; y: number } | DOMRect, returnFocus?: HTMLElement) {
@@ -48,6 +52,11 @@ export function openMenu(spec: MenuSpec, at: { x: number; y: number } | DOMRect,
 
 function closeMenu(restoreFocus = true) {
   const current = open();
+  if (current && menuEl?.isConnected) {
+    // Captured now; the menu itself goes at once.
+    const run = waveTrigger("menu");
+    if (run.animate) void boxyWave(menuEl, "disappear", { ...WAVES.quickSmall, signal: run.signal });
+  }
   setOpen(undefined);
   if (restoreFocus) current?.returnFocus?.focus?.();
 }
@@ -187,7 +196,18 @@ export function MenuHost() {
     // Placed in window pixels; the menu's offsets are in the zoomed app's.
     const k = uiZoom(ref);
     setPos({ x: at.x / k, y: at.y / k });
-    queueMicrotask(() => focusAt(0));
+    queueMicrotask(() => {
+      focusAt(0);
+      // Placed by now (and not painted yet).
+      const el = ref;
+      if (!el?.isConnected || open() !== current) return;
+      const run = waveTrigger("menu");
+      if (!run.animate) return;
+      el.classList.add("waving");
+      void boxyWave(el, "appear", { ...WAVES.quickSmall, signal: run.signal }).then(() =>
+        el.classList.remove("waving"),
+      );
+    });
     const away = (e: Event) => {
       if (ref && e.target instanceof Node && ref.contains(e.target)) return;
       closeMenu(false);
@@ -247,7 +267,10 @@ export function MenuHost() {
     <Show when={open()}>
       {(m) => (
         <div
-          ref={ref}
+          ref={(el) => {
+            ref = el;
+            menuEl = el;
+          }}
           class="menu"
           role="menu"
           aria-label={m().label}

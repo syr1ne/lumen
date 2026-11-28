@@ -1,7 +1,19 @@
 import { useLocation, useNavigate } from "@solidjs/router";
-import { createEffect, createMemo, createSignal, lazy, on, onCleanup, onMount, Show } from "solid-js";
+import {
+  createComputed,
+  createEffect,
+  createMemo,
+  createSignal,
+  lazy,
+  on,
+  onCleanup,
+  onMount,
+  Show,
+} from "solid-js";
 import { useFullLibrary } from "../../api/queries";
 import { MenuHost } from "../../components/Menu";
+import { boxyWave, WAVES, waveEnabled, waveTrigger } from "../../lib/boxyWave";
+import { swapWave } from "../../lib/boxyWave/solid";
 import { layout, sidebarHidden, sidebarSide } from "../../lib/prefs";
 import { installShortcuts, type Shortcut } from "../../lib/shortcuts";
 import { shortcutsFor } from "../commands/bindings";
@@ -117,6 +129,50 @@ export function ReaderLayout() {
   createEffect(() => {
     if (state.selectedId() === undefined && pane() === "reader") setPane("list");
   });
+  // Narrow windows show the list or the reader, one at a time: switching
+  // between them, the one going leaves as ash while the other comes in. Not
+  // in Social, Pictures and Videos, which open entries over the list.
+  let root: HTMLDivElement | undefined;
+  const reading = createMemo(() => state.selectedId() !== undefined);
+  const paneOf = (name: "timeline" | "reader") =>
+    root?.querySelector<HTMLElement>(`:scope > .${name}`) ?? undefined;
+  createComputed(
+    on(
+      reading,
+      (now) => {
+        if (wide() || onHighlights()) return;
+        const from = paneOf(now ? "timeline" : "reader");
+        const to = paneOf(now ? "reader" : "timeline");
+        // Both on screen (three panes): nothing switches.
+        if (!from || !to || to.getClientRects().length > 0) return;
+        swapWave(from, "pane", WAVES.quick, {
+          to: () => paneOf(now ? "reader" : "timeline"),
+          // The list draws its rows once it has a size again.
+          ready: () =>
+            to.getClientRects().length > 0 &&
+            (now || !!to.querySelector(".virtual-row, .pane-center, .welcome-panel")),
+        });
+      },
+      { defer: true },
+    ),
+  );
+  // The phone drawer comes and goes with the dissolve instead of sliding.
+  createComputed(
+    on(
+      drawerOpen,
+      (open) => {
+        const sidebar = root?.querySelector<HTMLElement>(":scope > .sidebar");
+        if (!sidebar || getComputedStyle(sidebar).position !== "fixed") return;
+        const run = waveTrigger("drawer");
+        if (!run.animate) return;
+        if (open)
+          queueMicrotask(() => void boxyWave(sidebar, "appear", { ...WAVES.quick, signal: run.signal }));
+        // Captured now; it hides at once (no slide) and the ash carries on alone.
+        else void boxyWave(sidebar, "disappear", { ...WAVES.quick, detached: true, signal: run.signal });
+      },
+      { defer: true },
+    ),
+  );
   // Clicking into a pane gives it the keyboard (the sidebar opens lists, so the list).
   const onPointerDown = (e: PointerEvent) => {
     const el = e.target instanceof Element ? e.target : undefined;
@@ -125,8 +181,10 @@ export function ReaderLayout() {
   };
   return (
     <div
+      ref={root}
       class="reader-layout"
       data-layout={layout()}
+      data-dissolve={waveEnabled() ? "" : undefined}
       data-side={sidebarSide()}
       data-reading={state.selectedId() !== undefined ? "" : undefined}
       data-drawer={drawerOpen() ? "" : undefined}

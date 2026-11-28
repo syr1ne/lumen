@@ -9,6 +9,8 @@ import type { EntrySummary } from "../../api/client";
 import { Icon } from "../../components/Icon";
 import { toastError } from "../../components/Toasts";
 import { t } from "../../i18n";
+import { WAVES } from "../../lib/boxyWave";
+import { createOverlayWave } from "../../lib/boxyWave/solid";
 import { safeUrl } from "../../lib/html";
 import { highlightColor, setHighlightColor } from "../../lib/prefs";
 import { uiZoom } from "../../lib/uiZoom";
@@ -36,6 +38,8 @@ export default function SelectionBar(props: {
   let bar: HTMLDivElement | undefined;
   let pointerDown = false;
   let timer: ReturnType<typeof setTimeout> | undefined;
+  // It floats over the article: captured as it goes, the ash carries on alone.
+  const waveRef = createOverlayWave(() => pos() !== undefined, "selection-bar", WAVES.quickSmall);
 
   const hide = () => {
     setPos(undefined);
@@ -76,8 +80,11 @@ export default function SelectionBar(props: {
     clearTimeout(timer);
     if (pointerDown) return;
     timer = setTimeout(() => {
+      const wasShown = pos() !== undefined;
       update();
-      // Once shown, place it again with its real size.
+      // Just shown: place it again with its real size before it is painted
+      // (its dissolve starts after this), and once more on the next frame.
+      if (!wasShown && pos()) update();
       if (pos()) requestAnimationFrame(update);
     }, 120);
   };
@@ -125,7 +132,10 @@ export default function SelectionBar(props: {
     <Show when={pos()}>
       {(p) => (
         <div
-          ref={bar}
+          ref={(el) => {
+            bar = el;
+            waveRef(el);
+          }}
           class="selection-bar cells"
           role="toolbar"
           aria-label={t("reader.selection")}

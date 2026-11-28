@@ -239,9 +239,9 @@ function WelcomeHints(props: { onDone: () => void }) {
 }
 
 /** In the empty list of a new account. */
-export function WelcomePanel() {
+export function WelcomePanel(props: { ref?: (el: HTMLElement) => void }) {
   return (
-    <section class="welcome-panel" aria-labelledby="welcome-title">
+    <section ref={(el) => props.ref?.(el)} class="welcome-panel" aria-labelledby="welcome-title">
       <h2 id="welcome-title">{t("welcome.title")}</h2>
       <WelcomeHints onDone={() => setWelcomeDone(true)} />
     </section>

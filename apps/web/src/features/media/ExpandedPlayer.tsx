@@ -7,6 +7,7 @@ import { lazy, onCleanup, onMount, Show } from "solid-js";
 import { fetchEntry, keys } from "../../api/queries";
 import { Icon } from "../../components/Icon";
 import { t } from "../../i18n";
+import { boxyWave, WAVES, waveTrigger } from "../../lib/boxyWave";
 import { hasTranscript } from "./media";
 import { Artwork, PlayerExtras, Scrubber, Transport } from "./PlayerBar";
 import { episode, play, setExpanded } from "./player";
@@ -15,12 +16,22 @@ const TranscriptView = lazy(() => import("./Transcript"));
 
 export default function ExpandedPlayer(props: { onOpenEntry: (id: number) => void }) {
   let dialog: HTMLDialogElement | undefined;
+  // It comes and goes with the pixel dissolve (lib/boxyWave): captured as it
+  // closes, then the dialog goes at once and the ash carries on alone.
   onMount(() => {
-    if (dialog && !dialog.open) dialog.showModal();
+    if (!dialog || dialog.open) return;
+    const run = waveTrigger("player-full");
+    dialog.classList.toggle("waving", run.animate);
+    dialog.showModal();
+    if (run.animate) void boxyWave(dialog, "appear", { ...WAVES.large, signal: run.signal });
   });
-  onCleanup(() => {
-    if (dialog?.open) dialog.close();
-  });
+  const close = () => {
+    if (!dialog?.open) return;
+    const run = waveTrigger("player-full");
+    if (run.animate) void boxyWave(dialog, "disappear", { ...WAVES.large, signal: run.signal });
+    dialog.close();
+  };
+  onCleanup(close);
   const id = () => episode()?.entryId ?? 0;
   const entry = createQuery(() => ({
     queryKey: keys.entry(id()),
@@ -34,6 +45,11 @@ export default function ExpandedPlayer(props: { onOpenEntry: (id: number) => voi
       class="expanded-player"
       aria-label={t("player.label")}
       onClose={() => setExpanded(false)}
+      onCancel={(e) => {
+        // Escape: closed here, so it goes with the dissolve.
+        e.preventDefault();
+        close();
+      }}
     >
       <Show when={episode()}>
         {(ep) => (
@@ -44,7 +60,7 @@ export default function ExpandedPlayer(props: { onOpenEntry: (id: number) => voi
                 class="icon-button"
                 aria-label={t("player.collapse")}
                 title={t("player.collapse")}
-                onClick={() => dialog?.close()}
+                onClick={() => close()}
               >
                 <Icon name="collapse" />
               </button>
@@ -54,7 +70,7 @@ export default function ExpandedPlayer(props: { onOpenEntry: (id: number) => voi
                 class="cell"
                 onClick={() => {
                   const entryId = ep().entryId;
-                  dialog?.close();
+                  close();
                   props.onOpenEntry(entryId);
                 }}
               >

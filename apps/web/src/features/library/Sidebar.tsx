@@ -7,6 +7,8 @@ import { Icon, type IconName } from "../../components/Icon";
 import { type MenuSpec, menuTrigger, openMenu } from "../../components/Menu";
 import { toastError } from "../../components/Toasts";
 import { t } from "../../i18n";
+import { WAVES } from "../../lib/boxyWave";
+import { createPresence } from "../../lib/boxyWave/solid";
 import { isDark, setSidebarSide, showUnreadCounts, sidebarSide, toggleTheme } from "../../lib/prefs";
 import { displayKeys } from "../../lib/shortcuts";
 import { hiddenUnlocked } from "../hidden/lock";
@@ -264,9 +266,18 @@ function FeedItem(props: RowProps & { sub: Subscription }) {
   );
 }
 
+/**
+ * A folder's, group's or category's rows as they open and close: the pixel
+ * dissolve, with the rows staying in place (inert) until their ash is gone,
+ * so the rows below don't move up under it. One area for the whole tree:
+ * several toggled quickly (or Collapse all) show at once.
+ */
+const treePresence = (open: () => boolean) => createPresence(open, "tree", WAVES.quick);
+
 /** "3 feeds from example.com": a closed group of feeds from one website. */
 function SiteGroupItem(props: RowProps & { group: SiteGroup }) {
   const open = () => openGroups().has(props.group.key);
+  const rows = treePresence(open);
   return (
     <li>
       <div class="tree-row site-group">
@@ -287,8 +298,8 @@ function SiteGroupItem(props: RowProps & { group: SiteGroup }) {
           <Count n={props.group.unread} />
         </button>
       </div>
-      <Show when={open()}>
-        <ul class="tree">
+      <Show when={rows.shown()}>
+        <ul ref={rows.ref} class="tree">
           <For each={props.group.subscriptions}>
             {(sub) => (
               <li>
@@ -332,6 +343,7 @@ function FolderIcon(props: { folder: Folder }) {
 
 function FolderItem(props: RowProps & { node: FolderNode }): JSX.Element {
   const open = () => !collapsed().has(props.node.folder.id);
+  const rows = treePresence(open);
   const key = (): RowKey => `f${props.node.folder.id}`;
   return (
     <li>
@@ -405,8 +417,8 @@ function FolderItem(props: RowProps & { node: FolderNode }): JSX.Element {
           <Icon name="edit" size={14} />
         </button>
       </div>
-      <Show when={open()}>
-        <ul class="tree">
+      <Show when={rows.shown()}>
+        <ul ref={rows.ref} class="tree">
           <For each={props.node.children}>
             {(child) => <FolderItem node={child} ctx={props.ctx} order={props.order} />}
           </For>
@@ -463,6 +475,7 @@ function visibleRows(groups: readonly Group[]): RowKey[] {
  */
 function CategoryGroup(props: RowProps & { group: Group }) {
   const open = () => !closedGroups().has(props.group.key);
+  const rows = treePresence(open);
   const label = () => t(CATEGORY_KEYS[props.group.category] ?? "category.articles");
   /** Dropping on the head puts things at the category's top level. */
   const dropInto = () => {
@@ -504,8 +517,8 @@ function CategoryGroup(props: RowProps & { group: Group }) {
           <Count n={props.group.tree.unread} />
         </A>
       </div>
-      <Show when={open()}>
-        <ul class="tree">
+      <Show when={rows.shown()}>
+        <ul ref={rows.ref} class="tree">
           <For each={props.group.tree.folders}>
             {(node) => <FolderItem node={node} ctx={props.ctx} order={props.order} />}
           </For>

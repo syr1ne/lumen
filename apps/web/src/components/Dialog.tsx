@@ -1,11 +1,7 @@
 import { createEffect, createMemo, createSignal, type JSX, on, onCleanup, untrack } from "solid-js";
 import { t } from "../i18n";
-import { boxyWave, waveEnabled } from "../lib/boxyWave";
+import { boxyWave, WAVES, waveTrigger } from "../lib/boxyWave";
 import { Icon } from "./Icon";
-
-/** Short: a dialog is in the way while it comes and goes. */
-const WAVE_IN = { duration: 360 };
-const WAVE_OUT = { duration: 320 };
 
 /**
  * A modal built on <dialog>: focus is trapped and Escape closes it, by the
@@ -17,13 +13,18 @@ export function Dialog(props: {
   onClose: () => void;
   title: string;
   class?: string;
-  /** False for dialogs opened to type into at once (the palette). */
-  wave?: boolean;
+  /** False: no dissolve. "quick": the short one of frequent areas (the palette). */
+  wave?: boolean | "quick";
+  /** The rapid-switch rule's area (lib/boxyWave/calm.ts); dialogs share one by default. */
+  area?: string;
   children: JSX.Element;
 }) {
   let ref: HTMLDialogElement | undefined;
   const isOpen = createMemo(() => !!props.open);
   const wave = () => props.wave !== false;
+  const area = () => props.area ?? "dialog";
+  const waveIn = () => (props.wave === "quick" ? WAVES.quick : WAVES.dialogIn);
+  const waveOut = () => (props.wave === "quick" ? WAVES.quick : WAVES.dialogOut);
   // The content exists while the dialog is open, fresh for each opening.
   // When it closes, the last content stays in place (its reactivity already
   // disposed) until the dissolve has captured it: a parent's own <Show>
@@ -60,18 +61,21 @@ export function Dialog(props: {
   /** Closes with the dissolve: captured first, then the real dialog goes at once. */
   const closeNow = () => {
     if (!ref?.open) return;
-    if (wave()) void boxyWave(ref, "disappear", WAVE_OUT);
+    if (wave()) {
+      const run = waveTrigger(area());
+      if (run.animate) void boxyWave(ref, "disappear", { ...waveOut(), signal: run.signal });
+    }
     ref.close();
   };
   createEffect(
     on(isOpen, (open) => {
       if (!ref) return;
       if (open) {
-        const waving = wave() && waveEnabled();
+        const run = wave() ? waveTrigger(area()) : undefined;
         // Its own rise would move it under the blocks.
-        ref.classList.toggle("waving", waving);
+        ref.classList.toggle("waving", !!run?.animate);
         if (!ref.open) ref.showModal();
-        if (waving) void boxyWave(ref, "appear", WAVE_IN);
+        if (run?.animate) void boxyWave(ref, "appear", { ...waveIn(), signal: run.signal });
       } else {
         closeNow();
         setReleased((n) => n + 1);

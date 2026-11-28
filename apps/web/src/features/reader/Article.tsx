@@ -21,6 +21,8 @@ import { Icon } from "../../components/Icon";
 import { Spot } from "../../components/Spot";
 import { toastError } from "../../components/Toasts";
 import { dateTime, t } from "../../i18n";
+import { WAVES } from "../../lib/boxyWave";
+import { createPresence } from "../../lib/boxyWave/solid";
 import { safeUrl } from "../../lib/html";
 import { autoplayVideo, codeHighlight } from "../../lib/prefs";
 import { currentRules, highlightDom } from "../../lib/spotlight";
@@ -366,6 +368,8 @@ function Toc(props: {
   scroller: () => HTMLElement | undefined;
 }) {
   const id = createUniqueId();
+  // The list pushes the article down: it stays in place until its ash is gone.
+  const list = createPresence(() => props.open, "toc", WAVES.quick);
   const [current, setCurrent] = createSignal(-1);
   let frame = 0;
   const spy = () => {
@@ -414,8 +418,8 @@ function Toc(props: {
         <span class="toc-current">{props.headings[current()]?.text ?? ""}</span>
         <Icon name={props.open ? "chevron-up" : "chevron-down"} size={16} />
       </button>
-      <Show when={props.open}>
-        <ol class="toc-list" id={id}>
+      <Show when={list.shown()}>
+        <ol ref={list.ref} class="toc-list" id={id}>
           <For each={props.headings}>
             {(h, i) => (
               <li data-level={h.level}>

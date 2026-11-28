@@ -57,7 +57,9 @@ The hard part is turning the element into blocks. Options weighed:
 - **Where it runs:** every `Dialog` except the command palette (typed into
   at once), the image viewer, toasts, and an article opened in the reader
   (any scroll, key or tap shows it at once). Not timeline rows or anything
-  that runs while scrolling.
+  that runs while scrolling. ([ADR 0020](0020-dissolve-everywhere.md)
+  extends it to lists, menus, bars, panes, folders and the palette, and
+  makes it cheaper.)
 - **Off switch:** the synced `pixelDissolve` preference (Settings ›
   Appearance › Pixel dissolve animations, on by default). Reduce motion,
   the app's or the system's, also turns it off; then everything shows and

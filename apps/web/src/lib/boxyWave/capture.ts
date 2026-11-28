@@ -126,6 +126,25 @@ const clips = (s: CSSStyleDeclaration) => s.overflowX !== "visible" || s.overflo
 
 /** Stops walking after this many nodes or milliseconds: the rest keeps the colours already drawn. */
 const MAX_NODES = 2500;
+/**
+ * The default time budget. A capture runs in the event that starts the wave
+ * (a click, a key): it must stay well inside one frame.
+ */
+const BUDGET_MS = 8;
+
+/** The sample canvas, reused: read back every time, so it keeps `willReadFrequently`. */
+let sampleCanvas: HTMLCanvasElement | undefined;
+let sampleCtx: CanvasRenderingContext2D | null = null;
+function sampler(cols: number, rows: number) {
+  if (!sampleCanvas) {
+    sampleCanvas = document.createElement("canvas");
+    sampleCtx = sampleCanvas.getContext("2d", { willReadFrequently: true });
+  }
+  // Resizing clears it and resets its state.
+  sampleCanvas.width = cols;
+  sampleCanvas.height = rows;
+  return { canvas: sampleCanvas, ctx: sampleCtx };
+}
 
 /**
  * Samples `el` over `area` into `grid` (`dpr` device pixels per window
@@ -138,13 +157,10 @@ export function captureBlocks(
   grid: Grid,
   dpr: number,
   colorMode: ColorMode,
-  budgetMs = 14,
+  budgetMs = BUDGET_MS,
 ): Capture {
   const { cols, rows } = grid;
-  const canvas = document.createElement("canvas");
-  canvas.width = cols;
-  canvas.height = rows;
-  const ctx = canvas.getContext("2d", { willReadFrequently: true });
+  const { canvas, ctx } = sampler(cols, rows);
   if (!ctx) return { data: new Uint8ClampedArray(cols * rows * 4), partial: true };
   // Window pixels → sample pixels (one per block).
   const scale = dpr / grid.block;
@@ -231,9 +247,13 @@ export function captureBlocks(
       partial = true;
       return;
     }
+    // The box first: most of a long list is off screen, and its styles
+    // needn't be computed at all (a box with no size may be display:
+    // contents, whose children can still show).
+    const r = node.getBoundingClientRect();
+    if (!isRoot && (r.width > 0 || r.height > 0) && !overlaps(r, clip)) return;
     const s = isRoot ? rootStyle : getComputedStyle(node);
     if (s.display === "none") return;
-    const r = node.getBoundingClientRect();
     const boxed = s.display !== "contents";
     // Off screen (or scrolled out of a clipping parent): nothing of it shows.
     if (boxed && !isRoot && !overlaps(r, clip)) return;
@@ -244,15 +264,22 @@ export function captureBlocks(
 
     if (boxed && shown) {
       fill(s.backgroundColor, r, alpha);
-      const sides = [
-        [s.borderTopWidth, s.borderTopStyle, s.borderTopColor, r.left, r.top, r.width, 0],
-        [s.borderBottomWidth, s.borderBottomStyle, s.borderBottomColor, r.left, r.bottom, r.width, -1],
-        [s.borderLeftWidth, s.borderLeftStyle, s.borderLeftColor, r.left, r.top, 0, r.height],
-        [s.borderRightWidth, s.borderRightStyle, s.borderRightColor, r.right, r.top, -1, r.height],
-      ] as const;
-      for (const [w, style, color, x, y, bw, bh] of sides) {
-        const width = Number.parseFloat(w);
-        if (!width || style === "none" || style === "hidden") continue;
+      // Most boxes have no border: one read says so (each style read costs).
+      const sides =
+        s.borderWidth === "0px"
+          ? []
+          : ([
+              ["Top", r.left, r.top, r.width, 0],
+              ["Bottom", r.left, r.bottom, r.width, -1],
+              ["Left", r.left, r.top, 0, r.height],
+              ["Right", r.right, r.top, -1, r.height],
+            ] as const);
+      for (const [side, x, y, bw, bh] of sides) {
+        const width = Number.parseFloat(s.getPropertyValue(`border-${side.toLowerCase()}-width`));
+        if (!width) continue;
+        const style = s.getPropertyValue(`border-${side.toLowerCase()}-style`);
+        if (style === "none" || style === "hidden") continue;
+        const color = s.getPropertyValue(`border-${side.toLowerCase()}-color`);
         // Width 0 / -1 mark the side's own direction: the border's thickness goes there.
         fill(
           color,

@@ -5,6 +5,8 @@
 import { createEffect, createSignal, on, onCleanup, Show } from "solid-js";
 import { liveConnected } from "../../api/events";
 import { t } from "../../i18n";
+import { WAVES } from "../../lib/boxyWave";
+import { createOverlayWave } from "../../lib/boxyWave/solid";
 
 /** How long the stream must stay down before saying so. */
 const GRACE_MS = 3000;
@@ -25,9 +27,11 @@ export function Reconnecting() {
     }),
   );
   onCleanup(() => clearTimeout(timer));
+  // A pill over the panes: captured as it goes, the ash carries on alone.
+  const ref = createOverlayWave(shown, "reconnecting", WAVES.quickSmall);
   return (
     <Show when={shown()}>
-      <p class="reconnecting label" role="status">
+      <p ref={ref} class="reconnecting label" role="status">
         <span class="spinner" aria-hidden="true" />
         {t("status.reconnecting")}
       </p>

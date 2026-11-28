@@ -1,6 +1,8 @@
 import { Show } from "solid-js";
 import { useMeta } from "../../api/queries";
 import { t } from "../../i18n";
+import { WAVES } from "../../lib/boxyWave";
+import { createPresence } from "../../lib/boxyWave/solid";
 
 /** -1, 0 or 1, comparing dotted numeric versions ("0.10.0" > "0.9.3"). */
 export function compareVersions(a: string, b: string): number {
@@ -18,9 +20,11 @@ export function VersionBanner() {
   const meta = useMeta();
   const outdated = () =>
     meta.data !== undefined && compareVersions(__APP_VERSION__, meta.data.min_client_version) < 0;
+  // A row above the panes: in place until its ash is gone.
+  const banner = createPresence(outdated, "version-banner", WAVES.quick);
   return (
-    <Show when={outdated()}>
-      <p class="banner" role="status">
+    <Show when={banner.shown()}>
+      <p ref={banner.ref} class="banner" role="status">
         {t("app.outdated", { version: meta.data?.min_client_version ?? "" })}
       </p>
     </Show>

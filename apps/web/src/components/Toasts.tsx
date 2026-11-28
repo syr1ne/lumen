@@ -4,7 +4,7 @@
 
 import { createSignal, For, onCleanup, onMount, Show } from "solid-js";
 import { t } from "../i18n";
-import { boxyWave, waveEnabled } from "../lib/boxyWave";
+import { boxyWave, WAVES, waveTrigger } from "../lib/boxyWave";
 import { errorText } from "../lib/errors";
 import { Icon } from "./Icon";
 
@@ -23,7 +23,6 @@ const [toasts, setToasts] = createSignal<Toast[]>([]);
 let next = 1;
 /** Each toast's element, for the dissolve when it goes. */
 const elements = new Map<number, HTMLElement>();
-const WAVE = { duration: 400, blockSize: 8 };
 
 export function toast(t: Omit<Toast, "id">): void {
   const id = next++;
@@ -46,10 +45,12 @@ function dismiss(id: number) {
   // Already on its way out.
   if (el?.inert) return;
   if (!el?.isConnected) return remove(id);
+  const run = waveTrigger("toast");
+  if (!run.animate) return remove(id);
   // It stays (inert) until its blocks are gone, so the parts the wave
   // hasn't reached yet are still the toast itself.
   el.inert = true;
-  void boxyWave(el, "disappear", WAVE).then(() => remove(id));
+  void boxyWave(el, "disappear", { ...WAVES.toast, signal: run.signal }).then(() => remove(id));
 }
 
 function ToastView(props: { item: Toast }) {
@@ -57,10 +58,11 @@ function ToastView(props: { item: Toast }) {
   onMount(() => {
     if (!el) return;
     elements.set(props.item.id, el);
-    if (!waveEnabled()) return;
+    const run = waveTrigger("toast");
+    if (!run.animate) return;
     // Its own rise would move it under the blocks.
     el.classList.add("waving");
-    void boxyWave(el, "appear", WAVE);
+    void boxyWave(el, "appear", { ...WAVES.toast, signal: run.signal });
   });
   // Also when pushed out by newer toasts.
   onCleanup(() => elements.delete(props.item.id));
