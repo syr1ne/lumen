@@ -219,24 +219,26 @@ mod migrate_tests {
 
     /// Migrations aren't held to the statement timeout queries get: one that
     /// builds an index on a large library must not be cut off at startup.
+    /// (1 ms: every migration of any size goes over it.)
     #[sqlx::test(migrations = false)]
     async fn migrations_ignore_the_statement_timeout(
         pool_options: PgPoolOptions,
         connect: PgConnectOptions,
     ) {
-        let pool = pool_options
+        let strict = pool_options
+            .clone()
             .max_connections(2)
-            .connect_with(connect.options([("statement_timeout", "1ms")]))
+            .connect_with(connect.clone().options([("statement_timeout", "1ms")]))
             .await
             .unwrap();
-        let store = Store::from_pool(pool.clone());
-        store.migrate().await.unwrap();
-        // The pool keeps its timeout.
-        let timeout: String = sqlx::query_scalar("SHOW statement_timeout")
+        Store::from_pool(strict).migrate().await.unwrap();
+        // 0018: the cross-feed timeline order has its index.
+        let pool = pool_options.connect_with(connect).await.unwrap();
+        let indexed: bool = sqlx::query_scalar("SELECT to_regclass('entries_time') IS NOT NULL")
             .fetch_one(&pool)
             .await
             .unwrap();
-        assert_eq!(timeout, "1ms");
+        assert!(indexed);
     }
 }
 

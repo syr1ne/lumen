@@ -1,0 +1,14 @@
+-- Timelines across many feeds (All, a folder, a view, search) are ordered by
+-- (sort_at, id). Until now only the per-feed index (feed_id, sort_at, id)
+-- matched, so a first page read and sorted every entry the user can see:
+-- 250 ms on 200,000 entries, and search 170-450 ms for a common word.
+-- Walking this index stops after the page is full: 0.3 ms and 2 ms
+-- (docs/PERFORMANCE.md).
+--
+-- Plain CREATE INDEX (not CONCURRENTLY): migrations run at startup, before
+-- the server takes requests, inside a transaction, so a failure leaves
+-- nothing half-built. It blocks writes to `entries` while it builds (about
+-- half a second per 200,000 entries); Store::migrate runs without the statement
+-- timeout. IF NOT EXISTS lets an operator build it ahead of an upgrade with
+-- CREATE INDEX CONCURRENTLY entries_time ON entries (sort_at DESC, id DESC).
+CREATE INDEX IF NOT EXISTS entries_time ON entries (sort_at DESC, id DESC);
