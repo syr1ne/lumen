@@ -71,8 +71,9 @@ One Cargo workspace, five crates, layered so each knows only the ones below:
 - **Apps** (desktop, later mobile) sign in with a `device_name` and get a
   bearer token instead. Tokens last until revoked in Settings.
 - Only SHA-256 hashes of session tokens and invite codes are stored. Passwords
-  use Argon2id. Failed sign-ins are limited per address and per email, and
-  sign-ups per address.
+  use Argon2id, a few hashes at a time server-wide (each takes 19 MiB).
+  Failed sign-ins are limited per address and per email, and sign-ups per
+  address.
 - Accounts: the first one is the admin. After that, registration is open,
   invite-only (the default) or closed, as the admin sets. The last enabled
   admin can't be removed, demoted, disabled or delete their own account.
