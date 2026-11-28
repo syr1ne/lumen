@@ -64,6 +64,8 @@ pub fn http_client() -> Client {
     Client::builder()
         .user_agent(concat!("Lumen-Desktop/", env!("CARGO_PKG_VERSION")))
         .connect_timeout(Duration::from_secs(10))
+        // Finds dead connections (after sleep, or a network change) sooner.
+        .tcp_keepalive(Duration::from_secs(30))
         .redirect(reqwest::redirect::Policy::none())
         .build()
         .expect("the HTTP client builds")
@@ -168,6 +170,31 @@ impl Connection {
         self.store.delete(&origin(&self.base));
     }
 
+    /// Forgets `rejected` if it is still the token in use. A request that
+    /// was sent before a new sign-in and comes back 401 mustn't take the
+    /// new token with it.
+    async fn forget_rejected(&self, rejected: &str) -> bool {
+        let mut token = self.token.write().await;
+        if token.as_deref() != Some(rejected) {
+            return false;
+        }
+        *token = None;
+        drop(token);
+        self.store.delete(&origin(&self.base));
+        true
+    }
+
+    /// After a 401 to one of the shell's own requests (sent with `used`):
+    /// forgets the token when the server says it is no good, as
+    /// `api_request` does, rather than for any 401 (a proxy's, say).
+    async fn on_unauthorized(&self, used: &str, resp: reqwest::Response) -> String {
+        let body = read_capped(resp, 64 * 1024).await.unwrap_or_default();
+        if token_rejected(StatusCode::UNAUTHORIZED, &String::from_utf8_lossy(&body)) {
+            self.forget_rejected(used).await;
+        }
+        "signed out".into()
+    }
+
     async fn bearer(&self) -> Option<String> {
         self.token.read().await.clone()
     }
@@ -226,13 +253,7 @@ impl Connection {
                 headers.insert(name.as_str().to_owned(), v.to_owned());
             }
         }
-        let bytes = resp
-            .bytes()
-            .await
-            .map_err(|e| format!("the server's answer broke off: {}", without_url(&e)))?;
-        if bytes.len() > MAX_BODY {
-            return Err("the server's answer is too large".into());
-        }
+        let bytes = read_capped(resp, MAX_BODY).await?;
         let mut text = String::from_utf8_lossy(&bytes).into_owned();
         let mut change = AuthChange::None;
 
@@ -252,9 +273,11 @@ impl Connection {
         } else if sign_out {
             self.forget_token().await;
             change = AuthChange::SignedOut;
-        } else if token.is_some() && token_rejected(status, &text) {
+        } else if let Some(used) = &token
+            && token_rejected(status, &text)
+            && self.forget_rejected(used).await
+        {
             // Revoked from another device, or the account was disabled.
-            self.forget_token().await;
             change = AuthChange::SignedOut;
         }
         Ok((
@@ -292,15 +315,14 @@ impl Connection {
         let resp = self
             .http
             .post(url)
-            .bearer_auth(token)
+            .bearer_auth(&token)
             .json(body)
             .timeout(GET_TIMEOUT)
             .send()
             .await
             .map_err(|e| without_url(&e))?;
         if resp.status() == StatusCode::UNAUTHORIZED {
-            self.forget_token().await;
-            return Err("signed out".into());
+            return Err(self.on_unauthorized(&token, resp).await);
         }
         Ok(resp)
     }
@@ -327,14 +349,13 @@ impl Connection {
         let resp = self
             .http
             .get(url)
-            .bearer_auth(token)
+            .bearer_auth(&token)
             .header(header::ACCEPT, "text/event-stream")
             .send()
             .await
             .map_err(|e| without_url(&e))?;
         if resp.status() == StatusCode::UNAUTHORIZED {
-            self.forget_token().await;
-            return Err("signed out".into());
+            return Err(self.on_unauthorized(&token, resp).await);
         }
         if !resp.status().is_success() {
             return Err(format!("the server answered {}", resp.status()));
@@ -352,15 +373,45 @@ impl Connection {
         struct Library {
             subscriptions: Vec<Sub>,
         }
-        let resp = self.get("/api/v1/library").await?;
+        let token = self.bearer().await.ok_or("not signed in")?;
+        let resp = self
+            .http
+            .get(api_url(&self.base, "/api/v1/library")?)
+            .bearer_auth(&token)
+            .timeout(GET_TIMEOUT)
+            .send()
+            .await
+            .map_err(|e| without_url(&e))?;
         if resp.status() == StatusCode::UNAUTHORIZED {
-            self.forget_token().await;
-            return Err("signed out".into());
+            return Err(self.on_unauthorized(&token, resp).await);
+        }
+        if !resp.status().is_success() {
+            return Err(format!("the server answered {}", resp.status()));
         }
         let lib: Library = resp.json().await.map_err(|e| without_url(&e))?;
         let total: u64 = lib.subscriptions.iter().map(|s| s.unread_count).sum();
         Ok(u32::try_from(total).unwrap_or(u32::MAX))
     }
+}
+
+/// Reads a body of at most `max` bytes, without holding more than that in
+/// memory if the server sends more.
+async fn read_capped(mut resp: reqwest::Response, max: usize) -> Result<Vec<u8>, String> {
+    if resp.content_length().is_some_and(|n| n > max as u64) {
+        return Err("the server's answer is too large".into());
+    }
+    let mut body = Vec::new();
+    while let Some(chunk) = resp
+        .chunk()
+        .await
+        .map_err(|e| format!("the server's answer broke off: {}", without_url(&e)))?
+    {
+        if body.len() + chunk.len() > max {
+            return Err("the server's answer is too large".into());
+        }
+        body.extend_from_slice(&chunk);
+    }
+    Ok(body)
 }
 
 /// The server's origin as the keychain account name.
@@ -657,6 +708,65 @@ mod tests {
         assert_eq!(resp.status, 204);
         assert_eq!(change, AuthChange::SignedOut);
         assert!(store.get(&origin(conn.base())).is_none());
+    }
+
+    /// The shell's own requests forget the token only when the server says
+    /// it is no good, like `api_request`: a bare 401 (a proxy's) keeps it.
+    #[tokio::test]
+    async fn the_shells_own_requests_forget_only_rejected_tokens() {
+        let (server, conn, store) = setup().await;
+        store.set(&origin(conn.base()), "lmn_kept").unwrap();
+        let conn = Connection::new(conn.base().clone(), http_client(), store.clone());
+        Mock::given(path("/api/v1/library"))
+            .respond_with(ResponseTemplate::new(401).set_body_string("proxy says no"))
+            .mount(&server)
+            .await;
+        assert!(conn.unread_total().await.is_err());
+        assert!(conn.signed_in().await);
+        assert_eq!(store.get(&origin(conn.base())).as_deref(), Some("lmn_kept"));
+
+        server.reset().await;
+        Mock::given(path("/api/v1/library"))
+            .respond_with(
+                ResponseTemplate::new(401).set_body_json(json!({"error": "unauthorized"})),
+            )
+            .mount(&server)
+            .await;
+        assert!(conn.unread_total().await.is_err());
+        assert!(!conn.signed_in().await);
+        assert!(store.get(&origin(conn.base())).is_none());
+    }
+
+    /// A 401 to a request sent with an old token doesn't sign out a newer
+    /// sign-in.
+    #[tokio::test]
+    async fn a_late_401_keeps_a_newer_token() {
+        let (_server, conn, store) = setup().await;
+        store.set(&origin(conn.base()), "lmn_old").unwrap();
+        let conn = Connection::new(conn.base().clone(), http_client(), store.clone());
+        // Signed in again meanwhile.
+        store.set(&origin(conn.base()), "lmn_new").unwrap();
+        *conn.token.write().await = Some("lmn_new".into());
+        assert!(!conn.forget_rejected("lmn_old").await);
+        assert!(conn.signed_in().await);
+        assert_eq!(store.get(&origin(conn.base())).as_deref(), Some("lmn_new"));
+        assert!(conn.forget_rejected("lmn_new").await);
+        assert!(!conn.signed_in().await);
+        assert!(store.get(&origin(conn.base())).is_none());
+    }
+
+    #[tokio::test]
+    async fn oversized_answers_are_refused() {
+        let (server, conn, _) = setup().await;
+        Mock::given(path("/api/v1/meta"))
+            .respond_with(ResponseTemplate::new(200).set_body_bytes(vec![b' '; MAX_BODY + 1]))
+            .mount(&server)
+            .await;
+        let err = conn
+            .request(req("GET", "/api/v1/meta", None), "d")
+            .await
+            .unwrap_err();
+        assert!(err.contains("too large"), "{err}");
     }
 
     #[tokio::test]
