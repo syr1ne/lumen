@@ -41,6 +41,13 @@ interface TreeOptions {
   keepFolderId?: number | undefined;
 }
 
+/** Adds to a map of lists (in place: copying the list per item was quadratic). */
+function push<K, V>(map: Map<K, V[]>, key: K, value: V): void {
+  const list = map.get(key);
+  if (list) list.push(value);
+  else map.set(key, [value]);
+}
+
 const byOrder = <T extends { sort_order: number; id: number }>(a: T, b: T) =>
   a.sort_order - b.sort_order || a.id - b.id;
 
@@ -77,7 +84,7 @@ export function buildTree(library: Library, options: TreeOptions = {}): Tree {
   for (const s of library.subscriptions) {
     // A subscription pointing at an unknown folder shows at the top level.
     const key = s.folder_id != null && known.has(s.folder_id) ? s.folder_id : null;
-    subsIn.set(key, [...(subsIn.get(key) ?? []), s]);
+    push(subsIn, key, s);
   }
   const subOrder = sorter<Subscription>(
     sort,
@@ -88,7 +95,7 @@ export function buildTree(library: Library, options: TreeOptions = {}): Tree {
   const foldersIn = new Map<number | null, Folder[]>();
   for (const f of [...library.folders].sort(byOrder)) {
     const key = f.parent_id != null && known.has(f.parent_id) ? f.parent_id : null;
-    foldersIn.set(key, [...(foldersIn.get(key) ?? []), f]);
+    push(foldersIn, key, f);
   }
   const keepSub = (s: Subscription) =>
     !options.hideRead || s.unread_count > 0 || s.feed_id === options.keepFeedId;
@@ -331,7 +338,7 @@ export function groupBySite(subs: Subscription[], scope: string): (Subscription 
   const byHost = new Map<string, Subscription[]>();
   for (const s of subs) {
     const host = siteHost(s);
-    if (host) byHost.set(host, [...(byHost.get(host) ?? []), s]);
+    if (host) push(byHost, host, s);
   }
   const out: (Subscription | SiteGroup)[] = [];
   const placed = new Set<string>();

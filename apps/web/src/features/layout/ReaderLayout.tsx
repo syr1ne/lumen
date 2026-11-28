@@ -21,8 +21,6 @@ import { type TimelineHandle, useCommands } from "../commands/commands";
 import { HelpSheet, Palette } from "../commands/Palette";
 import { setCommandRunner } from "../commands/shellCommands";
 import { hiddenStatusKnown, hiddenUnlocked } from "../hidden/lock";
-import { EditFolderDialog, EditSubscriptionDialog, NewFolderDialog } from "../library/LibraryDialogs";
-import { MoveDialog } from "../library/MoveDialog";
 import { Sidebar } from "../library/Sidebar";
 import { closeLightbox, LightboxHost, setLightboxList } from "../media/gallery";
 import { PlayerBar } from "../media/PlayerBar";
@@ -39,7 +37,11 @@ import {
   addFeedOpen,
   discover,
   drawerOpen,
+  editing,
   feedManagerOpen,
+  latch,
+  moveTarget,
+  newFolderOpen,
   pane,
   setDrawerOpen,
   setPane,
@@ -55,6 +57,18 @@ const Discover = lazy(() => import("../discover/Discover"));
 const WelcomeDialog = lazy(() => import("./Welcome").then((m) => ({ default: m.WelcomeDialog })));
 // The Highlights view takes the timeline's place.
 const HighlightsPane = lazy(() => import("../highlights/HighlightsPane"));
+// The folder and feed dialogs and "Move to…": loaded the first time one
+// opens, then kept mounted (a closing dialog needs to be there to go).
+const NewFolderDialog = lazy(() =>
+  import("../library/LibraryDialogs").then((m) => ({ default: m.NewFolderDialog })),
+);
+const EditSubscriptionDialog = lazy(() =>
+  import("../library/LibraryDialogs").then((m) => ({ default: m.EditSubscriptionDialog })),
+);
+const EditFolderDialog = lazy(() =>
+  import("../library/LibraryDialogs").then((m) => ({ default: m.EditFolderDialog })),
+);
+const MoveDialog = lazy(() => import("../library/MoveDialog").then((m) => ({ default: m.MoveDialog })));
 
 /**
  * Sidebar, timeline and reader. CSS picks the arrangement: three panes on
@@ -68,6 +82,8 @@ export function ReaderLayout() {
   const library = useFullLibrary();
   const [timeline, setTimeline] = createSignal<TimelineHandle>();
   const commands = useCommands(state, timeline);
+  const libraryDialogsWanted = latch(() => newFolderOpen() || editing() !== undefined);
+  const moveWanted = latch(() => moveTarget() !== undefined);
   // No list in the Highlights view: list commands (mark all read) do nothing there.
   const onHighlights = () => location.pathname === "/highlights";
   createEffect(() => {
@@ -238,10 +254,14 @@ export function ReaderLayout() {
       <Show when={discover()}>
         <Discover />
       </Show>
-      <NewFolderDialog />
-      <EditSubscriptionDialog />
-      <EditFolderDialog />
-      <MoveDialog />
+      <Show when={libraryDialogsWanted()}>
+        <NewFolderDialog />
+        <EditSubscriptionDialog />
+        <EditFolderDialog />
+      </Show>
+      <Show when={moveWanted()}>
+        <MoveDialog />
+      </Show>
       <Show when={feedManagerOpen()}>
         <FeedManager />
       </Show>

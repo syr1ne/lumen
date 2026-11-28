@@ -39,6 +39,9 @@ describe("what the service worker caches", () => {
     expect(routeFor("GET", "/feed/3", "navigate")).toBe("navigate");
     expect(routeFor("GET", "/assets/index-abc.js", "cors")).toBe("asset");
     expect(routeFor("GET", "/sw.js", "same-origin")).toBe("pass");
+    // The server's YouTube page is no app shell: opened directly, it must
+    // not become what every offline navigation answers.
+    expect(routeFor("GET", "/embed/youtube/dQw4w9WgXcQ", "navigate")).toBe("pass");
   });
 
   it("keeps thumbnails, not full-size images or downloads", () => {
@@ -99,6 +102,8 @@ describe("notification clicks", () => {
   it("open paths on this origin only", () => {
     expect(notificationPath("/feed/2?entry=5", origin)).toBe("/feed/2?entry=5");
     expect(notificationPath("//evil.example/x", origin)).toBe("/");
+    // A backslash is a slash in http(s) URLs: `/\\host` leaves the site.
+    expect(notificationPath("/\\evil.example/x", origin)).toBe("/");
     expect(notificationPath("https://evil.example/", origin)).toBe("/");
     expect(notificationPath(undefined, origin)).toBe("/");
   });

@@ -25,6 +25,7 @@ import { toast } from "../../components/Toasts";
 import { type Key, t } from "../../i18n";
 import { errorText } from "../../lib/errors";
 import { permission, requestPermission } from "../../lib/notify";
+import { composing } from "../../lib/shortcuts";
 import { folderChoices } from "../library/tree";
 import { SwitchRow } from "../settings/controls";
 import { FieldCell, FormActions } from "../settings/forms";
@@ -370,7 +371,7 @@ export function RuleEditor(props: { rule?: Rule; onDone: () => void }) {
       onKeyDown={(e) => {
         // Esc leaves the editor (after asking about unsaved changes); an
         // open <select> keeps its own Esc.
-        if (e.key === "Escape" && !(e.target instanceof HTMLSelectElement)) {
+        if (e.key === "Escape" && !composing(e) && !(e.target instanceof HTMLSelectElement)) {
           e.preventDefault();
           void leave();
         }

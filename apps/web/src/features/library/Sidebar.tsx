@@ -1,8 +1,9 @@
 import { A, useLocation, useNavigate } from "@solidjs/router";
 import { useQueryClient } from "@tanstack/solid-query";
-import { createMemo, createSignal, For, type JSX, Show } from "solid-js";
+import { createEffect, createMemo, createSignal, type JSX, Show } from "solid-js";
 import { api, type Folder, type Library, type Subscription, unwrap } from "../../api/client";
 import { keys, useFullLibrary, useLibrary } from "../../api/queries";
+import { ByKey } from "../../components/ByKey";
 import { Icon, type IconName } from "../../components/Icon";
 import { type MenuSpec, menuTrigger, openMenu } from "../../components/Menu";
 import { toastError } from "../../components/Toasts";
@@ -10,7 +11,7 @@ import { t } from "../../i18n";
 import { WAVES } from "../../lib/boxyWave";
 import { createPresence } from "../../lib/boxyWave/solid";
 import { isDark, setSidebarSide, showUnreadCounts, sidebarSide, toggleTheme } from "../../lib/prefs";
-import { displayKeys } from "../../lib/shortcuts";
+import { composing, displayKeys } from "../../lib/shortcuts";
 import { hiddenUnlocked } from "../hidden/lock";
 import { CATEGORY_ICONS, CATEGORY_KEYS, tabPath, visibleCategories } from "../layout/categories";
 import { currentTab, type ReaderState } from "../layout/state";
@@ -40,6 +41,7 @@ import {
   groupSites,
   hideReadFeeds,
   openGroups,
+  pruneSelection,
   type RowKey,
   renaming,
   selection,
@@ -100,12 +102,15 @@ export function Favicon(props: { src: string | null | undefined }) {
  */
 function RenameField(props: { value: string; label: string; onSave: (name: string) => Promise<void> }) {
   let done = false;
-  const finish = async (input: HTMLInputElement, save: boolean) => {
+  const finish = async (input: HTMLInputElement, save: boolean, keyboard = false) => {
     if (done) return;
     done = true;
     const name = input.value.trim();
+    const row = input.closest(".tree-row");
     if (save && name !== props.value) await props.onSave(name).catch(toastError);
     setRenaming(undefined);
+    // Enter or Escape: the keyboard goes back to the row (not to <body>).
+    if (keyboard) row?.querySelector<HTMLElement>("a.nav-item")?.focus();
   };
   return (
     <input
@@ -122,8 +127,9 @@ function RenameField(props: { value: string; label: string; onSave: (name: strin
       }
       onKeyDown={(e) => {
         e.stopPropagation();
-        if (e.key === "Enter") void finish(e.currentTarget, true);
-        else if (e.key === "Escape") void finish(e.currentTarget, false);
+        if (composing(e)) return;
+        if (e.key === "Enter") void finish(e.currentTarget, true, true);
+        else if (e.key === "Escape") void finish(e.currentTarget, false, true);
       }}
       onBlur={(e) => void finish(e.currentTarget, true)}
     />
@@ -167,7 +173,8 @@ function selectOnClick(e: MouseEvent, key: RowKey, order: () => RowKey[]): boole
     selectRange(key, order());
     return true;
   }
-  clearSelection();
+  // A plain click starts the next Shift-click range here.
+  clearSelection(key);
   setDrawerOpen(false);
   return false;
 }
@@ -290,7 +297,12 @@ function SiteGroupItem(props: RowProps & { group: SiteGroup }) {
         >
           <Icon name="chevron" size={14} />
         </button>
-        <button type="button" class="nav-item group-label" onClick={() => toggleGroup(props.group.key)}>
+        <button
+          type="button"
+          class="nav-item group-label"
+          aria-expanded={open()}
+          onClick={() => toggleGroup(props.group.key)}
+        >
           <Favicon src={props.group.subscriptions.find((s) => s.image)?.image} />
           <span class="nav-label">
             {t("library.site_group", { n: props.group.subscriptions.length, host: props.group.host })}
@@ -300,13 +312,13 @@ function SiteGroupItem(props: RowProps & { group: SiteGroup }) {
       </div>
       <Show when={rows.shown()}>
         <ul ref={rows.ref} class="tree">
-          <For each={props.group.subscriptions}>
+          <ByKey each={props.group.subscriptions} by={(s) => s.id}>
             {(sub) => (
               <li>
-                <FeedItem sub={sub} ctx={props.ctx} order={props.order} />
+                <FeedItem sub={sub()} ctx={props.ctx} order={props.order} />
               </li>
             )}
-          </For>
+          </ByKey>
         </ul>
       </Show>
     </li>
@@ -316,18 +328,19 @@ function SiteGroupItem(props: RowProps & { group: SiteGroup }) {
 /** A folder's feeds, grouped by website when asked. */
 function Subscriptions(props: RowProps & { subs: Subscription[]; scope: string }) {
   const rows = () => (groupSites() ? groupBySite(props.subs, props.scope) : props.subs);
+  // A key is always the same kind of row: a site group's or a feed's.
   return (
-    <For each={rows()}>
+    <ByKey each={rows()} by={(row) => (isSiteGroup(row) ? row.key : `s${row.id}`)}>
       {(row) =>
-        isSiteGroup(row) ? (
-          <SiteGroupItem group={row} ctx={props.ctx} order={props.order} />
+        isSiteGroup(row()) ? (
+          <SiteGroupItem group={row() as SiteGroup} ctx={props.ctx} order={props.order} />
         ) : (
           <li>
-            <FeedItem sub={row} ctx={props.ctx} order={props.order} />
+            <FeedItem sub={row() as Subscription} ctx={props.ctx} order={props.order} />
           </li>
         )
       }
-    </For>
+    </ByKey>
   );
 }
 
@@ -419,9 +432,9 @@ function FolderItem(props: RowProps & { node: FolderNode }): JSX.Element {
       </div>
       <Show when={rows.shown()}>
         <ul ref={rows.ref} class="tree">
-          <For each={props.node.children}>
-            {(child) => <FolderItem node={child} ctx={props.ctx} order={props.order} />}
-          </For>
+          <ByKey each={props.node.children} by={(c) => c.folder.id}>
+            {(child) => <FolderItem node={child()} ctx={props.ctx} order={props.order} />}
+          </ByKey>
           <Subscriptions
             subs={props.node.subscriptions}
             scope={`f${props.node.folder.id}`}
@@ -439,6 +452,23 @@ interface Group {
   category: number;
   key: string;
   tree: Tree;
+}
+
+/** Every row the groups hold, open or not. */
+function allRows(groups: readonly Group[]): RowKey[] {
+  const out: RowKey[] = [];
+  const walk = (nodes: FolderNode[]) => {
+    for (const n of nodes) {
+      out.push(`f${n.folder.id}`);
+      walk(n.children);
+      for (const s of n.subscriptions) out.push(`s${s.id}`);
+    }
+  };
+  for (const g of groups) {
+    walk(g.tree.folders);
+    for (const s of g.tree.subscriptions) out.push(`s${s.id}`);
+  }
+  return out;
 }
 
 /** Visible rows top to bottom (open groups, folders and site groups), for range selection. */
@@ -519,9 +549,9 @@ function CategoryGroup(props: RowProps & { group: Group }) {
       </div>
       <Show when={rows.shown()}>
         <ul ref={rows.ref} class="tree">
-          <For each={props.group.tree.folders}>
-            {(node) => <FolderItem node={node} ctx={props.ctx} order={props.order} />}
-          </For>
+          <ByKey each={props.group.tree.folders} by={(n) => n.folder.id}>
+            {(node) => <FolderItem node={node()} ctx={props.ctx} order={props.order} />}
+          </ByKey>
           <Subscriptions
             subs={props.group.tree.subscriptions}
             scope={props.group.key}
@@ -546,33 +576,48 @@ export function Sidebar(props: { state: ReaderState }) {
     if (!inHidden()) return library.data;
     return full.data && hiddenUnlocked() ? hiddenLibrary(full.data) : undefined;
   });
-  const active = createMemo(() => {
-    const m = location.pathname.match(/^(?:\/hidden)?\/(feed|folder)\/(\d+)/);
-    return {
-      feed: m?.[1] === "feed" ? Number(m[2]) : undefined,
-      folder: m?.[1] === "folder" ? Number(m[2]) : undefined,
-    };
-  });
+  // Only a different feed or folder counts: the tree isn't rebuilt for
+  // every route change (entries open with `?entry=`, other lists).
+  const active = createMemo(
+    () => {
+      const m = location.pathname.match(/^(?:\/hidden)?\/(feed|folder)\/(\d+)/);
+      return {
+        feed: m?.[1] === "feed" ? Number(m[2]) : undefined,
+        folder: m?.[1] === "folder" ? Number(m[2]) : undefined,
+      };
+    },
+    undefined,
+    { equals: (a, b) => a.feed === b.feed && a.folder === b.folder },
+  );
   /** The groups this tab shows: every shown category on All, its own on a category tab. */
   const groups = createMemo<Group[] | undefined>(() => {
     const lib = source();
     if (!lib) return undefined;
     const tab = props.state.tab();
     const categories = typeof tab === "number" ? [tab] : visibleCategories();
+    const hideRead = hideReadFeeds();
+    // What is open stays even with hide-read on (and matters only then).
+    const keep: { feed?: number | undefined; folder?: number | undefined } = hideRead ? active() : {};
     const out = categories.map((category) => ({
       category,
       key: groupKey(category, inHidden()),
       tree: buildTree(categoryLibrary(lib, category), {
         sort: subscriptionSort(),
-        hideRead: hideReadFeeds(),
-        keepFeedId: active().feed,
-        keepFolderId: active().folder,
+        hideRead,
+        keepFeedId: keep.feed,
+        keepFolderId: keep.folder,
       }),
     }));
     // The Hidden tab lists only the categories that hold something.
     return inHidden() ? out.filter((g) => g.tree.folders.length + g.tree.subscriptions.length > 0) : out;
   });
   const order = createMemo(() => visibleRows(groups() ?? []));
+  // The selection holds only rows this tab lists: switching tabs or
+  // deleting a row doesn't leave invisible rows in a drag or a bulk action.
+  createEffect(() => {
+    const listed = new Set(allRows(groups() ?? []));
+    pruneSelection((key) => listed.has(key));
+  });
   const ctx: MenuContext = {
     qc,
     library: source,
@@ -584,9 +629,10 @@ export function Sidebar(props: { state: ReaderState }) {
       if (location.pathname === path) navigate(inHidden() ? "/hidden" : tabPath(currentTab()));
     },
   };
-  const shownFolders = () =>
-    (groups() ?? []).flatMap((g) => categoryLibrary(source() ?? emptyLibrary, g.category).folders);
-  const anyOpen = () => shownFolders().some((f) => !collapsed().has(f.id));
+  const shownFolders = createMemo(() =>
+    (groups() ?? []).flatMap((g) => categoryLibrary(source() ?? emptyLibrary, g.category).folders),
+  );
+  const anyOpen = createMemo(() => shownFolders().some((f) => !collapsed().has(f.id)));
   const empty = () =>
     !inHidden() &&
     (library.data?.subscriptions.length ?? 0) === 0 &&
@@ -797,7 +843,9 @@ export function Sidebar(props: { state: ReaderState }) {
           {(list) => (
             <>
               <ul class="tree category-groups">
-                <For each={list()}>{(group) => <CategoryGroup group={group} ctx={ctx} order={order} />}</For>
+                <ByKey each={list()} by={(g) => g.key}>
+                  {(group) => <CategoryGroup group={group()} ctx={ctx} order={order} />}
+                </ByKey>
               </ul>
               <Show when={dragging().length > 0}>
                 <div class="root-drop" data-drop-root="" data-drop={rootMark()}>
@@ -875,8 +923,10 @@ export function Sidebar(props: { state: ReaderState }) {
         </button>
       </div>
       <Show when={selection().size > 0}>
-        <div class="selection-bar cells" role="status">
-          <span class="cell selection-count">{t("library.selected", { n: selection().size })}</span>
+        <div class="selection-bar cells">
+          <span class="cell selection-count" role="status">
+            {t("library.selected", { n: selection().size })}
+          </span>
           <button
             type="button"
             class="cell"
@@ -891,7 +941,7 @@ export function Sidebar(props: { state: ReaderState }) {
             type="button"
             class="cell"
             aria-label={t("library.clear_selection")}
-            onClick={clearSelection}
+            onClick={() => clearSelection()}
           >
             <Icon name="x" size={16} />
           </button>

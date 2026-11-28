@@ -4,6 +4,7 @@ import { toggledTheme } from "../../lib/prefs";
 import {
   allConflicts,
   bindKeys,
+  composing,
   displayKeys,
   findConflicts,
   installShortcuts,
@@ -102,6 +103,66 @@ describe("command registry", () => {
       expect(ran).toEqual(["entry.star"]);
     } finally {
       stop();
+    }
+  });
+
+  it("ignores keys that confirm an input method's candidate (Safari: keyCode 229)", () => {
+    const ran: string[] = [];
+    const commands = COMMAND_DEFS.map((d) => ({ ...d, run: () => ran.push(d.id) }));
+    const stop = installShortcuts(() => shortcutsFor(commands, "list", {}));
+    try {
+      document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "s", keyCode: 229, bubbles: true }));
+      expect(ran).toEqual([]);
+      expect(composing(new KeyboardEvent("keydown", { key: "Enter", keyCode: 229 }))).toBe(true);
+      expect(composing(new KeyboardEvent("keydown", { key: "Enter", isComposing: true }))).toBe(true);
+      expect(composing(new KeyboardEvent("keydown", { key: "Enter", keyCode: 13 }))).toBe(false);
+    } finally {
+      stop();
+    }
+  });
+
+  it("leaves AltGr characters alone (Windows reports them as Ctrl+Alt)", () => {
+    const ran: string[] = [];
+    const stop = installShortcuts(() => [{ keys: "mod+alt+s", run: () => ran.push("share") }]);
+    try {
+      const e = new KeyboardEvent("keydown", {
+        key: "ś",
+        code: "KeyS",
+        ctrlKey: true,
+        altKey: true,
+        bubbles: true,
+      });
+      Object.defineProperty(e, "getModifierState", { value: (k: string) => k === "AltGraph" });
+      document.body.dispatchEvent(e);
+      expect(ran).toEqual([]);
+    } finally {
+      stop();
+    }
+  });
+
+  it("uses the bindings of the dialog with the focus, wherever it is in the page", () => {
+    const ran: string[] = [];
+    const lightbox = document.createElement("dialog");
+    lightbox.className = "lightbox";
+    const quick = document.createElement("dialog");
+    quick.className = "quick";
+    const button = document.createElement("button");
+    lightbox.append(button);
+    document.body.append(lightbox, quick);
+    lightbox.setAttribute("open", "");
+    quick.setAttribute("open", "");
+    button.focus();
+    const stop = installShortcuts(() => [
+      { keys: "p", dialog: ".quick", run: () => ran.push("quick") },
+      { keys: "p", dialog: ".lightbox", run: () => ran.push("lightbox") },
+    ]);
+    try {
+      button.dispatchEvent(new KeyboardEvent("keydown", { key: "p", bubbles: true }));
+      expect(ran).toEqual(["lightbox"]);
+    } finally {
+      stop();
+      lightbox.remove();
+      quick.remove();
     }
   });
 

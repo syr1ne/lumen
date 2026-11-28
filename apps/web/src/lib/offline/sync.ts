@@ -22,18 +22,29 @@ function local(key: string) {
         return null;
       }
     },
-    write(value: string | null): void {
+    write(value: string | null): boolean {
       try {
-        if (value === null) globalThis.localStorage?.removeItem(key);
-        else globalThis.localStorage?.setItem(key, value);
+        const store = globalThis.localStorage;
+        if (!store) return false;
+        if (value === null) store.removeItem(key);
+        else store.setItem(key, value);
+        return true;
       } catch {
-        // Not saved on the device; still sent while this page is open.
+        // Not saved on the device; the queue keeps it while this page is open.
+        return false;
       }
     },
   };
 }
 
 let queue: OfflineQueue | undefined;
+
+/** One sender at a time among this account's tabs (Web Locks), where the browser has them. */
+function exclusiveFor(userId: number): ((round: () => Promise<void>) => Promise<void>) | undefined {
+  const locks = typeof navigator === "undefined" ? undefined : navigator.locks;
+  if (!locks) return undefined;
+  return (round) => locks.request(`lumen-state-queue:${userId}`, round);
+}
 
 /**
  * Starts the signed-in account's queue and sends what it holds (changes
@@ -49,6 +60,7 @@ export function startStateQueue(userId: number, onDropped: (batch: Batch) => voi
     },
     onDropped,
     onWaiting: setWaiting,
+    exclusive: exclusiveFor(userId),
   });
   queue = q;
   const flush = () => void q.flush();
@@ -71,6 +83,11 @@ export function startStateQueue(userId: number, onDropped: (batch: Batch) => voi
     if (queue === q) queue = undefined;
     setWaiting(0);
   };
+}
+
+/** Forgets an account's waiting changes (the account was deleted). */
+export function dropStateQueue(userId: number): void {
+  local(storageKey(userId)).write(null);
 }
 
 /** Sends what is waiting now (the live stream reconnected, for example). */

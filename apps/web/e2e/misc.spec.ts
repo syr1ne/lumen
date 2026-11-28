@@ -196,3 +196,47 @@ test("a folder's own entry order wins over the account's", async ({ page }) => {
     await page.request.delete(`/api/v1/folders/${folder}`);
   }
 });
+
+// The audit pass (lu-ici).
+
+test("a double Enter in New folder makes one folder", async ({ page }) => {
+  await signIn(page);
+  const name = `Once ${Date.now()}`;
+  // Each create answers slowly, so the second Enter lands while the first runs.
+  await page.route("**/api/v1/folders", async (route) => {
+    if (route.request().method() === "POST") await new Promise((r) => setTimeout(r, 400));
+    await route.continue();
+  });
+  await page.goto("/");
+  await page.getByRole("navigation", { name: "Library" }).getByRole("button", { name: "New folder" }).click();
+  const dialog = page.getByRole("dialog", { name: "New folder" });
+  const field = dialog.getByLabel("Name");
+  await field.fill(name);
+  await field.press("Enter");
+  await field.press("Enter").catch(() => {});
+  await expect(dialog).toBeHidden();
+  const folders = (await (await page.request.get("/api/v1/library")).json()).folders as {
+    id: number;
+    name: string;
+  }[];
+  const made = folders.filter((f) => f.name === name);
+  expect(made).toHaveLength(1);
+  for (const f of made) await page.request.delete(`/api/v1/folders/${f.id}`);
+});
+
+test("Settings opens (a lazy page) and RSSHub keeps what is typed when another section saves", async ({
+  page,
+}) => {
+  await signIn(page);
+  await page.goto("/");
+  await page.goto("/settings/server");
+  const rsshub = page.getByRole("region", { name: /^RSSHub/ });
+  const address = rsshub.getByLabel("Instance address");
+  await address.fill("https://rsshub.example.org");
+  // The key field never takes the sign-in password.
+  await expect(rsshub.getByLabel("Access key").first()).toHaveAttribute("autocomplete", "new-password");
+  const refresh = page.getByRole("region", { name: /^Refreshing/ });
+  await refresh.getByRole("button", { name: "Save" }).click();
+  await expect(refresh.getByText("Saved. It applies now.")).toBeVisible();
+  await expect(address).toHaveValue("https://rsshub.example.org");
+});

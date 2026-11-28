@@ -54,23 +54,26 @@ function savedLocale(): Locale {
   return typeof navigator === "undefined" ? "en" : pickLocale(navigator.languages);
 }
 const [locale, setLocaleSignal] = createSignal<Locale>(savedLocale());
+/** The language asked for last: a slower load of an earlier choice doesn't win. */
+let wanted: Locale = locale();
+
+async function switchTo(next: Locale): Promise<void> {
+  wanted = next;
+  await loadLocale(next);
+  if (wanted !== next) return;
+  setLocaleSignal(next);
+  if (typeof document !== "undefined") document.documentElement.lang = next;
+}
+
 // The language follows the account: another device may change it.
-watchPref("locale", () => {
-  const next = savedLocale();
-  void loadLocale(next).then(() => {
-    setLocaleSignal(next);
-    if (typeof document !== "undefined") document.documentElement.lang = next;
-  });
-});
+watchPref("locale", () => void switchTo(savedLocale()).catch(() => {}));
 
 export { locale };
 
 /** Switches the language once its strings are loaded (and saves the choice). */
 export async function setLocale(next: Locale): Promise<void> {
   writePref("locale", next);
-  await loadLocale(next);
-  setLocaleSignal(next);
-  if (typeof document !== "undefined") document.documentElement.lang = next;
+  await switchTo(next);
 }
 
 /** Replaces `{name}` placeholders. */
@@ -99,10 +102,33 @@ export function numericDate(date: Date, format: Exclude<DateFormat, "">, withTim
   return withTime ? `${day} ${pad(date.getHours())}:${pad(date.getMinutes())}` : day;
 }
 
+// Intl formatters are slow to make and timeline rows ask for them by the
+// hundred: one of each per language.
+const formatters = new Map<string, Intl.RelativeTimeFormat | Intl.DateTimeFormat>();
+function cached<T extends Intl.RelativeTimeFormat | Intl.DateTimeFormat>(key: string, make: () => T): T {
+  let f = formatters.get(key);
+  if (!f) {
+    f = make();
+    formatters.set(key, f);
+  }
+  return f as T;
+}
+const relativeFormat = (lang: Locale) =>
+  cached(`rel:${lang}`, () => new Intl.RelativeTimeFormat(lang, { numeric: "auto", style: "short" }));
+const dateFormatIn = (lang: Locale, style: "medium" | "long") =>
+  cached(`date:${style}:${lang}`, () =>
+    style === "medium"
+      ? new Intl.DateTimeFormat(lang, { dateStyle: "medium" })
+      : new Intl.DateTimeFormat(lang, { dateStyle: "long", timeStyle: "short" }),
+  );
+
 /** "3 minutes ago"-style text in the current locale; older dates follow the date format. */
 export function relativeTime(iso: string, now: number = Date.now()): string {
-  const seconds = Math.round((new Date(iso).getTime() - now) / 1000);
-  const rtf = new Intl.RelativeTimeFormat(locale(), { numeric: "auto", style: "short" });
+  const at = new Date(iso).getTime();
+  // A date the server couldn't give (Intl throws on it, crashing the list).
+  if (!Number.isFinite(at)) return "";
+  const seconds = Math.round((at - now) / 1000);
+  const rtf = relativeFormat(locale());
   const abs = Math.abs(seconds);
   if (abs < 60) return rtf.format(seconds, "second");
   if (abs < 3600) return rtf.format(Math.round(seconds / 60), "minute");
@@ -110,12 +136,13 @@ export function relativeTime(iso: string, now: number = Date.now()): string {
   if (abs < 7 * 86_400) return rtf.format(Math.round(seconds / 86_400), "day");
   const format = dateFormat();
   if (format) return numericDate(new Date(iso), format, false);
-  return new Intl.DateTimeFormat(locale(), { dateStyle: "medium" }).format(new Date(iso));
+  return dateFormatIn(locale(), "medium").format(new Date(iso));
 }
 
 /** A full date and time in the current locale (or the date format). */
 export function dateTime(iso: string): string {
+  if (!Number.isFinite(new Date(iso).getTime())) return "";
   const format = dateFormat();
   if (format) return numericDate(new Date(iso), format, true);
-  return new Intl.DateTimeFormat(locale(), { dateStyle: "long", timeStyle: "short" }).format(new Date(iso));
+  return dateFormatIn(locale(), "long").format(new Date(iso));
 }

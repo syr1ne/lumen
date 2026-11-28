@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { format, loadLocale, pickLocale, tIn } from "./index";
 
 describe("pickLocale", () => {
@@ -19,7 +19,7 @@ describe("tIn", () => {
   it("translates and fills placeholders in every locale", async () => {
     await loadLocale("zh-CN");
     await loadLocale("ja");
-    expect(tIn("ja", "app.title")).toBe("Lumen");
+    expect(tIn("ja", "nav.all")).not.toBe(tIn("en", "nav.all"));
     expect(tIn("zh-CN", "nav.all")).not.toBe(tIn("en", "nav.all"));
     expect(tIn("en", "feed.edit", { name: "Blog" })).toBe("Edit Blog");
     expect(tIn("ja", "feed.edit", { name: "Blog" })).toContain("Blog");
@@ -27,5 +27,26 @@ describe("tIn", () => {
 
   it("leaves unknown placeholders alone", () => {
     expect(format("{a} and {b}", { a: 1 })).toBe("1 and {b}");
+  });
+});
+
+describe("setLocale", () => {
+  it("keeps the last choice when an earlier language loads later", async () => {
+    vi.resetModules(); // a fresh module: Japanese not loaded yet
+    const { locale, setLocale } = await import("./index");
+    // Japanese still loading (a chunk) while English is chosen.
+    const slow = setLocale("ja");
+    await setLocale("en");
+    await slow;
+    expect(locale()).toBe("en");
+  });
+});
+
+describe("dates", () => {
+  it("show nothing for a date that isn't one, instead of throwing", async () => {
+    const { dateTime, relativeTime } = await import("./index");
+    expect(relativeTime("not a date")).toBe("");
+    expect(dateTime("")).toBe("");
+    expect(relativeTime(new Date(Date.now() - 120_000).toISOString())).not.toBe("");
   });
 });

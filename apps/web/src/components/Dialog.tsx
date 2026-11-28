@@ -82,6 +82,7 @@ export function Dialog(props: {
       }
     }),
   );
+  let pressedBackdrop = false;
   // Removed while open (dialogs mounted only while shown): the page is still intact here.
   onCleanup(closeNow);
   return (
@@ -90,16 +91,24 @@ export function Dialog(props: {
       ref={ref}
       class={`dialog ${props.class ?? ""}`}
       aria-label={props.title}
-      onClose={() => props.onClose()}
+      // The close event comes a task later: a dialog opened again meanwhile stays.
+      onClose={() => {
+        if (!ref?.open) props.onClose();
+      }}
       onCancel={(e) => {
         // Escape: closed through the parent, so it goes with the dissolve.
         e.preventDefault();
         props.onClose();
         if (isOpen()) ref?.close();
       }}
+      onPointerDown={(e) => {
+        pressedBackdrop = e.target === ref;
+      }}
       onClick={(e) => {
-        // A click on the backdrop (the dialog element itself) closes it.
-        if (e.target === ref) props.onClose();
+        // A click on the backdrop (the dialog element itself) closes it; not
+        // a drag that started inside (selecting text in a field) and ended there.
+        if (e.target === ref && pressedBackdrop) props.onClose();
+        pressedBackdrop = false;
       }}
     >
       {content()}

@@ -459,7 +459,8 @@ gzip. It is the only UI: browsers load it from the server
     merges it per key against the last document it saw: the account wins,
     except for keys only this device changed, which it then saves with the
     version (on 409 it loads, merges and retries). The first device to sync
-    an account without a document seeds it.
+    an account without a document seeds it, unless what it holds is another
+    account's (then the new account starts from the defaults).
   - **Appearance** is CSS custom properties and data attributes on
     `<html>` (`lib/appearance.ts`, `styles/appearance.css`). Custom CSS goes
     in its own `<style>`; opening the app with `?safe` keeps it off for the

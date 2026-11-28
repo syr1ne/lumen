@@ -11,9 +11,9 @@ import { confirmAction } from "../../components/Confirm";
 import { FormStatus, useFormStatus } from "../../components/FormStatus";
 import { Icon } from "../../components/Icon";
 import { t } from "../../i18n";
-import { leaveThisDevice } from "../../lib/notify";
 import { saveBlob } from "../../lib/save";
 import { useUser } from "../auth/AuthGate";
+import { leaveDeletedAccount, signOut } from "../auth/signOut";
 import { hiddenUnlocked } from "../hidden/lock";
 import { FieldCell, FormActions } from "./forms";
 import { HiddenFeedsSettings } from "./HiddenSettings";
@@ -215,20 +215,15 @@ function YourData() {
 function Leave() {
   const qc = useQueryClient();
   const navigate = useNavigate();
+  const user = useUser();
   const status = useFormStatus();
-  const signOut = async () => {
-    await leaveThisDevice();
-    await unwrap(api.POST("/api/v1/auth/logout")).catch(() => {});
-    qc.clear();
-    navigate("/login", { replace: true });
-  };
   return (
     <>
       <section class="settings-section" aria-labelledby="signout-h">
         <h2 id="signout-h">{t("auth.sign_out")}</h2>
         <p class="section-hint">{t("account.sign_out_hint")}</p>
         <FormActions>
-          <button type="button" class="cell" onClick={() => void signOut()}>
+          <button type="button" class="cell" onClick={() => void signOut(qc, navigate)}>
             <Icon name="logout" size={16} /> {t("auth.sign_out")}
           </button>
         </FormActions>
@@ -246,10 +241,7 @@ function Leave() {
               () => checked(unwrap(api.POST("/api/v1/account/delete", { body: { password } }))),
               t("account.deleted"),
             );
-            if (ok) {
-              qc.clear();
-              navigate("/login", { replace: true });
-            }
+            if (ok) await leaveDeletedAccount(qc, navigate, user().id);
           }}
         >
           <FieldCell label={t("settings.current_password")}>

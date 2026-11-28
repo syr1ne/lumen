@@ -61,10 +61,11 @@ function ValueInput(props: {
           aria-label={t("rules.value")}
           aria-invalid={props.invalid}
           aria-describedby={props.describedBy}
-          type={kind() === "number" ? "number" : "text"}
+          // Numbers in a text field: a number field reads "10s" or "1,5" back
+          // as empty, so the row was dropped as blank (and a rule left with no
+          // condition applies to every entry) instead of being flagged.
+          type="text"
           inputMode={kind() === "number" ? "decimal" : undefined}
-          min={kind() === "number" ? 0 : undefined}
-          step={kind() === "number" ? "any" : undefined}
           list={kind() === "text" ? props.list : undefined}
           placeholder={placeholderFor(c()) ? t(placeholderFor(c()) as never) : undefined}
           spellcheck={c().op === "regex" ? false : undefined}

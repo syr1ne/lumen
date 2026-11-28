@@ -11,7 +11,7 @@
 import { createSignal } from "solid-js";
 import { api, unwrap } from "../api/client";
 import { isDesktop } from "../api/transport";
-import { clearCachedAccountData, workerSupported } from "./offline/worker";
+import { workerSupported } from "./offline/worker";
 
 type Permission = "granted" | "denied" | "default" | "unsupported";
 
@@ -100,10 +100,4 @@ export async function turnOffPushHere(): Promise<void> {
   if (!sub) return;
   await unwrap(api.POST("/api/v1/push/unsubscribe", { body: { endpoint: sub.endpoint } })).catch(() => {});
   await sub.unsubscribe().catch(() => false);
-}
-
-/** Before signing out: no more pushes here, and no cached account data. */
-export async function leaveThisDevice(): Promise<void> {
-  await turnOffPushHere().catch(() => {});
-  clearCachedAccountData();
 }

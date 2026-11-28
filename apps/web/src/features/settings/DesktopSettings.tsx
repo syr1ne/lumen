@@ -14,12 +14,14 @@ export function DesktopSettings() {
   const status = useFormStatus();
   const [update, setUpdate] = createSignal<{ version: string } | null>();
   const refresh = () => qc.invalidateQueries({ queryKey: keys.desktop });
-  const save = async (change: () => Promise<void>) => {
+  /** Sets a switch in the app; if the app refuses, the box goes back too. */
+  const save = async (box: HTMLInputElement, change: (on: boolean) => Promise<void>) => {
     try {
-      await change();
+      await change(box.checked);
       await refresh();
       status.succeed(t("status.saved"));
     } catch (err) {
+      box.checked = !box.checked;
       status.fail(t("error.invalid", { detail: shellMessage(err) }));
     }
   };
@@ -57,15 +59,7 @@ export function DesktopSettings() {
               <input
                 type="checkbox"
                 checked={s().start_at_login}
-                onChange={async (e) => {
-                  try {
-                    await desktop.setStartAtLogin(e.currentTarget.checked);
-                    await refresh();
-                    status.succeed(t("status.saved"));
-                  } catch (err) {
-                    status.fail(t("error.invalid", { detail: shellMessage(err) }));
-                  }
-                }}
+                onChange={(e) => void save(e.currentTarget, desktop.setStartAtLogin)}
               />
               {t("desktop.start_at_login")}
             </label>
@@ -73,15 +67,7 @@ export function DesktopSettings() {
               <input
                 type="checkbox"
                 checked={s().close_to_tray}
-                onChange={async (e) => {
-                  try {
-                    await desktop.setCloseToTray(e.currentTarget.checked);
-                    await refresh();
-                    status.succeed(t("status.saved"));
-                  } catch (err) {
-                    status.fail(t("error.invalid", { detail: shellMessage(err) }));
-                  }
-                }}
+                onChange={(e) => void save(e.currentTarget, desktop.setCloseToTray)}
               />
               {t("desktop.close_to_tray")}
             </label>
@@ -89,7 +75,7 @@ export function DesktopSettings() {
               <input
                 type="checkbox"
                 checked={s().dock_badge}
-                onChange={(e) => void save(() => desktop.setDockBadge(e.currentTarget.checked))}
+                onChange={(e) => void save(e.currentTarget, desktop.setDockBadge)}
               />
               {t("desktop.dock_badge")}
             </label>
@@ -97,7 +83,7 @@ export function DesktopSettings() {
               <input
                 type="checkbox"
                 checked={s().notifications}
-                onChange={(e) => void save(() => desktop.setNotifications(e.currentTarget.checked))}
+                onChange={(e) => void save(e.currentTarget, desktop.setNotifications)}
               />
               {t("desktop.notifications")}
             </label>

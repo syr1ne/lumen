@@ -64,6 +64,9 @@ export function routeFor(method: string, pathname: string, mode: string, search 
   if (method !== "GET") return "pass";
   if (isThumbnail(pathname, search)) return "thumb";
   if (pathname.startsWith("/api/")) return isCacheableApi(pathname) ? "api-cache" : "pass";
+  // The server's own pages (the desktop app's YouTube player) aren't the
+  // app: kept as the shell, one would answer every offline navigation.
+  if (pathname.startsWith("/embed/")) return "pass";
   if (mode === "navigate") return "navigate";
   if (pathname.startsWith("/assets/")) return "asset";
   return "pass";

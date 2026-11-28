@@ -1,7 +1,7 @@
 // UI-only state shared across the reader (which dialog is open, the phone
 // drawer). Server data never lives here.
 
-import { createSignal } from "solid-js";
+import { createMemo, createSignal } from "solid-js";
 import type { Pane } from "../commands/registry";
 import type { Arrival } from "../timeline/grouping";
 
@@ -26,7 +26,9 @@ export const [editing, setEditing] = createSignal<Editing>();
 /** The sidebar drawer on narrow screens. */
 export const [drawerOpen, setDrawerOpen] = createSignal(false);
 /** Entries that arrived live (the timeline counts those for the list on screen). */
-export const [arrivals, setArrivals] = createSignal<Arrival[]>([]);
+const [arrivals, setArrivals] = createSignal<Arrival[]>([]);
+
+export { arrivals };
 /** Notes an `entries_added` event (the last 200 are kept). */
 export function noteArrival(feedId: number, count: number): void {
   setArrivals((all) => [...all.slice(-199), { feedId, count, at: Date.now() }]);
@@ -37,3 +39,8 @@ export const [searchOpen, setSearchOpen] = createSignal(false);
 export const [pane, setPane] = createSignal<Pane>("list");
 /** The welcome hints, opened again from Settings › About (they also show by themselves in an empty library). */
 export const [welcomeOpen, setWelcomeOpen] = createSignal(false);
+
+/** True from the first time `when` is, for good (mount a lazy part once it is first wanted). */
+export function latch(when: () => unknown): () => boolean {
+  return createMemo<boolean>((was) => was || !!when(), false);
+}

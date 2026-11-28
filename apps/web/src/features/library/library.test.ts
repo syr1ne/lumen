@@ -1,9 +1,10 @@
+import { QueryClient } from "@tanstack/solid-query";
 import { describe, expect, it } from "vitest";
-import type { Folder, Library, Subscription } from "../../api/client";
+import { type Folder, type Library, type Subscription, setTransport } from "../../api/client";
 import { placeMenu } from "../../components/Menu";
-import { folderSnapshots, intervalLabel, subscriptionSnapshot } from "./actions";
+import { bulk, folderSnapshots, intervalLabel, subscriptionSnapshot } from "./actions";
 import { filterRows, managerRows, perWeekLabel } from "./manager";
-import { clearSelection, selection, selectRange, toggleSelected } from "./sidebarState";
+import { clearSelection, pruneSelection, selection, selectRange, toggleSelected } from "./sidebarState";
 import {
   allUnread,
   buildTree,
@@ -262,6 +263,22 @@ describe("selection", () => {
     clearSelection();
     expect(selection().size).toBe(0);
   });
+
+  it("starts a Shift-click range at the row clicked plainly before", () => {
+    clearSelection("s2");
+    selectRange("s4", ["f1", "s1", "s2", "s3", "s4"]);
+    expect([...selection()].sort()).toEqual(["s2", "s3", "s4"]);
+    clearSelection();
+  });
+
+  it("forgets rows that are no longer listed", () => {
+    clearSelection();
+    toggleSelected("s1");
+    toggleSelected("f2");
+    pruneSelection((key) => key !== "f2");
+    expect([...selection()]).toEqual(["s1"]);
+    clearSelection();
+  });
 });
 
 describe("menu placement", () => {
@@ -286,5 +303,22 @@ describe("interval labels", () => {
     expect(intervalLabel(900)).toBe("Every 15 min");
     expect(intervalLabel(10_800)).toBe("Every 3 h");
     expect(intervalLabel(86_400)).toBe("Every 1 d");
+  });
+});
+
+describe("bulk actions", () => {
+  it("send at most 1000 ids a request (the server's limit)", async () => {
+    const sizes: number[] = [];
+    setTransport(async (req) => {
+      const body = (await req.json()) as { ids: number[] };
+      sizes.push(body.ids.length);
+      return new Response(JSON.stringify({ count: body.ids.length }), {
+        status: 200,
+        headers: { "content-type": "application/json" },
+      });
+    });
+    const ids = Array.from({ length: 2345 }, (_, i) => i + 1);
+    expect(await bulk(new QueryClient(), ids, { op: "refresh" })).toBe(2345);
+    expect(sizes).toEqual([1000, 1000, 345]);
   });
 });

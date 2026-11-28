@@ -21,8 +21,6 @@ const PREF = "shortcuts";
 
 const [overrides, setOverridesSignal] = createSignal<Overrides>(parseOverrides(readPref(PREF)));
 
-export { overrides };
-
 function save(next: Overrides): void {
   setOverridesSignal(next);
   writePref(PREF, next);

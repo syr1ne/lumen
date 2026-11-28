@@ -128,9 +128,17 @@ let anchor: RowKey | undefined;
 
 export { selection };
 
-export function clearSelection() {
-  anchor = undefined;
+/** Empties the selection; `from` is where a later Shift-click range starts (a plain click). */
+export function clearSelection(from?: RowKey) {
+  anchor = from;
   if (selection().size > 0) setSelection(new Set<RowKey>());
+}
+
+/** Drops selected rows that are no longer listed (deleted, another tab's). */
+export function pruneSelection(listed: (key: RowKey) => boolean) {
+  const kept = [...selection()].filter(listed);
+  if (kept.length !== selection().size) setSelection(new Set(kept));
+  if (anchor !== undefined && !listed(anchor)) anchor = undefined;
 }
 
 /** ⌘/Ctrl-click: adds or removes one row. */

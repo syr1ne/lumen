@@ -204,4 +204,84 @@ describe("offline queue", () => {
     expect(q.load()).toEqual([]);
     await expect(q.enqueue([1], { read: true })).resolves.toBe("sent");
   });
+
+  it("still sends a change when the device can't store it", async () => {
+    const s = server();
+    s.down();
+    // Blocked site data: nothing can be written.
+    const storage = { read: () => null, write: () => false };
+    const { q, timers } = queue(s, storage);
+    await expect(q.enqueue([1], { read: true })).resolves.toBe("queued");
+    expect(q.load()).toHaveLength(1);
+    s.up();
+    timers.shift()?.();
+    await q.flush();
+    expect(s.calls).toEqual([{ ids: [1], patch: { read: true } }]);
+    expect(q.load()).toEqual([]);
+  });
+
+  it("sends nothing more once stopped (signed out mid-send)", async () => {
+    const s = server();
+    let release: () => void = () => {};
+    s.send.mockImplementationOnce(
+      (ids, patch) =>
+        new Promise<void>((resolve) => {
+          release = () => {
+            s.calls.push({ ids, patch });
+            resolve();
+          };
+        }),
+    );
+    const { q, timers, storage } = queue(s);
+    storage.write(JSON.stringify([change("a", [1], { read: true }), change("b", [2], { starred: true })]));
+    const run = q.flush();
+    q.stop();
+    release();
+    await run;
+    // The request already on its way finishes; the other waits for its account.
+    expect(s.calls).toEqual([{ ids: [1], patch: { read: true } }]);
+    await q.flush();
+    expect(s.calls).toHaveLength(1);
+    expect(timers).toHaveLength(0);
+    expect(q.load().length).toBeGreaterThan(0);
+  });
+
+  it("doesn't send a refused change again when a later one has to wait", async () => {
+    const s = server();
+    const { q, storage, dropped, timers } = queue(s);
+    storage.write(JSON.stringify([change("a", [9], { starred: true }), change("b", [10], { read: true })]));
+    // 9 is refused for good; then the connection drops before 10 is sent.
+    s.send.mockImplementationOnce(async () => {
+      throw new ApiError(422, "x", "x");
+    });
+    s.send.mockImplementationOnce(async () => {
+      throw new ApiError(0, "network", "offline");
+    });
+    await q.flush();
+    expect(dropped).toEqual([[9]]);
+    expect(q.load().map((c) => c.id)).toEqual(["b"]);
+    timers.shift()?.();
+    await q.flush();
+    expect(dropped).toEqual([[9]]);
+    expect(s.calls).toEqual([{ ids: [10], patch: { read: true } }]);
+  });
+
+  it("runs each round through the exclusive lock when given one", async () => {
+    const order: string[] = [];
+    const q = new OfflineQueue({
+      storage: memory(),
+      send: async (ids) => {
+        order.push(`send ${ids[0]}`);
+      },
+      exclusive: async (round) => {
+        order.push("lock");
+        await round();
+        order.push("unlock");
+      },
+      log: () => {},
+    });
+    await q.enqueue([1], { read: true });
+    await q.flush();
+    expect(order.slice(0, 3)).toEqual(["lock", "send 1", "unlock"]);
+  });
 });

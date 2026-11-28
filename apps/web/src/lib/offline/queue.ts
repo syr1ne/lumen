@@ -105,7 +105,8 @@ export function classify(error: unknown): Verdict {
 /** Where the queue is kept (localStorage in the app, a variable in tests). */
 interface QueueStorage {
   read(): string | null;
-  write(value: string | null): void;
+  /** Returns `false` when it couldn't be saved (blocked site data, quota). */
+  write(value: string | null): unknown;
 }
 
 export type Outcome = "sent" | "queued";
@@ -120,6 +121,11 @@ interface QueueOptions {
   /** Schedules the next try after a connection failure (tests pass a fake). */
   schedule?: (fn: () => void, ms: number) => unknown;
   cancel?: (handle: unknown) => void;
+  /**
+   * Runs a round alone among this account's tabs (the app passes a Web
+   * Lock), so two tabs can't send the same entry's changes out of order.
+   */
+  exclusive?: ((round: () => Promise<void>) => Promise<void>) | undefined;
   now?: () => number;
   log?: (message: string, detail: unknown) => void;
 }
@@ -137,6 +143,9 @@ export class OfflineQueue {
   private retryDelay = MIN_RETRY;
   private retryTimer: unknown;
   private counter = 0;
+  private stopped = false;
+  /** The changes, while the storage can't keep them (still sent from this page). */
+  private memory: QueuedChange[] | undefined;
   private readonly waiters = new Map<
     string,
     { resolve: (o: Outcome) => void; reject: (e: unknown) => void }
@@ -148,6 +157,7 @@ export class OfflineQueue {
 
   /** The waiting changes, oldest first. */
   load(): QueuedChange[] {
+    if (this.memory) return [...this.memory];
     const raw = this.opts.storage.read();
     if (!raw) return [];
     try {
@@ -159,7 +169,9 @@ export class OfflineQueue {
   }
 
   private save(changes: QueuedChange[]): void {
-    this.opts.storage.write(changes.length ? JSON.stringify(changes) : null);
+    const saved = this.opts.storage.write(changes.length ? JSON.stringify(changes) : null) !== false;
+    // Unsaved, the changes stay here: this page still sends them.
+    this.memory = saved ? undefined : [...changes];
   }
 
   /** Why sending is paused, if it is: "retry" (no connection) or "auth" (signed out). */
@@ -199,6 +211,7 @@ export class OfflineQueue {
 
   /** Sends everything waiting. Runs one flush at a time; calls during one run it again after. */
   flush(): Promise<void> {
+    if (this.stopped) return Promise.resolve();
     if (this.running) {
       this.again = true;
       return this.running;
@@ -210,8 +223,9 @@ export class OfflineQueue {
     this.running = (async () => {
       do {
         this.again = false;
-        await this.round();
-      } while (this.again && !this.blocked);
+        const round = () => this.round();
+        await (this.opts.exclusive ? this.opts.exclusive(round) : round());
+      } while (this.again && !this.blocked && !this.stopped);
     })().finally(() => {
       this.running = undefined;
     });
@@ -232,7 +246,15 @@ export class OfflineQueue {
       return;
     }
     const failed = new Map<string, unknown>();
-    for (const batch of coalesce(snapshot)) {
+    const batches = coalesce(snapshot);
+    // The last batch each queued change contributes to: done once that is.
+    const lastBatch = new Map<string, number>();
+    batches.forEach((b, i) => {
+      for (const src of b.sources) lastBatch.set(src, i);
+    });
+    for (const [index, batch] of batches.entries()) {
+      // Stopped (signed out) mid-round: the rest waits for that account.
+      if (this.stopped) return;
       try {
         await this.opts.send(batch.ids, batch.patch);
       } catch (error) {
@@ -246,12 +268,18 @@ export class OfflineQueue {
           for (const s of batch.sources) failed.set(s, error);
           continue;
         }
-        // Offline, server trouble or signed out: keep everything for later.
+        // Offline, server trouble or signed out: keep the rest for later.
+        // Changes whose batches all went through (or were refused) before
+        // this one are done: not sent (or refused, and refetched) again.
+        const done = new Set([...lastBatch].filter(([, last]) => last < index).map(([src]) => src));
+        if (done.size > 0) this.save(this.load().filter((c) => !done.has(c.id)));
         this.blocked = verdict;
         this.opts.onWaiting?.(waitingEntries(this.load()));
-        for (const [s, e] of failed) {
-          this.waiters.get(s)?.reject(e);
-          this.waiters.delete(s);
+        for (const src of done) {
+          const w = this.waiters.get(src);
+          this.waiters.delete(src);
+          if (failed.has(src)) w?.reject(failed.get(src));
+          else w?.resolve("sent");
         }
         this.settleAll("queued");
         if (verdict === "retry") this.scheduleRetry();
@@ -275,6 +303,7 @@ export class OfflineQueue {
   }
 
   private scheduleRetry(): void {
+    if (this.stopped) return;
     const delay = this.retryDelay;
     this.retryDelay = Math.min(this.retryDelay * 2, MAX_RETRY);
     this.retryTimer = (this.opts.schedule ?? setTimeout)(() => {
@@ -283,8 +312,9 @@ export class OfflineQueue {
     }, delay);
   }
 
-  /** Stops the retry timer (sign-out, tests). Saved changes stay saved. */
+  /** Stops sending for good (sign-out, tests). Saved changes stay saved. */
   stop(): void {
+    this.stopped = true;
     if (this.retryTimer !== undefined) {
       (this.opts.cancel ?? clearTimeout)(this.retryTimer as ReturnType<typeof setTimeout>);
       this.retryTimer = undefined;

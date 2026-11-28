@@ -8,7 +8,7 @@ import type { QueryClient } from "@tanstack/solid-query";
 import { createSignal } from "solid-js";
 import type { LiveEvent } from "./client";
 import { onShellEvent } from "./desktop";
-import { keys } from "./queries";
+import { isOwnChange, keys } from "./queries";
 import { isDesktop } from "./transport";
 
 /**
@@ -23,7 +23,9 @@ export function targetsFor(event: LiveEvent): Target[] {
   switch (event.type) {
     case "entries_added":
       return ["lists", "library"];
+    // Only the changed entries' open copies refetch (`detailIds`).
     case "entries_changed":
+      return ["lists", "library"];
     case "entries_bulk_changed":
       return ["lists", "details", "library"];
     case "library_changed":
@@ -48,6 +50,17 @@ export function targetsFor(event: LiveEvent): Target[] {
   }
 }
 
+/**
+ * The entries whose open copy `entries_changed` should refetch: not the
+ * ones this page just changed itself (already patched in the cache).
+ */
+export function detailIds(
+  event: Extract<LiveEvent, { type: "entries_changed" }>,
+  now = Date.now(),
+): number[] {
+  return (event.ids ?? []).filter((id) => !isOwnChange(id, now));
+}
+
 /** A re-fetch someone here asked for finished (`feed_refreshed`). */
 export type FeedRefreshed = Extract<LiveEvent, { type: "feed_refreshed" }>;
 const refetchListeners = new Set<(e: FeedRefreshed) => void>();
@@ -59,7 +72,9 @@ export function onFeedRefreshed(listener: (e: FeedRefreshed) => void): () => voi
 }
 
 /** Whether the live stream is connected (the "live" mark in the header). */
-export const [liveConnected, setLiveConnected] = createSignal(false);
+const [liveConnected, setLiveConnected] = createSignal(false);
+
+export { liveConnected };
 
 const EVENT_NAMES = [
   "entries_added",
@@ -93,11 +108,14 @@ export function connectLiveEvents(
   } = {},
 ): () => void {
   const pending = new Set<Target>();
+  const pendingDetails = new Set<number>();
   let timer: ReturnType<typeof setTimeout> | undefined;
   const flush = () => {
     timer = undefined;
     if (pending.has("lists")) void qc.invalidateQueries({ queryKey: keys.allEntries, refetchType: "none" });
     if (pending.has("details")) void qc.invalidateQueries({ queryKey: keys.allEntryDetails });
+    else for (const id of pendingDetails) void qc.invalidateQueries({ queryKey: keys.entry(id) });
+    pendingDetails.clear();
     // An entry's highlights and the Highlights view (features/highlights).
     if (pending.has("highlights")) void qc.invalidateQueries({ queryKey: ["highlights"] });
     if (pending.has("library")) void qc.invalidateQueries({ queryKey: keys.library });
@@ -105,6 +123,7 @@ export function connectLiveEvents(
   };
   const dispatch = (event: LiveEvent) => {
     for (const t of targetsFor(event)) pending.add(t);
+    if (event.type === "entries_changed") for (const id of detailIds(event)) pendingDetails.add(id);
     if (event.type === "entries_added") hooks.onNewEntries?.(event.feed_id, event.count);
     if (event.type === "notify") hooks.onNotify?.(event);
     if (event.type === "feed_refreshed") for (const l of refetchListeners) l(event);

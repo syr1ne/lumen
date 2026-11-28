@@ -28,8 +28,10 @@ export function fillRoute(path: string, values: Record<string, string>): string 
       if (optional) break;
       return undefined;
     }
-    // As typed: some parameters are paths themselves (`a/b`).
-    out.push(v.replace(/ /g, "%20"));
+    // As typed: some parameters are paths themselves (`a/b`), and some are
+    // already encoded. Only what would end the path is escaped: a space,
+    // `?` (it would start a query) and `#` (it would cut the address).
+    out.push(v.replace(/[ ?#]/g, (c) => `%${c.charCodeAt(0).toString(16).toUpperCase()}`));
   }
   return `rsshub://${out.join("/")}`;
 }
