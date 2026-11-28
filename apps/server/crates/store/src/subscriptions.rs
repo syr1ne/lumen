@@ -450,6 +450,19 @@ impl Store {
         .await?)
     }
 
+    /// Whether any active subscriber shows the feed in a view of pictures
+    /// (Social, Pictures or Videos), where new entries' first pictures are
+    /// worth preparing before anyone looks.
+    pub async fn feed_in_picture_views(&self, feed_id: i64) -> StoreResult<bool> {
+        Ok(sqlx::query_scalar(
+            "SELECT EXISTS (SELECT 1 FROM subscriptions
+                            WHERE feed_id = $1 AND NOT paused AND view_type IN (1, 2, 3))",
+        )
+        .bind(feed_id)
+        .fetch_one(&self.pool)
+        .await?)
+    }
+
     /// Brings forward the next check of the user's feeds whose (new)
     /// interval says they are due sooner than scheduled. Called after
     /// settings change; later checks are planned by the scheduler.

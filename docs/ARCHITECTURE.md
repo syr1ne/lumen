@@ -136,10 +136,20 @@ reclaimed after ten minutes.
   saved it for later, it isn't among its feed's newest 200 (so it can't come
   back as new) and no other table has a foreign key pointing at it. It walks
   one feed at a time in batches of 500, at most 50,000 per run.
-- **Image cache** (`lumen-api::image_cache`): off until the admin sizes it.
-  Proxied images are kept on disk (`IMAGE_CACHE_DIR`) for a week, one file
-  per SHA-256 of the address, written atomically; past its size the oldest
-  go until it is at 80%.
+- **Image cache** (`lumen-api::image_cache`): 1 GB by default (0 turns it
+  off), in `image-cache` under the data directory (`LUMEN_DATA_DIR`,
+  `/var/lib/lumen` in the image) or `IMAGE_CACHE_DIR`. Proxied images and
+  thumbnails are kept on disk for a week, one file per SHA-256 of the
+  address (plus the width, for a thumbnail), written atomically; past its
+  size the oldest go until it is at 80%.
+- **Thumbnails** (`lumen-api::thumbnail`): `/proxy/image?w=` downscales
+  JPEG, PNG and WebP pictures (pure Rust, the `image` crate) to one of six
+  widths on the blocking pool, at most four at a time, with decoding limits
+  against decompression bombs; everything else passes through. The web
+  client loads grid tiles, cards and list thumbnails this way by default.
+  After a refresh, the refresher warms the first picture of up to 20 new
+  entries of feeds shown in Social, Pictures or Videos at 480 pixels (two
+  at a time server-wide, never blocking the refresh).
 
 ### Managing the library
 

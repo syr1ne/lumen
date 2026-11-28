@@ -30,6 +30,7 @@ pub mod preferences;
 pub mod push;
 pub mod rules;
 pub mod settings;
+pub mod thumbnail;
 
 use std::{ops::Deref, sync::Arc};
 
@@ -94,6 +95,9 @@ pub struct Inner {
     /// share it (`AppState::live.clone()`).
     pub live: fetch_settings::LiveSettings,
     pub image_cache: Arc<image_cache::ImageCache>,
+    /// Originals and thumbnails for the image proxy (through the cache);
+    /// the refresh worker shares it (`AppState::images.clone()`).
+    pub images: thumbnail::ImageLoader,
     /// The RSSHub route catalogue, downloaded on first use.
     pub rsshub_catalogue: discovery::RouteCatalogue,
     /// Web Push, once [`AppState::start_push`] ran; the refresh worker
@@ -127,6 +131,7 @@ impl AppState {
         });
         let image_cache = image_cache::ImageCache::new(config.image_cache_dir.clone());
         image_cache.set_max_bytes(u64::from(config.defaults.image_cache.max_mb) * 1024 * 1024);
+        let images = thumbnail::ImageLoader::new(image_cache.clone(), fetcher.clone());
         Self(Arc::new(Inner {
             store,
             config,
@@ -138,6 +143,7 @@ impl AppState {
             rules: rules::RuleCache::default(),
             live,
             image_cache,
+            images,
             rsshub_catalogue: discovery::RouteCatalogue::default(),
             push: push::PushSlot::default(),
         }))

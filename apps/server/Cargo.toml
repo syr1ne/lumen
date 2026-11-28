@@ -30,6 +30,9 @@ feed-rs = "3"
 futures = { version = "0.3", default-features = false, features = ["std"] }
 getrandom = "0.4"
 hkdf = "0.13"
+# The image proxy's thumbnails: pure Rust decoders and encoders only (the
+# Docker image is static). No AVIF/GIF decoding: those pass through.
+image = { version = "0.25", default-features = false, features = ["jpeg", "png", "webp"] }
 # Web Push (RFC 8291/8292): ECDH and ES256 on P-256.
 p256 = { version = "0.14", features = ["ecdh", "ecdsa"] }
 quick-xml = "0.42"

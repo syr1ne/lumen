@@ -103,6 +103,25 @@ pub fn app(state: AppState, web_dir: Option<&std::path::Path>) -> Router {
     ))
 }
 
+/// The image cache's directory, created now; `None` (no cache, with a
+/// warning) when it can't be.
+fn image_cache_dir(config: &Config) -> Option<std::path::PathBuf> {
+    let dir = config.image_cache_dir();
+    if config.image_cache_mb == 0 {
+        // Off unless an admin sizes it later: created then.
+        return Some(dir);
+    }
+    match std::fs::create_dir_all(&dir) {
+        Ok(()) => Some(dir),
+        Err(e) => {
+            tracing::warn!(dir = %dir.display(), error = %e,
+                "the image cache's directory can't be created; images aren't cached \
+                 (set LUMEN_DATA_DIR or IMAGE_CACHE_DIR to a writable directory)");
+            None
+        }
+    }
+}
+
 /// Runs the server until `shutdown` resolves.
 pub async fn serve(
     config: Arc<Config>,
@@ -123,7 +142,7 @@ pub async fn serve(
             trust_proxy: config.trust_proxy,
             rsshub: config.rsshub(),
             defaults: config.server_defaults(),
-            image_cache_dir: Some(config.image_cache_dir()),
+            image_cache_dir: image_cache_dir(&config),
         },
         fetcher.clone(),
         guard,
@@ -150,6 +169,7 @@ pub async fn serve(
             hosts: HostLimits::new(config.fetch_per_host),
             rules: state.rules.clone(),
             push: state.push.clone(),
+            images: Some(state.images.clone()),
         }),
         wakeup,
         concurrency: config.fetch_workers,

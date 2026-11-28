@@ -21,12 +21,11 @@ use crate::{
     auth::CurrentUser,
     error::{ApiError, ApiResult, ErrorBody},
     hidden::ensure_entry_visible,
+    thumbnail::LoadError,
 };
 
 /// Pages larger than this aren't read for full text.
 const MAX_PAGE_BYTES: usize = 5 * 1024 * 1024;
-/// Images larger than this aren't proxied.
-const MAX_IMAGE_BYTES: usize = 12 * 1024 * 1024;
 const FETCH_TIMEOUT: Duration = Duration::from_secs(20);
 
 fn fetch_error(e: &FetchError) -> ApiError {
@@ -185,6 +184,13 @@ pub struct ImageQuery {
     /// after the address.
     #[serde(default)]
     pub download: bool,
+    /// A thumbnail at most this many pixels wide instead of the original
+    /// (rounded up to 160, 320, 480, 640, 960 or 1280). Larger pictures are
+    /// downscaled and re-encoded (JPEG, or lossless WebP when transparent);
+    /// smaller ones, GIFs, animations and formats the server doesn't decode
+    /// come as they are. Ignored with `download`.
+    #[param(minimum = 1)]
+    pub w: Option<u32>,
 }
 
 /// A safe file name for a downloaded image: the address's last path
@@ -236,32 +242,12 @@ fn percent_decode(s: &str) -> String {
     String::from_utf8_lossy(&out).into_owned()
 }
 
-/// Is this a raster image type the proxy may pass on? SVG is refused: it can
-/// carry scripts, and the proxy serves from Lumen's own origin.
-fn allowed_image_type(content_type: &str) -> bool {
-    let t = content_type
-        .split(';')
-        .next()
-        .unwrap_or_default()
-        .trim()
-        .to_ascii_lowercase();
-    matches!(
-        t.as_str(),
-        "image/jpeg"
-            | "image/png"
-            | "image/gif"
-            | "image/webp"
-            | "image/avif"
-            | "image/bmp"
-            | "image/x-icon"
-            | "image/vnd.microsoft.icon"
-    )
-}
-
 /// Load an image through the server: for `http:` images on an `https:`
 /// page, and for people who don't want image hosts to see their address.
-/// Signed-in only; raster images only; at most 12 MB. With `download`, the
-/// image comes as a file to save (the lightbox's download button).
+/// Signed-in only; raster images only; at most 12 MB. With `w`, a resized
+/// copy for grid tiles and cards, kept in the disk cache and cacheable for a
+/// year. With `download`, the image comes as a file to save (the lightbox's
+/// download button).
 #[utoipa::path(get, path = "/api/v1/proxy/image", tag = "entries", params(ImageQuery),
     responses(
         (status = 200, description = "The image", content_type = "image/*"),
@@ -279,41 +265,34 @@ pub async fn image(
             "only http and https images can be loaded",
         ));
     }
-    let (content_type, body) = match s.image_cache.get(parsed.as_str()).await {
-        Some(hit) => hit,
-        None => {
-            let img = s
-                .fetcher
-                .get(parsed.as_str(), MAX_IMAGE_BYTES, Some(FETCH_TIMEOUT))
-                .await
-                .map_err(|e| fetch_error(&e))?;
-            let content_type = img
-                .content_type
-                .clone()
-                .filter(|t| allowed_image_type(t))
-                .ok_or_else(|| {
-                    ApiError::new(
-                        StatusCode::UNSUPPORTED_MEDIA_TYPE,
-                        "not_an_image",
-                        "that address isn't a supported image",
-                    )
-                })?;
-            s.image_cache
-                .put(parsed.as_str(), &content_type, &img.body)
-                .await;
-            (content_type, img.body)
-        }
+    let width = q.w.filter(|&w| w > 0 && !q.download);
+    let loaded = match width {
+        Some(w) => s.images.thumbnail(parsed.as_str(), w).await,
+        None => s.images.original(parsed.as_str()).await,
     };
+    let (content_type, body) = loaded.map_err(|e| match e {
+        LoadError::Fetch(e) => fetch_error(&e),
+        LoadError::NotAnImage => ApiError::new(
+            StatusCode::UNSUPPORTED_MEDIA_TYPE,
+            "not_an_image",
+            "that address isn't a supported image",
+        ),
+    })?;
     let mut resp = Body::from(body).into_response();
     let h = resp.headers_mut();
     h.insert(
         header::CONTENT_TYPE,
         HeaderValue::from_str(&content_type).map_err(ApiError::internal)?,
     );
-    // Private: the request carried the person's cookie.
+    // Private: the request carried the person's cookie. A thumbnail of an
+    // address doesn't change (a new picture gets a new address).
     h.insert(
         header::CACHE_CONTROL,
-        HeaderValue::from_static("private, max-age=86400"),
+        HeaderValue::from_static(if width.is_some() {
+            "private, max-age=31536000, immutable"
+        } else {
+            "private, max-age=86400"
+        }),
     );
     // Opened directly, the image can't run anything.
     h.insert(
@@ -336,6 +315,7 @@ mod tests {
 
     #[test]
     fn only_raster_images_pass() {
+        use crate::thumbnail::allowed_image_type;
         assert!(allowed_image_type("image/png"));
         assert!(allowed_image_type("IMAGE/JPEG; charset=binary"));
         assert!(!allowed_image_type("image/svg+xml"));

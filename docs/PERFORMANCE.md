@@ -12,6 +12,7 @@ Budgets Lumen is held to, how each is checked, and the latest measurement. `scri
 | End-to-end suite | < 2 min | **check.sh** (`scripts/check.sh e2e`, informational) | 1.5 min locally (58 tests) after the legacy-parity work; 16 s at 15 tests |
 | Timeline first page (server) | < 50 ms | by hand: `EXPLAIN ANALYZE` on a generated library of 200,000 entries | 37 ms; the existing indexes serve it, so no new one was added |
 | Library (subscriptions with unread counts) | < 50 ms | by hand: as above | 40 ms, after counting read and hidden entries per feed in one pass (was 950 ms) |
+| Grid picture (thumbnail through the server) | — (measured, no budget) | by hand: release server, `curl` of `/api/v1/proxy/image?…&w=` against a local origin | a 4032 × 1812 JPEG of 2,285,879 bytes: 12,433 bytes at `w=320`, 25,577 at `w=480` (≈ 75 ms to fetch, decode, downscale and encode on an Apple-silicon Mac; 1–4 ms from the disk cache after that). A 1440-pixel 405,049-byte JPEG: 12,405 bytes at 320. Before (2026-11-28), Pictures tiles loaded originals: 0.8–2.7 MB from Instagram, 1.2–3.4 s each |
 
 ## Legacy build (tag `legacy-v0`)
 

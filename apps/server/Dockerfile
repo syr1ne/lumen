@@ -22,7 +22,8 @@ COPY --from=planner /src/recipe.json recipe.json
 RUN cargo chef cook --release --locked --recipe-path recipe.json -p lumen-server
 COPY . .
 RUN cargo build --release --locked -p lumen-server \
- && cp target/release/lumen-server /lumen-server
+ && cp target/release/lumen-server /lumen-server \
+ && mkdir /lumen-data
 
 # ── The web client (TypeScript; static files) ────────────────────────────────
 FROM node:24-alpine AS webui
@@ -38,8 +39,12 @@ RUN pnpm build
 FROM gcr.io/distroless/static-debian12:nonroot
 COPY --from=builder /lumen-server /usr/local/bin/lumen-server
 COPY --from=webui /web/dist /web
+# The data directory (the image cache), writable by the server's user. A
+# volume mounted here starts out with that owner.
+COPY --from=builder --chown=65532:65532 /lumen-data /var/lib/lumen
 ENV LUMEN_LISTEN=0.0.0.0:8080 \
     LUMEN_WEB_DIR=/web \
+    LUMEN_DATA_DIR=/var/lib/lumen \
     RUST_LOG=info,sqlx=warn
 EXPOSE 8080
 HEALTHCHECK --interval=30s --timeout=5s --start-period=20s --retries=3 \

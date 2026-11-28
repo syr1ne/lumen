@@ -29,6 +29,11 @@ services:
       # Set to http://rsshub:1200 when running the rsshub profile below.
       RSSHUB_URL: ${RSSHUB_URL:-}
       RUST_LOG: ${RUST_LOG:-info,sqlx=warn}
+    volumes:
+      # The data directory: the image cache (thumbnails and proxied images,
+      # 1 GB at most; IMAGE_CACHE_MB changes that, 0 turns it off). Losing
+      # it only means images are fetched again.
+      - lumen-data:/var/lib/lumen
 
   db:
     image: pgvector/pgvector:pg17
@@ -57,3 +62,4 @@ services:
 
 volumes:
   lumen-db:
+  lumen-data:

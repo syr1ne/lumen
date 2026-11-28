@@ -47,8 +47,9 @@ Environment variables win.
 | `FETCH_PER_HOST` | `fetch_per_host` | 2 | Feeds fetched at once from one host |
 | `REFRESH_MIN_SECS` / `_DEFAULT_` / `_MAX_` | `refresh_min_secs` … | 600 / 1800 / 86400 | Refresh interval bounds |
 | `RETENTION_DAYS` | `retention_days` | 0 | Delete read entries older than this (0 keeps everything) |
-| `IMAGE_CACHE_MB` | `image_cache_mb` | 0 | Image proxy disk cache size (0 turns it off) |
-| `IMAGE_CACHE_DIR` | `image_cache_dir` | `<temp>/lumen-image-cache` | Where that cache lives (a volume keeps it across restarts) |
+| `LUMEN_DATA_DIR` | `data_dir` | none (`/var/lib/lumen` in the Docker image) | Where the server keeps files: so far only the image cache |
+| `IMAGE_CACHE_MB` | `image_cache_mb` | 1024 | Image proxy disk cache size: originals and thumbnails (0 turns it off) |
+| `IMAGE_CACHE_DIR` | `image_cache_dir` | `<data dir>/image-cache`, else `<temp>/lumen-image-cache` | Where that cache lives (a volume keeps it across restarts; the bundled compose file mounts one on the data directory) |
 | `RUST_LOG` | | `info,sqlx=warn` | Log filter |
 
 Commands: `lumen-server [serve | migrate | openapi | healthcheck | --version]`.
@@ -84,6 +85,21 @@ docker compose exec -T db pg_restore -U lumen -d lumen --clean --if-exists < lum
 ```
 
 Nothing else needs saving: the image cache refills itself.
+
+## Images
+
+`GET /api/v1/proxy/image?url=…` loads a picture through the server
+(SSRF-guarded, raster types only, never SVG, at most 12 MB). With `&w=…`
+it answers a thumbnail for grid tiles and cards: the width is rounded up
+to 160, 320, 480, 640, 960 or 1280 pixels, larger pictures are downscaled
+(JPEG, or lossless WebP when transparent; EXIF rotation applied, colour
+profile kept) and smaller ones, GIFs, animations and formats the server
+doesn't decode (AVIF, BMP, icons) come as they are. Pictures over 16384
+pixels a side or 40 megapixels aren't decoded. Thumbnails are kept in the
+image cache and sent as `private, max-age=31536000, immutable`. After a
+refresh, the newest new entries of feeds someone shows in Social, Pictures
+or Videos get their first picture's 480-pixel thumbnail made in the
+background (only while the cache is on).
 
 ## Develop
 

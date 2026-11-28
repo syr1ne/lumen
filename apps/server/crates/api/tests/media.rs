@@ -261,3 +261,74 @@ async fn image_proxy_passes_raster_images_only(pool: sqlx::PgPool) {
     let resp = e.app.clone().oneshot(req).await.unwrap();
     assert_eq!(resp.status(), StatusCode::UNAUTHORIZED);
 }
+
+/// A photo-like JPEG, `w` × `h`.
+fn jpeg(w: u32, h: u32) -> Vec<u8> {
+    use image::{ImageEncoder, Rgb, RgbImage, codecs::jpeg::JpegEncoder};
+    let img = RgbImage::from_fn(w, h, |x, y| {
+        Rgb([(x % 251) as u8, (y % 241) as u8, ((x ^ y) % 256) as u8])
+    });
+    let mut out = Vec::new();
+    JpegEncoder::new_with_quality(&mut out, 95)
+        .write_image(img.as_raw(), w, h, image::ExtendedColorType::Rgb8)
+        .unwrap();
+    out
+}
+
+#[sqlx::test(migrator = "lumen_store::MIGRATOR")]
+async fn image_proxy_makes_thumbnails(pool: sqlx::PgPool) {
+    let e = env(pool).await;
+    let origin = MockServer::start().await;
+    let photo = jpeg(1600, 1200);
+    Mock::given(path("/photo.jpg"))
+        .respond_with(ResponseTemplate::new(200).set_body_raw(photo.clone(), "image/jpeg"))
+        .mount(&origin)
+        .await;
+    let png: &[u8] = b"\x89PNG\r\n\x1a\nfake";
+    Mock::given(path("/a.png"))
+        .respond_with(ResponseTemplate::new(200).set_body_raw(png.to_vec(), "image/png"))
+        .mount(&origin)
+        .await;
+    Mock::given(path("/a.svg"))
+        .respond_with(ResponseTemplate::new(200).set_body_raw(b"<svg/>".to_vec(), "image/svg+xml"))
+        .mount(&origin)
+        .await;
+    let q = |p: &str, w: &str| format!("/api/v1/proxy/image?url={}{p}&w={w}", origin.uri());
+
+    // Rounded up to 320 pixels, as JPEG, cacheable for good.
+    let (status, headers, body) = e.send("GET", &q("/photo.jpg", "300")).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(headers[header::CONTENT_TYPE], "image/jpeg");
+    assert_eq!(
+        headers[header::CACHE_CONTROL],
+        "private, max-age=31536000, immutable"
+    );
+    assert!(body.len() < photo.len() / 4, "{} bytes", body.len());
+    let img = image::load_from_memory(&body).unwrap();
+    assert_eq!((img.width(), img.height()), (320, 240));
+
+    // Widths are capped at 1280.
+    let (status, _, body) = e.send("GET", &q("/photo.jpg", "5000")).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(image::load_from_memory(&body).unwrap().width(), 1280);
+
+    // Not decodable: passed through. SVG: refused before any decoding.
+    let (status, headers, body) = e.send("GET", &q("/a.png", "320")).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(headers[header::CONTENT_TYPE], "image/png");
+    assert_eq!(body, png);
+    let (status, _, _) = e.send("GET", &q("/a.svg", "320")).await;
+    assert_eq!(status, StatusCode::UNSUPPORTED_MEDIA_TYPE);
+    let (status, _, _) = e
+        .send(
+            "GET",
+            "/api/v1/proxy/image?url=http://169.254.169.254/latest&w=320",
+        )
+        .await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+
+    // Without a width (or with a download), the original path.
+    let (_, headers, body) = e.send("GET", &q("/photo.jpg", "0")).await;
+    assert_eq!(headers[header::CACHE_CONTROL], "private, max-age=86400");
+    assert_eq!(body, photo);
+}

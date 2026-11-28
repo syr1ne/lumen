@@ -1,10 +1,10 @@
 //! The image proxy's disk cache: images fetched through `/proxy/image` are
 //! kept on disk, so the next person (or the next visit) doesn't fetch them
-//! again. Off until an admin gives it a size.
+//! again. Off while its size is 0 (the server's default is 1 GB).
 //!
-//! One file per image, named by the SHA-256 of its address (so no input
-//! reaches a path), holding the content type on the first line and then the
-//! bytes. Files are written under a temporary name and renamed. Entries
+//! One file per image, named by the SHA-256 of its key (so no input reaches
+//! a path), holding the content type on the first line and then the bytes.
+//! The key is the image's address, or [`variant_key`] for a resized copy. Files are written under a temporary name and renamed. Entries
 //! older than [`MAX_AGE`] are ignored and removed. When the cache grows past
 //! its size, the oldest files go until it is at 80%.
 
@@ -23,6 +23,13 @@ use sha2::{Digest, Sha256};
 
 /// How long a cached image is served.
 pub const MAX_AGE: Duration = Duration::from_secs(7 * 86_400);
+
+/// The key a resized copy of `url` is kept under: the address and the
+/// width on separate lines (addresses never hold a line break, so no
+/// address is the key of another's copy).
+pub fn variant_key(url: &str, width: u32) -> String {
+    format!("{url}\n{width}w")
+}
 
 /// The disk cache. Cheap to share behind an `Arc`.
 #[derive(Debug)]
@@ -53,6 +60,11 @@ impl ImageCache {
         if max < before {
             self.evict_soon();
         }
+    }
+
+    /// Whether images are kept (a directory and a size above 0).
+    pub fn is_enabled(&self) -> bool {
+        self.enabled().is_some()
     }
 
     fn enabled(&self) -> Option<&Path> {
@@ -276,6 +288,29 @@ mod tests {
         assert!(cache.clear().await > 0);
         assert!(cache.get("https://x.test/a.png").await.is_none());
         assert_eq!(cache.used_bytes().await, 0);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn resized_copies_have_their_own_keys() {
+        let dir = temp_dir("variants");
+        let cache = ImageCache::new(Some(dir.clone()));
+        cache.set_max_bytes(1024 * 1024);
+        assert!(cache.is_enabled());
+        let url = "https://x.test/a.jpg";
+        let small = variant_key(url, 320);
+        assert_ne!(small, url);
+        assert_ne!(small, variant_key(url, 480));
+        assert_ne!(small, variant_key("https://x.test/a.jpg\n320w", 320));
+        cache
+            .put(url, "image/jpeg", &Bytes::from_static(b"original"))
+            .await;
+        cache
+            .put(&small, "image/jpeg", &Bytes::from_static(b"small"))
+            .await;
+        assert_eq!(cache.get(url).await.unwrap().1, "original");
+        assert_eq!(cache.get(&small).await.unwrap().1, "small");
+        assert!(cache.get(&variant_key(url, 480)).await.is_none());
         let _ = std::fs::remove_dir_all(&dir);
     }
 
