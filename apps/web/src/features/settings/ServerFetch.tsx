@@ -5,7 +5,7 @@
 // field keeps the saved key for the same address.
 
 import { createQuery, useQueryClient } from "@tanstack/solid-query";
-import { createEffect, createSignal, For, type JSX, Show } from "solid-js";
+import { createEffect, createMemo, createSignal, For, type JSX, on, Show } from "solid-js";
 import { api, type Schemas, unwrap } from "../../api/client";
 import { keys } from "../../api/queries";
 import { confirmAction } from "../../components/Confirm";
@@ -164,7 +164,9 @@ function KeyField(props: { row: InstanceRow; onChange: (r: InstanceRow) => void;
     <div class="key-field">
       <input
         type="password"
-        autocomplete="off"
+        // "off" doesn't stop a browser filling in the saved sign-in password
+        // here (it would then be sent to RSSHub as the key).
+        autocomplete="new-password"
         aria-label={props.label}
         placeholder={
           props.row.hasKey && !props.row.clearKey ? t("server.key_saved") : t("server.key_placeholder")
@@ -190,11 +192,16 @@ function Rsshub(props: { view: View }) {
   });
   const [primary, setPrimary] = createSignal<InstanceRow>(fromView(props.view).primary);
   const [fallbacks, setFallbacks] = createSignal<InstanceRow[]>(fromView(props.view).fallbacks);
-  createEffect(() => {
-    const v = fromView(props.view);
-    setPrimary(v.primary);
-    setFallbacks(v.fallbacks);
-  });
+  // Back to the saved instances when they change (this form saved, or
+  // another admin did), not when another section saves: that would wipe
+  // what is being typed here.
+  const saved = createMemo(() => JSON.stringify(props.view.rsshub));
+  const reset = (v: View) => {
+    const rows = fromView(v);
+    setPrimary(rows.primary);
+    setFallbacks(rows.fallbacks);
+  };
+  createEffect(on(saved, () => reset(props.view), { defer: true }));
   const customized = () => props.view.customized.includes("rsshub");
   const env = () => props.view.defaults.rsshub.url;
   const setFallback = (i: number, r: InstanceRow) =>
@@ -223,7 +230,7 @@ function Rsshub(props: { view: View }) {
                 })),
             },
           };
-          void status.run(() => save(body), t("server.applied"));
+          void status.run(async () => reset(await save(body)), t("server.applied"));
         }}
       >
         <FieldCell
