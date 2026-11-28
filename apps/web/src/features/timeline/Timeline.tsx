@@ -81,9 +81,12 @@ function layoutFor(view: number): Layout {
   }
 }
 
-/** Grid columns for a pane width. */
+/**
+ * Grid columns for a pane width. Picture tiles are at least 200 px wide:
+ * five across a typical laptop pane rather than six smaller ones.
+ */
 function columnsFor(layout: Layout, width: number): number {
-  if (layout === "pictures") return Math.max(2, Math.floor(width / 170));
+  if (layout === "pictures") return Math.max(2, Math.floor(width / 200));
   if (layout === "videos") return Math.max(1, Math.floor(width / 260));
   return 1;
 }
