@@ -11,7 +11,8 @@
 //   If another device saved in between (409), it loads, merges and retries.
 // - Per-device preferences (storage.ts `isDevicePref`) never leave here.
 // - The first device to sync an account that has no document yet seeds it
-//   with its own preferences.
+//   with its own preferences, unless they are another account's (then the
+//   new account starts from the defaults).
 
 import { createSignal } from "solid-js";
 import { ApiError, api, unwrap } from "../api/client";
@@ -60,6 +61,11 @@ export function mergeServer(
     // A device new to this account. An account without a document takes
     // this device's preferences; otherwise the account's apply.
     if (server.version === 0) {
+      // These are another account's (trusted sites, Spotlight, shortcuts…):
+      // a new account here starts from the defaults, not with them.
+      if (state?.user !== undefined) {
+        return { state: { user, version: 0, base: {}, pending: [] }, local: {}, push: false };
+      }
       const pending = Object.keys(local);
       return { state: { user, version: 0, base: {}, pending }, local, push: pending.length > 0 };
     }

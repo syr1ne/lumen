@@ -20,6 +20,13 @@ describe("merge", () => {
     expect(r.local).toEqual({ accent: "blue" });
   });
 
+  it("doesn't give a new account the preferences another account left here", () => {
+    const r = mergeServer(state({ user: 3 }), 7, { prefs: {}, version: 0 }, { trustedSites: ["a.example"] });
+    expect(r.push).toBe(false);
+    expect(r.local).toEqual({});
+    expect(r.state).toEqual({ user: 7, version: 0, base: {}, pending: [] });
+  });
+
   it("lets the account win on a device new to it", () => {
     const r = mergeServer(
       undefined,
