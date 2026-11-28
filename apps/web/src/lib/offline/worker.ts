@@ -4,6 +4,7 @@
 // sign-out.
 
 import { isDesktop } from "../../api/transport";
+import { notificationPath } from "../../sw/rules";
 
 /** Whether this page may use a service worker at all. */
 export function workerSupported(): boolean {
@@ -31,17 +32,12 @@ export function registerWorker(): void {
   if (registered || !workerSupported()) return;
   registered = true;
   const sw = navigator.serviceWorker;
-  sw.addEventListener("message", (event: MessageEvent<{ type?: string; url?: string }>) => {
-    const url = event.data?.url;
-    if (
-      event.data?.type === "navigate" &&
-      typeof url === "string" &&
-      url.startsWith("/") &&
-      !url.startsWith("//")
-    ) {
-      if (navigateTo) navigateTo(url);
-      else location.assign(url);
-    }
+  sw.addEventListener("message", (event: MessageEvent<{ type?: string; url?: unknown }>) => {
+    if (event.data?.type !== "navigate") return;
+    // Same origin only (`/\host` starts with "/" yet leads to another site).
+    const path = notificationPath(event.data.url, location.origin);
+    if (navigateTo) navigateTo(path);
+    else location.assign(path);
   });
   // After the page has loaded: the worker's install fetches this build's files.
   const register = () => void sw.register("/sw.js", { scope: "/" }).catch(() => {});
