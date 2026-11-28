@@ -213,6 +213,7 @@ export function NewFolderDialog() {
   const qc = useQueryClient();
   const full = useFullLibrary();
   const [error, setError] = createSignal<string>();
+  const [busy, setBusy] = createSignal(false);
   const inHidden = () => currentTab() === "hidden";
   const parentFolder = () => full.data?.folders.find((f) => f.id === newFolderParent());
   /** The category the tab or the parent decides, if they do. */
@@ -225,7 +226,13 @@ export function NewFolderDialog() {
   const [chosen, setChosen] = createSignal(lastFolderCategory());
   const category = () => fixed() ?? chosen();
   const [parent, setParent] = createSignal<number | null>(null);
-  createEffect(on(newFolderOpen, (open) => open && setParent(newFolderParent() ?? null)));
+  createEffect(
+    on(newFolderOpen, (open) => {
+      if (!open) return;
+      setError(undefined);
+      setParent(newFolderParent() ?? null);
+    }),
+  );
   const parents = () => (inHidden() && full.data ? hiddenLibrary(full.data) : undefined);
   const close = () => {
     setNewFolderOpen(false);
@@ -234,18 +241,33 @@ export function NewFolderDialog() {
   };
   const submit = async (e: SubmitEvent) => {
     e.preventDefault();
+    // A second Enter while saving would make a second folder.
+    if (busy()) return;
     const form = new FormData(e.currentTarget as HTMLFormElement);
     const parentId = folderValue(form, "parent");
+    setBusy(true);
     try {
       const folder = await unwrap(
         api.POST("/api/v1/folders", {
           body: { name: String(form.get("name")), parent_id: parentId, category: category() },
         }),
       );
-      if (inHidden())
-        await unwrap(
-          api.PATCH("/api/v1/folders/{id}", { params: { path: { id: folder.id } }, body: { hidden: true } }),
-        );
+      if (inHidden()) {
+        try {
+          await unwrap(
+            api.PATCH("/api/v1/folders/{id}", {
+              params: { path: { id: folder.id } },
+              body: { hidden: true },
+            }),
+          );
+        } catch (err) {
+          // Not left visible (made for the Hidden tab), nor made twice on a retry.
+          await unwrap(api.DELETE("/api/v1/folders/{id}", { params: { path: { id: folder.id } } })).catch(
+            () => {},
+          );
+          throw err;
+        }
+      }
       if (fixed() === undefined) writePref("newFolderCategory", category());
       await qc.invalidateQueries({ queryKey: keys.library });
       // Show the new folder where it went.
@@ -254,6 +276,8 @@ export function NewFolderDialog() {
       close();
     } catch (err) {
       setError(errorText(err));
+    } finally {
+      setBusy(false);
     }
   };
   return (
@@ -294,7 +318,7 @@ export function NewFolderDialog() {
           />
         </label>
         <FormStatus error={error()} />
-        <button class="button primary" type="submit">
+        <button class="button primary" type="submit" disabled={busy()}>
           {t("action.create")}
         </button>
       </form>
@@ -362,6 +386,8 @@ export function EditSubscriptionDialog() {
   createEffect(
     on(subId, () => {
       const s = sub();
+      // A request that failed after the last one closed doesn't show here.
+      setError(undefined);
       setFolder(s?.folder_id ?? null);
       setCategory(s?.view_type ?? 0);
     }),
@@ -599,6 +625,7 @@ export function EditFolderDialog() {
   const [category, setCategory] = createSignal(0);
   createEffect(
     on(folderId, () => {
+      setError(undefined);
       setParent(folder()?.parent_id ?? null);
       setCategory(folder()?.category ?? 0);
     }),

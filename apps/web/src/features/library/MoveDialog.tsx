@@ -5,7 +5,7 @@
 // left out. Typing filters the folders; "Create and move" makes a new one.
 
 import { useQueryClient } from "@tanstack/solid-query";
-import { createMemo, createSignal, For, Show } from "solid-js";
+import { createEffect, createMemo, createSignal, For, on, Show } from "solid-js";
 import { api, unwrap } from "../../api/client";
 import { keys, useFullLibrary, useLibrary } from "../../api/queries";
 import { Dialog } from "../../components/Dialog";
@@ -49,6 +49,8 @@ export function MoveDialog() {
   const [filter, setFilter] = createSignal("");
   const [error, setError] = createSignal<string>();
   const [busy, setBusy] = createSignal(false);
+  // Each opening starts clean (a request may have failed after the last closed).
+  createEffect(on(moveTarget, (target) => target && setError(undefined)));
   const close = () => {
     setMoveTarget(undefined);
     setFilter("");
@@ -67,9 +69,9 @@ export function MoveDialog() {
     );
   });
   const count = () => (moveTarget()?.subscriptions.length ?? 0) + (moveTarget()?.folders.length ?? 0);
-  const moveTo = async (folderId: number | null) => {
+  const moveTo = async (folderId: number | null, already = false) => {
     const target = moveTarget();
-    if (!target || busy()) return;
+    if (!target || (busy() && !already)) return;
     const n = target.subscriptions.length + target.folders.length;
     setBusy(true);
     setError(undefined);
@@ -97,13 +99,17 @@ export function MoveDialog() {
     const name = filter().trim();
     const only = category();
     if (!name || busy() || only === undefined) return;
+    // Busy from the start: a second Enter while the folder is being made
+    // would make another.
+    setBusy(true);
     try {
       const folder = await unwrap(
         api.POST("/api/v1/folders", { body: { name, parent_id: null, category: only } }),
       );
-      await moveTo(folder.id);
+      await moveTo(folder.id, true);
     } catch (err) {
       setError(errorText(err));
+      setBusy(false);
     }
   };
   return (
@@ -118,6 +124,9 @@ export function MoveDialog() {
           onKeyDown={(e) => {
             if (e.key === "Enter") {
               e.preventDefault();
+              // Only a typed filter picks: unfiltered, the first row on
+              // screen is "No folder", not the first folder.
+              if (!filter().trim()) return;
               const first = choices()[0];
               if (first) void moveTo(first.id);
               else void createAndMove();

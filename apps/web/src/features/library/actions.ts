@@ -34,11 +34,30 @@ const libraryChanged = (qc: QueryClient) =>
     qc.invalidateQueries({ queryKey: statsKey }),
   ]);
 
-/** One action on many subscriptions; returns the server's count. */
+/** The server's limit on ids in one bulk request. */
+const BULK_MAX = 1000;
+
+/**
+ * One action on many subscriptions, sent BULK_MAX at a time (Select all in
+ * a big library is more than one request takes); returns the server's count.
+ */
 export async function bulk(qc: QueryClient, ids: readonly number[], action: BulkAction): Promise<number> {
-  const { count } = await unwrap(api.POST("/api/v1/subscriptions/bulk", { body: { ids: [...ids], action } }));
-  if (action.op === "mark_read" || action.op === "unsubscribe") await refreshReading(qc);
-  await libraryChanged(qc);
+  let count = 0;
+  const changed = async () => {
+    if (action.op === "mark_read" || action.op === "unsubscribe") await refreshReading(qc);
+    await libraryChanged(qc);
+  };
+  try {
+    for (let i = 0; i < ids.length; i += BULK_MAX) {
+      const body = { ids: ids.slice(i, i + BULK_MAX), action };
+      count += (await unwrap(api.POST("/api/v1/subscriptions/bulk", { body }))).count;
+    }
+  } catch (err) {
+    // The first requests may have done their part: show it.
+    if (count > 0) await changed();
+    throw err;
+  }
+  await changed();
   return count;
 }
 
