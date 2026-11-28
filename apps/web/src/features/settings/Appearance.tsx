@@ -30,6 +30,7 @@ import {
   LINE_HEIGHTS,
   layout,
   markReadOnOpen,
+  pixelDissolve,
   pointerCursor,
   proxyImages,
   READER_SIZE,
@@ -51,6 +52,7 @@ import {
   setDimRead,
   setLayout,
   setMarkReadOnOpen,
+  setPixelDissolve,
   setPointerCursor,
   setProxyImages,
   setReaderColor,
@@ -354,6 +356,12 @@ export function Appearance() {
           hint={t("appearance.reduce_motion_hint")}
           checked={reduceMotion()}
           onChange={setReduceMotion}
+        />
+        <SwitchRow
+          label={t("appearance.pixel_dissolve")}
+          hint={t("appearance.pixel_dissolve_hint")}
+          checked={pixelDissolve()}
+          onChange={setPixelDissolve}
         />
         <SwitchRow label={t("appearance.pointer")} checked={pointerCursor()} onChange={setPointerCursor} />
         <SwitchRow label={t("appearance.dim_dialogs")} checked={dimDialogs()} onChange={setDimDialogs} />

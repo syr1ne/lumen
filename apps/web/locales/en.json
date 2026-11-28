@@ -103,6 +103,8 @@
   "appearance.off": "Off",
   "appearance.on": "On",
   "appearance.phone_only": "This phone only",
+  "appearance.pixel_dissolve": "Pixel dissolve animations",
+  "appearance.pixel_dissolve_hint": "Dialogs, the image viewer, notifications and opened articles break into pixels as they come and go. They never play while Reduce motion is on.",
   "appearance.pointer": "Hand cursor on clickable things",
   "appearance.preview_text": "This is how articles read: the font, size, line height, width and colour above apply as you change them.",
   "appearance.px": "{n} px",

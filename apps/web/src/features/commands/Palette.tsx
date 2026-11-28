@@ -202,7 +202,7 @@ export function Palette(props: { commands: () => Command[]; state: ReaderState }
     }
   };
   return (
-    <Dialog open={paletteOpen()} onClose={close} title={t("command.palette")} class="palette">
+    <Dialog open={paletteOpen()} onClose={close} title={t("command.palette")} class="palette" wave={false}>
       <div class="palette-input">
         <Icon name="search" />
         <input

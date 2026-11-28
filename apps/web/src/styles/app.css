@@ -1204,6 +1204,13 @@ kbd {
 .dialog[open] {
   animation: rise var(--slow) var(--ease);
 }
+/* The pixel dissolve (lib/boxyWave) brings these in; their own entrance
+   would move them out from under its blocks. */
+.dialog.waving[open],
+.lightbox.waving[open],
+.toast.waving {
+  animation: none;
+}
 .dialog::backdrop {
   background: var(--scrim);
   animation: fade var(--slow) var(--ease);

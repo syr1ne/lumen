@@ -129,6 +129,8 @@ export const [dateFormat, setDateFormat] = pref<DateFormat>("dateFormat", "", on
 export type DateFormat = "" | "ymd" | "dmy" | "mdy";
 /** Turns animations off even when the system doesn't ask for less motion. */
 export const [reduceMotion, setReduceMotion] = pref("reduceMotion", false, isBool);
+/** Dialogs, the viewer, toasts and opened articles come and go as a wave of pixels (lib/boxyWave). */
+export const [pixelDissolve, setPixelDissolve] = pref("pixelDissolve", true, isBool);
 /** A hand cursor on buttons and other clickable things. */
 export const [pointerCursor, setPointerCursor] = pref("pointerCursor", true, isBool);
 /** Dims the page behind dialogs. */

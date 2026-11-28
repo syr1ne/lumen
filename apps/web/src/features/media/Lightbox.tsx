@@ -11,6 +11,7 @@ import { isDesktop } from "../../api/transport";
 import { Icon } from "../../components/Icon";
 import { toastError } from "../../components/Toasts";
 import { t } from "../../i18n";
+import { boxyWave, waveEnabled } from "../../lib/boxyWave";
 import { safeUrl } from "../../lib/html";
 import { autoplayVideo } from "../../lib/prefs";
 import { uiZoom } from "../../lib/uiZoom";
@@ -52,12 +53,22 @@ export default function Lightbox(props: { onOpenEntry: (id: number) => void; onS
   const index = () => gallery()?.index ?? 0;
   const isImage = () => slide()?.kind === "image";
 
+  // It comes and goes with the pixel dissolve (lib/boxyWave), a little
+  // longer than dialogs: it fills the window.
   onMount(() => {
-    if (dialog && !dialog.open) dialog.showModal();
+    if (!dialog || dialog.open) return;
+    const waving = waveEnabled();
+    dialog.classList.toggle("waving", waving);
+    dialog.showModal();
+    if (waving) void boxyWave(dialog, "appear", { duration: 460, blockSize: 12 });
   });
-  // Closed from elsewhere (or unmounted): close the dialog so focus goes back.
+  // Closed from elsewhere (or unmounted): close the dialog so focus goes
+  // back. Cleanups run before Solid removes the nodes, so the dissolve can
+  // still capture it.
   onCleanup(() => {
-    if (dialog?.open) dialog.close();
+    if (!dialog?.open) return;
+    void boxyWave(dialog, "disappear", { duration: 420, blockSize: 12 });
+    dialog.close();
   });
   // Each slide opens fitted, and counts as seen.
   createEffect(
@@ -87,7 +98,7 @@ export default function Lightbox(props: { onOpenEntry: (id: number) => void; onS
     for (const img of preloads) img.removeAttribute("src");
   });
 
-  const close = () => dialog?.close();
+  const close = closeLightbox;
 
   /**
    * The fitted image's size (in the app's CSS pixels, which the transform
@@ -230,6 +241,11 @@ export default function Lightbox(props: { onOpenEntry: (id: number) => void; onS
       class="lightbox"
       aria-label={t("lightbox.label")}
       onClose={closeLightbox}
+      onCancel={(e) => {
+        // Escape: unmounted the usual way, so it goes with the dissolve.
+        e.preventDefault();
+        closeLightbox();
+      }}
       onKeyDown={onKey}
     >
       <Show when={slide()}>
