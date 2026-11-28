@@ -787,10 +787,28 @@ async fn locked_sessions_cant_reach_hidden_entries_by_id(pool: sqlx::PgPool) {
     assert_eq!(r.status, StatusCode::NOT_FOUND, "{:?}", r.body);
     assert!(!r.text.contains("secret story"));
 
+    // Importing playback: only the visible entry's.
+    let r = c
+        .send(
+            "POST",
+            "/api/v1/playback/import",
+            &me,
+            Some(json!({"items": [
+                {"entry_id": secret, "position_secs": 5},
+                {"entry_id": shown_ids[1], "position_secs": 5},
+            ]})),
+        )
+        .await;
+    assert_eq!(r.body["imported"], 1, "{:?}", r.body);
+
     // Unlocked, all of it works and nothing was changed meanwhile.
     assert_eq!(c.unlock(&me, PASSWORD).await.status, StatusCode::OK);
     let r = c.get(&format!("/api/v1/entries/{secret}"), &me).await;
     assert!(r.body["hidden_at"].is_null(), "{:?}", r.body);
+    let r = c
+        .get(&format!("/api/v1/entries/{secret}/playback"), &me)
+        .await;
+    assert!(r.body["updated_at"].is_null(), "{:?}", r.body);
     let r = c
         .send(
             "PATCH",

@@ -213,7 +213,10 @@ pub async fn import_playback(
     items.reverse();
     let mut seen = std::collections::HashSet::new();
     items.retain(|(id, _)| seen.insert(*id));
-    let imported = s.store.import_playback(me.id, &items).await?;
+    let imported = s
+        .store
+        .import_playback(me.id, &items, me.hidden_unlocked)
+        .await?;
     if imported > 0 {
         s.events.send(me.id, Event::PlaybackBulkChanged);
     }
