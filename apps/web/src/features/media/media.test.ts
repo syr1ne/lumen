@@ -143,6 +143,19 @@ describe("safeUrl", () => {
 });
 
 describe("prepareHtml", () => {
+  it("puts video players in a 16:9 frame instead of their fixed size", () => {
+    const out = prepareHtml(
+      '<p>x</p><iframe width="560" height="315" src="https://www.youtube.com/embed/aqz-KE-bpKQ"></iframe>' +
+        '<iframe width="300" height="200" src="https://maps.example/embed"></iframe>',
+    );
+    const doc = new DOMParser().parseFromString(out, "text/html");
+    const [player, other] = Array.from(doc.querySelectorAll("iframe"));
+    expect(player?.parentElement?.className).toBe("video-frame");
+    expect(player?.hasAttribute("width")).toBe(false);
+    expect(other?.parentElement?.className).not.toBe("video-frame");
+    expect(other?.getAttribute("width")).toBe("300");
+  });
+
   it("routes images before they load and sandboxes frames", () => {
     setProxyImages(true);
     try {

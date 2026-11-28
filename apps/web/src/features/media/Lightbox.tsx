@@ -466,15 +466,16 @@ export default function Lightbox(props: { onOpenEntry: (id: number) => void; onS
                   />
                 </Match>
                 <Match when={s().kind === "embed"}>
-                  <iframe
-                    class="lb-embed"
-                    src={s().src}
-                    title={s().caption || t("video.player")}
-                    allow="autoplay; encrypted-media; picture-in-picture; fullscreen"
-                    referrerpolicy="strict-origin-when-cross-origin"
-                    sandbox="allow-scripts allow-same-origin allow-popups allow-presentation"
-                    allowfullscreen
-                  />
+                  <div class="lb-embed">
+                    <iframe
+                      src={s().src}
+                      title={s().caption || t("video.player")}
+                      allow="autoplay; encrypted-media; picture-in-picture; fullscreen"
+                      referrerpolicy="strict-origin-when-cross-origin"
+                      sandbox="allow-scripts allow-same-origin allow-popups allow-presentation"
+                      allowfullscreen
+                    />
+                  </div>
                 </Match>
               </Switch>
             </figure>

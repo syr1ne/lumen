@@ -5,7 +5,7 @@
 import { safeUrl } from "../../lib/html";
 import { openExternal } from "../reader/links";
 import { openLightbox, type Slide } from "./gallery";
-import { imageSrc, serverYoutubeEmbed } from "./media";
+import { embedUrl, imageSrc, serverYoutubeEmbed } from "./media";
 
 /** Matches the server's sanitiser (lumen-core `IFRAME_SANDBOX`), for HTML stored before it. */
 const IFRAME_SANDBOX = "allow-scripts allow-same-origin allow-popups allow-presentation";
@@ -53,6 +53,18 @@ export function prepareHtml(html: string, opts: { inlineStyles?: boolean } = {})
       frame.setAttribute("src", viaServer);
       frame.setAttribute("allow", "autoplay; encrypted-media; picture-in-picture; fullscreen");
       frame.setAttribute("allowfullscreen", "");
+    }
+    // Video players fill a 16:9 box instead of their fixed width and height:
+    // they scale with the column, and can undo the interface zoom.
+    if (viaServer || embedUrl(frame.getAttribute("src"))) {
+      frame.removeAttribute("width");
+      frame.removeAttribute("height");
+      if (!frame.parentElement?.classList.contains("video-frame")) {
+        const box = frame.ownerDocument.createElement("div");
+        box.className = "video-frame";
+        frame.replaceWith(box);
+        box.append(frame);
+      }
     }
   }
   return tpl.innerHTML;

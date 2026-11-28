@@ -618,6 +618,14 @@
 .lb-embed {
   aspect-ratio: 16 / 9;
 }
+/* The player fills its box (sized above), so it can undo the interface
+   zoom (appearance.css). */
+.lb-embed > iframe {
+  display: block;
+  width: 100%;
+  height: 100%;
+  border: 0;
+}
 .lb-error {
   position: absolute;
   inset-inline: 16px;

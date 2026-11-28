@@ -36,6 +36,14 @@
   --vh: calc(1vh / var(--ui-scale, 1));
   --dvh: calc(1dvh / var(--ui-scale, 1));
 }
+/* WebKit (the desktop app, Safari) scales a frame's page by the app's zoom
+   a second time: at 90% a video player filled 90% of its frame and the rest
+   showed white. Frames sized as 100% of a wrapper undo the zoom on
+   themselves; percentages don't change with zoom, so the box stays put. */
+:root[data-ui-scale] .video-frame iframe,
+:root[data-ui-scale] .lb-embed > iframe {
+  zoom: calc(1 / var(--ui-scale));
+}
 /* "Reduce motion" in the app works like the system setting. */
 :root[data-reduce-motion] {
   --fast: 0ms;
