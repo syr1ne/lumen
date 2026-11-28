@@ -26,7 +26,8 @@ function Signups() {
   const save = (body: ServerSettings) =>
     status.run(async () => {
       await unwrap(api.PUT("/api/v1/admin/settings", { body }));
-      await qc.invalidateQueries({ queryKey: keys.serverSettings });
+      // Exactly: the fetching settings ([admin, settings, fetch]) didn't change.
+      await qc.invalidateQueries({ queryKey: keys.serverSettings, exact: true });
       await qc.invalidateQueries({ queryKey: keys.meta });
     }, t("status.saved"));
   return (

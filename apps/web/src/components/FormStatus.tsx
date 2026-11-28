@@ -28,7 +28,8 @@ export function useFormStatus() {
     setError(undefined);
     try {
       await work();
-      setOk(done);
+      // No message of its own: keep what the work reported (succeed()).
+      if (done) setOk(done);
       return true;
     } catch (e) {
       setError(errorText(e));
