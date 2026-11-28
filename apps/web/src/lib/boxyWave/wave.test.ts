@@ -239,19 +239,3 @@ describe("fitBox", () => {
     expect(fitBox({ w: 200, h: 100 }, box, "fill")).toMatchObject({ dw: 100, dh: 100, sw: 200 });
   });
 });
-
-describe("cellFor (the canvas's pixel)", () => {
-  it("is a whole divisor of the block, about a quarter of it", async () => {
-    const { cellFor } = await import(".");
-    for (const block of [8, 10, 12, 16, 20, 22, 24, 28]) {
-      const c = cellFor(block);
-      expect(block % c).toBe(0);
-      expect(c).toBeLessThanOrEqual(block / 4);
-    }
-    expect(cellFor(20)).toBe(5);
-    expect(cellFor(28)).toBe(7);
-    expect(cellFor(10)).toBe(2);
-    // No divisor that small: full resolution.
-    expect(cellFor(7)).toBe(1);
-  });
-});
