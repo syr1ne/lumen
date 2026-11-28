@@ -91,7 +91,12 @@ test("a rule's inputs follow its fields, and it previews what it matches", async
   await expect(value).toHaveValue("unread");
   // Counts take numbers.
   await field.selectOption({ label: "Number of pictures" });
-  await expect(value).toHaveAttribute("type", "number");
+  // A text field with a number keyboard: a number field would read "10s"
+  // back as empty and the row would be dropped instead of flagged.
+  await expect(value).toHaveAttribute("inputmode", "decimal");
+  await value.fill("10s");
+  await expect(page.getByText("Enter a number.")).toBeVisible();
+  await value.fill("");
   await expect(op.locator("option")).toHaveCount(4);
 
   // Text: the preview counts matches among recent entries as you type.
