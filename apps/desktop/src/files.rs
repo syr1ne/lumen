@@ -56,7 +56,12 @@ pub fn write_new_file(dir: &Path, stem: &str, ext: &str, body: &[u8]) -> std::io
             .open(&path)
         {
             Ok(mut f) => {
-                f.write_all(body)?;
+                // A disk that fills up mustn't leave half a file behind.
+                if let Err(e) = f.write_all(body).and_then(|()| f.sync_all()) {
+                    drop(f);
+                    let _ = std::fs::remove_file(&path);
+                    return Err(e);
+                }
                 return Ok(path);
             }
             Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}

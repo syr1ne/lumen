@@ -34,7 +34,8 @@ mode.
 - **Rust holds the live event stream** and re-emits each event to the page
   (`lumen://event`). It recounts unread entries after each burst, so the
   tray tooltip and the Dock or taskbar badge stay right with the window
-  closed.
+  closed. A stream silent for 80 seconds (the server sends a keep-alive
+  every 25) is opened again, so it recovers after the computer sleeps.
 - **Notifications:** a rule's "notify me" (`notify` event) shows a system
   notification while the window is hidden or in the background (at most
   four a minute); clicking it opens the entry. Off switch in Settings ›

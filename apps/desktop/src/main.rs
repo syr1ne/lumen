@@ -86,6 +86,25 @@ struct TrayLabels {
     refresh: String,
 }
 
+impl TrayLabels {
+    /// The page's texts without control characters and at most 80
+    /// characters long; an empty one keeps the English default.
+    fn cleaned(self) -> Self {
+        let d = Self::default();
+        let clean = |v: String, fallback: String| {
+            let v: String = v.chars().filter(|c| !c.is_control()).take(80).collect();
+            let v = v.trim();
+            if v.is_empty() { fallback } else { v.to_owned() }
+        };
+        Self {
+            open: clean(self.open, d.open),
+            quit: clean(self.quit, d.quit),
+            unread: clean(self.unread, d.unread),
+            refresh: clean(self.refresh, d.refresh),
+        }
+    }
+}
+
 impl Default for TrayLabels {
     fn default() -> Self {
         Self {
@@ -567,7 +586,9 @@ async fn connect_server(app: AppHandle, url: String) -> Result<serde_json::Value
 async fn disconnect_server(app: AppHandle) -> Result<(), String> {
     let s = shell(&app);
     stop_events(&app);
-    if let Some(conn) = s.conn.write().await.take() {
+    // Taken out first, so the logout below doesn't hold up other requests.
+    let conn = s.conn.write().await.take();
+    if let Some(conn) = conn {
         if conn.signed_in().await {
             let logout = ShellRequest {
                 method: "POST".into(),
@@ -594,7 +615,14 @@ async fn api_request(app: AppHandle, request: ShellRequest) -> Result<ShellRespo
         .await
         .clone()
         .ok_or("connect to a Lumen server first")?;
-    let (method, path) = (request.method.clone(), request.path.clone());
+    // The query is left out of the log (search terms and the like).
+    let method = request.method.clone();
+    let path = request
+        .path
+        .split('?')
+        .next()
+        .unwrap_or_default()
+        .to_owned();
     let (resp, change) = conn.request(request, &connection::device_name()).await?;
     tracing::debug!(%method, %path, status = resp.status, ?change, "api_request");
     match change {
@@ -643,7 +671,7 @@ fn set_start_at_login(app: AppHandle, value: bool) -> Result<(), String> {
 
 #[tauri::command]
 fn set_tray_labels(app: AppHandle, labels: TrayLabels) {
-    *shell(&app).labels.lock().unwrap() = labels;
+    *shell(&app).labels.lock().unwrap() = labels.cleaned();
     if let (Some(tray), Ok(menu)) = (app.tray_by_id(TRAY), tray_menu(&app)) {
         let _ = tray.set_menu(Some(menu));
     }
@@ -744,8 +772,9 @@ const FILE_NAME_HEADER: &str = "x-lumen-file-name";
 /// Saves a file the page made (the account's data, rules, a quote card) to
 /// the Downloads folder and returns its path. The body is the file's raw
 /// bytes; the name (cleaned up, allowed types only) is a header.
+/// Async, so writing a large file doesn't hold up the window.
 #[tauri::command]
-fn save_export(app: AppHandle, request: tauri::ipc::Request<'_>) -> Result<String, String> {
+async fn save_export(app: AppHandle, request: tauri::ipc::Request<'_>) -> Result<String, String> {
     let tauri::ipc::InvokeBody::Raw(body) = request.body() else {
         return Err("send the file's bytes".into());
     };
@@ -1436,6 +1465,16 @@ mod tests {
                 .unwrap();
         assert_eq!(unread_text(&l, 2), "2 未读");
         assert_eq!(l.refresh, "Refresh all feeds");
+        let l = TrayLabels {
+            open: "Open\u{0}\nLumen".into(),
+            quit: " ".into(),
+            unread: "x".repeat(500),
+            refresh: "Refresh".into(),
+        }
+        .cleaned();
+        assert_eq!(l.open, "OpenLumen");
+        assert_eq!(l.quit, "Quit Lumen");
+        assert_eq!(l.unread.chars().count(), 80);
     }
 
     /// Podcasts and videos over plain `http:` play, as on the web (the
