@@ -5,6 +5,7 @@ import { fetchEntry, keys, setEntryState, toggleEntryFlag } from "../../api/quer
 import { FormStatus } from "../../components/FormStatus";
 import { Icon, type IconName } from "../../components/Icon";
 import { openMenu } from "../../components/Menu";
+import { ScrollHint, scrollHints } from "../../components/ScrollHints";
 import { Spinner } from "../../components/Spinner";
 import { toast, toastError } from "../../components/Toasts";
 import { t } from "../../i18n";
@@ -209,7 +210,8 @@ export function Reader(props: { state: ReaderState; step: (delta: number) => voi
           </div>
         }
       >
-        <header class="pane-head reader-tools">
+        <header class="pane-head reader-tools" ref={scrollHints}>
+          <ScrollHint side="start" />
           <button
             type="button"
             class="icon-button only-narrow-reader"
@@ -358,6 +360,7 @@ export function Reader(props: { state: ReaderState; step: (delta: number) => voi
               </div>
             )}
           </Show>
+          <ScrollHint side="end" />
         </header>
         <Show when={findOpen() && query.data}>
           <FindBar

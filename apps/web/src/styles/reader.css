@@ -572,13 +572,8 @@
   }
 }
 
-/* Phones: the toolbar's cells narrow, and scroll if people show many. */
+/* Phones: the toolbar's cells narrow (the whole row scrolls, as everywhere). */
 @media (max-width: 700px) {
-  .reader-tools > .tool-group:not(.lead) {
-    min-width: 0;
-    overflow-x: auto;
-    scrollbar-width: none;
-  }
   .reader-tools .tool-group .icon-button {
     width: var(--cell);
   }
