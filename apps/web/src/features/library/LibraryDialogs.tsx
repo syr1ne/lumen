@@ -12,7 +12,7 @@ import { errorText } from "../../lib/errors";
 import { safeUrl } from "../../lib/html";
 import { picturesMasonry, sortOrder } from "../../lib/prefs";
 import { readPref, writePref } from "../../lib/storage";
-import { CATEGORY, CATEGORY_KEYS } from "../layout/categories";
+import { CATEGORY, CATEGORY_KEYS, tabPath } from "../layout/categories";
 import { currentTab } from "../layout/state";
 import {
   editing,
@@ -496,7 +496,8 @@ export function EditSubscriptionDialog() {
                     (await unsubscribeWithUndo(qc, [current])) &&
                     location.pathname.endsWith(`/feed/${current.feed_id}`)
                   )
-                    navigate(location.pathname.startsWith("/hidden") ? "/hidden" : "/");
+                    // Back to the tab the feed was in, not All.
+                    navigate(location.pathname.startsWith("/hidden") ? "/hidden" : tabPath(currentTab()));
                 }}
               >
                 {t("feed.unsubscribe")}
@@ -659,8 +660,9 @@ export function EditFolderDialog() {
     )
       return;
     close();
+    // Only when the deleted folder was open: back to the tab it was in.
     if ((await deleteFolderWithUndo(qc, data, f, withFeeds)) && location.pathname.endsWith(`/folder/${f.id}`))
-      navigate(location.pathname.startsWith("/hidden") ? "/hidden" : "/");
+      navigate(location.pathname.startsWith("/hidden") ? "/hidden" : tabPath(currentTab()));
   };
   return (
     <Dialog open={folder() !== undefined} onClose={close} title={t("folder.edit_title")}>

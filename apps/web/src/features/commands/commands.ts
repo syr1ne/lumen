@@ -38,7 +38,7 @@ import {
 import { undoLast } from "../../lib/undo";
 import { hiddenUnlocked } from "../hidden/lock";
 import { stepTab, stripTabs, tabPath, visibleCategories } from "../layout/categories";
-import type { ReaderState } from "../layout/state";
+import { currentTab, type ReaderState } from "../layout/state";
 import {
   drawerOpen,
   helpOpen,
@@ -248,6 +248,12 @@ export function useCommands(state: ReaderState, timeline: () => TimelineHandle |
   const unsubscribe = async () => {
     const row = needRow();
     if (!row) return;
+    // Only an open list that goes away moves the reader: back to its tab.
+    const open = scopeRow(state.scope());
+    const wasOpen =
+      row.kind === "feed"
+        ? open?.kind === "feed" && open.feedId === row.feedId
+        : open?.kind === "folder" && open.id === row.id;
     try {
       if (row.kind === "feed") {
         const sub = currentSub();
@@ -264,7 +270,7 @@ export function useCommands(state: ReaderState, timeline: () => TimelineHandle |
         await unwrap(api.DELETE("/api/v1/folders/{id}", { params: { path: { id: folder.id } } }));
         await qc.invalidateQueries({ queryKey: keys.library });
       }
-      navigate("/");
+      if (wasOpen) navigate(state.tab() === "hidden" ? "/hidden" : tabPath(currentTab()));
     } catch (err) {
       toastError(err);
     }

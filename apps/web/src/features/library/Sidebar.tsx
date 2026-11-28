@@ -10,8 +10,8 @@ import { t } from "../../i18n";
 import { isDark, setSidebarSide, showUnreadCounts, sidebarSide, toggleTheme } from "../../lib/prefs";
 import { displayKeys } from "../../lib/shortcuts";
 import { hiddenUnlocked } from "../hidden/lock";
-import { CATEGORY_ICONS, CATEGORY_KEYS, visibleCategories } from "../layout/categories";
-import type { ReaderState } from "../layout/state";
+import { CATEGORY_ICONS, CATEGORY_KEYS, tabPath, visibleCategories } from "../layout/categories";
+import { currentTab, type ReaderState } from "../layout/state";
 import {
   setAddFeedOpen,
   setDrawerOpen,
@@ -566,8 +566,9 @@ export function Sidebar(props: { state: ReaderState }) {
     get hidden() {
       return inHidden();
     },
+    // A removed feed or folder that was open: back to the tab it was in.
     leave: (path) => {
-      if (location.pathname === path) navigate(inHidden() ? "/hidden" : "/");
+      if (location.pathname === path) navigate(inHidden() ? "/hidden" : tabPath(currentTab()));
     },
   };
   const shownFolders = () =>
