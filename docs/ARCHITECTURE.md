@@ -377,7 +377,12 @@ turned push on, a Web Push (`lumen-api::push`, `lumen-core::webpush`):
   server).
 - **Response headers:** API responses are `no-store`. All responses carry
   `nosniff`, `no-referrer` and `X-Frame-Options: DENY`. The web client is
-  served with a strict CSP (`serve.rs`, `WEB_CSP`).
+  served with a strict CSP (`serve.rs`, `WEB_CSP`). The one exception is
+  `/embed/youtube/<id>` (`lumen_api::embed`), the page through which the
+  desktop app plays YouTube (its `tauri://` page sends no referrer, which
+  YouTube's player needs): no scripts, `frame-ancestors` limited to the
+  app and the server, and `strict-origin-when-cross-origin` so the player
+  sees the server's origin.
 - **`scripts/check.sh`** runs `cargo deny` (advisories, licenses, sources) when it is installed.
 - **Still to come:** encrypting secrets at rest (with AI keys, Phase 5).
   Until then the stored secrets are plain text and never returned by the

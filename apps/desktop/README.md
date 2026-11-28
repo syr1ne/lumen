@@ -69,6 +69,16 @@ mode.
   enclosures on old hosts); pictures stay `https:`, plus the shell's
   `lumen-image:` scheme (`http://lumen-image.localhost` on Windows), which
   also carries plain-`http:` pictures.
+- **YouTube through the server:** YouTube's player won't start without a
+  `Referer` ("Error 153") and a `tauri://` page sends none. So the page
+  frames the server's `/embed/youtube/<id>` (apps/server README), which
+  frames the player. When the bundled page loads, the shell adds the
+  configured server's exact origin (`scheme://host[:port]`) to the CSP's
+  `frame-src` (`on_web_resource_request`); nothing else changes, and
+  without a server nothing is added. The navigation handler lets frames
+  load only that origin's `/embed/youtube/` pages. Connecting to a server
+  reloads the page so the CSP names it. A server at an IPv6 literal
+  can't be named in a CSP, so YouTube doesn't play there.
 - **Capabilities:** `capabilities/default.json` grants the window only
   `core:event:allow-listen`/`allow-unlisten` and the shell's own commands;
   a test checks the exact list. The CSP allows no
