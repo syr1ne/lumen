@@ -21,7 +21,7 @@ use crate::{
     events::Event,
     hidden::{ensure_folder_visible, ensure_subscriptions_visible},
     jobs,
-    library::{check_feed_cap, check_view},
+    library::{check_feed_cap, check_view, custom_title},
 };
 
 /// What to do to every subscription named.
@@ -437,10 +437,7 @@ pub async fn restore_subscriptions(
                 feed.id,
                 &NewSubscription {
                     folder_id,
-                    custom_title: snap
-                        .title
-                        .as_ref()
-                        .map(|t| t.trim().chars().take(300).collect()),
+                    custom_title: snap.title.as_deref().and_then(custom_title),
                     view_type: snap.view_type,
                 },
             )

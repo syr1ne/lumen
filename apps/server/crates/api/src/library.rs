@@ -171,8 +171,8 @@ impl SubscriptionPatchBody {
         SubscriptionPatch {
             custom_title: self
                 .title
-                .clone()
-                .map(|t| t.map(|t| t.trim().chars().take(300).collect())),
+                .as_ref()
+                .map(|t| t.as_deref().and_then(custom_title)),
             folder_id: self.folder_id,
             view_type: self.view_type,
             sort_order: self.sort_order,
@@ -193,6 +193,34 @@ where
     D: Deserializer<'de>,
 {
     Option::<T>::deserialize(de).map(Some)
+}
+
+/// A feed's own name as the user typed it: trimmed, at most 300 characters,
+/// and blank means none.
+pub(crate) fn custom_title(raw: &str) -> Option<String> {
+    let title: String = raw.trim().chars().take(300).collect();
+    (!title.is_empty()).then_some(title)
+}
+
+/// The category of a new subscription: the one asked for, else its folder's
+/// (the top level is Articles). Also checks the folder is visible.
+pub(crate) async fn new_subscription_view(
+    s: &AppState,
+    me: &CurrentUser,
+    folder_id: Option<i64>,
+    view_type: Option<i16>,
+) -> ApiResult<i16> {
+    ensure_folder_visible(s, me, folder_id).await?;
+    let view_type = match view_type {
+        Some(view) => view,
+        None => s
+            .store
+            .folder_category(me.id, folder_id)
+            .await?
+            .unwrap_or(0),
+    };
+    check_view(view_type)?;
+    Ok(view_type)
 }
 
 pub(crate) fn check_view(view: i16) -> ApiResult<()> {
@@ -387,16 +415,7 @@ pub async fn subscribe(
     me: CurrentUser,
     Json(body): Json<NewSubscriptionBody>,
 ) -> ApiResult<(StatusCode, Json<Subscription>)> {
-    ensure_folder_visible(&s, &me, body.folder_id).await?;
-    let view_type = match body.view_type {
-        Some(view) => view,
-        None => s
-            .store
-            .folder_category(me.id, body.folder_id)
-            .await?
-            .unwrap_or(0),
-    };
-    check_view(view_type)?;
+    let view_type = new_subscription_view(&s, &me, body.folder_id, body.view_type).await?;
     let url = feed_address(&s, &body.url)?;
     check_feed_cap(&s, me.id, 1).await?;
     let feed = s.store.upsert_feed(&url).await?;
@@ -406,7 +425,7 @@ pub async fn subscribe(
         &feed,
         &NewSubscription {
             folder_id: body.folder_id,
-            custom_title: body.title.map(|t| t.trim().chars().take(300).collect()),
+            custom_title: body.title.as_deref().and_then(custom_title),
             view_type,
         },
         body.hidden,
@@ -532,6 +551,13 @@ const REFETCH_EVERY_SECS: i64 = 10;
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn custom_titles() {
+        assert_eq!(custom_title("  My feed "), Some("My feed".into()));
+        assert_eq!(custom_title("   "), None);
+        assert_eq!(custom_title(&"é".repeat(400)).unwrap().chars().count(), 300);
+    }
 
     #[test]
     fn feed_urls() {

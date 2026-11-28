@@ -310,14 +310,20 @@ impl Connection {
         path: &str,
         body: &serde_json::Value,
     ) -> Result<reqwest::Response, String> {
-        let token = self.bearer().await.ok_or("not signed in")?;
         let url = api_url(&self.base, path)?;
-        let resp = self
-            .http
-            .post(url)
+        self.send_authed(self.http.post(url).json(body).timeout(GET_TIMEOUT))
+            .await
+    }
+
+    /// Sends one of the shell's own requests with the token. A 401 is an
+    /// error (see [`Self::on_unauthorized`]).
+    async fn send_authed(
+        &self,
+        builder: reqwest::RequestBuilder,
+    ) -> Result<reqwest::Response, String> {
+        let token = self.bearer().await.ok_or("not signed in")?;
+        let resp = builder
             .bearer_auth(&token)
-            .json(body)
-            .timeout(GET_TIMEOUT)
             .send()
             .await
             .map_err(|e| without_url(&e))?;
@@ -344,19 +350,14 @@ impl Connection {
 
     /// The live event stream (no overall timeout: it stays open).
     pub async fn open_events(&self) -> Result<reqwest::Response, String> {
-        let token = self.bearer().await.ok_or("not signed in")?;
         let url = self.base.join("api/v1/events").expect("static path");
         let resp = self
-            .http
-            .get(url)
-            .bearer_auth(&token)
-            .header(header::ACCEPT, "text/event-stream")
-            .send()
-            .await
-            .map_err(|e| without_url(&e))?;
-        if resp.status() == StatusCode::UNAUTHORIZED {
-            return Err(self.on_unauthorized(&token, resp).await);
-        }
+            .send_authed(
+                self.http
+                    .get(url)
+                    .header(header::ACCEPT, "text/event-stream"),
+            )
+            .await?;
         if !resp.status().is_success() {
             return Err(format!("the server answered {}", resp.status()));
         }
@@ -373,18 +374,10 @@ impl Connection {
         struct Library {
             subscriptions: Vec<Sub>,
         }
-        let token = self.bearer().await.ok_or("not signed in")?;
+        let url = api_url(&self.base, "/api/v1/library")?;
         let resp = self
-            .http
-            .get(api_url(&self.base, "/api/v1/library")?)
-            .bearer_auth(&token)
-            .timeout(GET_TIMEOUT)
-            .send()
-            .await
-            .map_err(|e| without_url(&e))?;
-        if resp.status() == StatusCode::UNAUTHORIZED {
-            return Err(self.on_unauthorized(&token, resp).await);
-        }
+            .send_authed(self.http.get(url).timeout(GET_TIMEOUT))
+            .await?;
         if !resp.status().is_success() {
             return Err(format!("the server answered {}", resp.status()));
         }

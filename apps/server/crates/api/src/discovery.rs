@@ -34,8 +34,9 @@ use crate::{
     auth::CurrentUser,
     error::{ApiError, ApiResult, ErrorBody},
     feeds::{feed_address, rsshub_settings, source_error},
-    hidden::ensure_folder_visible,
-    library::{check_feed_cap, check_view, follow_feed, normalize_feed_url},
+    library::{
+        check_feed_cap, custom_title, follow_feed, new_subscription_view, normalize_feed_url,
+    },
 };
 
 /// Recent entries shown in a preview.
@@ -398,16 +399,7 @@ pub async fn scrape_subscribe(
 ) -> ApiResult<(StatusCode, Json<Subscription>)> {
     let page = page_address(&body.url)?;
     let config = check_config(&body.config)?;
-    ensure_folder_visible(&s, &me, body.folder_id).await?;
-    let view_type = match body.view_type {
-        Some(view) => view,
-        None => s
-            .store
-            .folder_category(me.id, body.folder_id)
-            .await?
-            .unwrap_or(0),
-    };
-    check_view(view_type)?;
+    let view_type = new_subscription_view(&s, &me, body.folder_id, body.view_type).await?;
     check_feed_cap(&s, me.id, 1).await?;
     let url = scrape_feed_url(&page, &config);
     let host = url::Url::parse(&page)
@@ -425,10 +417,7 @@ pub async fn scrape_subscribe(
         &feed,
         &NewSubscription {
             folder_id: body.folder_id,
-            custom_title: body
-                .title
-                .map(|t| t.trim().chars().take(300).collect::<String>())
-                .filter(|t| !t.is_empty()),
+            custom_title: body.title.as_deref().and_then(custom_title),
             view_type,
         },
         body.hidden,
