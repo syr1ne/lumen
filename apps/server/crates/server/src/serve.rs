@@ -101,6 +101,10 @@ pub fn app(state: AppState, web_dir: Option<&std::path::Path>) -> Router {
         HeaderName::from_static("x-frame-options"),
         HeaderValue::from_static("DENY"),
     ))
+    // Merged after the layers: the YouTube page for the desktop app must be
+    // framed and pass a referrer on, so it sets its own headers
+    // (`lumen_api::embed`).
+    .merge(lumen_api::embed::router())
 }
 
 /// The image cache's directory, created now; `None` (no cache, with a
