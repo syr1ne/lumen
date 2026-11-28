@@ -101,6 +101,24 @@ refresh, the newest new entries of feeds someone shows in Social, Pictures
 or Videos get their first picture's 480-pixel thumbnail made in the
 background (only while the cache is on).
 
+## YouTube in the desktop app
+
+`GET /embed/youtube/<id>` is a public page whose only content is YouTube's
+privacy-enhanced player (`youtube-nocookie.com`). YouTube's player won't
+start without a `Referer` ("Error 153"), and the desktop app's page
+(`tauri://localhost`) sends none, so the app frames this page and the
+player sees the server's origin instead. The id must be 11 of
+`A-Z a-z 0-9 _ -` (anything else is a 404); only `autoplay=1` and
+`start=<seconds>` (at most 999999) are passed on, the rest of the query is
+ignored. The page has no scripts and its own headers: a CSP that allows
+only the player frame and the page's one inline style, `frame-ancestors`
+limited to the desktop app (`tauri://localhost`, `http(s)://tauri.localhost`)
+and the server itself, `Referrer-Policy: strict-origin-when-cross-origin`
+(YouTube gets the origin, never a path), `nosniff` and
+`Cache-Control: public, max-age=86400`. It is not part of the API, so it
+isn't in `openapi.json`. A reverse proxy in front must not add
+`X-Frame-Options` to it.
+
 ## Develop
 
 Tests need a PostgreSQL server; each test gets its own throwaway database.

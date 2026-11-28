@@ -1,4 +1,6 @@
-import { describe, expect, it } from "vitest";
+import { clearMocks, mockConvertFileSrc, mockIPC } from "@tauri-apps/api/mocks";
+import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
+import { setShellServer } from "../../api/transport";
 import { escapeHtml, safeUrl, textParagraph } from "../../lib/html";
 import { setProxyImages, setThumbsViaServer } from "../../lib/prefs";
 import { articleSlides, prepareHtml } from "./article";
@@ -13,14 +15,18 @@ import {
   installImageFallback,
   isDirectVideo,
   isShort,
+  proxiedSrc,
+  proxyBase,
   readerGallery,
   retryWithoutThumb,
+  serverYoutubeEmbed,
   snapWidth,
   thumbnailOf,
   thumbSrc,
   videoDurationOf,
   videoOf,
   youtubeId,
+  youtubeStart,
 } from "./media";
 
 describe("youtubeId", () => {
@@ -313,5 +319,254 @@ describe("installImageFallback", () => {
     img.dispatchEvent(new Event("error"));
     expect(img.dataset.proxyRetried).toBeUndefined();
     img.remove();
+  });
+});
+
+describe("in the desktop app", () => {
+  // The shell serves pictures through its `lumen-image:` scheme, which adds
+  // the device token (apps/desktop images.rs).
+  const desktop = (os: "macos" | "windows" | "linux" = "macos") => {
+    mockIPC(() => null);
+    mockConvertFileSrc(os);
+  };
+  const pic = "https://portswigger.net/cms/images/a b.png?x=1&y=2";
+  const enc = encodeURIComponent(pic);
+  // The fallback retries the address as the browser resolved it.
+  const resolved = `lumen-image://localhost/?url=${encodeURIComponent(new URL(pic).href)}`;
+
+  beforeAll(() => installImageFallback(document));
+  afterEach(() => {
+    clearMocks();
+    setThumbsViaServer(true);
+    setProxyImages(false);
+  });
+
+  it("reaches the image proxy through the shell's scheme", () => {
+    expect(proxyBase()).toBe("/api/v1/proxy/image");
+    desktop("macos");
+    expect(proxyBase()).toBe("lumen-image://localhost/");
+    expect(proxiedSrc(pic, 320)).toBe(`lumen-image://localhost/?url=${enc}&w=320`);
+    desktop("linux");
+    expect(proxyBase()).toBe("lumen-image://localhost/");
+    desktop("windows");
+    expect(proxyBase()).toBe("http://lumen-image.localhost/");
+    expect(proxiedSrc(pic)).toBe(`http://lumen-image.localhost/?url=${enc}`);
+  });
+
+  it("knows Windows by its user agent when Tauri can't say", () => {
+    mockIPC(() => null);
+    expect(proxyBase()).toBe("lumen-image://localhost/");
+    const ua = vi
+      .spyOn(navigator, "userAgent", "get")
+      .mockReturnValue("Mozilla/5.0 (Windows NT 10.0) Edg/120");
+    try {
+      expect(proxyBase()).toBe("http://lumen-image.localhost/");
+    } finally {
+      ua.mockRestore();
+    }
+  });
+
+  it("loads thumbnails through the shell, unless turned off", () => {
+    desktop();
+    const dpr = globalThis.devicePixelRatio;
+    try {
+      Object.defineProperty(globalThis, "devicePixelRatio", { value: 2, configurable: true });
+      expect(thumbSrc(pic, 200)).toBe(`lumen-image://localhost/?url=${enc}&w=480`);
+      desktop("windows");
+      expect(thumbSrc(pic, 36)).toBe(`http://lumen-image.localhost/?url=${enc}&w=160`);
+      expect(thumbSrc("data:image/png;base64,AAAA", 200)).toBe("data:image/png;base64,AAAA");
+      setThumbsViaServer(false);
+      expect(thumbSrc(pic, 200)).toBe(pic);
+      setProxyImages(true);
+      expect(thumbSrc(pic, 200)).toBe(`http://lumen-image.localhost/?url=${enc}`);
+    } finally {
+      Object.defineProperty(globalThis, "devicePixelRatio", { value: dpr, configurable: true });
+    }
+  });
+
+  it("loads full-size pictures directly unless asked, or when they're plain http", () => {
+    desktop();
+    expect(imageSrc(pic)).toBe(pic);
+    expect(imageSrc("http://old.example/a.jpg")).toBe(
+      `lumen-image://localhost/?url=${encodeURIComponent("http://old.example/a.jpg")}`,
+    );
+    expect(imageSrc("data:image/png;base64,AAAA")).toBe("data:image/png;base64,AAAA");
+    setProxyImages(true);
+    expect(imageSrc(pic)).toBe(`lumen-image://localhost/?url=${enc}`);
+  });
+
+  /** A tile: its own error handler tries the picture without the thumbnail, then gives up. */
+  function tile(url: string) {
+    const img = document.createElement("img");
+    const tried: string[] = [];
+    let broken = false;
+    img.addEventListener("error", () => {
+      if (!retryWithoutThumb(img, url)) broken = true;
+    });
+    img.src = thumbSrc(url, 200);
+    document.body.append(img);
+    const fail = () => {
+      tried.push(img.getAttribute("src") ?? "");
+      img.dispatchEvent(new Event("error"));
+    };
+    return { img, tried, fail, broken: () => broken };
+  }
+
+  it("retries a failed picture once through the shell", () => {
+    desktop();
+    const img = document.createElement("img");
+    img.setAttribute("srcset", "https://portswigger.net/a-2x.png 2x");
+    img.src = pic;
+    document.body.append(img);
+    let heard = 0;
+    img.addEventListener("error", () => heard++);
+    img.dispatchEvent(new Event("error"));
+    expect(img.getAttribute("src")).toBe(resolved);
+    expect(img.hasAttribute("srcset")).toBe(false);
+    expect(heard).toBe(0);
+    img.dispatchEvent(new Event("error"));
+    expect(heard).toBe(1);
+    img.remove();
+  });
+
+  it("doesn't retry the shell's own pictures, in either form", () => {
+    for (const os of ["macos", "windows"] as const) {
+      desktop(os);
+      const img = document.createElement("img");
+      img.src = proxiedSrc(pic);
+      document.body.append(img);
+      let heard = 0;
+      img.addEventListener("error", () => heard++);
+      img.dispatchEvent(new Event("error"));
+      expect(img.dataset.proxyRetried, os).toBeUndefined();
+      expect(heard, os).toBe(1);
+      img.remove();
+      clearMocks();
+    }
+  });
+
+  it("tries the thumbnail, the original, then the original through the shell, and stops", () => {
+    desktop();
+    const t = tile(pic);
+    expect(t.img.getAttribute("src")).toMatch(/^lumen-image:\/\/localhost\/\?url=.+&w=\d+$/);
+    const thumb = t.img.getAttribute("src");
+    for (let i = 0; i < 6 && !t.broken(); i++) t.fail();
+    expect(t.tried).toEqual([thumb, pic, resolved]);
+    expect(t.broken()).toBe(true);
+    t.img.remove();
+  });
+
+  it("without thumbnails: the original, then through the shell, and stops", () => {
+    desktop();
+    setThumbsViaServer(false);
+    const t = tile(pic);
+    for (let i = 0; i < 6 && !t.broken(); i++) t.fail();
+    expect(t.tried).toEqual([pic, resolved]);
+    expect(t.broken()).toBe(true);
+    t.img.remove();
+  });
+
+  it("with every picture through the server: the thumbnail, the full size, and stops", () => {
+    desktop();
+    setProxyImages(true);
+    const t = tile(pic);
+    for (let i = 0; i < 6 && !t.broken(); i++) t.fail();
+    expect(t.tried).toHaveLength(2);
+    expect(t.tried[1]).toBe(`lumen-image://localhost/?url=${enc}`);
+    expect(t.broken()).toBe(true);
+    t.img.remove();
+  });
+});
+
+describe("YouTube in the desktop app", () => {
+  // The app's tauri:// page sends no referrer and YouTube's player refuses
+  // to start without one (Error 153): the server's page frames it (lu-nv7).
+  const server = "https://reader.example.com:8443";
+  const desktop = (url: string | null = `${server}/`) => {
+    mockIPC(() => null);
+    setShellServer(url);
+  };
+  afterEach(() => {
+    clearMocks();
+    setShellServer(null);
+  });
+
+  it("reads start times", () => {
+    expect(youtubeStart("https://youtu.be/dQw4w9WgXcQ?t=90")).toBe(90);
+    expect(youtubeStart("https://youtu.be/dQw4w9WgXcQ?t=90s")).toBe(90);
+    expect(youtubeStart("https://www.youtube.com/watch?v=dQw4w9WgXcQ&t=1h2m3s")).toBe(3723);
+    expect(youtubeStart("https://www.youtube.com/watch?v=dQw4w9WgXcQ#t=1m30s")).toBe(90);
+    expect(youtubeStart("https://www.youtube.com/embed/dQw4w9WgXcQ?start=30")).toBe(30);
+    expect(youtubeStart("https://youtu.be/dQw4w9WgXcQ")).toBeUndefined();
+    expect(youtubeStart("https://youtu.be/dQw4w9WgXcQ?t=0")).toBeUndefined();
+    expect(youtubeStart("https://youtu.be/dQw4w9WgXcQ?t=abc")).toBeUndefined();
+    expect(youtubeStart("https://youtu.be/dQw4w9WgXcQ?t=9999999")).toBeUndefined();
+  });
+
+  it("browsers keep the direct player", () => {
+    setShellServer(`${server}/`);
+    expect(serverYoutubeEmbed("https://youtu.be/dQw4w9WgXcQ")).toBeUndefined();
+    expect(embedUrl("https://youtu.be/dQw4w9WgXcQ", true)).toBe(
+      "https://www.youtube-nocookie.com/embed/dQw4w9WgXcQ?autoplay=1",
+    );
+    expect(embedUrl("https://youtu.be/dQw4w9WgXcQ?t=42")).toBe(
+      "https://www.youtube-nocookie.com/embed/dQw4w9WgXcQ?start=42",
+    );
+  });
+
+  it("plays through the server's page", () => {
+    desktop();
+    expect(embedUrl("https://www.youtube.com/watch?v=dQw4w9WgXcQ")).toBe(
+      `${server}/embed/youtube/dQw4w9WgXcQ`,
+    );
+    expect(embedUrl("https://youtu.be/dQw4w9WgXcQ?t=1m5s", true)).toBe(
+      `${server}/embed/youtube/dQw4w9WgXcQ?autoplay=1&start=65`,
+    );
+    expect(
+      videoOf({ url: "https://www.youtube.com/shorts/abcDEF12345", media: [] } as unknown as Parameters<
+        typeof videoOf
+      >[0]),
+    ).toEqual({ embed: `${server}/embed/youtube/abcDEF12345` });
+    // Other players are untouched.
+    expect(embedUrl("https://vimeo.com/76979871")).toBe("https://player.vimeo.com/video/76979871?dnt=1");
+  });
+
+  it("falls back to the direct player without a server or a server-sized id", () => {
+    desktop(null);
+    expect(embedUrl("https://youtu.be/dQw4w9WgXcQ")).toBe(
+      "https://www.youtube-nocookie.com/embed/dQw4w9WgXcQ",
+    );
+    desktop();
+    // The server takes exactly 11 characters.
+    expect(embedUrl("https://youtu.be/abcdefg")).toBe("https://www.youtube-nocookie.com/embed/abcdefg");
+    desktop("not a url");
+    expect(serverYoutubeEmbed("https://youtu.be/dQw4w9WgXcQ")).toBeUndefined();
+  });
+
+  it("rewrites YouTube frames in feed HTML, keeping their start", () => {
+    desktop();
+    const out = prepareHtml(
+      '<iframe src="https://www.youtube.com/embed/dQw4w9WgXcQ?start=30&amp;autoplay=1"></iframe>' +
+        '<iframe src="https://player.vimeo.com/video/1"></iframe>',
+    );
+    const [yt, vimeo] = new DOMParser().parseFromString(out, "text/html").querySelectorAll("iframe");
+    expect(yt?.getAttribute("src")).toBe(`${server}/embed/youtube/dQw4w9WgXcQ?start=30`);
+    expect(yt?.getAttribute("allow")).toBe("autoplay; encrypted-media; picture-in-picture; fullscreen");
+    expect(yt?.hasAttribute("allowfullscreen")).toBe(true);
+    expect(yt?.getAttribute("sandbox")).toBe(
+      "allow-scripts allow-same-origin allow-popups allow-presentation",
+    );
+    expect(yt?.getAttribute("referrerpolicy")).toBe("strict-origin-when-cross-origin");
+    expect(vimeo?.getAttribute("src")).toBe("https://player.vimeo.com/video/1");
+    expect(vimeo?.hasAttribute("allow")).toBe(false);
+    // The reader doesn't add a second player above it.
+    expect(bodyHasVideo(out)).toBe(true);
+  });
+
+  it("leaves feed HTML alone in browsers", () => {
+    setShellServer(`${server}/`);
+    const out = prepareHtml('<iframe src="https://www.youtube.com/embed/dQw4w9WgXcQ"></iframe>');
+    expect(out).toContain('src="https://www.youtube.com/embed/dQw4w9WgXcQ"');
+    expect(bodyHasVideo(`<iframe src="${server}/embed/youtube/dQw4w9WgXcQ"></iframe>`)).toBe(false);
   });
 });

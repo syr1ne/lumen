@@ -1,5 +1,4 @@
-import { Navigate, useNavigate } from "@solidjs/router";
-import { useQueryClient } from "@tanstack/solid-query";
+import { Navigate } from "@solidjs/router";
 import { createSignal, type JSX, Match, Show, Switch } from "solid-js";
 import { desktop, shellMessage, useDesktopState } from "../../api/desktop";
 import { isDesktop } from "../../api/transport";
@@ -40,8 +39,6 @@ export function ServerLine() {
 }
 
 export function ConnectPage() {
-  const qc = useQueryClient();
-  const navigate = useNavigate();
   const state = useDesktopState();
   const [error, setError] = createSignal<string>();
   const [busy, setBusy] = createSignal(false);
@@ -54,10 +51,11 @@ export function ConnectPage() {
       // Switching servers keeps the old server's token in the keychain,
       // under its own address, for switching back.
       await desktop.connect(url);
-      qc.clear();
-      // The gate sends people on: the reader if this computer is still
-      // signed in there, else sign-in (or setup on a new server).
-      navigate("/", { replace: true });
+      // A fresh page, not just a route change: the shell lets the page frame
+      // its server (YouTube plays through it) in the CSP it sends with the
+      // page. The gate then sends people on: the reader if this computer is
+      // still signed in there, else sign-in (or setup on a new server).
+      location.replace("/");
     } catch (err) {
       // The shell explains in English (e.g. "use https:// for a server on the internet").
       setError(t("connect.failed", { detail: shellMessage(err) }));

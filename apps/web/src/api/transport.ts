@@ -28,7 +28,11 @@ type Invoke = (
 ) => Promise<unknown>;
 
 interface TauriWindow {
-  __TAURI_INTERNALS__?: { invoke: Invoke };
+  __TAURI_INTERNALS__?: {
+    invoke: Invoke;
+    /** Builds a custom URI scheme's address the way the platform needs it. */
+    convertFileSrc?: (path: string, protocol: string) => string;
+  };
 }
 
 /** The Tauri `invoke`, when running inside the desktop shell. */
@@ -39,6 +43,41 @@ export function shellInvoke(): Invoke | undefined {
 
 export function isDesktop(): boolean {
   return shellInvoke() !== undefined;
+}
+
+/**
+ * The root address of a URI scheme the desktop shell serves (e.g. its
+ * `lumen-image:` pictures): `<scheme>://localhost/` on macOS and Linux,
+ * `http://<scheme>.localhost/` on Windows, as Tauri builds it. Undefined in
+ * browsers.
+ */
+export function shellSchemeBase(scheme: string): string | undefined {
+  if (!isDesktop()) return undefined;
+  const convert = (window as unknown as TauriWindow).__TAURI_INTERNALS__?.convertFileSrc;
+  if (convert) return convert("", scheme);
+  const windows = typeof navigator !== "undefined" && /Windows/i.test(navigator.userAgent);
+  return windows ? `http://${scheme}.localhost/` : `${scheme}://localhost/`;
+}
+
+let serverOrigin: string | undefined;
+
+/**
+ * Remembers the desktop shell's server (from `desktop_state`), so code that
+ * builds addresses synchronously can reach it. Switching servers reloads
+ * the page.
+ */
+export function setShellServer(url: string | null | undefined): void {
+  try {
+    const u = url ? new URL(url) : undefined;
+    serverOrigin = u && /^https?:$/.test(u.protocol) ? u.origin : undefined;
+  } catch {
+    serverOrigin = undefined;
+  }
+}
+
+/** The desktop shell's server origin (`https://reader.example.com`); undefined in browsers. */
+export function shellServerOrigin(): string | undefined {
+  return isDesktop() ? serverOrigin : undefined;
 }
 
 const browserTransport: Transport = (request) => fetch(new Request(request, { credentials: "same-origin" }));

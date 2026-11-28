@@ -32,7 +32,12 @@ import {
   zoomAt,
 } from "./zoom";
 
-/** The image's download address: through the server, which names it as an attachment. */
+/**
+ * The image's download address: through the server, which names it as an
+ * attachment. None in the desktop app: its web view can't follow a download
+ * link, the shell's `lumen-image:` scheme serves pictures to show, and its
+ * save-to-Downloads (`save_export`) takes only files the page makes.
+ */
 function downloadUrl(original: string): string | undefined {
   if (isDesktop() || !/^https?:/i.test(original)) return undefined;
   return `/api/v1/proxy/image?url=${encodeURIComponent(original)}&download=true`;

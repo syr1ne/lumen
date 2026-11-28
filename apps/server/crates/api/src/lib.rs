@@ -10,6 +10,7 @@ pub mod account;
 pub mod admin;
 pub mod auth;
 pub mod discovery;
+pub mod embed;
 pub mod entries;
 pub mod error;
 pub mod events;

@@ -3,7 +3,6 @@
 // applies at once.
 
 import { createUniqueId, For, lazy, Match, Show, Switch } from "solid-js";
-import { isDesktop } from "../../api/transport";
 import { confirmAction } from "../../components/Confirm";
 import { Icon } from "../../components/Icon";
 import { toast } from "../../components/Toasts";
@@ -392,14 +391,12 @@ export function Appearance() {
             ]}
           />
         </Show>
-        <Show when={!isDesktop()}>
-          <SwitchRow
-            label={t("settings.thumbs_via_server")}
-            checked={thumbsViaServer()}
-            onChange={setThumbsViaServer}
-          />
-          <SwitchRow label={t("settings.proxy_images")} checked={proxyImages()} onChange={setProxyImages} />
-        </Show>
+        <SwitchRow
+          label={t("settings.thumbs_via_server")}
+          checked={thumbsViaServer()}
+          onChange={setThumbsViaServer}
+        />
+        <SwitchRow label={t("settings.proxy_images")} checked={proxyImages()} onChange={setProxyImages} />
       </section>
 
       <section class="settings-section" aria-labelledby="reading-h">

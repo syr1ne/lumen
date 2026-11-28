@@ -49,7 +49,7 @@ phase).
 | Context menus (right-click, long-press, menu key) for feeds, folders and entries (open, quick look, play, flags, mark above / below, copy, go to the feed); multi-select, "Move to…"; rename in place (double-click) | | ✅ |
 | Sidebar: expand / collapse all, sort, group feeds by site, hide read feeds, hide unread counts, a foot with rules, OPML, shortcuts and the theme; feed health (failing feeds) in Settings › Library | | ✅ |
 | Undo for unsubscribe and folder delete (committed at once, restored on undo) | ✅ | ✅ |
-| Full-text extraction (fetched once, shared), image proxy, resized thumbnails for grids and cards (cached on the server and in the service worker) | ✅ | ✅ |
+| Full-text extraction (fetched once, shared), image proxy, resized thumbnails for grids and cards (cached on the server and in the service worker; the desktop app loads both through the shell's `lumen-image:` scheme) | ✅ | ✅ |
 | Entries update in place when a feed edits them | ✅ | |
 
 ## Reading
@@ -79,7 +79,7 @@ phase).
 | Social as in Folo: no reader column, one centred column of whole posts (author's picture or the feed's icon, picture grid, actions on hover); the full entry opens over the list | | ✅ |
 | Podcast player: resume on any device (synced position, "Played"), OS media keys and lock screen (Media Session), speed, volume and mute, skip amounts, download, buffering and error feedback, full-screen player, player commands and keys (`Space`, `Shift+←/→`) | ✅ | ✅ |
 | Transcripts: current line or full text, follow along, search within, copy | ✅ | ✅ |
-| Video: YouTube, Vimeo and Bilibili privacy embeds, video files and attachments, autoplay setting, no second player when the article embeds the video; the Videos view plays in the lightbox | | ✅ |
+| Video: YouTube, Vimeo and Bilibili privacy embeds (the desktop app plays YouTube through the server's `/embed/youtube/<id>`), video files and attachments, autoplay setting, no second player when the article embeds the video; the Videos view plays in the lightbox | | ✅ |
 | Lightbox: wheel, pinch and double-click zoom, pan, swipe, zoom keys, captions, open the entry or original, download (through the server), copy link, share, retry, video slides; Pictures browse the whole list | ✅ | ✅ |
 | Search (Postgres full text; Chinese and Japanese by substring), following the list on screen | ✅ | ✅ |
 | Rules (mark read, star, later, hide, notify, rewrite, fetch full text, open the website) | ✅ | ✅ |
@@ -102,7 +102,7 @@ phase).
 |---|---|
 | AI: summaries, translation, chat, semantic search (pgvector); then scheduled tasks, MCP, TTS | 5 |
 | Desktop: connect + keychain, `api_request`, tray and badge from Rust-held SSE, deep links (`feed:`, `lumen://`), single instance, start at login (off by default), close to tray, window state, signed auto-update | ✅ 3 |
-| Desktop: native app menu (Settings ⌘,, Add Feed ⌘N, Discover, Refresh All ⌘⇧R, OPML, Command Palette, Reload, Always on Top, Help, update check) running the page's commands, in the app's language; tray "Refresh all feeds" and unread line; start at login stays in the tray (`--hidden`); daily background update check (installs only on "Restart to update"); badge on/off; system notifications for rules' "notify me" while in the background (click opens the entry); exports (data, rules, quote cards) saved to Downloads; `http:` podcast media | ✅ B12 |
+| Desktop: native app menu (Settings ⌘,, Add Feed ⌘N, Discover, Refresh All ⌘⇧R, OPML, Command Palette, Reload, Always on Top, Help, update check) running the page's commands, in the app's language; tray "Refresh all feeds" and unread line; start at login stays in the tray (`--hidden`); daily background update check (installs only on "Restart to update"); badge on/off; system notifications for rules' "notify me" while in the background (click opens the entry); exports (data, rules, quote cards) saved to Downloads; `http:` podcast media; server thumbnails and the image proxy through the `lumen-image:` scheme (pictures a host won't show on other sites load too) | ✅ B12 |
 | Native Android and iOS apps | later |
 
 Dropped in the rebuild: email newsletters (IMAP, inbox webhooks), "send to"
