@@ -9,12 +9,10 @@ import {
   For,
   type JSX,
   lazy,
-  Match,
   on,
   onCleanup,
   onMount,
   Show,
-  Switch,
   untrack,
 } from "solid-js";
 import type { EntrySummary } from "../../api/client";
@@ -57,16 +55,16 @@ import { hiddenLibrary } from "../library/tree";
 import { isShort } from "../media/media";
 import { setQuickLook } from "../reader/peek";
 import { markAll, markRelative } from "./actions";
-import { PictureTile, Row, SocialCard, VideoTile } from "./Cards";
+import { type CardLayout, EntryCard } from "./Cards";
 import { effectiveMasonry, setColumnWidth, setMasonryOn, toggleMasonry, toggleOrder } from "./display";
 import { type EntryMenuContext, entryMenu } from "./entryMenu";
-import { entriesToMark, newCount, type Placed, type TimelineItem, timelineItems } from "./grouping";
+import { entriesToMark, newCount, type Placed, sameDay, type TimelineItem, timelineItems } from "./grouping";
 import { rowMeasurer } from "./measure";
 
 // First-run hints: only new accounts see them.
 const WelcomePanel = lazy(() => import("../layout/Welcome").then((m) => ({ default: m.WelcomePanel })));
 
-type Layout = "list" | "audio" | "social" | "pictures" | "videos" | "notifications";
+type Layout = CardLayout;
 
 function layoutFor(view: number): Layout {
   switch (view) {
@@ -134,7 +132,8 @@ export function Timeline(props: {
 
   // Date headers in row and Social lists (not while searching); History
   // groups by when entries were read.
-  const [now, setNow] = createSignal(new Date());
+  // Checked every minute; the headers are rebuilt only when the day changes.
+  const [now, setNow] = createSignal(new Date(), { equals: sameDay });
   const clock = setInterval(() => setNow(new Date()), 60_000);
   onCleanup(() => clearInterval(clock));
   const grouped = () =>
@@ -542,7 +541,7 @@ export function Timeline(props: {
                             onPointerLeave={hoverEnd}
                             ref={(el) => menuTrigger(el, () => entryMenu(menuContext(), e()))}
                           >
-                            <Card
+                            <EntryCard
                               layout={layout()}
                               entry={e()}
                               selected={props.state.selectedId() === e().id}
@@ -584,28 +583,6 @@ function emptyText(state: ReaderState, noFeeds: boolean): string {
       if (noFeeds) return t("timeline.empty_no_feeds");
       return unreadOnly() ? t("timeline.empty_unread") : t("timeline.empty");
   }
-}
-
-function Card(props: { layout: Layout } & Parameters<typeof Row>[0]): JSX.Element {
-  return (
-    <Switch fallback={<Row {...props} />}>
-      <Match when={props.layout === "audio"}>
-        <Row {...props} audio />
-      </Match>
-      <Match when={props.layout === "notifications"}>
-        <Row {...props} compact />
-      </Match>
-      <Match when={props.layout === "social"}>
-        <SocialCard {...props} />
-      </Match>
-      <Match when={props.layout === "pictures"}>
-        <PictureTile {...props} />
-      </Match>
-      <Match when={props.layout === "videos"}>
-        <VideoTile {...props} />
-      </Match>
-    </Switch>
-  );
 }
 
 /** Searches the list on screen; Escape or an empty box returns to the list. */

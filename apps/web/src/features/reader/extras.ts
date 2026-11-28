@@ -1,6 +1,7 @@
 // The reader's helpers that don't need a component: the table of contents,
 // find in article, the external-link check, the selection toolbar's
-// placement and the text it copies, and the attachment list's facts.
+// placement and the text it copies, the attachment list's facts, and which
+// keys the focused control keeps (quick look, the lightbox).
 
 // ── Table of contents ────────────────────────────────────────────────────
 
@@ -16,13 +17,15 @@ export const TOC_MIN = 3;
 /**
  * The article's h2/h3 headings, each given an id to jump to (feed HTML
  * keeps no ids of its own). Empty headings are skipped, long ones cut.
+ * `prefix` keeps the ids apart when two articles are on the page (quick
+ * look over the reader).
  */
-export function collectHeadings(root: ParentNode): Heading[] {
+export function collectHeadings(root: ParentNode, prefix = "lumen-h"): Heading[] {
   const out: Heading[] = [];
   root.querySelectorAll("h2, h3").forEach((h, i) => {
     const text = (h.textContent ?? "").replace(/\s+/g, " ").trim();
     if (!text) return;
-    const id = `lumen-h-${i}`;
+    const id = `${prefix}-${i}`;
     h.id = id;
     out.push({
       id,
@@ -78,16 +81,23 @@ export function findRanges(root: Node, query: string): Range[] {
     starts.push(text.length);
     text += n.nodeValue ?? "";
   }
-  // The text node holding global offset `at` (an end offset may sit at a node's end).
+  // The text node holding global offset `at` (an end offset may sit at a
+  // node's end): the last one starting before it (binary search).
   const locate = (at: number, end: boolean): [Text, number] | undefined => {
-    for (let i = nodes.length - 1; i >= 0; i--) {
-      const s = starts[i] ?? 0;
+    let lo = 0;
+    let hi = nodes.length - 1;
+    let found = -1;
+    while (lo <= hi) {
+      const mid = (lo + hi) >> 1;
+      const s = starts[mid] ?? 0;
       if (end ? s < at : s <= at) {
-        const node = nodes[i] as Text;
-        return [node, Math.min(at - s, node.length)];
-      }
+        found = mid;
+        lo = mid + 1;
+      } else hi = mid - 1;
     }
-    return undefined;
+    if (found < 0) return undefined;
+    const node = nodes[found] as Text;
+    return [node, Math.min(at - (starts[found] ?? 0), node.length)];
   };
   const ranges: Range[] = [];
   for (const [s, e] of matchOffsets(text, query)) {
@@ -251,4 +261,19 @@ export function humanSize(bytes: number): string {
   if (bytes < 1_000_000) return `${Math.round(bytes / 1e3)} KB`;
   if (bytes < 1_000_000_000) return `${(bytes / 1e6).toFixed(1)} MB`;
   return `${(bytes / 1e9).toFixed(2)} GB`;
+}
+
+// ── Keys in windows over the list ───────────────────────────────────────
+
+/**
+ * Whether the focused element keeps `key` from a window's own shortcuts
+ * (quick look's and the lightbox's arrows, j / k, Space): a video or audio
+ * player's controls take every key, text fields too, and Space or Enter on
+ * a button or link presses it.
+ */
+export function focusOwnsKey(target: EventTarget | null, key: string): boolean {
+  if (!(target instanceof Element)) return false;
+  if (target instanceof HTMLMediaElement) return true;
+  if (target.closest("input, textarea, select, [contenteditable]:not([contenteditable=false])")) return true;
+  return (key === " " || key === "Enter") && !!target.closest("button, a[href], summary");
 }

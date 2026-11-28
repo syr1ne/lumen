@@ -23,7 +23,8 @@ export function prepareHtml(html: string, opts: { inlineStyles?: boolean } = {})
   tpl.innerHTML = html;
   const root = tpl.content;
   for (const img of root.querySelectorAll("img")) {
-    const original = img.getAttribute("src");
+    // A picture given only by `srcset` would load straight from its site.
+    const original = img.getAttribute("src") ?? firstCandidate(img.getAttribute("srcset"));
     if (original) {
       const src = imageSrc(original);
       if (src !== original) {
@@ -37,8 +38,14 @@ export function prepareHtml(html: string, opts: { inlineStyles?: boolean } = {})
   }
   // `<picture>` sources would load directly; the `<img>` inside is enough.
   for (const source of root.querySelectorAll("picture source")) {
-    const set = source.getAttribute("srcset")?.trim().split(/\s+/)[0];
+    const set = firstCandidate(source.getAttribute("srcset"));
     if (set && imageSrc(set) !== set) source.remove();
+  }
+  // A video's poster is a picture too.
+  for (const video of root.querySelectorAll("video[poster]")) {
+    const poster = video.getAttribute("poster") ?? "";
+    const src = imageSrc(poster);
+    if (src !== poster) video.setAttribute("poster", src);
   }
   if (opts.inlineStyles === false) {
     for (const el of root.querySelectorAll("[style]")) el.removeAttribute("style");
@@ -68,6 +75,11 @@ export function prepareHtml(html: string, opts: { inlineStyles?: boolean } = {})
     }
   }
   return tpl.innerHTML;
+}
+
+/** The first address in a `srcset` ("a.jpg 1x, b.jpg 2x" → "a.jpg"). */
+function firstCandidate(srcset: string | null): string | undefined {
+  return srcset?.trim().split(/\s+/)[0]?.replace(/,$/, "") || undefined;
 }
 
 /** Images smaller than this are tracking pixels or icons, not pictures. */

@@ -2,7 +2,7 @@
 // Audio), a card (Social), a tile (Pictures, Videos).
 
 import { useQueryClient } from "@tanstack/solid-query";
-import { createEffect, createMemo, createSignal, onCleanup, Show } from "solid-js";
+import { createEffect, createMemo, createSignal, type JSX, Match, onCleanup, Show, Switch } from "solid-js";
 import type { EntrySummary, Library } from "../../api/client";
 import { keys } from "../../api/queries";
 import { Icon } from "../../components/Icon";
@@ -47,6 +47,42 @@ interface CardProps {
   priority?: boolean;
 }
 
+/** How a list shows its entries. */
+export type CardLayout = "list" | "audio" | "social" | "pictures" | "videos" | "notifications";
+
+/**
+ * One entry in the layout's look. The virtual list keeps a row's element
+ * when another entry moves into its place (new entries above, marking read
+ * in "unread only"), so the card is made again for each entry: a card's own
+ * state (a picture that failed, "Show more", a picture's shape, a video
+ * preview) belongs to the entry it was made for, not to the next one.
+ */
+export function EntryCard(props: { layout: CardLayout } & CardProps): JSX.Element {
+  return (
+    <Show when={props.entry.id} keyed>
+      {(_id) => (
+        <Switch fallback={<Row {...props} />}>
+          <Match when={props.layout === "audio"}>
+            <Row {...props} audio />
+          </Match>
+          <Match when={props.layout === "notifications"}>
+            <Row {...props} compact />
+          </Match>
+          <Match when={props.layout === "social"}>
+            <SocialCard {...props} />
+          </Match>
+          <Match when={props.layout === "pictures"}>
+            <PictureTile {...props} />
+          </Match>
+          <Match when={props.layout === "videos"}>
+            <VideoTile {...props} />
+          </Match>
+        </Switch>
+      )}
+    </Show>
+  );
+}
+
 /** `hideFeed`: a Social post whose author is its feed names it once, in bold. */
 function Meta(props: { entry: EntrySummary; hideFeed?: boolean }) {
   return (
@@ -78,7 +114,7 @@ function Meta(props: { entry: EntrySummary; hideFeed?: boolean }) {
  * logo, with a play / pause badge); Notifications are compact (feed icon,
  * title, time at the end; legacy views.rs:140-179).
  */
-export function Row(props: CardProps & { audio?: boolean; compact?: boolean }) {
+function Row(props: CardProps & { audio?: boolean; compact?: boolean }) {
   const qc = useQueryClient();
   const thumb = () => thumbnailOf(props.entry);
   const feedImage = () => feedImageOf(qc, props.entry);
@@ -226,7 +262,7 @@ const expanded = new Set<number>();
  * Social (as in Folo): who posted and when, the whole post and its pictures,
  * read in one column; the actions show on hover (always on touch screens).
  */
-export function SocialCard(props: CardProps) {
+function SocialCard(props: CardProps) {
   const qc = useQueryClient();
   // The author's picture, else the feed's (as in Folo), else an initial.
   const [avatarBroken, setAvatarBroken] = createSignal<ReadonlySet<string>>(new Set());
@@ -399,7 +435,7 @@ export function SocialCard(props: CardProps) {
  * click opens all of them full size. In masonry the picture keeps its shape;
  * in the grid it is cropped square.
  */
-export function PictureTile(props: CardProps) {
+function PictureTile(props: CardProps) {
   const media = () => imagesOf(props.entry);
   const images = () => media().map((m) => m.url);
   const thumb = () => thumbnailOf(props.entry);
@@ -470,7 +506,7 @@ export function PictureTile(props: CardProps) {
  * Videos: a 16:9 poster that plays the list's videos in the lightbox, and
  * the title, which opens the entry.
  */
-export function VideoTile(props: CardProps) {
+function VideoTile(props: CardProps) {
   const thumb = () => thumbnailOf(props.entry);
   const playable = () => !!videoOf(props.entry);
   const duration = () => videoDurationOf(props.entry);

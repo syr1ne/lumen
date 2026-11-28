@@ -10,6 +10,7 @@ import { Icon } from "../../components/Icon";
 import { toastError } from "../../components/Toasts";
 import { t } from "../../i18n";
 import { safeUrl } from "../../lib/html";
+import { guardLink } from "../reader/links";
 import { setQuickLook } from "../reader/peek";
 
 export function EntryActions(props: {
@@ -70,6 +71,7 @@ export function EntryActions(props: {
             href={href()}
             target="_blank"
             rel="noopener noreferrer"
+            onClick={guardLink}
             aria-label={t("entry.open_original")}
             title={t("entry.open_original")}
           >

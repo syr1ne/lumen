@@ -44,7 +44,7 @@ import { entryMarkdown } from "./markdown";
 
 type LayerProps = Omit<HighlightsProps, "onReady"> & { list: () => Highlight[] };
 
-export const colorLabel = (c: string) => t(`highlights.color_${c}` as "highlights.color_yellow");
+const colorLabel = (c: string) => t(`highlights.color_${c}` as "highlights.color_yellow");
 
 /** Notes save a moment after typing stops, and when the field is left. */
 function useNoteSaver(save: (note: string) => Promise<unknown>) {

@@ -6,6 +6,7 @@ import { A } from "@solidjs/router";
 import { useQueryClient } from "@tanstack/solid-query";
 import {
   createEffect,
+  createMemo,
   createSignal,
   createUniqueId,
   For,
@@ -139,6 +140,8 @@ export function Article(props: ArticleProps) {
   // Counts renders of the text: highlights are marked again after each.
   const [rendered, setRendered] = createSignal(0);
   const [highlights, setHighlights] = createSignal<HighlightActions>();
+  // Heading ids of this article only: quick look can show one over the reader's.
+  const headingPrefix = `lumen-h-${createUniqueId()}`;
   // Fetch an episode's transcript as it opens, so its tab shows it at once.
   createEffect(() => {
     if (hasTranscript(props.entry)) void qc.prefetchQuery(transcriptQuery(props.entry.id));
@@ -168,7 +171,7 @@ export function Article(props: ArticleProps) {
     if (colour && hl) hl.highlightCode(el);
     else if (colour) loadHighlighter();
     highlightDom(rules, el);
-    const found = collectHeadings(el);
+    const found = collectHeadings(el, headingPrefix);
     setHeadings(found);
     props.onHeadings?.(found);
     setRendered((n) => n + 1);
@@ -533,9 +536,14 @@ function Attachments(props: { entry: Entry }) {
  * A video player above the text (unless the article already has one), or
  * the episode's header: artwork, facts, and Play / Resume.
  */
-function EntryMedia(props: { entry: Entry; bodyHtml: string; pictures: boolean }) {
+export function EntryMedia(props: { entry: Entry; bodyHtml: string; pictures: boolean }) {
   const qc = useQueryClient();
-  const gallery = () => readerGallery(props.entry, props.bodyHtml, props.pictures);
+  // Pictures that fail to load are left out (by address, so another entry's
+  // aren't): the grid shows the rest at their count's layout.
+  const [broken, setBroken] = createSignal<ReadonlySet<string>>(new Set());
+  const gallery = createMemo(() =>
+    readerGallery(props.entry, props.bodyHtml, props.pictures).filter((m) => !broken().has(m.url)),
+  );
   const video = () => (bodyHasVideo(props.bodyHtml) ? undefined : videoOf(props.entry, autoplayVideo()));
   const audio = () => audioOf(props.entry);
   return (
@@ -604,7 +612,7 @@ function EntryMedia(props: { entry: Entry; bodyHtml: string; pictures: boolean }
                   loading="lazy"
                   referrerpolicy="no-referrer"
                   style={m.width && m.height ? { "aspect-ratio": `${m.width} / ${m.height}` } : undefined}
-                  onError={(e) => e.currentTarget.parentElement?.remove()}
+                  onError={() => setBroken(new Set([...broken(), m.url]))}
                 />
               </button>
             )}

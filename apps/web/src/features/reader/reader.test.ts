@@ -10,6 +10,7 @@ import {
   currentHeading,
   fileName,
   findRanges,
+  focusOwnsKey,
   hostOf,
   humanSize,
   markdownLink,
@@ -44,6 +45,19 @@ describe("table of contents", () => {
     // Each heading can be jumped to by its id.
     for (const x of h) expect(root.querySelector(`#${x.id}`)?.textContent).toBeTruthy();
     expect(new Set(h.map((x) => x.id)).size).toBe(3);
+  });
+
+  it("keeps two articles' heading ids apart (quick look over the reader)", () => {
+    const reader = html("<h2>One</h2><h2>Two</h2>");
+    const look = html("<h2>Other</h2><h2>Again</h2>");
+    document.body.append(reader, look);
+    const a = collectHeadings(reader, "lumen-h-cl-1");
+    const b = collectHeadings(look, "lumen-h-cl-2");
+    expect(a.map((x) => x.id).some((id) => b.some((y) => y.id === id))).toBe(false);
+    // The contents of each article jump within it.
+    expect(document.getElementById(b[0]?.id ?? "")?.textContent).toBe("Other");
+    reader.remove();
+    look.remove();
   });
 
   it("knows which section the reader is in", () => {
@@ -81,6 +95,22 @@ describe("find in article", () => {
     expect(ranges[0]?.endContainer.parentElement?.tagName).toBe("P");
     expect(findRanges(root, "missing")).toEqual([]);
     expect(findRanges(root, "story").length).toBe(2);
+  });
+
+  it("finds matches at node edges and across empty and many text nodes", () => {
+    const root = html("<p>ab</p>");
+    const p = root.firstChild as HTMLElement;
+    p.append(document.createTextNode(""), "cd", document.createTextNode(""));
+    for (let i = 0; i < 200; i++) p.append(document.createElement("i"), `w${i} `);
+    const [bc] = findRanges(root, "bc");
+    expect(bc?.toString()).toBe("bc");
+    expect((bc?.startContainer as Text | undefined)?.data).toBe("ab");
+    expect(bc?.startOffset).toBe(1);
+    expect((bc?.endContainer as Text | undefined)?.data).toBe("cd");
+    expect(bc?.endOffset).toBe(1);
+    expect(findRanges(root, "abcd")[0]?.toString()).toBe("abcd");
+    expect(findRanges(root, "w199")[0]?.toString()).toBe("w199");
+    expect(findRanges(root, "w1").length).toBe(111);
   });
 
   it("steps through matches, wrapping around", () => {
@@ -273,5 +303,21 @@ describe("toolbar cells hidden by default", () => {
     expect(hidden.shown).toBeUndefined();
     // Ordinary cells don't collect a `shown` list.
     expect(toggleCell(toggleCell(none, "a", false), "a", true, ["b"])).toEqual(none);
+  });
+});
+
+describe("focusOwnsKey", () => {
+  it("leaves media controls and text fields their keys, and Space / Enter to buttons", () => {
+    const root = html(
+      '<video></video><input><button>b</button><a href="https://x.example">a</a><div tabindex="-1">d</div>',
+    );
+    const [video, input, button, link, div] = [...root.children];
+    expect(focusOwnsKey(video ?? null, "ArrowRight")).toBe(true);
+    expect(focusOwnsKey(input ?? null, "j")).toBe(true);
+    expect(focusOwnsKey(button ?? null, " ")).toBe(true);
+    expect(focusOwnsKey(link ?? null, "Enter")).toBe(true);
+    expect(focusOwnsKey(button ?? null, "ArrowRight")).toBe(false);
+    expect(focusOwnsKey(div ?? null, " ")).toBe(false);
+    expect(focusOwnsKey(null, " ")).toBe(false);
   });
 });

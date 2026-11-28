@@ -239,7 +239,7 @@ const PROXY_PATH = "/api/v1/proxy/image";
  * same proxy with the device token (apps/desktop `images.rs`), which an
  * `<img>` from the app's page can't carry.
  */
-export const IMAGE_SCHEME = "lumen-image";
+const IMAGE_SCHEME = "lumen-image";
 
 /**
  * Where an `<img>` reaches the image proxy: `/api/v1/proxy/image` in
@@ -278,7 +278,7 @@ export function imageSrc(url: string): string {
 }
 
 /** The widths the server makes thumbnails at (lumen-api `thumbnail::WIDTHS`). */
-export const THUMB_WIDTHS = [160, 320, 480, 640, 960, 1280] as const;
+const THUMB_WIDTHS = [160, 320, 480, 640, 960, 1280] as const;
 const MAX_THUMB_WIDTH = 1280;
 
 /** The thumbnail width for `px` device pixels: the next size up, at most the largest. */

@@ -35,4 +35,9 @@ describe("highlights as Markdown", () => {
       "# Highlights\n\n## Two\n\n*F*\n\n> earlier in two\n\n> newest\n\n## [One](https://one.example/)\n\n*G*\n\n> old\n",
     );
   });
+
+  it("leaves out links that aren't web or mail addresses", () => {
+    const md = entryMarkdown({ title: "Bad", url: "javascript:alert(1)" }, [h(1, "x", 0)], "Untitled");
+    expect(md).toBe("# Bad\n\n> x\n");
+  });
 });

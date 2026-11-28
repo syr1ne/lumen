@@ -18,6 +18,7 @@ import { safeUrl, textParagraph } from "../../lib/html";
 import { inlineStyles, markReadOnOpen } from "../../lib/prefs";
 import { prepareHtml } from "../media/article";
 import { Article } from "./Article";
+import { focusOwnsKey } from "./extras";
 import { openExternal } from "./links";
 import { quickLook, setQuickLook } from "./peek";
 
@@ -71,8 +72,8 @@ export default function QuickLook(props: {
 
   const onKeyDown = (e: KeyboardEvent) => {
     if (e.metaKey || e.ctrlKey || e.altKey) return;
-    const el = e.target as HTMLElement;
-    if (el.closest("input, textarea, select, [contenteditable]")) return;
+    // Text fields and a video's or audio's own controls keep their keys.
+    if (focusOwnsKey(e.target, e.key)) return;
     // j / k keep stepping through the list, as they do outside (legacy keys.rs:19-21).
     if (e.key === "ArrowRight" || e.key === "j") step(1);
     else if (e.key === "ArrowLeft" || e.key === "k") step(-1);

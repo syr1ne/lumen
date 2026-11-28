@@ -15,7 +15,8 @@ import { boxyWave, WAVES, waveTrigger } from "../../lib/boxyWave";
 import { safeUrl } from "../../lib/html";
 import { autoplayVideo } from "../../lib/prefs";
 import { uiZoom } from "../../lib/uiZoom";
-import { openExternal } from "../reader/links";
+import { focusOwnsKey } from "../reader/extras";
+import { guardLink, openExternal } from "../reader/links";
 import { closeLightbox, copyLink, gallery, type Slide, shareLink, slideEntry, stepLightbox } from "./gallery";
 import { imageSrc } from "./media";
 import {
@@ -144,8 +145,8 @@ export default function Lightbox(props: { onOpenEntry: (id: number) => void; onS
 
   const onKey = (e: KeyboardEvent) => {
     if (e.metaKey || e.ctrlKey || e.altKey) return;
-    // Keys belong to a playing video's own controls.
-    if (e.target instanceof HTMLVideoElement) return;
+    // Keys belong to a video's own controls; Space presses a focused button.
+    if (focusOwnsKey(e.target, e.key)) return;
     switch (e.key) {
       case "ArrowRight":
       case "j":
@@ -363,6 +364,7 @@ export default function Lightbox(props: { onOpenEntry: (id: number) => void; onS
                         href={url()}
                         target="_blank"
                         rel="noopener noreferrer"
+                        onClick={guardLink}
                         aria-label={t("lightbox.open_original")}
                         title={t("lightbox.open_original")}
                       >
@@ -433,10 +435,14 @@ export default function Lightbox(props: { onOpenEntry: (id: number) => void; onS
                 <Icon name="chevron" />
               </button>
             </Show>
+            {/* The dialog opens with the focus here, not on its first button,
+                so Space steps until a button is chosen with Tab. */}
             {/* biome-ignore lint/a11y/useKeyWithClickEvents: keys are the dialog's (arrows, + − 0, Esc). */}
             <figure
               ref={stage}
               class="lb-stage"
+              tabIndex={-1}
+              autofocus
               classList={{ zoomed: !isFit(zoom()) }}
               onPointerDown={onPointerDown}
               onPointerMove={onPointerMove}

@@ -124,6 +124,16 @@ test("lightbox: keys, zoom and touch swipes between pictures", async ({ page }) 
   await page.keyboard.press("0");
   await expect(box.getByRole("button", { name: "Fit to screen" })).toHaveText("100%");
 
+  // Space steps from the picture, but presses a button that has the focus.
+  await page.keyboard.press("Space");
+  await expect(box.getByText("2 / 2")).toBeVisible();
+  await page.keyboard.press("h");
+  await page.keyboard.press("+");
+  await box.getByRole("button", { name: "Fit to screen" }).focus();
+  await page.keyboard.press("Space");
+  await expect(box.getByRole("button", { name: "Fit to screen" })).toHaveText("100%");
+  await expect(box.getByText("1 / 2")).toBeVisible();
+
   // A sideways touch swipe moves to the next picture and back.
   const stage = box.locator(".lb-stage");
   const swipe = async (from: number, to: number) => {
