@@ -4,6 +4,8 @@
 //! the page calls `api_request` for every API call; Rust holds the live
 //! event stream so the tray tooltip and unread badge stay right while the
 //! window is closed, and shows rules' "notify me" as system notifications.
+//! Pictures load through the server's image proxy with the token too, over
+//! the shell's `lumen-image:` scheme (`images.rs`).
 //! Also: the native menu (its items run the page's commands), tray, deep
 //! links (`lumen://`, `feed:`) with a single instance, start at login (off
 //! by default; starts hidden in the tray), window state, saving exports to
@@ -15,6 +17,7 @@ mod config;
 mod connection;
 mod events;
 mod files;
+mod images;
 mod keychain;
 mod links;
 mod menu;
@@ -41,7 +44,7 @@ use tauri_plugin_autostart::ManagerExt as _;
 use tauri_plugin_deep_link::DeepLinkExt as _;
 use tauri_plugin_notification::NotificationExt as _;
 use tauri_plugin_opener::OpenerExt as _;
-use tokio::sync::{Notify, RwLock};
+use tokio::sync::{Notify, RwLock, Semaphore};
 
 use crate::{
     config::Config,
@@ -111,6 +114,8 @@ struct Shell {
     update: Mutex<Option<tauri_plugin_updater::Update>>,
     announced: Mutex<updates::Announced>,
     notify_throttle: Mutex<notify::Throttle>,
+    /// Pictures loading through `lumen-image:` (see `images.rs`).
+    image_slots: Semaphore,
 }
 
 fn shell(app: &AppHandle) -> &Shell {
@@ -798,6 +803,25 @@ async fn background_updates(app: AppHandle) {
     }
 }
 
+// ── Pictures ─────────────────────────────────────────────────────────────────
+
+/// A `lumen-image:` request: a picture through the server's image proxy,
+/// with the shell's connection and token (`images.rs`). Only the main
+/// window's page may use it.
+async fn serve_image(
+    app: &AppHandle,
+    from_main: bool,
+    request: tauri::http::Request<Vec<u8>>,
+) -> tauri::http::Response<Vec<u8>> {
+    let mut forbidden = tauri::http::Response::new(Vec::new());
+    *forbidden.status_mut() = tauri::http::StatusCode::FORBIDDEN;
+    let Some(s) = app.try_state::<Shell>().filter(|_| from_main) else {
+        return forbidden;
+    };
+    let conn = s.conn.read().await.clone();
+    images::serve(&request, conn.as_deref(), &s.image_slots).await
+}
+
 // ── Window ───────────────────────────────────────────────────────────────────
 
 /// The window only ever shows the bundled UI; anything else opens in the
@@ -943,6 +967,7 @@ fn main() {
                 update: Mutex::new(None),
                 announced: Mutex::new(updates::Announced::default()),
                 notify_throttle: Mutex::new(notify::Throttle::default()),
+                image_slots: Semaphore::new(images::MAX_IN_FLIGHT),
             });
             build_window(&handle, !hidden)?;
             install_menu(&handle)?;
@@ -961,6 +986,13 @@ fn main() {
                 tauri::async_runtime::spawn(background_updates(handle.clone()));
             }
             Ok(())
+        })
+        .register_asynchronous_uri_scheme_protocol(images::SCHEME, |ctx, request, responder| {
+            let app = ctx.app_handle().clone();
+            let from_main = ctx.webview_label() == MAIN;
+            tauri::async_runtime::spawn(async move {
+                responder.respond(serve_image(&app, from_main, request).await);
+            });
         })
         .on_menu_event(|app, event| on_menu(app, event.id().as_ref()))
         .on_window_event(|window, event| {
@@ -1201,5 +1233,32 @@ mod tests {
         assert!(directive("media-src").contains(&"https:"));
         assert!(!directive("img-src").contains(&"http:"));
         assert!(!directive("frame-src").contains(&"http:"));
+    }
+
+    /// Pictures may load through the shell's `lumen-image:` scheme, in its
+    /// macOS/Linux and Windows forms, and only pictures (lu-xsw).
+    #[test]
+    fn csp_lets_pictures_through_the_image_scheme() {
+        let c = config();
+        let csp = c["app"]["security"]["csp"].as_str().unwrap();
+        let directive = |name: &str| -> Vec<&str> {
+            csp.split(';')
+                .find(|d| d.trim().starts_with(name))
+                .unwrap()
+                .split_whitespace()
+                .skip(1)
+                .collect()
+        };
+        let unix = format!("{}:", images::SCHEME);
+        let windows = format!("http://{}.localhost", images::SCHEME);
+        let img = directive("img-src");
+        assert!(img.contains(&unix.as_str()), "{img:?}");
+        assert!(img.contains(&windows.as_str()), "{img:?}");
+        for other in ["default-src", "media-src", "connect-src", "frame-src"] {
+            assert!(
+                !directive(other).iter().any(|s| s.contains(images::SCHEME)),
+                "{other}"
+            );
+        }
     }
 }

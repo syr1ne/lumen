@@ -146,7 +146,8 @@ reclaimed after ten minutes.
   JPEG, PNG and WebP pictures (pure Rust, the `image` crate) to one of six
   widths on the blocking pool, at most four at a time, with decoding limits
   against decompression bombs; everything else passes through. The web
-  client loads grid tiles, cards and list thumbnails this way by default.
+  client loads grid tiles, cards and list thumbnails this way by default
+  (the desktop app through the shell's `lumen-image:` scheme).
   After a refresh, the refresher warms the first picture of up to 20 new
   entries of feeds shown in Social, Pictures or Videos at 480 pixels (two
   at a time server-wide, never blocking the refresh).
@@ -370,7 +371,10 @@ turned push on, a Web Push (`lumen-api::push`, `lumen-core::webpush`):
   (the admin) is created atomically. Postgres runs with a statement timeout.
 - **The web client** never puts a feed's link in `href` or `window.open`
   unless it is http(s) or mailto (`safeUrl`), and routes images through the
-  server, when asked, before the browser sees the HTML.
+  server, when asked, before the browser sees the HTML. A picture from
+  another site that fails is retried once through the server (a picture
+  tries at most three addresses: thumbnail, original, original through the
+  server).
 - **Response headers:** API responses are `no-store`. All responses carry
   `nosniff`, `no-referrer` and `X-Frame-Options: DENY`. The web client is
   served with a strict CSP (`serve.rs`, `WEB_CSP`).
@@ -509,6 +513,8 @@ server. See [apps/desktop/README.md](../apps/desktop/README.md).
                                          ├─ unread total ─▶ tray tooltip, Dock/taskbar badge
                                          └─ `notify` ─▶ system notification (window hidden)
  listen("lumen://command") ◀── emit ◀── native menu item (menu.rs) → command registry
+ <img src="lumen-image://…"> ──────────▶ url + w only, + Bearer token ──────▶ /api/v1/proxy/image
+                 ◀───────────── image/* bytes (8 at a time) ◀───────────────────
                                          OS keychain: one device token per server origin
 ```
 
@@ -517,6 +523,14 @@ server. See [apps/desktop/README.md](../apps/desktop/README.md).
   and no `Authorization` header (Rust drops it).
 - **The window shows only the bundled UI**, and only `/api/v1` paths can be
   called. Links open in the system browser.
+- **Pictures through the server:** `<img>` loads from the page carry no
+  token, so the shell serves the `lumen-image:` scheme (`images.rs`;
+  `lumen-image://localhost/?url=…&w=…`, `http://lumen-image.localhost/…` on
+  Windows, in the CSP's `img-src`). It reads only `url` (http(s), at most
+  2048 characters) and `w` (digits), rebuilds the query for
+  `/api/v1/proxy/image` on the configured server, adds the token, and
+  passes back `image/*` answers (never SVG) with their status and
+  `Cache-Control`, eight at a time. A 401 is passed on without signing out.
 - **Capabilities:** core events plus the shell's own fifteen commands, each
   declared in `build.rs` so Tauri requires a permission for it. The page
   gets no plugin permissions: notifications, the menu and the updater are

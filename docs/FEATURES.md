@@ -49,7 +49,7 @@ phase).
 | Context menus (right-click, long-press, menu key) for feeds, folders and entries (open, quick look, play, flags, mark above / below, copy, go to the feed); multi-select, "Move to…"; rename in place (double-click) | | ✅ |
 | Sidebar: expand / collapse all, sort, group feeds by site, hide read feeds, hide unread counts, a foot with rules, OPML, shortcuts and the theme; feed health (failing feeds) in Settings › Library | | ✅ |
 | Undo for unsubscribe and folder delete (committed at once, restored on undo) | ✅ | ✅ |
-| Full-text extraction (fetched once, shared), image proxy, resized thumbnails for grids and cards (cached on the server and in the service worker) | ✅ | ✅ |
+| Full-text extraction (fetched once, shared), image proxy, resized thumbnails for grids and cards (cached on the server and in the service worker; the desktop app loads both through the shell's `lumen-image:` scheme) | ✅ | ✅ |
 | Entries update in place when a feed edits them | ✅ | |
 
 ## Reading
@@ -102,7 +102,7 @@ phase).
 |---|---|
 | AI: summaries, translation, chat, semantic search (pgvector); then scheduled tasks, MCP, TTS | 5 |
 | Desktop: connect + keychain, `api_request`, tray and badge from Rust-held SSE, deep links (`feed:`, `lumen://`), single instance, start at login (off by default), close to tray, window state, signed auto-update | ✅ 3 |
-| Desktop: native app menu (Settings ⌘,, Add Feed ⌘N, Discover, Refresh All ⌘⇧R, OPML, Command Palette, Reload, Always on Top, Help, update check) running the page's commands, in the app's language; tray "Refresh all feeds" and unread line; start at login stays in the tray (`--hidden`); daily background update check (installs only on "Restart to update"); badge on/off; system notifications for rules' "notify me" while in the background (click opens the entry); exports (data, rules, quote cards) saved to Downloads; `http:` podcast media | ✅ B12 |
+| Desktop: native app menu (Settings ⌘,, Add Feed ⌘N, Discover, Refresh All ⌘⇧R, OPML, Command Palette, Reload, Always on Top, Help, update check) running the page's commands, in the app's language; tray "Refresh all feeds" and unread line; start at login stays in the tray (`--hidden`); daily background update check (installs only on "Restart to update"); badge on/off; system notifications for rules' "notify me" while in the background (click opens the entry); exports (data, rules, quote cards) saved to Downloads; `http:` podcast media; server thumbnails and the image proxy through the `lumen-image:` scheme (pictures a host won't show on other sites load too) | ✅ B12 |
 | Native Android and iOS apps | later |
 
 Dropped in the rebuild: email newsletters (IMAP, inbox webhooks), "send to"

@@ -20,6 +20,17 @@ mode.
     paths and content headers pass, and Rust adds the token.
   - **Signing out:** signing out, or a 401 `unauthorized` because the token
     was revoked elsewhere, removes the token and sends the page to sign-in.
+- **Pictures through the server** (`src/images.rs`): `<img>` loads carry
+  no token, so grid thumbnails, "Load images through my server" and the
+  retry for pictures a host won't show on other sites use the shell's
+  `lumen-image:` scheme (`lumen-image://localhost/?url=…&w=…`,
+  `http://lumen-image.localhost/…` on Windows). Only `url` (http or https,
+  at most 2048 characters) and `w` (digits) are read; Rust rebuilds the
+  query for `GET /api/v1/proxy/image` on the configured server, adds the
+  token and passes back `image/*` answers (not SVG) with their status and
+  `Cache-Control`, at most eight requests at a time. Signed out: 401; the
+  server unreachable: 502. A 401 from the server doesn't sign out (that's
+  `api_request`'s call).
 - **Rust holds the live event stream** and re-emits each event to the page
   (`lumen://event`). It recounts unread entries after each burst, so the
   tray tooltip and the Dock or taskbar badge stay right with the window
@@ -55,7 +66,9 @@ mode.
   daily (`src/updates.rs`); a new version shows a "Restart to update"
   toast, and nothing installs without that click.
 - **CSP:** like the web app's, media may load over plain `http:` (podcast
-  enclosures on old hosts); pictures stay `https:`.
+  enclosures on old hosts); pictures stay `https:`, plus the shell's
+  `lumen-image:` scheme (`http://lumen-image.localhost` on Windows), which
+  also carries plain-`http:` pictures.
 - **Capabilities:** `capabilities/default.json` grants the window only
   `core:event:allow-listen`/`allow-unlisten` and the shell's own commands;
   a test checks the exact list. The CSP allows no
