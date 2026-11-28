@@ -15,9 +15,11 @@ DATABASE_URL=postgres://lumen:lumen@localhost:55433/lumen LUMEN_LISTEN=127.0.0.1
   LUMEN_WEB_DIR=$PWD/dist ../server/target/debug/lumen-server &
 
 # 3. The tests
-pnpm exec playwright install chromium
+pnpm exec playwright install chromium webkit
 pnpm e2e
 ```
 
 The tests expect an empty database (the first one creates the admin).
+The `webkit` project runs the specs for what showed only in WebKit (the
+desktop app); `pnpm e2e --project desktop` leaves it out.
 `web.yml` runs the same steps in CI.

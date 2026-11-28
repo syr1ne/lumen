@@ -167,6 +167,21 @@ ${[1, 2]
   .join("\n")}
 </channel></rss>`;
 
+// A YouTube-like channel with enough videos for several rows of tiles
+// (9-videos-grid.spec.ts).
+const CHANNEL = `<?xml version="1.0"?>
+<feed xmlns="http://www.w3.org/2005/Atom" xmlns:media="http://search.yahoo.com/mrss/">
+  <title>E2E Channel</title><link rel="alternate" href="${BASE}/"/>
+${Array.from({ length: 24 }, (_, i) => i + 1)
+  .map(
+    (n) => `  <entry><id>chan${n}</id><title>Channel video ${n} with a title long enough to wrap</title>
+    <link rel="alternate" href="${BASE}/chan${n}"/>
+    <published>${new Date(Date.UTC(2026, 10, 24, 12) - n * 3_600_000).toISOString()}</published>
+    <media:group><media:thumbnail url="${BASE}/p1.png" width="480" height="360"/></media:group></entry>`,
+  )
+  .join("\n")}
+</feed>`;
+
 const GALLERY = `<?xml version="1.0"?>
 <rss version="2.0" xmlns:media="http://search.yahoo.com/mrss/"><channel>
   <title>E2E Gallery</title><link>${BASE}/</link>
@@ -235,6 +250,7 @@ export default async function globalSetup() {
       "/notices.html": ["text/html; charset=utf-8", NOTICES],
       "/clips.xml": ["application/rss+xml", CLIPS],
       "/gallery.xml": ["application/rss+xml", GALLERY],
+      "/channel.xml": ["application/atom+xml", CHANNEL],
       "/secrets.xml": ["application/rss+xml", SECRETS],
       "/fresh.xml": ["application/rss+xml", FRESH],
       "/clip.mp4": ["video/mp4", Buffer.alloc(0)],

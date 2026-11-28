@@ -61,6 +61,7 @@ import { PictureTile, Row, SocialCard, VideoTile } from "./Cards";
 import { effectiveMasonry, setColumnWidth, setMasonryOn, toggleMasonry, toggleOrder } from "./display";
 import { type EntryMenuContext, entryMenu } from "./entryMenu";
 import { entriesToMark, newCount, type Placed, type TimelineItem, timelineItems } from "./grouping";
+import { rowMeasurer } from "./measure";
 
 // First-run hints: only new accounts see them.
 const WelcomePanel = lazy(() => import("../layout/Welcome").then((m) => ({ default: m.WelcomePanel })));
@@ -191,6 +192,7 @@ export function Timeline(props: {
     getScrollElement: () => scroller ?? null,
     estimateSize: (i) => (items()[i]?.kind === "header" ? HEADER : rowHeight()),
     getItemKey: (i) => items()[i]?.key ?? i,
+    measureElement: rowMeasurer(fixedGrid),
     overscan: 10,
   });
   // Rows are measured as they render. Measured sizes are lost whenever the

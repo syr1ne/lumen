@@ -19,5 +19,11 @@ export default defineConfig({
   },
   projects: [
     { name: "desktop", use: { ...devices["Desktop Chrome"], viewport: { width: 1400, height: 900 } } },
+    // The desktop app is WebKit: the specs for what showed only there.
+    {
+      name: "webkit",
+      testMatch: /9-videos-grid\.spec\.ts/,
+      use: { ...devices["Desktop Safari"], viewport: { width: 1400, height: 900 } },
+    },
   ],
 });
