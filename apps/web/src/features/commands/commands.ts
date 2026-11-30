@@ -19,10 +19,8 @@ import { safeUrl } from "../../lib/html";
 import {
   groupByDate,
   layout,
-  picturesImageOnly,
   setGroupByDate,
   setLayout,
-  setPicturesImageOnly,
   setShowShorts,
   setSidebarHidden,
   setSidebarSide,
@@ -37,8 +35,19 @@ import {
 import { undoLast } from "../../lib/undo";
 import { signOut } from "../auth/signOut";
 import { hiddenUnlocked } from "../hidden/lock";
-import { collectionPath, stepTab, stripTabs, tabPath, visibleCategories } from "../layout/categories";
-import { collectionOf, currentTab, type ReaderState } from "../layout/state";
+import {
+  collectionPath,
+  hasOwnLayout,
+  setShowsAsList,
+  showsAsList,
+  stepTab,
+  stripTabs,
+  type Tab,
+  tabPath,
+  visibleCategories,
+} from "../layout/categories";
+import { tabTarget } from "../layout/memory";
+import { collectionOf, currentTab, type ReaderState, scopeView } from "../layout/state";
 import {
   drawerOpen,
   helpOpen,
@@ -77,7 +86,7 @@ import {
 import { copyEntry, openGallery, shareEntry } from "../reader/actions";
 import { openExternal } from "../reader/links";
 import { pointedEntry, quickLook, setQuickLook } from "../reader/peek";
-import { toggleMasonry, toggleOrder } from "../timeline/display";
+import { toggleOrder } from "../timeline/display";
 import { runProvided } from "./handlers";
 import { scopeRow, stepRow, type TreeKey, visibleRows } from "./nav";
 import { COMMANDS, type CommandDef, type CommandId, type Pane } from "./registry";
@@ -285,14 +294,24 @@ export function useCommands(state: ReaderState, timeline: () => TimelineHandle |
   const view = (n: number) => () => navigate(`/view/${n}`);
   /** The strip's tabs: All, the shown categories, Hidden while unlocked. */
   const tabs = () => stripTabs(visibleCategories(), hiddenUnlocked());
-  /** The n-th tab in the strip's order, keeping the collection (as its cell does). */
+  /** Where a tab leads, as its cell does (memory.ts). */
+  const toTab = (v: Tab) =>
+    navigate(
+      tabTarget(v, {
+        current: state.tab(),
+        collection: collectionOf(state.scope()),
+        library: library(),
+        unlocked: hiddenUnlocked(),
+      }),
+    );
+  /** The n-th tab in the strip's order. */
   const tab = (n: number) => () => {
     const v = tabs()[n];
-    if (v !== undefined) navigate(tabPath(v, collectionOf(state.scope())));
+    if (v !== undefined) toTab(v);
   };
   const nextTab = (delta: number) => {
     const v = stepTab(tabs(), state.tab(), delta);
-    if (v !== undefined) navigate(tabPath(v, collectionOf(state.scope())));
+    if (v !== undefined) toTab(v);
   };
 
   /** Runs `work` with the episode loaded in the player, or says nothing is. */
@@ -432,8 +451,12 @@ export function useCommands(state: ReaderState, timeline: () => TimelineHandle |
     "timeline.shorts": () => setShowShorts(!showShorts()),
     "timeline.sort": () => toggleOrder(state.scope(), library()),
     "timeline.group_date": () => setGroupByDate(!groupByDate()),
-    "timeline.masonry": () => toggleMasonry(state.scope(), library()),
-    "timeline.images_only": () => setPicturesImageOnly(!picturesImageOnly()),
+    // Grid or list, for the category on screen (ADR 0022).
+    "timeline.layout": () => {
+      const v = scopeView(state.scope(), library());
+      if (hasOwnLayout(v)) setShowsAsList(v, !showsAsList(v));
+      else toast({ title: t("timeline.layout_none") });
+    },
     "app.undo": () => undoLast(),
     "sub.edit": () => {
       const row = needRow();

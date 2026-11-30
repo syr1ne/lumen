@@ -5,7 +5,7 @@
 
 import type { IconName } from "../../components/Icon";
 import { visibleCells } from "../../lib/cells";
-import { categoryTabs } from "../../lib/prefs";
+import { categoryTabs, listCategories, setListCategories } from "../../lib/prefs";
 
 /** Category numbers (the server's `view_type`). */
 export const CATEGORY = {
@@ -36,11 +36,34 @@ export function visibleCategories(): number[] {
 }
 
 /**
- * Social, Pictures and Videos fill the whole area beside the sidebar (as in
- * Folo): no reader column; an entry opens over the list.
+ * The categories with a layout of their own (Social's posts, the Pictures
+ * and Videos grids, the Audio grid) that can show as a list instead, like
+ * Articles (ADR 0022).
+ */
+const OWN_LAYOUT: readonly number[] = [CATEGORY.social, CATEGORY.pictures, CATEGORY.videos, CATEGORY.audio];
+
+export function hasOwnLayout(category: number): boolean {
+  return OWN_LAYOUT.includes(category);
+}
+
+/** Whether a category shows as a list (the person chose it; synced). */
+export function showsAsList(category: number): boolean {
+  return hasOwnLayout(category) && listCategories().includes(category);
+}
+
+export function setShowsAsList(category: number, list: boolean): void {
+  if (!hasOwnLayout(category)) return;
+  const rest = listCategories().filter((c) => c !== category);
+  setListCategories(list ? [...rest, category].sort((a, b) => a - b) : rest);
+}
+
+/**
+ * Social, Pictures, Videos and Audio in their own layout fill the whole area
+ * beside the sidebar (as in Folo): no reader column; an entry opens over the
+ * list. Shown as a list, they have the reader beside it, as Articles do.
  */
 export function isWideCategory(category: number): boolean {
-  return category === CATEGORY.social || category === CATEGORY.pictures || category === CATEGORY.videos;
+  return hasOwnLayout(category) && !showsAsList(category);
 }
 
 /** A tab of the strip: Everything ("all"), a category, or Hidden. */

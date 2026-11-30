@@ -130,6 +130,54 @@ test("choosing a feed keeps the tab that holds it; a category's name opens and c
   await expect(strip(page).getByRole("link", { name: /^Videos/ })).toHaveAttribute("aria-current", "page");
 });
 
+test("a category tab goes back to the feed it was left on; a reload stays; a moved feed falls back to All", async ({
+  page,
+}) => {
+  const gazette = await follow(page, "/feed.xml", 0);
+  const clips = await follow(page, "/clips.xml", 3);
+  const tab = (name: RegExp) => strip(page).getByRole("link", { name });
+  const path = (want: string) => (url: URL) => url.pathname === want;
+  try {
+    await page.goto("/view/0");
+    await sidebar(page)
+      .getByRole("link", { name: /E2E Gazette/ })
+      .click();
+    await expect(page).toHaveURL(path(`/feed/${gazette.feed_id}`));
+    // Away and back: the feed again, in its tab.
+    await tab(/^Videos/).click();
+    await expect(page).toHaveURL(path("/view/3"));
+    await tab(/^Articles/).click();
+    await expect(page).toHaveURL(path(`/feed/${gazette.feed_id}`));
+    await expect(tab(/^Articles/)).toHaveAttribute("aria-current", "page");
+    // A reload stays there, in the same tab (not Everything).
+    await page.reload();
+    await expect(page).toHaveURL(path(`/feed/${gazette.feed_id}`));
+    await expect(tab(/^Articles/)).toHaveAttribute("aria-current", "page");
+    // The open tab again: its All (and it forgets the feed).
+    await tab(/^Articles/).click();
+    await expect(page).toHaveURL(path("/view/0"));
+    await tab(/^Videos/).click();
+    await expect(tab(/^Articles/)).toHaveAttribute("href", "/view/0");
+    // Everything always opens on All.
+    await tab(/^Everything/).click();
+    await expect(page).toHaveURL(path("/"));
+
+    // Left on a feed that then moves to another category: All.
+    await tab(/^Videos/).click();
+    await sidebar(page)
+      .getByRole("link", { name: /E2E Clips/ })
+      .click();
+    await expect(page).toHaveURL(path(`/feed/${clips.feed_id}`));
+    await tab(/^Articles/).click();
+    await expect(tab(/^Videos/)).toHaveAttribute("href", `/feed/${clips.feed_id}`);
+    await page.request.patch(`/api/v1/subscriptions/${clips.id}`, { data: { view_type: 0 } });
+    // The library follows (live), and the tab with it.
+    await expect(tab(/^Videos/)).toHaveAttribute("href", "/view/3", { timeout: 10_000 });
+  } finally {
+    await page.request.patch(`/api/v1/subscriptions/${clips.id}`, { data: { view_type: 3 } });
+  }
+});
+
 test("Starred, Read later and History follow the tab (ADR 0021)", async ({ page }) => {
   const gazette = await follow(page, "/feed.xml", 0);
   const clips = await follow(page, "/clips.xml", 3);

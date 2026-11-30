@@ -10,7 +10,7 @@ import { toast } from "../../components/Toasts";
 import { dateTime, type Key, relativeTime, t } from "../../i18n";
 import { errorText } from "../../lib/errors";
 import { safeUrl } from "../../lib/html";
-import { picturesMasonry, sortOrder } from "../../lib/prefs";
+import { sortOrder } from "../../lib/prefs";
 import { readPref, writePref } from "../../lib/storage";
 import { CATEGORY, CATEGORY_KEYS, tabPath } from "../layout/categories";
 import { currentTab } from "../layout/state";
@@ -567,10 +567,6 @@ const ORDER_CHOICES: [string, Key][] = [
   ["newest", "timeline.sorted_newest"],
   ["oldest", "timeline.sorted_oldest"],
 ];
-const LAYOUT_CHOICES: [string, Key][] = [
-  ["masonry", "folder.layout_masonry"],
-  ["grid", "folder.layout_grid"],
-];
 
 /**
  * A folder's display setting (legacy dialogs.rs:271-294): its own value,
@@ -663,7 +659,6 @@ export function EditFolderDialog() {
             refresh_interval_secs: numberOrNull(form, "interval"),
             full_text: triValue(form, "full_text"),
             entry_order: String(form.get("entry_order") ?? "") || null,
-            pictures_layout: String(form.get("pictures_layout") ?? "") || null,
           },
         }),
       );
@@ -760,14 +755,6 @@ export function EditFolderDialog() {
               inherits={inherited(lib(), parent(), "entry_order")}
               account={sortOrder()}
               choices={ORDER_CHOICES}
-            />
-            <DisplaySelect
-              name="pictures_layout"
-              label={t("folder.pictures_layout")}
-              value={f().pictures_layout}
-              inherits={inherited(lib(), parent(), "pictures_layout")}
-              account={picturesMasonry() ? "masonry" : "grid"}
-              choices={LAYOUT_CHOICES}
             />
             <TriState
               name="full_text"

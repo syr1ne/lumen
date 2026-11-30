@@ -171,10 +171,22 @@ export const [hoverDelayMs, setHoverDelayMs] = pref("hoverDelayMs", 600, inRange
 export const [markReadOnRender, setMarkReadOnRender] = pref("markReadOnRender", false, isBool);
 /** Social: show long posts whole instead of clamped with "Show more". */
 export const [expandSocial, setExpandSocial] = pref("expandSocial", false, isBool);
-/** Pictures: masonry (true) or a square grid. */
-export const [picturesMasonry, setPicturesMasonry] = pref("picturesMasonry", true, isBool);
-/** Pictures: hide titles and captions. */
-export const [picturesImageOnly, setPicturesImageOnly] = pref("picturesImageOnly", false, isBool);
+/**
+ * Social, Pictures, Videos and Audio shown as a list (like Articles, beside
+ * the reader) instead of their own layout: the category numbers (ADR 0022).
+ */
+/**
+ * How Videos and Audio grid tiles answer the pointer: a subtle highlight
+ * (the picture leans in, a line runs under it), or the whole tile as a card
+ * that lifts (ADR 0022).
+ */
+export type TileHover = "subtle" | "card";
+export const [tileHover, setTileHover] = pref<TileHover>("tileHover", "subtle", oneOf("subtle", "card"));
+export const [listCategories, setListCategories] = pref(
+  "listCategories",
+  [] as number[],
+  (v): v is number[] => Array.isArray(v) && v.every((x) => Number.isInteger(x)),
+);
 
 // Reading
 export const [readerFont, setReaderFont] = pref("readerFont", "", isString);

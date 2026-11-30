@@ -1,5 +1,6 @@
 // How one entry looks in each view's list: a row (Articles, Notifications,
-// Audio), a card (Social), a tile (Pictures, Videos).
+// Audio, and any category shown as a list), a card (Social), a tile
+// (Pictures, Videos, Audio's grid).
 
 import { useQueryClient } from "@tanstack/solid-query";
 import { createEffect, createMemo, createSignal, type JSX, Match, onCleanup, Show, Switch } from "solid-js";
@@ -9,7 +10,7 @@ import { Icon } from "../../components/Icon";
 import { Spot } from "../../components/Spot";
 import { dateTime, relativeTime, t } from "../../i18n";
 import { textParagraph } from "../../lib/html";
-import { autoplayVideo, expandSocial, picturesImageOnly } from "../../lib/prefs";
+import { autoplayVideo, expandSocial } from "../../lib/prefs";
 import { currentRules, highlightDom } from "../../lib/spotlight";
 import { Favicon } from "../library/Sidebar";
 import { feedHtmlClick, prepareHtml } from "../media/article";
@@ -28,7 +29,7 @@ import {
 } from "../media/media";
 import { ensurePlayback, playbackOf } from "../media/playback";
 import { episode, playFromList, playing } from "../media/player";
-import { columnWidth, masonryOn } from "./display";
+import { columnWidth } from "./display";
 import { EntryActions } from "./EntryActions";
 
 /** The feed's own picture (its logo or icon), from the loaded library. */
@@ -47,8 +48,8 @@ interface CardProps {
   priority?: boolean;
 }
 
-/** How a list shows its entries. */
-export type CardLayout = "list" | "audio" | "social" | "pictures" | "videos" | "notifications";
+/** How a list shows its entries: `audio` is Audio's list, `audio-grid` its grid. */
+export type CardLayout = "list" | "audio" | "audio-grid" | "social" | "pictures" | "videos" | "notifications";
 
 /**
  * One entry in the layout's look. The virtual list keeps a row's element
@@ -76,6 +77,9 @@ export function EntryCard(props: { layout: CardLayout } & CardProps): JSX.Elemen
           </Match>
           <Match when={props.layout === "videos"}>
             <VideoTile {...props} />
+          </Match>
+          <Match when={props.layout === "audio-grid"}>
+            <AudioTile {...props} />
           </Match>
         </Switch>
       )}
@@ -431,9 +435,9 @@ function SocialCard(props: CardProps) {
 }
 
 /**
- * Pictures: the first picture, with a caption unless "pictures only"; a
- * click opens all of them full size. In masonry the picture keeps its shape;
- * in the grid it is cropped square.
+ * Pictures: the first picture in masonry, keeping its shape, without a
+ * caption (the list shows the text; ADR 0022); a click opens all of them
+ * full size.
  */
 function PictureTile(props: CardProps) {
   const media = () => imagesOf(props.entry);
@@ -445,7 +449,6 @@ function PictureTile(props: CardProps) {
   // square until then.
   const [loaded, setLoaded] = createSignal<string>();
   const ratio = () => {
-    if (!masonryOn()) return undefined;
     const first = media()[0];
     return first?.width && first.height ? `${first.width} / ${first.height}` : (loaded() ?? "1 / 1");
   };
@@ -454,7 +457,7 @@ function PictureTile(props: CardProps) {
     if (!openStream(props.entry, "pictures")) props.onOpen();
   };
   return (
-    <div class="tile-wrap" data-masonry={masonryOn() ? "" : undefined}>
+    <div class="tile-wrap" data-masonry="">
       <button
         type="button"
         class="tile picture"
@@ -462,7 +465,7 @@ function PictureTile(props: CardProps) {
         aria-label={title()}
         onClick={open}
       >
-        <span class="tile-media" style={ratio() ? { "aspect-ratio": ratio() } : undefined}>
+        <span class="tile-media" style={{ "aspect-ratio": ratio() }}>
           {/* Rare: the server lists only entries with a picture here (`with_pictures`). */}
           <Show when={thumb()} fallback={<span class="tile-empty">{t("entry.no_media")}</span>}>
             {(src) => (
@@ -486,16 +489,6 @@ function PictureTile(props: CardProps) {
             <span class="tile-badge">{images().length}</span>
           </Show>
         </span>
-        <Show when={!picturesImageOnly()}>
-          <span class="tile-caption">
-            <span class="tile-title">
-              <Spot text={title()} />
-            </span>
-            <span class="tile-meta">
-              {props.entry.feed_title} · {relativeTime(props.entry.sort_at)}
-            </span>
-          </span>
-        </Show>
       </button>
       <EntryActions entry={props.entry} variant="hover" />
     </div>
@@ -575,6 +568,83 @@ function VideoTile(props: CardProps) {
           </span>
           <span class="muted small">
             {props.entry.feed_title} · {relativeTime(props.entry.sort_at)}
+          </span>
+        </button>
+      </div>
+      <EntryActions entry={props.entry} variant="hover" />
+    </div>
+  );
+}
+
+/**
+ * Audio's grid, as in a video site: every episode in the same 16:9 frame
+ * (its own picture, else the feed's), a play button that plays it in the
+ * player, its length and how far along it is, and the title below, which
+ * opens the entry (ADR 0022).
+ */
+function AudioTile(props: CardProps) {
+  const qc = useQueryClient();
+  const [broken, setBroken] = createSignal(false);
+  const cover = () => (broken() ? undefined : (thumbnailOf(props.entry) ?? feedImageOf(qc, props.entry)));
+  const isPlaying = () => playing() && episode()?.entryId === props.entry.id;
+  // List entries don't carry their enclosures: the play button loads the
+  // entry; played / started marks come from the account.
+  void ensurePlayback();
+  const saved = () => playbackOf(props.entry.id);
+  const length = () => audioOf(props.entry)?.duration ?? saved()?.duration;
+  /** How far along a started episode is, in percent. */
+  const progress = () => {
+    const s = saved();
+    const d = length();
+    if (!s || s.completed || s.position <= 0 || !d) return undefined;
+    return `${Math.min(100, (s.position / d) * 100).toFixed(1)}%`;
+  };
+  const title = () => props.entry.title || t("entry.untitled");
+  return (
+    <div class="tile-wrap">
+      <div
+        class="tile audio"
+        classList={{ unread: !props.entry.read_at, selected: props.selected, playing: isPlaying() }}
+      >
+        <button
+          type="button"
+          class="tile-frame"
+          aria-label={isPlaying() ? t("player.pause") : t("player.play_episode")}
+          onClick={() => void playFromList(qc, props.entry)}
+        >
+          <Show when={cover()} fallback={<span class="audio-blank" aria-hidden="true" />}>
+            {(src) => (
+              <img
+                src={thumbSrc(src(), columnWidth())}
+                alt=""
+                loading={props.priority ? "eager" : "lazy"}
+                fetchpriority={props.priority ? "high" : "auto"}
+                decoding="async"
+                referrerpolicy="no-referrer"
+                onError={(e) => retryWithoutThumb(e.currentTarget, src()) || setBroken(true)}
+              />
+            )}
+          </Show>
+          <span class="audio-play" aria-hidden="true">
+            <Icon name={isPlaying() ? "pause" : "play"} filled />
+          </span>
+          <Show when={saved()?.completed}>
+            <span class="tile-played">{t("player.played")}</span>
+          </Show>
+          <Show when={length()}>{(d) => <span class="tile-badge">{clock(d())}</span>}</Show>
+          <Show when={props.entry.starred_at}>
+            <span class="tile-star">
+              <Icon name="star" size={14} filled />
+              <span class="visually-hidden">{t("entry.starred")}</span>
+            </span>
+          </Show>
+          <Show when={progress()}>
+            {(pct) => <span class="tile-progress" style={{ "--pct": pct() }} aria-hidden="true" />}
+          </Show>
+        </button>
+        <button type="button" class="tile-body" onClick={() => props.onOpen()}>
+          <span class="tile-title">
+            <Spot text={title()} />
           </span>
         </button>
       </div>

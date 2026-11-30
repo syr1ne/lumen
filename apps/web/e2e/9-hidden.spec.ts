@@ -164,6 +164,20 @@ test("the Hidden tab works like Everything: its collections, its groups, drags t
   const vault: number = (await res.json()).id;
   const entries = page.getByRole("region", { name: "Entries" });
   try {
+    // The Hidden tab goes back to the hidden feed it was left on.
+    await group(page, "Articles")
+      .getByRole("link", { name: /E2E Secrets/ })
+      .click();
+    await expect(page).toHaveURL(new RegExp(`/hidden/feed/${secrets.feed_id}$`));
+    await strip(page)
+      .getByRole("link", { name: /^Everything/ })
+      .click();
+    await expect(page).toHaveURL(/\/$/);
+    await strip(page)
+      .getByRole("link", { name: /^Hidden/ })
+      .click();
+    await expect(page).toHaveURL(new RegExp(`/hidden/feed/${secrets.feed_id}$`));
+
     await page.request.post("/api/v1/entries/state", { data: { ids: [secretEntry], starred: true } });
 
     // Hidden › Starred: the hidden feeds' starred entries, in the Hidden tab.
@@ -222,10 +236,16 @@ test("lock: the Hidden tab and its feeds are gone", async ({ page }) => {
   await page.goto("/");
   await unlockFromSidebar(page, PASSWORD);
   await expect(page).toHaveURL(/\/hidden$/);
+  // Left on a hidden feed, then locked: unlocking again starts at its All.
+  await group(page, "Articles")
+    .getByRole("link", { name: /E2E Secrets/ })
+    .click();
+  await expect(page).toHaveURL(/\/hidden\/feed\/\d+$/);
   await lock(page).click();
   await expect(page).toHaveURL(/\/$/);
   await expect(strip(page).getByRole("link", { name: /^Hidden/ })).toHaveCount(0);
   await expect(lock(page)).toHaveAccessibleName("Unlock hidden feeds");
+  expect(await page.evaluate(() => sessionStorage.getItem("lumen.tabSpots") ?? "")).not.toContain("hidden");
   await page.goto("/hidden");
   await expect(page).toHaveURL(/\/$/);
   expect((await page.request.get("/api/v1/library?include_hidden=true")).status()).toBe(403);

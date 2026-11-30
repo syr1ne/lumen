@@ -42,11 +42,13 @@ phase).
 | Manual refresh: a feed, a folder, everything (list button and `r`); re-fetch ignoring caches with the result ("3 new entries", "up to date" or the error) | ✅ | ✅ |
 | Feed settings: refresh interval, pause, full text on arrival (folders hand them down) | ✅ | ✅ |
 | Categories (ADR 0018): the six views are categories; the tab strip is Everything, the categories (order and visibility in Settings › Appearance; a hidden category is hidden everywhere), then Hidden while unlocked; choosing a feed or folder keeps the tab when it holds it (Everything holds all; ADR 0021) | ✅ | ✅ |
+| Grid or list per category ([ADR 0022](ADR/0022-grid-or-list-per-category.md)): Social, Pictures, Videos and Audio show their own layout (posts; masonry pictures; the video grid; a video-style Audio grid with play buttons, lengths and progress) or a list beside the reader like Articles; one button, remembered per category and synced; a hover effect on video and audio tiles, subtle or as a lifting card (Settings › Appearance) | | ✅ |
+| Tabs remember the feed or folder last chosen in them (category tabs and Hidden; Everything always opens on All), falling back to All when it is gone or moved; a reload stays in the open tab ([ADR 0021](ADR/0021-tabs-and-collections.md)) | | ✅ |
 | Tab × collection ([ADR 0021](ADR/0021-tabs-and-collections.md)): the tab picks the category, the sidebar's All, Starred, Read later, History and Highlights pick the collection (Starred on Articles is the starred articles, on Everything every starred entry; `/view/0/starred`); switching tabs keeps the collection, and a category's collections use its layout | ✅ | ✅ |
 | Sidebar category groups: collapsible, with unread counts, holding the category's folders and feeds; Everything lists every group under its header, a category tab only its own folders and feeds (the tab names it, so no header); expand / collapse all and New folder on every tab | | ✅ |
 | Folders belong to one category and hold only its feeds (subfolders inherit; enforced by the database, 422 otherwise); changing a feed's category moves it out of a folder of another; a top folder's category change takes its feeds along | ✅ | ✅ |
 | Hidden feeds and folders (ADR 0018): Hide / Unhide from the menu or the add-feed window; left out of every answer (lists, counts, search, notifications and push, export, offline cache) until the session unlocks them with the account password or a separate one; the Hidden tab lists them by category, in each category's layout, with its own All, Starred, Read later, History and Highlights and drags that keep things hidden (ADR 0021); the lock is in the sidebar's foot, on the accent colour while unlocked; locks after 10 minutes idle, on Lock, sign-out or a restart | ✅ | ✅ |
-| Folder icon and colour; the folder's own entry order and Pictures layout (for its subfolders and feeds too) | ✅ | ✅ |
+| Folder icon and colour; the folder's own entry order (for its subfolders and feeds too) | ✅ | ✅ |
 | Feed manager: stats, filters, sorting, bulk move / view / interval / refresh / pause / unsubscribe | ✅ | ✅ |
 | Context menus (right-click, long-press, menu key) for feeds, folders and entries (open, quick look, play, flags, mark above / below, copy, go to the feed); multi-select, "Move to…"; rename in place (double-click) | | ✅ |
 | Sidebar: expand / collapse all, sort, group feeds by site, hide read feeds, hide unread counts, a foot with rules, OPML, shortcuts and the theme; feed health (failing feeds) in Settings › Library | | ✅ |
@@ -61,7 +63,7 @@ phase).
 | Timeline (keyset pages; by feed, folder, view; unread, starred, read later) | ✅ | ✅ (virtualized) |
 | Newest or oldest first (keyset cursor both ways) | ✅ | ✅ |
 | History: what you read, most recently read first (`/history`, `g h`) | ✅ | ✅ |
-| Date headers (Today, Yesterday, weekday, date); masonry or square Pictures with captions; Show more for long Social posts | | ✅ |
+| Date headers (Today, Yesterday, weekday, date); Pictures in masonry without captions; Show more for long Social posts | | ✅ |
 | Reader, read / star / read later, mark all read | ✅ | ✅ |
 | Mark above / below as read (by the timeline's `(sort_at, id)` key); mark read on scroll, hover or once shown (settings) | ✅ | ✅ |
 | Undo (toast button and ⌘Z) for mark read, mark above / below, unsubscribe and folder delete: marks exactly the changed entries unread again | ✅ | ✅ |

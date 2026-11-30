@@ -115,6 +115,13 @@ export interface SyncState {
   base: Record<string, unknown>;
   /** Preferences changed here and not saved to the account yet. */
   pending: string[];
+  /**
+   * The document a save sent, until its answer is in. A save whose answer
+   * never came (the page closed or the network dropped meanwhile) may still
+   * have reached the account: finding these values there later means this
+   * device's own save, not another device's change.
+   */
+  sent?: Record<string, unknown>;
 }
 
 export function readSyncState(): SyncState | undefined {

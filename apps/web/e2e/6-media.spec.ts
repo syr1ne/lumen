@@ -31,9 +31,21 @@ async function follow(page: Page, path: string, view: number) {
   }).toPass({ timeout: 20_000 });
 }
 
-/** Opens the Audio view and the quiet episode in the reader. */
-async function openEpisode(page: Page) {
+/**
+ * Audio as a list (ADR 0022), where an episode opens in the reader beside
+ * it; the grid is its own spec (2-views). Put back after these tests.
+ */
+async function audioAsList(page: Page) {
   await page.goto("/view/4");
+  const toggle = page.locator(".layout-toggle");
+  await expect(toggle).toBeVisible();
+  if ((await toggle.getAttribute("aria-label")) === "Show as a list") await toggle.click();
+  await expect(toggle).toHaveAccessibleName("Show as a grid");
+}
+
+/** Opens the Audio view as a list and the quiet episode in the reader. */
+async function openEpisode(page: Page) {
+  await audioAsList(page);
   await page.getByText("Quiet hour", { exact: true }).click();
   return page.getByRole("region", { name: "Reader" });
 }
@@ -43,6 +55,17 @@ const playbackSaved = (page: Page) =>
 
 test.beforeEach(async ({ page }) => {
   await signIn(page);
+});
+
+test.afterAll(async ({ browser }) => {
+  const page = await browser.newPage();
+  await signIn(page);
+  const doc = await (await page.request.get("/api/v1/account/preferences")).json();
+  const listCategories = ((doc.prefs.listCategories ?? []) as number[]).filter((c) => c !== 4);
+  await page.request.put("/api/v1/account/preferences", {
+    data: { version: doc.version, prefs: { ...doc.prefs, listCategories } },
+  });
+  await page.close();
 });
 
 test("podcast: seek, then resume on reload and on another device", async ({ page, browser, baseURL }) => {

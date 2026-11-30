@@ -1,18 +1,18 @@
-// A folder's own display settings (Edit folder: entry order, Pictures
-// layout) win over the account's for the folder, its subfolders and the
-// feeds inside (legacy state.rs:604-620, 861-883). The list's buttons and
-// commands change the account's preference, so where a folder overrides it
-// they say so and offer to edit the folder instead.
+// A folder's own entry order (Edit folder) wins over the account's for the
+// folder, its subfolders and the feeds inside (legacy state.rs:604-620,
+// 861-883). The list's button and command change the account's preference,
+// so where a folder overrides it they say so and offer to edit the folder
+// instead. Also: how wide the list's columns are, for thumbnails.
 
 import { createSignal } from "solid-js";
 import type { Folder, Library } from "../../api/client";
 import { toast } from "../../components/Toasts";
 import { t } from "../../i18n";
-import { picturesMasonry, setPicturesMasonry, setSortOrder } from "../../lib/prefs";
+import { setSortOrder } from "../../lib/prefs";
 import { effectiveOrder, type Scope } from "../layout/state";
 import { setEditing } from "../layout/ui";
 
-type Key = "entry_order" | "pictures_layout";
+type Key = "entry_order";
 
 /** The nearest folder that sets `key` for a list (a folder, or a feed's folder). */
 export function overridingFolder(
@@ -35,15 +35,6 @@ export function overridingFolder(
   return undefined;
 }
 
-/** Masonry (true) or the square grid for a list's Pictures. */
-export function effectiveMasonry(scope: Scope, library: Library | undefined): boolean {
-  const layout = overridingFolder(library, scope, "pictures_layout")?.pictures_layout;
-  return layout === "masonry" ? true : layout === "grid" ? false : picturesMasonry();
-}
-
-/** The Pictures layout of the list on screen (the timeline keeps it current; tiles read it). */
-export const [masonryOn, setMasonryOn] = createSignal(picturesMasonry());
-
 /**
  * How wide one column of the list on screen is, in CSS pixels (a grid
  * tile, or the whole list): what tiles and cards size their thumbnails by.
@@ -63,11 +54,4 @@ export function toggleOrder(scope: Scope, library: Library | undefined): void {
   const folder = overridingFolder(library, scope, "entry_order");
   if (folder) sayFolderDecides(folder);
   else setSortOrder(effectiveOrder(scope, library) === "oldest" ? "newest" : "oldest");
-}
-
-/** Masonry / grid: the account's choice, unless a folder decides. */
-export function toggleMasonry(scope: Scope, library: Library | undefined): void {
-  const folder = overridingFolder(library, scope, "pictures_layout");
-  if (folder) sayFolderDecides(folder);
-  else setPicturesMasonry(!picturesMasonry());
 }

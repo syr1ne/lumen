@@ -225,8 +225,7 @@ export const COMMANDS = [
   { id: "timeline.shorts", label: "command.toggle_shorts", category: "timeline", keys: [] },
   { id: "timeline.sort", label: "command.toggle_sort", category: "timeline", keys: [] },
   { id: "timeline.group_date", label: "command.toggle_group_date", category: "timeline", keys: [] },
-  { id: "timeline.masonry", label: "command.toggle_masonry", category: "timeline", keys: [] },
-  { id: "timeline.images_only", label: "command.toggle_images_only", category: "timeline", keys: [] },
+  { id: "timeline.layout", label: "command.toggle_layout", category: "timeline", keys: [] },
   // Subscriptions
   { id: "sub.edit", label: "command.edit_subscription", category: "subscriptions", keys: ["e"] },
   { id: "sub.unsubscribe", label: "command.unsubscribe", category: "subscriptions", keys: ["mod+backspace"] },

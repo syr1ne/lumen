@@ -1,9 +1,9 @@
 import { describe, expect, it } from "vitest";
 import type { Library } from "../../api/client";
-import { setPicturesMasonry, setSortOrder } from "../../lib/prefs";
+import { setSortOrder } from "../../lib/prefs";
 import { effectiveOrder } from "../layout/state";
 import { refetchMessage } from "../library/actions";
-import { effectiveMasonry, overridingFolder } from "./display";
+import { overridingFolder } from "./display";
 
 const folder = (id: number, parent: number | null, extra: object = {}) => ({
   id,
@@ -27,32 +27,21 @@ const sub = (id: number, folderId: number | null) => ({
   paused: false,
 });
 const library = {
-  folders: [
-    folder(1, null, { entry_order: "oldest", pictures_layout: "grid" }),
-    folder(2, 1, { pictures_layout: "masonry" }),
-    folder(3, null),
-  ],
+  folders: [folder(1, null, { entry_order: "oldest" }), folder(2, 1), folder(3, null)],
   subscriptions: [sub(10, 2), sub(11, 3), sub(12, null)],
 } as unknown as Library;
 
 describe("folder display settings", () => {
   it("come from the nearest folder that sets them", () => {
     expect(overridingFolder(library, { kind: "folder", folderId: 2 }, "entry_order")?.id).toBe(1);
-    expect(overridingFolder(library, { kind: "folder", folderId: 2 }, "pictures_layout")?.id).toBe(2);
     expect(overridingFolder(library, { kind: "feed", feedId: 10 }, "entry_order")?.id).toBe(1);
     expect(overridingFolder(library, { kind: "feed", feedId: 11 }, "entry_order")).toBeUndefined();
     expect(overridingFolder(library, { kind: "all" }, "entry_order")).toBeUndefined();
   });
   it("win over the account's preference", () => {
     setSortOrder("newest");
-    setPicturesMasonry(true);
     expect(effectiveOrder({ kind: "feed", feedId: 10 }, library)).toBe("oldest");
     expect(effectiveOrder({ kind: "feed", feedId: 12 }, library)).toBe("newest");
-    expect(effectiveMasonry({ kind: "folder", folderId: 1 }, library)).toBe(false);
-    expect(effectiveMasonry({ kind: "folder", folderId: 2 }, library)).toBe(true);
-    setPicturesMasonry(false);
-    expect(effectiveMasonry({ kind: "folder", folderId: 3 }, library)).toBe(false);
-    expect(effectiveMasonry({ kind: "folder", folderId: 2 }, library)).toBe(true);
   });
 });
 

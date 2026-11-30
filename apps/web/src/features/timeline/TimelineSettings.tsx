@@ -10,8 +10,6 @@ import {
   markReadOnHover,
   markReadOnRender,
   markReadOnScroll,
-  picturesImageOnly,
-  picturesMasonry,
   type SortOrder,
   setExpandSocial,
   setGroupByDate,
@@ -19,10 +17,11 @@ import {
   setMarkReadOnHover,
   setMarkReadOnRender,
   setMarkReadOnScroll,
-  setPicturesImageOnly,
-  setPicturesMasonry,
   setSortOrder,
+  setTileHover,
   sortOrder,
+  type TileHover,
+  tileHover,
 } from "../../lib/prefs";
 import { Choice, SwitchRow } from "../settings/controls";
 
@@ -73,11 +72,15 @@ export function TimelineSettings() {
         />
       </Show>
       <SwitchRow label={t("timeline.expand_social")} checked={expandSocial()} onChange={setExpandSocial} />
-      <SwitchRow label={t("timeline.masonry")} checked={picturesMasonry()} onChange={setPicturesMasonry} />
-      <SwitchRow
-        label={t("timeline.images_only")}
-        checked={picturesImageOnly()}
-        onChange={setPicturesImageOnly}
+      <Choice<TileHover>
+        label={t("timeline.tile_hover")}
+        hint={t("timeline.tile_hover_hint")}
+        value={tileHover()}
+        onChange={setTileHover}
+        options={[
+          { value: "subtle", label: t("timeline.tile_hover_subtle") },
+          { value: "card", label: t("timeline.tile_hover_card") },
+        ]}
       />
     </>
   );

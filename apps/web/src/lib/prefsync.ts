@@ -76,8 +76,13 @@ export function mergeServer(
     };
   }
   // A change made here survives when the account still has the value this
-  // device last saw for it; when another device changed it too, theirs wins.
-  const kept = state.pending.filter((k) => sameJson(server.prefs[k], state.base[k]));
+  // device last saw for it, or the one it last sent (a save whose answer was
+  // lost: its own); when another device changed it too, theirs wins.
+  const sent = state.sent;
+  const kept = state.pending.filter(
+    (k) =>
+      sameJson(server.prefs[k], state.base[k]) || (sent !== undefined && sameJson(server.prefs[k], sent[k])),
+  );
   const next: Prefs = { ...server.prefs };
   for (const k of kept) {
     if (k in local) next[k] = local[k];
@@ -154,6 +159,9 @@ async function round(pull: boolean): Promise<void> {
     }
     if (state.pending.length === 0) return;
     const sent = documentToSave(state, syncedPrefs());
+    // Kept until the answer is in (SyncState `sent`).
+    state = { ...state, sent };
+    writeSyncState(state);
     try {
       const saved = await unwrap(
         api.PUT("/api/v1/account/preferences", { body: { prefs: sent, version: state.version } }),

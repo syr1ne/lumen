@@ -59,6 +59,10 @@ const PATHS = {
   // Timeline (batch B2): history, masonry, sort newest / oldest first.
   history: "M4 12a8 8 0 1 0 2.3-5.7M4 4v4h4M12 8v4l3 2",
   masonry: "M4 4h7v9H4zM13 4h7v5h-7zM4 15h7v5H4zM13 11h7v9h-7z",
+  /** Four tiles: a grid of cards (Videos, Audio). */
+  grid: "M4 4h7v7H4zM13 4h7v7h-7zM4 13h7v7H4zM13 13h7v7h-7z",
+  /** Rows with a mark each: a list. */
+  list: "M9 6h11M9 12h11M9 18h11M4.5 6h.01M4.5 12h.01M4.5 18h.01",
   "sort-down": "M7 4v16M3 16l4 4 4-4M14 6h7M14 11h5M14 16h3",
   "sort-up": "M7 20V4M3 8l4-4 4 4M14 6h3M14 11h5M14 16h7",
   // Accounts and admin (batch B8).

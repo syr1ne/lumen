@@ -1,0 +1,61 @@
+# ADR 0022: Grid or list, per category
+
+- Status: accepted
+- Date: 2026-11-29
+- Builds on: [ADR 0018](0018-categories-and-hidden-feeds.md) (categories),
+  [ADR 0005](0005-views-and-media.md) (views and media)
+
+## Context
+
+Social, Pictures and Videos had one layout each (posts, a picture grid, a
+video grid, all filling the area with no reader column); Audio was a list
+of episodes. Pictures had a masonry button, a square-grid alternative (an
+account setting and a folder setting) and a "pictures only" switch to hide
+the captions. The owner asked (2026-11-29) for a single grid or list choice
+on every one of these categories instead, a YouTube-like grid for Audio,
+and a hover effect on video tiles.
+
+## Decision
+
+- **One button.** In Social, Pictures, Videos and Audio (a category, a
+  feed or folder of one, or a collection within it) the list's toolbar has
+  a button where the masonry one was: "Show as a list", or "Show as a
+  grid" ("Show as posts" for Social). Its icon shows what a click shows.
+  The `timeline.layout` command does the same; Articles and Notifications
+  have no other layout.
+- **The grid** is each category's own layout, as before, filling the area
+  (entries open in quick look over it): Social's posts, Pictures in
+  masonry without captions (each picture keeps its shape), the Videos
+  grid, and Audio's new grid.
+- **Audio's grid**, as on a video site: every episode in the same 16:9
+  frame (its own picture, else the feed's, else a tint of the accent
+  colour), a square play button that plays it in the player (the accent
+  colour on hover and while it plays), its length, "Played" when finished,
+  a bar for how far along a started one is, and the title below, which
+  opens the entry. The grid is Audio's default.
+- **The list** is the Articles layout: rows with the text and a
+  thumbnail, beside the reader. Audio's list keeps its play covers and
+  episode status. Pictures' list still lists only entries with a picture.
+- **Hover** on video and audio tiles: the picture leans in a little and
+  dims a touch, the play mark comes forward, an accent line runs along
+  the foot and the title brightens. No leaning in with Reduce motion (the
+  app's or the system's).
+- **Or as cards** (Settings › Appearance › Lists › Grid tiles: Subtle,
+  the default, or Card; synced as `tileHover`): each video and audio tile
+  is a box, picture and title together, that lifts a few pixels under the
+  pointer or keyboard focus with a soft shadow and an accent edge, its
+  hover buttons with it. It replaces the subtle effect; no lift with
+  Reduce motion.
+- **Remembered per category, synced:** the `listCategories` preference
+  (the categories shown as a list), saved to the account like the others.
+- **Removed:** the square Pictures grid (Settings › Appearance and Edit
+  folder's Pictures layout), the "pictures only" switch and the masonry
+  command. The server keeps `folders.pictures_layout`; the client no longer
+  reads or writes it.
+
+## Consequences
+
+- Audio opens as a grid: an episode opens in quick look over it, with the
+  same show notes, transcript and player buttons as the reader.
+- A folder that had chosen the square grid now shows masonry like any
+  other.

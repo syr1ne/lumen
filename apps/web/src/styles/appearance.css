@@ -69,7 +69,8 @@
 :root[data-no-dim-read] .entry-row:not(.unread) .entry-summary {
   color: var(--muted);
 }
-:root[data-no-dim-read] .tile.video:not(.unread) .tile-title {
+:root[data-no-dim-read] .tile.video:not(.unread) .tile-title,
+:root[data-no-dim-read] .tile.audio:not(.unread) .tile-title {
   color: var(--fg);
 }
 :root[data-no-thumbs] .entry-thumb {

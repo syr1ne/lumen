@@ -1,6 +1,14 @@
 import { describe, expect, it } from "vitest";
 import type { Library } from "../../api/client";
-import { CATEGORY, collectionPath, stepTab, stripTabs, tabPath } from "./categories";
+import {
+  CATEGORY,
+  collectionPath,
+  setShowsAsList,
+  showsAsList,
+  stepTab,
+  stripTabs,
+  tabPath,
+} from "./categories";
 import { isWideScope, listFilter, parseScope, scopeMarkRead, scopePath, scopeView, tabOf } from "./state";
 
 const sub = (id: number, folder: number | null, view: number, hidden = false) => ({
@@ -179,13 +187,25 @@ describe("scopes and tabs", () => {
     expect(listFilter({ kind: "starred" }, library, "", false).pictures).toBeUndefined();
   });
 
-  it("Social, Pictures and Videos lists take the whole area", () => {
+  it("Social, Pictures, Videos and Audio take the whole area, unless shown as a list", () => {
     expect(isWideScope({ kind: "view", view: CATEGORY.social }, library)).toBe(true);
     expect(isWideScope({ kind: "view", view: CATEGORY.pictures }, library)).toBe(true);
     expect(isWideScope({ kind: "folder", folderId: 3 }, library)).toBe(true);
     expect(isWideScope({ kind: "feed", feedId: 12, hidden: true }, library)).toBe(true);
-    expect(isWideScope({ kind: "feed", feedId: 10 }, library)).toBe(false);
+    // Audio's grid too (ADR 0022); Articles never.
+    expect(isWideScope({ kind: "feed", feedId: 10 }, library)).toBe(true);
+    expect(isWideScope({ kind: "view", view: CATEGORY.articles }, library)).toBe(false);
     expect(isWideScope({ kind: "all" }, library)).toBe(false);
+    // Shown as a list: the reader beside it, as in Articles.
+    setShowsAsList(CATEGORY.pictures, true);
+    expect(isWideScope({ kind: "view", view: CATEGORY.pictures }, library)).toBe(false);
+    expect(isWideScope({ kind: "feed", feedId: 12, hidden: true }, library)).toBe(false);
+    expect(isWideScope({ kind: "view", view: CATEGORY.videos }, library)).toBe(true);
+    setShowsAsList(CATEGORY.pictures, false);
+    expect(isWideScope({ kind: "view", view: CATEGORY.pictures }, library)).toBe(true);
+    // Articles has no other layout to leave.
+    setShowsAsList(CATEGORY.articles, true);
+    expect(showsAsList(CATEGORY.articles)).toBe(false);
     // Starred videos show as videos; every starred entry as a list.
     expect(isWideScope({ kind: "starred", view: CATEGORY.videos }, library)).toBe(true);
     expect(isWideScope({ kind: "starred" }, library)).toBe(false);

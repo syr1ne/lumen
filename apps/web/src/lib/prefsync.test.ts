@@ -62,6 +62,35 @@ describe("merge", () => {
     expect(r.push).toBe(true);
   });
 
+  it("knows its own save whose answer was lost (the page closed while saving)", () => {
+    // Sent [3]; the page closed before the answer; then changed back to [].
+    const before = state({
+      version: 2,
+      base: { listCategories: [] },
+      pending: ["listCategories"],
+      sent: { listCategories: [3] },
+    });
+    // The account has [3]: this device's own save, so the newer [] stays.
+    const r = mergeServer(before, 1, { prefs: { listCategories: [3] }, version: 3 }, { listCategories: [] });
+    expect(r.local).toEqual({ listCategories: [] });
+    expect(r.push).toBe(true);
+    expect(r.state).toEqual({
+      user: 1,
+      version: 3,
+      base: { listCategories: [3] },
+      pending: ["listCategories"],
+    });
+    // Another device's value (neither seen nor sent here) still wins.
+    const other = mergeServer(
+      before,
+      1,
+      { prefs: { listCategories: [5] }, version: 3 },
+      { listCategories: [] },
+    );
+    expect(other.local).toEqual({ listCategories: [5] });
+    expect(other.state.pending).toEqual([]);
+  });
+
   it("keeps a removal made here", () => {
     const r = mergeServer(
       state({ base: { accent: "blue" }, pending: ["accent"] }),

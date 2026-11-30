@@ -69,6 +69,23 @@ pictures.
   and shows only on Everything). The Highlights view's feed filter lists
   that category's feeds.
 
+### Tabs remember where they were left
+
+The owner asked (2026-11-28) for each tab to come back where it was left:
+
+- A category tab, and the Hidden tab, remember the feed or folder last
+  chosen in them; choosing the tab again opens it. Its All (the sidebar's
+  All, or clicking the tab already open) forgets it. Everything always
+  opens on All, and the collections don't change what is remembered (an
+  open collection still carries over to the next tab, as above).
+- A remembered feed or folder that is gone, hidden, shown again or now in
+  another category isn't opened: the tab opens on All.
+- The open tab is kept too, so a reload stays in it instead of falling
+  back to Everything.
+- Both live in sessionStorage (`features/layout/memory.ts`): this browser
+  tab only, kept across a reload, never synced. The Hidden tab's is
+  forgotten when hidden feeds lock.
+
 ### The Hidden tab works like Everything
 
 The owner asked (2026-11-28) for the Hidden tab to behave as Everything

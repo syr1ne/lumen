@@ -14,14 +14,8 @@ import { showUnreadCounts } from "../../lib/prefs";
 import type { Command } from "../commands/commands";
 import { hiddenUnlocked } from "../hidden/lock";
 import { allUnread, hiddenLibrary } from "../library/tree";
-import {
-  CATEGORY_ICONS,
-  CATEGORY_KEYS,
-  type Collection,
-  type Tab,
-  tabPath,
-  visibleCategories,
-} from "./categories";
+import { CATEGORY_ICONS, CATEGORY_KEYS, type Tab, visibleCategories } from "./categories";
+import { tabTarget } from "./memory";
 import { collectionOf, type ReaderState } from "./state";
 import { setDrawerOpen } from "./ui";
 
@@ -54,13 +48,13 @@ export function BrandCell() {
 
 /**
  * One tab of the strip; active while its list (or a feed, folder or
- * collection in it) is open. It keeps the sidebar's collection: from
- * Starred on Articles, Videos leads to starred videos.
+ * collection in it) is open. Where it leads is memory.ts `tabTarget`: the
+ * open collection, else the feed or folder the tab was left on, else All.
  */
 function TabCell(props: {
   tab: Tab;
   active: Tab;
-  collection: Collection | undefined;
+  href: string;
   index: number;
   icon: IconName;
   label: string;
@@ -69,7 +63,7 @@ function TabCell(props: {
   const current = () => props.active === props.tab;
   return (
     <A
-      href={tabPath(props.tab, props.collection)}
+      href={props.href}
       class="cell"
       activeClass="route-current"
       end
@@ -106,14 +100,20 @@ export function TabStrip(props: { state: ReaderState }) {
     hiddenUnlocked() && full.data ? allUnread(hiddenLibrary(full.data)).total : 0,
   );
   const categories = () => visibleCategories();
-  const collection = () => collectionOf(props.state.scope());
+  const target = (tab: Tab) =>
+    tabTarget(tab, {
+      current: props.state.tab(),
+      collection: collectionOf(props.state.scope()),
+      library: full.data,
+      unlocked: hiddenUnlocked(),
+    });
   return (
     <nav class="view-strip" aria-label={t("nav.tabs")} ref={scrollHints}>
       <ScrollHint side="start" />
       <TabCell
         tab="all"
         active={props.state.tab()}
-        collection={collection()}
+        href={target("all")}
         index={0}
         icon="all"
         label={t("nav.everything")}
@@ -124,7 +124,7 @@ export function TabStrip(props: { state: ReaderState }) {
           <TabCell
             tab={category}
             active={props.state.tab()}
-            collection={collection()}
+            href={target(category)}
             index={i() + 1}
             icon={CATEGORY_ICONS[category] ?? "article"}
             label={t(CATEGORY_KEYS[category] ?? "category.articles")}
@@ -137,7 +137,7 @@ export function TabStrip(props: { state: ReaderState }) {
         <TabCell
           tab="hidden"
           active={props.state.tab()}
-          collection={collectionOf(props.state.scope())}
+          href={target("hidden")}
           index={categories().length + 1}
           icon="eye-off"
           label={t("hidden.tab")}

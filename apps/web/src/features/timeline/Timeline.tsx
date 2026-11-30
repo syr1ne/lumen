@@ -31,7 +31,6 @@ import {
   markReadOnHover,
   markReadOnRender,
   markReadOnScroll,
-  picturesImageOnly,
   setShowShorts,
   setUnreadOnly,
   showShorts,
@@ -39,7 +38,7 @@ import {
   welcomeDone,
 } from "../../lib/prefs";
 import type { TimelineHandle } from "../commands/commands";
-import { CATEGORY } from "../layout/categories";
+import { CATEGORY, hasOwnLayout, setShowsAsList, showsAsList } from "../layout/categories";
 import {
   effectiveOrder,
   isCollection,
@@ -56,7 +55,7 @@ import { isShort } from "../media/media";
 import { setQuickLook } from "../reader/peek";
 import { markAll, markRelative } from "./actions";
 import { type CardLayout, EntryCard } from "./Cards";
-import { effectiveMasonry, setColumnWidth, setMasonryOn, toggleMasonry, toggleOrder } from "./display";
+import { setColumnWidth, toggleOrder } from "./display";
 import { type EntryMenuContext, entryMenu } from "./entryMenu";
 import { entriesToMark, newCount, type Placed, sameDay, type TimelineItem, timelineItems } from "./grouping";
 import { rowMeasurer } from "./measure";
@@ -66,7 +65,13 @@ const WelcomePanel = lazy(() => import("../layout/Welcome").then((m) => ({ defau
 
 type Layout = CardLayout;
 
+/**
+ * How a category's list looks: its own layout (Social's posts, the Pictures,
+ * Videos and Audio grids), or, when the person chose the list for it, rows
+ * as in Articles (Audio's keep their play cover; ADR 0022).
+ */
 function layoutFor(view: number): Layout {
+  if (showsAsList(view)) return view === CATEGORY.audio ? "audio" : "list";
   switch (view) {
     case CATEGORY.social:
       return "social";
@@ -75,7 +80,7 @@ function layoutFor(view: number): Layout {
     case CATEGORY.videos:
       return "videos";
     case CATEGORY.audio:
-      return "audio";
+      return "audio-grid";
     case CATEGORY.notifications:
       return "notifications";
     default:
@@ -89,12 +94,10 @@ function layoutFor(view: number): Layout {
  */
 function columnsFor(layout: Layout, width: number): number {
   if (layout === "pictures") return Math.max(2, Math.floor(width / 200));
-  if (layout === "videos") return Math.max(1, Math.floor(width / 260));
+  if (layout === "videos" || layout === "audio-grid") return Math.max(1, Math.floor(width / 260));
   return 1;
 }
 
-/** A picture tile's caption (title and source), in pixels. */
-const CAPTION = 52;
 const HEADER = 40;
 
 export function Timeline(props: {
@@ -120,7 +123,9 @@ export function Timeline(props: {
     getNextPageParam: (last) => last.next_cursor ?? undefined,
   }));
   const scope = () => props.state.scope();
-  const layout = createMemo(() => layoutFor(scopeView(scope(), library.data)));
+  /** The category whose layout the list uses (a feed's or folder's own too). */
+  const view = createMemo(() => scopeView(scope(), library.data));
+  const layout = createMemo(() => layoutFor(view()));
   /** Social, Pictures and Videos fill the area beside the sidebar: entries open over the list. */
   const wide = createMemo(() => isWideScope(scope(), library.data));
   const openEntry = (id: number) => (wide() ? setQuickLook(id) : props.state.open(id));
@@ -158,20 +163,20 @@ export function Timeline(props: {
     onCleanup(() => observer.disconnect());
   });
   const lanes = createMemo(() => columnsFor(layout(), width()));
-  // The folder's own layout and order win over the account's (Edit folder).
-  const masonryNow = () => effectiveMasonry(scope(), library.data);
-  createEffect(() => setMasonryOn(masonryNow()));
   createEffect(() => setColumnWidth(width() / lanes()));
+  // The folder's own order wins over the account's (Edit folder).
   const oldest = () => effectiveOrder(scope(), library.data) === "oldest";
-  const masonry = () => layout() === "pictures" && masonryNow();
-  /** Tiles all the same size (no measuring): videos, and pictures in the square grid. */
-  const fixedGrid = () => layout() === "videos" || (layout() === "pictures" && !masonryNow());
+  /** Pictures keep their shapes (masonry; each tile is measured). */
+  const masonry = () => layout() === "pictures";
+  /** Tiles all the same size (no measuring): the Videos and Audio grids. */
+  const fixedGrid = () => layout() === "videos" || layout() === "audio-grid";
   const rowHeight = () => {
     const column = width() / lanes();
     switch (layout()) {
       case "pictures":
-        return column + (picturesImageOnly() ? 0 : CAPTION);
+        return column;
       case "videos":
+      case "audio-grid":
         return (column * 9) / 16 + 64;
       case "social":
         return 160;
@@ -181,6 +186,21 @@ export function Timeline(props: {
         return 88;
     }
   };
+  /** The layout toggle: what a click switches to. */
+  const layoutLabel = () =>
+    !showsAsList(view())
+      ? t("timeline.show_list")
+      : view() === CATEGORY.social
+        ? t("timeline.show_posts")
+        : t("timeline.show_grid");
+  const layoutIcon = () =>
+    !showsAsList(view())
+      ? "list"
+      : view() === CATEGORY.social
+        ? "social"
+        : view() === CATEGORY.pictures
+          ? "masonry"
+          : "grid";
   const virtual = createVirtualizer({
     get count() {
       return items().length;
@@ -208,9 +228,7 @@ export function Timeline(props: {
   createEffect(on(items, remeasureRows, { defer: true }));
   // Grid tiles are sized from the pane: start over when a size input really
   // changes (memos, so a library refetch with the same values does nothing).
-  const sizeInputs = createMemo(() =>
-    [lanes(), layout(), width(), masonryNow(), picturesImageOnly(), grouped()].join("|"),
-  );
+  const sizeInputs = createMemo(() => [lanes(), layout(), width(), grouped()].join("|"));
   createEffect(
     on(
       sizeInputs,
@@ -354,7 +372,7 @@ export function Timeline(props: {
     qc,
     open: openEntry,
     goToFeed: (e) => navigate(`${isHiddenScope(scope()) ? "/hidden" : ""}/feed/${e.feed_id}?entry=${e.id}`),
-    audio: layout() === "audio",
+    audio: layout() === "audio" || layout() === "audio-grid",
     markRelative: collection()
       ? undefined
       : (id, above) => void markRelative(context(), id, above).catch(toastError),
@@ -413,16 +431,16 @@ export function Timeline(props: {
             {t("timeline.show_shorts")}
           </button>
         </Show>
-        <Show when={layout() === "pictures"}>
+        {/* Grid or list (ADR 0022): the icon and name say what a click shows. */}
+        <Show when={hasOwnLayout(view())}>
           <button
             type="button"
-            class="icon-button"
-            aria-pressed={masonryNow()}
-            aria-label={t("timeline.masonry")}
-            title={t("timeline.masonry")}
-            onClick={() => toggleMasonry(scope(), library.data)}
+            class="icon-button layout-toggle"
+            aria-label={layoutLabel()}
+            title={layoutLabel()}
+            onClick={() => setShowsAsList(view(), !showsAsList(view()))}
           >
-            <Icon name="masonry" />
+            <Icon name={layoutIcon()} />
           </button>
         </Show>
         <Show when={!props.state.query() && !collection()}>

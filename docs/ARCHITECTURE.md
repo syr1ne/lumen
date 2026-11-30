@@ -55,7 +55,8 @@ One Cargo workspace, five crates, layered so each knows only the ones below:
   scheduler combines every subscriber's wishes (below). Migration 0015 adds
   how a folder's timeline looks: `entry_order` (newest / oldest) and
   `pictures_layout` (masonry / grid); the client takes the nearest
-  folder's value, else the account's preference.
+  folder's entry order, else the account's preference (it no longer uses
+  `pictures_layout`: Pictures are always masonry, ADR 0022).
 - **Hidden feeds** (migration 0017, ADR 0018). `subscriptions.hidden` and
   `folders.hidden`; a hidden folder hides everything inside it
   (`hidden_folders(uid)`, `hidden_feeds(uid)`). See "Hidden feeds" below.
@@ -463,7 +464,9 @@ gzip. It is the only UI: browsers load it from the server
     `resync` and when back online the client loads the account document and
     merges it per key against the last document it saw: the account wins,
     except for keys only this device changed, which it then saves with the
-    version (on 409 it loads, merges and retries). The first device to sync
+    version (on 409 it loads, merges and retries). A save keeps what it sent until
+    its answer is in, so one whose answer was lost (the page closed while
+    saving) is still known as this device's own, not another device's change. The first device to sync
     an account without a document seeds it, unless what it holds is another
     account's (then the new account starts from the defaults).
   - **Appearance** is CSS custom properties and data attributes on
@@ -484,7 +487,10 @@ gzip. It is the only UI: browsers load it from the server
   picks the category and the sidebar's All, Starred, Read later, History
   and Highlights the collection (ADR 0021): `scopeFilter` sends `view`
   with `starred`, `read_later` or `history`, the Highlights view sends it
-  to `GET /highlights`, and a tab's link keeps the collection open.
+  to `GET /highlights`, and a tab's link keeps the collection open. Else a
+  tab's link opens the feed or folder it was left on (`features/layout/memory.ts`,
+  sessionStorage, checked against the library; All when gone), and the open
+  tab is kept there too so a reload stays in it.
 - **Hidden feeds** (`features/hidden/`): `useLibrary()` leaves them out
   (only the Hidden tab uses `useFullLibrary()`), the page locks after ten
   minutes without input and pings the server while someone is active, a
@@ -498,11 +504,14 @@ gzip. It is the only UI: browsers load it from the server
   - three panes on wide screens
   - sidebar plus one pane below 1100 px (or the "wide" layout)
   - one pane on phones, with the sidebar as a drawer
-  - Social, Pictures and Videos (a category, or a feed or folder of one)
-    have no reader column: the list fills the area (Social as one centred
-    column of posts, as in Folo), pictures open the lightbox, videos play
-    in it, and the full entry opens in quick look over the list
-    (`styles/categories.css`, `styles/timeline.css`). The Pictures layout
+  - Social, Pictures, Videos and Audio (a category, or a feed or folder of
+    one) in their own layout have no reader column: the list fills the
+    area (Social as one centred column of posts, as in Folo; masonry
+    pictures; the video and audio grids), pictures open the lightbox,
+    videos play in it, and the full entry opens in quick look over the list
+    (`styles/categories.css`, `styles/timeline.css`). Each can show as a
+    list beside the reader instead (ADR 0022: `showsAsList`,
+    `features/layout/categories.ts`; the `listCategories` preference). The Pictures layout
     asks for `with_pictures`, so it lists only entries with a picture (an
     image, or a video's poster), and a Pictures feed's unread count counts
     only those

@@ -15,6 +15,7 @@ import { t } from "../../i18n";
 import { type SortOrder, sortOrder, unreadOnly } from "../../lib/prefs";
 import { scopeFolderSetting } from "../library/tree";
 import { CATEGORY, CATEGORY_KEYS, type Collection, isWideCategory, type Tab } from "./categories";
+import { rememberSpot, savedTab, saveTab } from "./memory";
 
 export type Scope =
   | { kind: "all" }
@@ -228,8 +229,11 @@ export function effectiveOrder(s: Scope, library: Library | undefined): SortOrde
   return folder === "oldest" || folder === "newest" ? folder : sortOrder();
 }
 
-/** The tab shown last (kept while a feed or folder isn't known yet). */
-const [lastTab, setLastTab] = createSignal<Tab>("all");
+/**
+ * The tab shown last (kept while a feed or folder isn't known yet); at start
+ * the one this browser tab was on, so a reload stays there (memory.ts).
+ */
+const [lastTab, setLastTab] = createSignal<Tab>(savedTab() ?? "all");
 
 /** The strip's active tab (new folders go into its category). */
 export const currentTab = lastTab;
@@ -284,7 +288,16 @@ export function useReaderState() {
   const ownTab = createMemo(() => tabOf(scope(), library.data, untrack(lastTab)));
   createEffect(() => {
     const own = ownTab();
-    if (own !== undefined) setLastTab(own);
+    if (own === undefined) return;
+    setLastTab(own);
+    saveTab(own);
+    // What the tab is left on (memory.ts): a feed or folder chosen in it,
+    // or its All; the collections change nothing, Everything keeps nothing.
+    // (Followed too: another feed of the same tab is a change.)
+    const s = scope();
+    if (s.kind === "feed") rememberSpot(own, { kind: "feed", id: s.feedId });
+    else if (s.kind === "folder") rememberSpot(own, { kind: "folder", id: s.folderId });
+    else if (s.kind === "view" || s.kind === "hidden") rememberSpot(own, undefined);
   });
   /** The strip's active tab, which also decides what the sidebar lists. */
   const tab = createMemo<Tab>(() => ownTab() ?? lastTab());
