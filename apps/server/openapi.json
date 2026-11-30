@@ -1320,6 +1320,15 @@
             }
           },
           {
+            "name": "inline_html",
+            "in": "query",
+            "description": "Fill in `inline_html`, the content of Social-view entries, for a\nlist that shows posts whole (the Social layout). Without it,\n`inline_html` is always absent.",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          },
+          {
             "name": "unread",
             "in": "query",
             "description": "Only unread entries. Ignored while searching (`q`): a search covers\nthe whole list on screen, read or not.",
@@ -4577,7 +4586,7 @@
               "string",
               "null"
             ],
-            "description": "The content, only for subscriptions shown in the Social view (posts\nare read in the list there); otherwise absent."
+            "description": "The content, only for subscriptions shown in the Social view (posts\nare read in the list there) and, in lists, only when asked for\n(`inline_html`); otherwise absent."
           },
           "media": {
             "type": "array",

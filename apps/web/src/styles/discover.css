@@ -10,7 +10,7 @@
   justify-content: flex-start;
   width: 100%;
   min-height: var(--cell);
-  padding: 10px 14px;
+  padding: 10px 12px;
   border: 1px solid var(--line);
   text-align: start;
 }
@@ -113,7 +113,7 @@
   align-content: start;
   gap: 14px;
   min-height: 0;
-  padding: 20px;
+  padding: 12px;
   overflow-y: auto;
 }
 .discover-tools {
@@ -178,7 +178,7 @@
 .route-form {
   position: sticky;
   top: 0;
-  padding: 16px;
+  padding: 12px;
   border: 1px solid var(--line-strong);
   background: var(--surface);
   animation: rise var(--fast) var(--ease);
@@ -305,9 +305,6 @@
   }
   .route-form {
     position: static;
-  }
-  .discover-pane {
-    padding: 16px;
   }
   .discover-tools,
   .opml-tools,

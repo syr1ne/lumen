@@ -32,7 +32,7 @@
   --reading: var(--system-font);
   /* Grid cells: the hit target of every button. */
   --cell: 44px;
-  --cell-tall: 52px;
+  --cell-tall: 46px;
   --strip: 44px;
   --ease: cubic-bezier(0.2, 0.7, 0.2, 1);
   --fast: 160ms;
@@ -44,7 +44,7 @@
 @media (pointer: coarse) {
   :root {
     --cell: 48px;
-    --cell-tall: 56px;
+    --cell-tall: 50px;
   }
 }
 

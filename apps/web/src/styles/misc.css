@@ -6,14 +6,14 @@
   display: grid;
   place-items: center;
   min-height: 100%;
-  padding: 24px 16px;
+  padding: 16px;
   background: var(--bg);
 }
 .crash-card {
   width: min(560px, 100%);
   background: var(--surface);
   border: 1px solid var(--line-strong);
-  padding: 28px;
+  padding: 16px;
   animation: rise var(--slow) var(--ease) both;
 }
 .crash-card h1 {
@@ -47,7 +47,7 @@
 
 /* ── Welcome hints ────────────────────────────────────────────────────────── */
 .welcome-panel {
-  padding: 24px 20px 32px;
+  padding: 16px;
   animation: rise var(--slow) var(--ease) both;
 }
 .welcome-panel h2 {
@@ -69,7 +69,7 @@
   align-items: flex-start;
   gap: 12px;
   min-height: var(--cell-tall);
-  padding: 14px 16px;
+  padding: 10px 12px;
   border-inline-end: 1px solid var(--line);
   border-bottom: 1px solid var(--line);
   color: var(--fg);
@@ -195,7 +195,7 @@
   align-items: center;
   gap: 10px;
   min-height: 36px;
-  padding: 0 14px;
+  padding: 0 12px;
   border: 1px solid var(--line-strong);
   background: var(--surface);
   color: var(--muted);
@@ -293,7 +293,7 @@
 .entry-row.compact {
   align-items: center;
   gap: 12px;
-  padding-block: 10px;
+  padding-block: 8px;
 }
 .entry-row.compact .entry-dot {
   margin-top: 0;
@@ -353,15 +353,6 @@
   height: 24px;
   background: rgb(0 0 0 / 0.62);
   color: var(--star);
-}
-.tile-preview {
-  position: absolute;
-  inset: 0;
-  width: 100%;
-  height: 100%;
-  object-fit: cover;
-  background: #000;
-  animation: fade var(--fast) var(--ease);
 }
 .social-video {
   display: block;

@@ -49,7 +49,8 @@ pub struct EntrySummary {
     pub author_avatar: Option<String>,
     pub summary: Option<String>,
     /// The content, only for subscriptions shown in the Social view (posts
-    /// are read in the list there); otherwise absent.
+    /// are read in the list there) and, in lists, only when asked for
+    /// (`inline_html`); otherwise absent.
     pub inline_html: Option<String>,
     pub published_at: Option<DateTime<Utc>>,
     /// Timeline position; also the pagination cursor with `id`.
@@ -130,6 +131,9 @@ pub struct EntryQuery {
     pub hidden: HiddenFeeds,
     /// Only entries with a picture to show: the Pictures layout.
     pub with_pictures: bool,
+    /// Fill in `inline_html` (Social-view rows' content), for a list that
+    /// shows posts whole; otherwise it is left out.
+    pub inline_html: bool,
 }
 
 /// Which state flags to change; `None` leaves a flag as it is.
@@ -357,12 +361,25 @@ impl SearchPlan {
     }
 }
 
-const SUMMARY_COLUMNS: &str = "e.id, e.feed_id, s.id AS subscription_id,
+/// The columns of an [`EntrySummary`]. Without `inline`, `inline_html`
+/// comes back NULL, so lists that don't show posts whole never read the
+/// content (a Social post's HTML can be most of a row).
+fn push_summary_columns(qb: &mut QueryBuilder<Postgres>, inline: bool) {
+    qb.push(
+        "e.id, e.feed_id, s.id AS subscription_id,
     COALESCE(NULLIF(s.custom_title, ''), NULLIF(f.title, ''), f.url) AS feed_title,
-    e.url, e.title, e.author, e.author_url, e.author_avatar, e.summary,
-    CASE WHEN s.view_type = 1 THEN e.content_html END AS inline_html,
-    e.published_at, e.sort_at, e.media,
-    st.read_at, st.starred_at, st.read_later_at";
+    e.url, e.title, e.author, e.author_url, e.author_avatar, e.summary, ",
+    )
+    .push(if inline {
+        "CASE WHEN s.view_type = 1 THEN e.content_html END"
+    } else {
+        "NULL::TEXT"
+    })
+    .push(
+        " AS inline_html, e.published_at, e.sort_at, e.media,
+    st.read_at, st.starred_at, st.read_later_at",
+    );
+}
 
 /// The columns an [`Entry`] has beyond its summary, in one place so every
 /// query that builds one stays in step. Without `content`, the HTML columns
@@ -523,7 +540,7 @@ impl Store {
     pub async fn entries(&self, user_id: i64, q: &EntryQuery) -> StoreResult<Vec<EntrySummary>> {
         let saved = q.starred_only || q.read_later_only;
         let mut qb = QueryBuilder::new("SELECT ");
-        qb.push(SUMMARY_COLUMNS);
+        push_summary_columns(&mut qb, q.inline_html);
         from_visible(&mut qb, user_id, !saved);
         qb.push(" AND st.hidden_at IS NULL");
         if let Some(feed_id) = q.feed_id {
@@ -584,7 +601,8 @@ impl Store {
     /// One entry with its content, if the user can see it.
     pub async fn entry(&self, user_id: i64, id: i64) -> StoreResult<Entry> {
         let mut qb = QueryBuilder::new("SELECT ");
-        qb.push(SUMMARY_COLUMNS).push(detail_columns(true));
+        push_summary_columns(&mut qb, true);
+        qb.push(detail_columns(true));
         from_visible(&mut qb, user_id, false);
         qb.push(" AND e.id = ").push_bind(id);
         Ok(qb.build_query_as().fetch_one(&self.pool).await?)
@@ -796,8 +814,8 @@ impl Store {
     /// order, for the rules engine to filter further.
     pub async fn scan_entries(&self, user_id: i64, q: &ScanQuery) -> StoreResult<Vec<Entry>> {
         let mut qb = QueryBuilder::new("SELECT ");
-        qb.push(SUMMARY_COLUMNS)
-            .push(detail_columns(q.with_content));
+        push_summary_columns(&mut qb, true);
+        qb.push(detail_columns(q.with_content));
         push_scan(&mut qb, user_id, q);
         push_order(&mut qb, "e.sort_at", false, q.before);
         qb.push(" LIMIT ").push_bind(q.limit.clamp(1, 5000));
@@ -947,6 +965,7 @@ mod tests {
         store.insert_entries(feed, &[post]).await.unwrap();
         let q = EntryQuery {
             limit: 10,
+            inline_html: true,
             ..Default::default()
         };
         assert!(store.entries(u, &q).await.unwrap()[0].inline_html.is_none());
@@ -960,6 +979,16 @@ mod tests {
                 .inline_html
                 .as_deref(),
             Some("<p>Hello</p>")
+        );
+        // Only when the list asks for it.
+        let plain = EntryQuery {
+            inline_html: false,
+            ..q.clone()
+        };
+        assert!(
+            store.entries(u, &plain).await.unwrap()[0]
+                .inline_html
+                .is_none()
         );
     }
 

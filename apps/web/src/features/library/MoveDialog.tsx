@@ -150,7 +150,7 @@ export function MoveDialog() {
                 <button
                   type="button"
                   class="move-choice"
-                  style={{ "padding-inline-start": `${16 + o.depth * 18}px` }}
+                  style={{ "padding-inline-start": `${12 + o.depth * 18}px` }}
                   disabled={busy()}
                   onClick={() => void moveTo(o.id)}
                 >

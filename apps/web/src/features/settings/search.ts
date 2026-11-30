@@ -98,12 +98,7 @@ export const SETTINGS_SECTIONS: SettingsSection[] = [
   {
     tab: "appearance",
     title: "settings.playback",
-    keys: [
-      "settings.skip_back",
-      "settings.skip_forward",
-      "settings.transcript_view",
-      "settings.autoplay_video",
-    ],
+    keys: ["settings.skip_back", "settings.skip_forward", "settings.transcript_view"],
   },
   { tab: "appearance", title: "appearance.toolbar" },
   { tab: "appearance", title: "appearance.category_tabs" },

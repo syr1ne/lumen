@@ -25,7 +25,7 @@ import { dateTime, t } from "../../i18n";
 import { WAVES } from "../../lib/boxyWave";
 import { createPresence } from "../../lib/boxyWave/solid";
 import { safeUrl } from "../../lib/html";
-import { autoplayVideo, codeHighlight } from "../../lib/prefs";
+import { codeHighlight } from "../../lib/prefs";
 import { currentRules, highlightDom } from "../../lib/spotlight";
 import { type HighlightActions, Highlights } from "../highlights/Highlights";
 import { CATEGORY } from "../layout/categories";
@@ -544,7 +544,7 @@ export function EntryMedia(props: { entry: Entry; bodyHtml: string; pictures: bo
   const gallery = createMemo(() =>
     readerGallery(props.entry, props.bodyHtml, props.pictures).filter((m) => !broken().has(m.url)),
   );
-  const video = () => (bodyHasVideo(props.bodyHtml) ? undefined : videoOf(props.entry, autoplayVideo()));
+  const video = () => (bodyHasVideo(props.bodyHtml) ? undefined : videoOf(props.entry));
   const audio = () => audioOf(props.entry);
   return (
     <>
@@ -569,7 +569,6 @@ export function EntryMedia(props: { entry: Entry; bodyHtml: string; pictures: bo
               controls
               playsinline
               preload="metadata"
-              autoplay={autoplayVideo()}
               src={current.src}
               poster={current.poster ? imageSrc(current.poster) : undefined}
             />

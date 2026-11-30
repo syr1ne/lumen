@@ -12,9 +12,10 @@ import { isOwnChange, keys } from "./queries";
 import { isDesktop } from "./transport";
 
 /**
- * `lists` are only marked stale (they refetch when next shown or on focus):
- * refetching the list someone is reading would shift it under them.
- * `details` (open entries) and `library` (counts) refetch at once.
+ * `lists` are only marked stale (they refetch when next shown, or from the
+ * top on focus while scrolled to the top): refetching the list someone is
+ * reading would shift it under them. `details` (open entries) refetch at
+ * once; `library` (counts) at most once a second (`LIBRARY_EVERY_MS`).
  */
 type Target = "lists" | "details" | "library" | "highlights";
 
@@ -49,6 +50,9 @@ export function targetsFor(event: LiveEvent): Target[] {
       return ["lists", "details", "library", "highlights"];
   }
 }
+
+/** At most one library refetch per this long, however many events arrive. */
+const LIBRARY_EVERY_MS = 1000;
 
 /**
  * The entries whose open copy `entries_changed` should refetch: not the
@@ -110,6 +114,23 @@ export function connectLiveEvents(
   const pending = new Set<Target>();
   const pendingDetails = new Set<number>();
   let timer: ReturnType<typeof setTimeout> | undefined;
+  // The library query is the server's costliest: a refresh of many feeds
+  // sends an event every few hundred ms. Refetch it at most once a second,
+  // never cancelling one under way, and once more after the last event.
+  let libraryAt = 0;
+  let libraryTimer: ReturnType<typeof setTimeout> | undefined;
+  const refreshLibrary = () => {
+    const wait = Math.max(libraryAt + LIBRARY_EVERY_MS - Date.now(), 0);
+    if (wait > 0 || qc.isFetching({ queryKey: keys.library }) > 0) {
+      libraryTimer ??= setTimeout(() => {
+        libraryTimer = undefined;
+        refreshLibrary();
+      }, wait || LIBRARY_EVERY_MS);
+      return;
+    }
+    libraryAt = Date.now();
+    void qc.invalidateQueries({ queryKey: keys.library });
+  };
   const flush = () => {
     timer = undefined;
     if (pending.has("lists")) void qc.invalidateQueries({ queryKey: keys.allEntries, refetchType: "none" });
@@ -118,12 +139,15 @@ export function connectLiveEvents(
     pendingDetails.clear();
     // An entry's highlights and the Highlights view (features/highlights).
     if (pending.has("highlights")) void qc.invalidateQueries({ queryKey: ["highlights"] });
-    if (pending.has("library")) void qc.invalidateQueries({ queryKey: keys.library });
+    if (pending.has("library")) refreshLibrary();
     pending.clear();
   };
   const dispatch = (event: LiveEvent) => {
-    for (const t of targetsFor(event)) pending.add(t);
-    if (event.type === "entries_changed") for (const id of detailIds(event)) pendingDetails.add(id);
+    // This page's own change coming back: the cached lists and the sidebar
+    // counts already show it (queries.ts patchEntriesInCache).
+    const others = event.type === "entries_changed" && event.ids?.length ? detailIds(event) : undefined;
+    if (others?.length !== 0) for (const t of targetsFor(event)) pending.add(t);
+    for (const id of others ?? []) pendingDetails.add(id);
     if (event.type === "entries_added") hooks.onNewEntries?.(event.feed_id, event.count);
     if (event.type === "notify") hooks.onNotify?.(event);
     if (event.type === "feed_refreshed") for (const l of refetchListeners) l(event);
@@ -139,7 +163,8 @@ export function connectLiveEvents(
     timer ??= setTimeout(flush, 300);
   };
   const stopTimer = () => {
-    if (timer) clearTimeout(timer);
+    clearTimeout(timer);
+    clearTimeout(libraryTimer);
   };
 
   if (isDesktop()) {

@@ -6,7 +6,7 @@
   margin: 0;
   align-items: flex-end;
   min-height: 40px;
-  padding: 0 20px 8px;
+  padding: 0 12px 8px;
   border-bottom: 1px solid var(--line);
   color: var(--muted);
   font: 500 10px / 1.2 var(--mono);
@@ -31,7 +31,7 @@
 /* Audio's play button beside the text, at the top with it. */
 .virtual-space[data-fixed-rows] .row-play {
   align-self: flex-start;
-  margin-top: 14px;
+  margin-top: 10px;
 }
 /* The Videos category as a list: titles only, shorter rows; a thumbnail
    shown at its own shape keeps within them. */
@@ -144,7 +144,7 @@
 .show-more {
   justify-self: start;
   min-height: 36px;
-  padding: 0 14px;
+  padding: 0 12px;
   border: 1px solid var(--line-strong);
   background: none;
   color: var(--muted);

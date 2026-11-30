@@ -72,9 +72,10 @@ export function pictureSlides(entries: readonly EntrySummary[]): Slide[] {
 }
 
 /** Each entry's video, as slides. */
-function videoSlides(entries: readonly EntrySummary[], autoplay: boolean): Slide[] {
+function videoSlides(entries: readonly EntrySummary[]): Slide[] {
   return entries.flatMap((e) => {
-    const v = videoOf(e, autoplay);
+    // Opened from a thumbnail: the video starts playing.
+    const v = videoOf(e, true);
     if (!v) return [];
     const caption = e.title ?? undefined;
     const feed = e.feed_title;
@@ -101,10 +102,10 @@ export function slideEntry(id: number | undefined): EntrySummary | undefined {
  * Opens every picture (or video) of the list on screen, starting at
  * `entry`'s first one. Falls back to `entry` alone.
  */
-export function openStream(entry: EntrySummary, kind: "pictures" | "videos", autoplay = false): boolean {
+export function openStream(entry: EntrySummary, kind: "pictures" | "videos"): boolean {
   let list = listEntries();
   if (!list.some((e) => e.id === entry.id)) list = [entry];
-  const slides = kind === "pictures" ? pictureSlides(list) : videoSlides(list, autoplay);
+  const slides = kind === "pictures" ? pictureSlides(list) : videoSlides(list);
   const index = slides.findIndex((s) => s.entryId === entry.id);
   if (index < 0) return false;
   openLightbox(slides, index);
@@ -118,10 +119,13 @@ export function LightboxHost(props: { onOpenEntry: (id: number) => void }) {
   const qc = useQueryClient();
   const seen = (id: number) => {
     if (!markReadOnOpen()) return;
-    const known = qc
-      .getQueriesData<{ pages?: { entries: EntrySummary[] }[] }>({ queryKey: ["entries"] })
-      .flatMap(([, d]) => d?.pages?.flatMap((p) => p.entries) ?? [])
-      .find((e) => e.id === id);
+    // The list on screen has it; other cached lists only for a slide that left it.
+    const known =
+      slideEntry(id) ??
+      qc
+        .getQueriesData<{ pages?: { entries: EntrySummary[] }[] }>({ queryKey: ["entries"] })
+        .flatMap(([, d]) => d?.pages?.flatMap((p) => p.entries) ?? [])
+        .find((e) => e.id === id);
     if (known && !known.read_at) void setEntryState(qc, [id], { read: true }).catch(() => {});
   };
   return (

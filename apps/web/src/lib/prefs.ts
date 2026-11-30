@@ -272,8 +272,6 @@ export const [spotRules, setSpotRules] = pref<SpotRule[]>(
 );
 
 // Media (features/media)
-/** Videos start playing by themselves when opened. */
-export const [autoplayVideo, setAutoplayVideo] = pref("autoplayVideo", false, isBool);
 /** The podcast player's speed (1 = normal). */
 export const [playerRate, setPlayerRate] = pref("playerRate", 1, inRange(0.5, 3));
 /** The podcast player's volume, 0 to 1. */

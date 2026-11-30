@@ -3,14 +3,24 @@
 // (Pictures, Videos, Audio's grid).
 
 import { useQueryClient } from "@tanstack/solid-query";
-import { createEffect, createMemo, createSignal, type JSX, Match, onCleanup, Show, Switch } from "solid-js";
+import {
+  createEffect,
+  createMemo,
+  createSignal,
+  type JSX,
+  Match,
+  onCleanup,
+  Show,
+  Switch,
+  untrack,
+} from "solid-js";
 import type { EntrySummary, Library } from "../../api/client";
 import { keys } from "../../api/queries";
 import { Icon } from "../../components/Icon";
 import { Spot } from "../../components/Spot";
 import { dateTime, relativeTime, t } from "../../i18n";
 import { textParagraph } from "../../lib/html";
-import { autoplayVideo, expandSocial } from "../../lib/prefs";
+import { expandSocial } from "../../lib/prefs";
 import { currentRules, highlightDom } from "../../lib/spotlight";
 import { Favicon } from "../library/Sidebar";
 import { feedHtmlClick, prepareHtml } from "../media/article";
@@ -18,7 +28,6 @@ import { openLightbox, openStream } from "../media/gallery";
 import {
   audioOf,
   clock,
-  directVideoOf,
   imagesOf,
   isShort,
   retryWithoutThumb,
@@ -33,12 +42,20 @@ import { columnWidth } from "./display";
 import { EntryActions } from "./EntryActions";
 import { startMarquee, stopMarquee, tiltHandlers } from "./tilt";
 
+/** Feed id → its picture, once per loaded library (not a search per card). */
+const feedImages = new WeakMap<Library, Map<number, string>>();
+
 /** The feed's own picture (its logo or icon), from the loaded library. */
 function feedImageOf(qc: ReturnType<typeof useQueryClient>, entry: EntrySummary): string | undefined {
-  return (
-    qc.getQueryData<Library>(keys.library)?.subscriptions.find((s) => s.feed_id === entry.feed_id)?.image ??
-    undefined
-  );
+  const library = qc.getQueryData<Library>(keys.library);
+  if (!library) return undefined;
+  let images = feedImages.get(library);
+  if (!images) {
+    images = new Map();
+    for (const s of library.subscriptions) if (s.image) images.set(s.feed_id, s.image);
+    feedImages.set(library, images);
+  }
+  return images.get(entry.feed_id);
 }
 
 interface CardProps {
@@ -288,8 +305,12 @@ function SocialCard(props: CardProps) {
   const video = () => (images().length === 0 ? videoOf(props.entry) : undefined);
   const [posterBroken, setPosterBroken] = createSignal(false);
   const initial = () => (props.entry.author || props.entry.feed_title || "?").slice(0, 1).toUpperCase();
+  // Pictures in the post load as thumbnails for the column (its width when
+  // the card renders; resizing doesn't rebuild the post).
   const html = createMemo(() =>
-    prepareHtml(props.entry.inline_html ?? (props.entry.summary ? textParagraph(props.entry.summary) : "")),
+    prepareHtml(props.entry.inline_html ?? (props.entry.summary ? textParagraph(props.entry.summary) : ""), {
+      thumbWidth: untrack(columnWidth),
+    }),
   );
   // Set by hand so Spotlight can mark the post's text.
   const [text, setText] = createSignal<HTMLDivElement>();
@@ -414,7 +435,7 @@ function SocialCard(props: CardProps) {
               class="social-video tile-frame"
               aria-label={t("video.play_named", { title: props.entry.title || t("entry.untitled") })}
               onClick={() => {
-                if (!openStream(props.entry, "videos", autoplayVideo())) props.onOpen();
+                if (!openStream(props.entry, "videos")) props.onOpen();
               }}
             >
               <img
@@ -534,19 +555,6 @@ function VideoTile(props: CardProps) {
   const duration = () => videoDurationOf(props.entry);
   // A poster that fails to load is left out rather than shown broken.
   const [broken, setBroken] = createSignal(false);
-  // A video file plays silently under the pointer after a moment, when
-  // videos may start by themselves (legacy views.rs:296-308).
-  const [previewing, setPreviewing] = createSignal(false);
-  let hover: ReturnType<typeof setTimeout> | undefined;
-  const startPreview = (e: PointerEvent) => {
-    if (e.pointerType !== "mouse" || !autoplayVideo() || !directVideoOf(props.entry)) return;
-    hover = setTimeout(() => setPreviewing(true), 450);
-  };
-  const stopPreview = () => {
-    clearTimeout(hover);
-    setPreviewing(false);
-  };
-  onCleanup(() => clearTimeout(hover));
   const card = cardWrap();
   return (
     <div class="tile-wrap" {...card.props}>
@@ -559,11 +567,8 @@ function VideoTile(props: CardProps) {
           class="tile-frame"
           aria-label={t("video.play_named", { title: props.entry.title || t("entry.untitled") })}
           onClick={() => {
-            stopPreview();
-            if (!playable() || !openStream(props.entry, "videos", autoplayVideo())) props.onOpen();
+            if (!playable() || !openStream(props.entry, "videos")) props.onOpen();
           }}
-          onPointerEnter={startPreview}
-          onPointerLeave={stopPreview}
         >
           <Show when={!broken() && thumb()}>
             {(src) => (
@@ -577,9 +582,6 @@ function VideoTile(props: CardProps) {
                 onError={(e) => retryWithoutThumb(e.currentTarget, src()) || setBroken(true)}
               />
             )}
-          </Show>
-          <Show when={previewing() && directVideoOf(props.entry)}>
-            {(src) => <video class="tile-preview" src={src()} muted autoplay loop playsinline />}
           </Show>
           <span class="tile-play" aria-hidden="true">
             <Icon name="play" filled />

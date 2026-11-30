@@ -450,7 +450,7 @@ Rows: missing 1, present 62
 | Picture tile buttons: star, quick look (P) | views.rs:236-243 | **present** | Star, read later, read and quick look on tiles and rows (EntryActions.tsx); `p` | `POST /api/v1/entries/state` |
 | Blurhash placeholders while images load | views.rs:198-203, 224 | **missing** |  | not in schema (media items are untyped objects) |
 | Video card: poster, play badge, duration badge, unread dot, star flag, title, feed, time | views.rs:253-321 | **present** | Cards.tsx VideoTile: poster, play badge, duration badge (`videoDurationOf`), star flag, title, feed, time (B13) | n/a |
-| Video hover preview for direct files (`autoplay_video`, 450 ms delay) | views.rs:296-308 | **present** | Cards.tsx VideoTile: a video file plays muted under the mouse after 450 ms when "autoplay videos" is on (`directVideoOf`) (B13) | n/a |
+| Video hover preview for direct files (`autoplay_video`, 450 ms delay) | views.rs:296-308 | **dropped** | Removed with the autoplay setting: a thumbnail click plays at once, and hovering loads nothing (lu-4o1) | n/a |
 | Video thumbnail plays in the lightbox video stream; card body opens the entry | views.rs:279-295 | **present** | `VideoTile`: the poster opens the list's videos in the lightbox (`openStream`), the title opens the entry |  |
 | Social card: avatar (author, else feed image) with initial fallback, author, feed name, time, unread dot | views.rs:360-440 | **present** | Cards.tsx:97-118 |  |
 | Social: links inside posts open in a new tab instead of opening the entry | views.rs:342-358, 443 | **present** | `feedHtmlClick` (Cards.tsx:122) |  |
@@ -516,7 +516,7 @@ Rows: partial 2, present 40
 | Selection toolbar: copy the selected text | reader.rs:861-907 | **present** | reader/SelectionBar.tsx (lazy, loaded by the first selection): follows `selectionchange`, so keyboard and touch selections get it too; placed below the selection on touch screens; toasts after the clipboard accepts | client-only |
 | Selection toolbar: copy a link to the passage (`#:~:text=`) | reader.rs:950-962 | **present** | reader/SelectionBar.tsx; extras.ts `passageLink` (`start,end` for long passages) | client-only |
 | Selection toolbar: quote card (themed PNG, downloaded) | reader.rs:908-917; reader_extras.rs:475-554 | **present** | reader/quoteCard.ts (lazy; theme colours from the CSS tokens); also "Quote" copies a Markdown quote with its source | client-only |
-| Video at the top of the article (embed iframe or `<video>`), skipped when the body already embeds a video | reader.rs:440-443,526,767-786 | **present** | Reader.tsx `EntryMedia` (skipped when `bodyHasVideo`; autoplay setting) |  |
+| Video at the top of the article (embed iframe or `<video>`), skipped when the body already embeds a video | reader.rs:440-443,526,767-786 | **present** | Reader.tsx `EntryMedia` (skipped when `bodyHasVideo`; never autoplays) |  |
 | Pictures entries: gallery grid at the top, body images hidden | reader.rs:444-455,527 | **present** | reader/Article.tsx `EntryMedia`: a Pictures feed's entry shows its pictures as a grid on top and hides its text's own (media.ts `readerGallery`) (B13) | client-only |
 | Social entries: grid of the images the post body doesn't already show | reader.rs:446-451,591 | **present** | reader/Article.tsx `EntryMedia`: the pictures the text doesn't already show, as a grid (media.ts `readerGallery`) (B13) | client-only |
 | Podcast episode card: artwork with play cover, title, feed, date, duration, "Played" badge; Play / Pause / Resume / "Resume from m:ss" | reader.rs:788-836 | **present** | Reader.tsx `EpisodeCard` (artwork, duration, Played, Play / Pause / Resume / "Resume from m:ss"); title, feed and date are the article's own |  |
@@ -566,7 +566,7 @@ Rows: partial 2, present 41
 | Vimeo embed (`dnt=1`) | media.rs(lib):67-74 | **present** | media.ts `embedUrl` |  |
 | Bilibili embed | media.rs(lib):75-80 | **present** | media.ts `embedUrl` (BV and av ids) |  |
 | Video files detected by MIME type or extension (.mp4 .webm .mov .m4v .ogv), including attachments | media.rs(lib):84-137 | **present** | media.ts `isDirectVideo`, `videoOf` |  |
-| Autoplay video setting (embed `autoplay=` param, `<video autoplay>`) | media.rs(lib):51; reader.rs:770-782 | **present** | `autoplayVideo` (Settings → Appearance → Audio and video) |  |
+| Autoplay video setting (embed `autoplay=` param, `<video autoplay>`) | media.rs(lib):51; reader.rs:770-782 | **replaced** | No setting (lu-4o1): thumbnails (`openStream` videos) always autoplay; the reader and Quick Look never do |  |
 | Video poster image | media.rs(lib):106-113 | **present** | media.ts `videoOf`; Reader.tsx, Lightbox.tsx |  |
 | Videos view: poster with a play badge opens a lightbox player; browse every video in the list in the lightbox | media.rs:25-51,414-426 | **present** | Cards.tsx `VideoTile` → `openStream(…, "videos")` (media/gallery.tsx) |  |
 

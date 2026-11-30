@@ -146,7 +146,7 @@ mark.spot {
 .safe-banner p {
   align-self: center;
   margin: 0;
-  padding: 8px 14px;
+  padding: 8px 12px;
 }
 @media (max-width: 700px) {
   /* Above the phone's bottom bar. */
@@ -196,13 +196,13 @@ mark.spot {
   align-items: baseline;
   justify-content: space-between;
   gap: 12px;
-  padding: 14px 20px 10px;
+  padding: 10px 12px;
 }
 .setting-head .label {
   color: var(--muted);
 }
 .setting-hint {
-  margin: -4px 20px 10px;
+  margin: -4px 12px 10px;
   color: var(--faint);
   font-size: 12px;
 }
@@ -210,7 +210,7 @@ mark.spot {
 .section-hint,
 .custom-css-hint,
 .device-hint {
-  margin: 14px 20px;
+  margin: 12px;
 }
 .setting .value {
   font: 500 11px / 1 var(--mono);
@@ -231,7 +231,7 @@ mark.spot {
 .choice-cells > .cell {
   justify-content: flex-start;
   min-height: var(--cell);
-  padding: 10px 16px;
+  padding: 10px 12px;
   border-inline-end: 1px solid var(--line);
   border-bottom: 1px solid var(--line);
   text-align: start;
@@ -260,7 +260,7 @@ mark.spot {
   gap: 16px;
   width: 100%;
   min-height: var(--cell);
-  padding: 8px 20px;
+  padding: 8px 12px;
   border: 0;
   border-bottom: 1px solid var(--line);
   background: transparent;
@@ -350,7 +350,7 @@ mark.spot {
   cursor: pointer;
 }
 .setting-field {
-  padding: 0 20px 14px;
+  padding: 0 12px 12px;
 }
 .setting input[type="range"] {
   min-height: 0;
@@ -363,7 +363,7 @@ mark.spot {
   display: flex;
   align-items: center;
   gap: 14px;
-  padding: 0 20px 16px;
+  padding: 0 12px 12px;
 }
 .range-row .value {
   flex: none;
@@ -373,7 +373,7 @@ mark.spot {
 /* The reading preview: what the settings do, as you change them. */
 .reading-preview {
   border-top: 1px solid var(--line);
-  padding: 20px;
+  padding: 12px;
   background: var(--bg);
 }
 .reading-preview .article-body {
@@ -405,7 +405,7 @@ mark.spot {
   display: flex;
   align-items: center;
   gap: 12px;
-  padding: 0 20px;
+  padding: 0 12px;
 }
 .order-list li[data-hidden] .order-name {
   color: var(--faint);
@@ -423,7 +423,7 @@ mark.spot {
 }
 .order-list .fixed-note {
   align-self: center;
-  padding: 0 16px;
+  padding: 0 12px;
   color: var(--faint);
 }
 .rot-up {
@@ -466,12 +466,12 @@ mark.spot {
   padding: 8px;
 }
 .spot-rule .form-error {
-  padding: 8px 20px;
+  padding: 8px 12px;
   border-top: 1px solid var(--line);
 }
 .spot-preview {
   margin: 0;
-  padding: 16px 20px;
+  padding: 12px;
   border-top: 1px solid var(--line);
   color: var(--muted);
 }
@@ -490,18 +490,4 @@ mark.spot {
   border-top: 1px solid var(--line);
   font: 12.5px / 1.55 var(--mono);
   resize: vertical;
-}
-@media (max-width: 700px) {
-  .setting-head,
-  .switch-row,
-  .order-list .order-name {
-    padding-inline: 14px;
-  }
-  .setting-hint {
-    margin-inline: 14px;
-  }
-  .range-row,
-  .setting-field {
-    padding-inline: 14px;
-  }
 }

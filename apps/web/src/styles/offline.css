@@ -32,7 +32,7 @@
   align-items: center;
   gap: 10px;
   margin: 0;
-  padding: 14px 18px;
+  padding: 10px 12px;
   border-bottom: 1px solid var(--line);
 }
 .notify-state[data-state="denied"] {
@@ -40,7 +40,7 @@
 }
 .notify-triggers {
   margin: 0;
-  padding: 14px 18px 14px calc(18px + 1.2em);
+  padding: 10px 12px 10px calc(12px + 1.2em);
   border-bottom: 1px solid var(--line);
   display: grid;
   gap: 6px;

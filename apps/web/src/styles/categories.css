@@ -14,7 +14,7 @@
 /* A category's folders and feeds sit one step in, under its name, so the
    folders read as its subcategories; with no name above, they don't. */
 .category-group > .tree {
-  padding-inline-start: 18px;
+  padding-inline-start: 12px;
 }
 .category-group[data-bare] > .tree {
   padding-inline-start: 0;

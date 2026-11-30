@@ -1,13 +1,11 @@
-// Settings → Appearance → Audio and video: skip amounts, autoplay and the
-// transcript view. Synced to the account like the other preferences. Speed
+// Settings → Appearance → Audio and video: skip amounts and the transcript
+// view. Synced to the account like the other preferences. Speed
 // and volume are set in the player itself.
 
 import { t } from "../../i18n";
 import {
-  autoplayVideo,
   SKIP_BACK,
   SKIP_FORWARD,
-  setAutoplayVideo,
   setSkipBack,
   setSkipForward,
   setTranscriptMode,
@@ -16,7 +14,7 @@ import {
   type TranscriptMode,
   transcriptMode,
 } from "../../lib/prefs";
-import { Choice, SwitchRow } from "../settings/controls";
+import { Choice } from "../settings/controls";
 
 const seconds = (n: number) => t("settings.seconds", { n });
 
@@ -45,7 +43,6 @@ export default function PlaybackSettings() {
           { value: "line", label: t("transcript.current_line") },
         ]}
       />
-      <SwitchRow label={t("settings.autoplay_video")} checked={autoplayVideo()} onChange={setAutoplayVideo} />
     </section>
   );
 }

@@ -8,7 +8,6 @@ import {
   audioOf,
   bodyHasVideo,
   clock,
-  directVideoOf,
   embedUrl,
   hasTranscript,
   imageSrc,
@@ -317,9 +316,8 @@ describe("video tile details", () => {
       { kind: "video", url: "https://v.example/c.mp4", duration_secs: 95 },
     ],
   } as unknown as Parameters<typeof videoDurationOf>[0];
-  it("finds the length and a file to preview", () => {
+  it("finds the length", () => {
     expect(videoDurationOf(e)).toBe(95);
-    expect(directVideoOf(e)).toBe("https://v.example/c.mp4");
     expect(videoDurationOf({ media: [] })).toBeUndefined();
   });
 });

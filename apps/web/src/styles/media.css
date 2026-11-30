@@ -221,7 +221,7 @@
   flex: 1;
   display: flex;
   align-items: center;
-  padding-inline: 16px;
+  padding-inline: 12px;
   color: var(--muted);
 }
 .xp-body {
@@ -238,7 +238,7 @@
   align-content: center;
   justify-items: center;
   gap: 14px;
-  padding: 24px 16px max(24px, env(safe-area-inset-bottom));
+  padding: 16px 16px max(16px, env(safe-area-inset-bottom));
 }
 .xp-art {
   display: grid;
@@ -280,7 +280,7 @@
 .xp-transcript {
   min-height: 0;
   overflow: auto;
-  padding: 16px;
+  padding: 12px;
   border-inline-start: 1px solid var(--line);
 }
 .xp-transcript .transcript {
@@ -677,7 +677,7 @@
 .cue-stage {
   display: grid;
   gap: 12px;
-  padding: 16px;
+  padding: 12px;
   border: 1px solid var(--line);
 }
 .cue-stage.idle .cue-line {
@@ -749,7 +749,7 @@
   flex: none;
   display: flex;
   align-items: center;
-  padding-inline: 14px;
+  padding-inline: 12px;
   color: rgb(255 255 255 / 0.7);
   font-variant-numeric: tabular-nums;
 }

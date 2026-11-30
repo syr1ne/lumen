@@ -33,7 +33,7 @@
 }
 .settings-grid .section-hint {
   margin: 0;
-  padding: 14px 20px;
+  padding: 12px;
   border-bottom: 1px solid var(--line);
   color: var(--muted);
   font-size: 13px;
@@ -49,7 +49,7 @@
 .field-cell {
   display: grid;
   gap: 8px;
-  padding: 14px 20px;
+  padding: 12px;
   border-bottom: 1px solid var(--line);
 }
 .field-cell .label {
@@ -71,7 +71,7 @@
 .form-cells .form-error,
 .settings-grid .settings-section > .form-ok,
 .settings-grid .settings-section > .form-error {
-  padding: 12px 20px;
+  padding: 10px 12px;
   border-bottom: 1px solid var(--line);
 }
 .form-actions {
@@ -115,7 +115,7 @@
 .once-secret {
   display: grid;
   gap: 10px;
-  padding: 14px 20px;
+  padding: 12px;
   border-bottom: 1px solid var(--line);
   background: var(--accent-soft);
   animation: fade var(--slow) var(--ease);
@@ -133,7 +133,7 @@
 .once-secret-row code {
   flex: 1 1 240px;
   min-width: 0;
-  padding: 14px 16px;
+  padding: 12px;
   font: 500 13px / 1.4 var(--mono);
   overflow-wrap: anywhere;
   user-select: all;
@@ -172,7 +172,7 @@
   align-content: center;
   gap: 4px;
   min-width: 0;
-  padding: 10px 16px;
+  padding: 10px 12px;
 }
 .device-text strong,
 .user-text strong {
@@ -209,7 +209,7 @@
 .stat-cell {
   display: grid;
   gap: 6px;
-  padding: 14px 20px;
+  padding: 12px;
 }
 .stat-cell + .stat-cell {
   border-inline-start: 1px solid var(--line);
@@ -231,7 +231,7 @@
 }
 .search-cell > .icon {
   flex: none;
-  margin-inline: 16px 0;
+  margin-inline: 12px 0;
 }
 .search-cell input {
   min-height: var(--cell);
@@ -242,7 +242,7 @@
   font-family: var(--mono);
 }
 .user-empty {
-  padding: 16px 20px;
+  padding: 12px;
   color: var(--muted);
 }
 
@@ -277,14 +277,6 @@
 }
 
 @media (max-width: 700px) {
-  .settings-grid .section-hint,
-  .field-cell,
-  .once-secret,
-  .stat-cell,
-  .form-cells .form-ok,
-  .form-cells .form-error {
-    padding-inline: 14px;
-  }
   .fallback-row {
     grid-template-columns: 24px minmax(0, 1fr) 36px;
   }

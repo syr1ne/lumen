@@ -113,7 +113,7 @@ mark.hl[data-flash] {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding-inline-start: 14px;
+  padding-inline-start: 12px;
   border-bottom: 1px solid var(--line);
 }
 .hl-editor-head h2 {
@@ -182,7 +182,7 @@ mark.hl[data-flash] {
 .hl-quote {
   display: block;
   width: 100%;
-  padding: 12px 14px;
+  padding: 12px;
   border: 0;
   background: transparent;
   color: var(--fg);
@@ -200,7 +200,7 @@ mark.hl[data-flash] {
   align-items: center;
   gap: 8px;
   margin: 0;
-  padding: 0 14px 10px;
+  padding: 0 12px 10px;
 }
 .hl-item .hl-note-input {
   min-height: 40px;
@@ -256,7 +256,7 @@ mark.hl[data-flash] {
   display: grid;
   gap: 6px;
   width: 100%;
-  padding: 14px 18px;
+  padding: 10px 12px;
   border: 0;
   background: transparent;
   color: var(--fg);
@@ -298,7 +298,7 @@ mark.hl[data-flash] {
 .hl-more {
   display: flex;
   justify-content: center;
-  padding: 16px;
+  padding: 12px;
 }
 
 @media print {

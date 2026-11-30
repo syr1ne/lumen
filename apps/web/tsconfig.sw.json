@@ -5,6 +5,6 @@
     "lib": ["ES2022", "WebWorker"],
     "types": []
   },
-  "include": ["src/sw/sw.ts", "src/sw/rules.ts"],
+  "include": ["src/sw/sw.ts", "src/sw/rules.ts", "src/sw/usage.ts"],
   "exclude": []
 }

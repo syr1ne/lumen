@@ -54,6 +54,11 @@ pub struct EntryListQuery {
     /// asks for this; entries it couldn't draw are left out.
     #[serde(default)]
     pub with_pictures: bool,
+    /// Fill in `inline_html`, the content of Social-view entries, for a
+    /// list that shows posts whole (the Social layout). Without it,
+    /// `inline_html` is always absent.
+    #[serde(default)]
+    pub inline_html: bool,
     /// Only unread entries. Ignored while searching (`q`): a search covers
     /// the whole list on screen, read or not.
     #[serde(default)]
@@ -203,6 +208,7 @@ pub async fn list_entries(
         limit: limit + 1,
         hidden: hidden_scope(q.hidden_feeds),
         with_pictures: q.with_pictures,
+        inline_html: q.inline_html,
     };
     let mut entries = s.store.entries(me.id, &query).await?;
     let more = entries.len() as i64 > limit;

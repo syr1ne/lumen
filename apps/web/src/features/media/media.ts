@@ -63,11 +63,6 @@ export function videoDurationOf(e: Pick<EntrySummary, "media">): number | undefi
   return d && d > 0 ? d : undefined;
 }
 
-/** A video file of the entry the browser can play inline (for hover previews). */
-export function directVideoOf(e: Pick<EntrySummary, "media">): string | undefined {
-  return mediaOf(e).find((m) => m.kind === "video" && isDirectVideo(m.url, m.mime))?.url;
-}
-
 /** The YouTube video id in a watch, short, embed, live, `/v/` or youtu.be address. */
 export function youtubeId(url: string | null | undefined): string | undefined {
   const u = parse(url);
@@ -332,6 +327,11 @@ export function installImageFallback(doc: Document = document): void {
     (e) => {
       const img = e.target;
       if (!(img instanceof HTMLImageElement) || img.dataset.proxyRetried) return;
+      // A thumbnail in feed HTML (article.ts prepareHtml): the picture itself next.
+      if (img.dataset.thumbOf && retryWithoutThumb(img, img.dataset.thumbOf)) {
+        e.stopPropagation();
+        return;
+      }
       const src = img.currentSrc || img.src;
       if (isProxied(src)) return;
       let url: URL;

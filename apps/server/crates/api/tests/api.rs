@@ -623,6 +623,45 @@ fn enc(value: &str) -> String {
         .collect()
 }
 
+/// Social posts' content comes with a list only when it asks
+/// (`inline_html`, the Social layout); other lists stay light.
+#[sqlx::test(migrator = "lumen_store::MIGRATOR")]
+async fn lists_carry_post_content_only_when_asked(pool: sqlx::PgPool) {
+    let c = Client::new(pool);
+    let me = c.signup("me@example.com", json!({})).await.cookie.unwrap();
+    let sub = c
+        .send(
+            "POST",
+            "/api/v1/subscriptions",
+            Some(&me),
+            Some(json!({"url": "https://example.com/posts.xml", "view_type": 1})),
+        )
+        .await;
+    assert_eq!(sub.status, StatusCode::CREATED, "{:?}", sub.body);
+    let feed_id = sub.body["feed_id"].as_i64().unwrap();
+    let post = NewEntry {
+        guid: "p".into(),
+        dedupe_hash: "p".into(),
+        content_html: Some("<p>Hello</p>".into()),
+        ..Default::default()
+    };
+    c.store.insert_entries(feed_id, &[post]).await.unwrap();
+    let first = |r: &Reply| r.body["entries"][0]["inline_html"].clone();
+
+    let plain = c.send("GET", "/api/v1/entries", Some(&me), None).await;
+    assert_eq!(plain.status, StatusCode::OK);
+    assert!(first(&plain).is_null(), "{:?}", plain.body);
+    let social = c
+        .send(
+            "GET",
+            "/api/v1/entries?view=1&inline_html=true",
+            Some(&me),
+            None,
+        )
+        .await;
+    assert_eq!(first(&social), "<p>Hello</p>");
+}
+
 #[sqlx::test(migrator = "lumen_store::MIGRATOR")]
 async fn entry_search(pool: sqlx::PgPool) {
     let c = Client::new(pool);

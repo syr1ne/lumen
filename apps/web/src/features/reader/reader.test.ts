@@ -253,6 +253,21 @@ describe("reader helpers", () => {
     expect(prepareHtml('<p style="color: red">x</p>', { inlineStyles: false })).not.toContain("style=");
   });
 
+  it("loads a card's pictures as thumbnails, keeping the original for the lightbox", () => {
+    const url = "https://cdn.example/a.jpg";
+    const box = document.createElement("div");
+    box.innerHTML = prepareHtml(`<p><img src="${url}" srcset="${url} 2x"></p>`, { thumbWidth: 300 });
+    const img = box.querySelector("img");
+    expect(img?.getAttribute("src")).toMatch(/^\/api\/v1\/proxy\/image\?url=.*&w=\d+$/);
+    expect(img?.dataset.src).toBe(url);
+    expect(img?.dataset.thumbOf).toBe(url);
+    expect(img?.hasAttribute("srcset")).toBe(false);
+    expect(img?.getAttribute("decoding")).toBe("async");
+    // Without a width (the reader): the picture itself.
+    box.innerHTML = prepareHtml(`<img src="${url}">`);
+    expect(box.querySelector("img")?.getAttribute("src")).toBe(url);
+  });
+
   it("builds the folder path, outermost first, without looping", () => {
     const folders = [
       { id: 1, name: "Tech", parent_id: null },

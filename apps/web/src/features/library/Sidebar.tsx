@@ -329,7 +329,7 @@ function SiteGroupItem(props: RowProps & { group: SiteGroup }) {
           aria-label={open() ? t("folder.collapse") : t("folder.expand")}
           onClick={() => toggleGroup(props.group.key)}
         >
-          <Icon name="chevron" size={14} />
+          <Icon name="chevron" size={12} />
         </button>
         <button
           type="button"

@@ -10,7 +10,6 @@ import { Icon } from "../../components/Icon";
 import { t } from "../../i18n";
 import { boxyWave, WAVES, waveTrigger } from "../../lib/boxyWave";
 import { safeUrl } from "../../lib/html";
-import { autoplayVideo } from "../../lib/prefs";
 import { uiZoom } from "../../lib/uiZoom";
 import { focusOwnsKey } from "../reader/extras";
 import { guardLink } from "../reader/links";
@@ -427,7 +426,7 @@ export default function Lightbox(props: { onOpenEntry: (id: number) => void; onS
                     controls
                     playsinline
                     preload="metadata"
-                    autoplay={autoplayVideo()}
+                    autoplay
                   />
                 </Match>
                 <Match when={s().kind === "embed"}>

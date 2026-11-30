@@ -5,7 +5,7 @@
 import { safeUrl } from "../../lib/html";
 import { openExternal } from "../reader/links";
 import { openLightbox, type Slide } from "./gallery";
-import { embedUrl, imageSrc, serverYoutubeEmbed } from "./media";
+import { embedUrl, imageSrc, serverYoutubeEmbed, thumbSrc } from "./media";
 
 /** Matches the server's sanitiser (lumen-core `IFRAME_SANDBOX`), for HTML stored before it. */
 const IFRAME_SANDBOX = "allow-scripts allow-same-origin allow-popups allow-presentation";
@@ -16,8 +16,13 @@ const IFRAME_SANDBOX = "allow-scripts allow-same-origin allow-popups allow-prese
  * `data-src` for the lightbox), lazily and without a referrer. Parsing
  * happens in an inert template, so nothing loads from the original
  * addresses first. `inlineStyles: false` drops the feed's own styles.
+ * `thumbWidth` (CSS px) loads pictures as server thumbnails that wide,
+ * enough for a card's column; the lightbox still opens the original.
  */
-export function prepareHtml(html: string, opts: { inlineStyles?: boolean } = {}): string {
+export function prepareHtml(
+  html: string,
+  opts: { inlineStyles?: boolean; thumbWidth?: number } = {},
+): string {
   if (!html || typeof document === "undefined") return html;
   const tpl = document.createElement("template");
   tpl.innerHTML = html;
@@ -26,14 +31,18 @@ export function prepareHtml(html: string, opts: { inlineStyles?: boolean } = {})
     // A picture given only by `srcset` would load straight from its site.
     const original = img.getAttribute("src") ?? firstCandidate(img.getAttribute("srcset"));
     if (original) {
-      const src = imageSrc(original);
+      const src = opts.thumbWidth ? thumbSrc(original, opts.thumbWidth) : imageSrc(original);
       if (src !== original) {
         img.dataset.src = original;
         img.removeAttribute("srcset");
         img.setAttribute("src", src);
       }
+      // A thumbnail the server can't make falls back to the picture itself
+      // (installImageFallback).
+      if (opts.thumbWidth && src !== imageSrc(original)) img.dataset.thumbOf = original;
     }
     img.setAttribute("loading", "lazy");
+    img.setAttribute("decoding", "async");
     img.setAttribute("referrerpolicy", "no-referrer");
   }
   // `<picture>` sources would load directly; the `<img>` inside is enough.

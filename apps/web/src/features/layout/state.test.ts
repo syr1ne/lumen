@@ -162,6 +162,17 @@ describe("scopes and tabs", () => {
     expect(scopeMarkRead(starred)).toBeUndefined();
   });
 
+  it("only the Social category's lists carry each post's whole text", () => {
+    expect(listFilter({ kind: "view", view: CATEGORY.social }, library, "", false)).toMatchObject({
+      view: CATEGORY.social,
+      inline: true,
+    });
+    expect(listFilter({ kind: "view", view: CATEGORY.articles }, library, "", false)).not.toHaveProperty(
+      "inline",
+    );
+    expect(listFilter({ kind: "all" }, library, "", false)).not.toHaveProperty("inline");
+  });
+
   it("a collection within a category asks for that category only", () => {
     expect(listFilter({ kind: "starred", view: CATEGORY.articles }, library, "", true)).toEqual({
       starred: true,

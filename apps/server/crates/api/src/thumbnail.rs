@@ -11,17 +11,21 @@
 //! encoders that are mature and permissively licensed are lossless only).
 //! Decoding and encoding run on the blocking pool, a few at a time. SVG
 //! never gets here: the proxy refuses it before anything is decoded.
+//! Identical thumbnail requests at once share one fetch and resize, and
+//! only a few originals are held in memory at once.
 
 use std::{
+    collections::HashMap,
     io::Cursor,
     sync::{
-        Arc,
+        Arc, Mutex, MutexGuard, PoisonError,
         atomic::{AtomicUsize, Ordering},
     },
     time::Duration,
 };
 
 use bytes::Bytes;
+use futures::future::{BoxFuture, FutureExt, Shared, WeakShared};
 use image::{
     DynamicImage, ExtendedColorType, ImageDecoder, ImageEncoder, ImageFormat, ImageReader, Limits,
     codecs::{
@@ -58,6 +62,10 @@ const JPEG_QUALITY: u8 = 80;
 const MAX_WARM_QUEUE: usize = 500;
 /// Pictures warmed at once, server-wide.
 const WARM_AT_ONCE: usize = 2;
+/// Originals in memory at once, server-wide: those being fetched, and for
+/// thumbnails, those waiting for or in a resize (each up to
+/// [`MAX_IMAGE_BYTES`]).
+const ORIGINALS_AT_ONCE: usize = 16;
 
 /// The thumbnail width for a requested one.
 pub fn snap_width(width: u32) -> u32 {
@@ -238,11 +246,81 @@ fn encode(img: &DynamicImage, icc: Option<Vec<u8>>) -> Option<Thumb> {
 }
 
 /// Why an image couldn't be loaded.
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub enum LoadError {
     Fetch(FetchError),
     /// The address answered with something other than a raster image.
     NotAnImage,
+}
+
+type Loaded = Result<(String, Bytes), LoadError>;
+type Work = BoxFuture<'static, Loaded>;
+
+/// Thumbnails being made, by [`variant_key`]: a request for one already
+/// under way waits for it instead of fetching and resizing again. Entries
+/// are weak, so the work stops once no one waits for it (every request
+/// cancelled), and each is removed when its last request is done.
+#[derive(Default)]
+struct Flights(Mutex<HashMap<String, WeakShared<Work>>>);
+
+impl std::fmt::Debug for Flights {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Flights")
+            .field("in_flight", &self.lock().len())
+            .finish()
+    }
+}
+
+impl Flights {
+    fn lock(&self) -> MutexGuard<'_, HashMap<String, WeakShared<Work>>> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// The result of the work under `key`: joins the one under way, or
+    /// starts `start`'s.
+    async fn run(&self, key: String, start: impl FnOnce() -> Work) -> Loaded {
+        let flight = {
+            let mut map = self.lock();
+            match map.get(&key).and_then(WeakShared::upgrade) {
+                Some(flight) => flight,
+                None => {
+                    let flight = start().shared();
+                    if let Some(weak) = flight.downgrade() {
+                        map.insert(key.clone(), weak);
+                    }
+                    flight
+                }
+            }
+        };
+        let mut waiter = Waiter {
+            flights: self,
+            key,
+            flight: Some(flight),
+        };
+        waiter.flight.as_mut().expect("set above").await
+    }
+}
+
+/// One request's share of a flight. Dropped when the request is done or
+/// cancelled: lets go of its share, then removes the entry if no one else
+/// holds one.
+struct Waiter<'a> {
+    flights: &'a Flights,
+    key: String,
+    flight: Option<Shared<Work>>,
+}
+
+impl Drop for Waiter<'_> {
+    fn drop(&mut self) {
+        self.flight = None;
+        let mut map = self.flights.lock();
+        if map
+            .get(&self.key)
+            .is_some_and(|weak| weak.upgrade().is_none())
+        {
+            map.remove(&self.key);
+        }
+    }
 }
 
 /// Loads images for the proxy and the refresher's warming. Cheap to clone;
@@ -257,6 +335,10 @@ pub struct ImageLoader {
     warm: Arc<Semaphore>,
     /// Pictures waiting to be warmed.
     queued: Arc<AtomicUsize>,
+    /// Originals in memory at once ([`ORIGINALS_AT_ONCE`]).
+    originals: Arc<Semaphore>,
+    /// Thumbnails being made.
+    flights: Arc<Flights>,
 }
 
 impl ImageLoader {
@@ -268,6 +350,8 @@ impl ImageLoader {
             cpu: Arc::new(Semaphore::new(cpus)),
             warm: Arc::new(Semaphore::new(WARM_AT_ONCE)),
             queued: Arc::new(AtomicUsize::new(0)),
+            originals: Arc::new(Semaphore::new(ORIGINALS_AT_ONCE)),
+            flights: Arc::default(),
         }
     }
 
@@ -276,19 +360,38 @@ impl ImageLoader {
         if let Some(hit) = self.cache.get(url).await {
             return Ok(hit);
         }
-        let (content_type, body) = self.fetch(url).await?;
+        let (content_type, body) = {
+            let _original = self.originals.acquire().await;
+            self.fetch(url).await?
+        };
         self.cache.put(url, &content_type, &body).await;
         Ok((content_type, body))
     }
 
     /// The image at most `width` pixels wide (snapped to [`WIDTHS`]), or
     /// the original when it isn't resized.
+    /// Identical requests at once share one load.
     pub async fn thumbnail(&self, url: &str, width: u32) -> Result<(String, Bytes), LoadError> {
         let width = snap_width(width);
         let key = variant_key(url, width);
-        if let Some(hit) = self.cache.get(&key).await {
+        let me = self.clone();
+        let url = url.to_owned();
+        let work_key = key.clone();
+        self.flights
+            .run(key, move || {
+                async move { me.make_thumbnail(&url, width, &work_key).await }.boxed()
+            })
+            .await
+    }
+
+    /// The thumbnail under `key`, from the cache or made now.
+    async fn make_thumbnail(&self, url: &str, width: u32, key: &str) -> Loaded {
+        if let Some(hit) = self.cache.get(key).await {
             return Ok(hit);
         }
+        // Held until the copy is made: originals waiting for a resize take
+        // memory too.
+        let _original = self.originals.acquire().await;
         // The original from the cache when it is there; one fetched for a
         // thumbnail isn't kept (the copy is what is asked for again).
         let (content_type, body) = match self.cache.get(url).await {
@@ -299,7 +402,7 @@ impl ImageLoader {
             Some(t) => (t.content_type.to_owned(), Bytes::from(t.body)),
             None => (content_type, body),
         };
-        self.cache.put(&key, &content_type, &body).await;
+        self.cache.put(key, &content_type, &body).await;
         Ok((content_type, body))
     }
 
@@ -483,6 +586,68 @@ mod tests {
         assert!(resize(&grey(7_000, 6_000), 320).is_none());
         // Just under both: resized.
         assert!(resize(&grey(6_000, 4_000), 320).is_some());
+    }
+
+    /// Identical requests at once fetch and resize once and get the same
+    /// answer; failed and cancelled ones leave nothing behind.
+    #[tokio::test]
+    async fn identical_requests_share_one_load() {
+        use lumen_core::{FetchSettings, Guard, PrivateNetworks};
+        use wiremock::{Mock, MockServer, ResponseTemplate, matchers::path};
+
+        let origin = MockServer::start().await;
+        let jpeg = photo(1600, 1200);
+        let slowly = |r: ResponseTemplate| r.set_delay(Duration::from_millis(200));
+        Mock::given(path("/p.jpg"))
+            .respond_with(slowly(
+                ResponseTemplate::new(200)
+                    .insert_header("content-type", "image/jpeg")
+                    .set_body_bytes(jpeg.clone()),
+            ))
+            .expect(1)
+            .mount(&origin)
+            .await;
+        Mock::given(path("/gone.jpg"))
+            .respond_with(slowly(ResponseTemplate::new(404)))
+            .expect(1)
+            .mount(&origin)
+            .await;
+        Mock::given(path("/slow.jpg"))
+            .respond_with(ResponseTemplate::new(200).set_delay(Duration::from_secs(30)))
+            .mount(&origin)
+            .await;
+        let guard = Guard::new(PrivateNetworks::Block, ["127.0.0.1"]);
+        let fetcher = Fetcher::new(&FetchSettings::default(), guard).unwrap();
+        // No disk cache: only sharing can save the second fetch.
+        let loader = ImageLoader::new(ImageCache::new(None), fetcher);
+        let in_flight = || loader.flights.lock().len();
+
+        // Widths that snap to the same size are the same request.
+        let url = format!("{}/p.jpg", origin.uri());
+        let all = futures::future::join_all((0..8).map(|i| loader.thumbnail(&url, 300 + i))).await;
+        let first = all[0].as_ref().unwrap();
+        assert_eq!(first.0, "image/jpeg");
+        assert!(first.1.len() < jpeg.len());
+        for got in &all {
+            let got = got.as_ref().unwrap();
+            assert_eq!((&got.0, &got.1), (&first.0, &first.1));
+        }
+        assert_eq!(in_flight(), 0);
+
+        let gone = format!("{}/gone.jpg", origin.uri());
+        let all = futures::future::join_all((0..4).map(|_| loader.thumbnail(&gone, 480))).await;
+        assert!(all.iter().all(|r| matches!(
+            r,
+            Err(LoadError::Fetch(FetchError::Status { status, .. })) if status.as_u16() == 404
+        )));
+        assert_eq!(in_flight(), 0);
+
+        let slow = format!("{}/slow.jpg", origin.uri());
+        let cancelled =
+            tokio::time::timeout(Duration::from_millis(100), loader.thumbnail(&slow, 480)).await;
+        assert!(cancelled.is_err());
+        assert_eq!(in_flight(), 0);
+        origin.verify().await;
     }
 
     #[test]

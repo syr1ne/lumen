@@ -11,23 +11,23 @@ import type { CardLayout } from "./Cards";
 // longer is clipped (timeline.css [data-fixed-rows]).
 
 /**
- * An article-style row: padding 2 × 14, the meta line 12, gap 5, a title
+ * An article-style row: padding 2 × 10, the meta line 12, gap 5, a title
  * of two lines 2 × 19.5 (15 px × 1.3), gap 5, a summary of two lines
- * 2 × 18.85 (13 px × 1.45), the rule 1: 127.7.
+ * 2 × 18.85 (13 px × 1.45), the rule 1: 119.7.
  */
-export const LIST_ROW = 130;
+export const LIST_ROW = 122;
 /**
- * The Videos category as a list, its title only: padding 28, meta 12, gap
- * 5, title 39, rule 1 = 85; the thumbnail (64, also capped there when
- * shown at its own shape) with padding and rule: 93.
+ * The Videos category as a list, its title only: padding 20, meta 12, gap
+ * 5, title 39, rule 1 = 77; the thumbnail (64, also capped there when
+ * shown at its own shape) with padding and rule: 85.
  */
-export const VIDEO_LIST_ROW = 94;
+export const VIDEO_LIST_ROW = 86;
 /**
  * An Audio row: an article-style row and the episode's line under it (gap
  * 5, margin 2, the Played badge 16, its progress bar on a line of its own
- * 8 + 2): about 160.
+ * 8 + 2): about 152.
  */
-export const AUDIO_ROW = 162;
+export const AUDIO_ROW = 154;
 /** A date header (timeline.css .date-header). */
 export const HEADER_ROW = 40;
 

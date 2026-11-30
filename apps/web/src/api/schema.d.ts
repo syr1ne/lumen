@@ -1715,7 +1715,8 @@ export interface components {
             id: number;
             /**
              * @description The content, only for subscriptions shown in the Social view (posts
-             *     are read in the list there); otherwise absent.
+             *     are read in the list there) and, in lists, only when asked for
+             *     (`inline_html`); otherwise absent.
              */
             inline_html?: string | null;
             media: Record<string, never>[];
@@ -4377,6 +4378,12 @@ export interface operations {
                  *     asks for this; entries it couldn't draw are left out.
                  */
                 with_pictures?: boolean;
+                /**
+                 * @description Fill in `inline_html`, the content of Social-view entries, for a
+                 *     list that shows posts whole (the Social layout). Without it,
+                 *     `inline_html` is always absent.
+                 */
+                inline_html?: boolean;
                 /**
                  * @description Only unread entries. Ignored while searching (`q`): a search covers
                  *     the whole list on screen, read or not.

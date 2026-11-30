@@ -75,7 +75,7 @@ pub struct Validators {
 
 /// Why a fetch failed. Messages never contain the URL (it can carry an
 /// RSSHub access key, and errors are shown to users).
-#[derive(Debug, thiserror::Error)]
+#[derive(Debug, Clone, thiserror::Error)]
 pub enum FetchError {
     /// Non-success status. `retry_after` is in seconds (from `Retry-After`).
     #[error("HTTP {status}")]

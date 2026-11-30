@@ -2,11 +2,12 @@ import { type InfiniteData, QueryClient } from "@tanstack/solid-query";
 import { describe, expect, it, vi } from "vitest";
 import { errorText } from "../lib/errors";
 import { ApiError, type EntryPage, type EntrySummary, type Library, setTransport } from "./client";
-import { detailIds, targetsFor } from "./events";
+import { connectLiveEvents, detailIds, targetsFor } from "./events";
 import {
   fetchEntries,
   keys,
   patchEntriesInCache,
+  refreshFromTop,
   rememberFeedTitle,
   setEntryState,
   withProvisionalTitles,
@@ -86,6 +87,24 @@ describe("patchEntriesInCache", () => {
     expect(qc.getQueryData<Library>(keys.library)?.subscriptions[0]?.unread_count).toBe(0);
   });
 
+  it("leaves pages and lists without the entry untouched", () => {
+    const qc = new QueryClient();
+    const other = { pages: [{ entries: [entry(5, 10)] }], pageParams: [undefined] };
+    const page2 = { entries: [entry(3, 10)] };
+    qc.setQueryData<InfiniteData<EntryPage>>(keys.entries({}), {
+      pages: [{ entries: [entry(1, 10)] }, page2],
+      pageParams: [undefined, "c"],
+    });
+    qc.setQueryData<InfiniteData<EntryPage>>(keys.entries({ feedId: 11 }), other);
+
+    patchEntriesInCache(qc, [1], { read: true });
+
+    const list = qc.getQueryData<InfiniteData<EntryPage>>(keys.entries({}));
+    expect(list?.pages[0]?.entries[0]?.read_at).toBeTruthy();
+    expect(list?.pages[1]).toBe(page2);
+    expect(qc.getQueryData(keys.entries({ feedId: 11 }))).toBe(other);
+  });
+
   it("puts the server's state back when the request fails", async () => {
     const qc = new QueryClient();
     const invalidate = vi.spyOn(qc, "invalidateQueries");
@@ -94,6 +113,36 @@ describe("patchEntriesInCache", () => {
     );
     await expect(setEntryState(qc, [1], { read: true })).rejects.toBeInstanceOf(ApiError);
     expect(invalidate).toHaveBeenCalled();
+  });
+});
+
+describe("refreshFromTop", () => {
+  it("refetches only the first page", async () => {
+    const qc = new QueryClient();
+    const key = keys.entries({});
+    const fetched: unknown[] = [];
+    qc.setQueryDefaults(key, {
+      queryFn: async ({ pageParam }: { pageParam?: unknown }) => {
+        fetched.push(pageParam);
+        return { entries: [entry(9, 10)] };
+      },
+    } as never);
+    qc.setQueryData<InfiniteData<EntryPage>>(key, {
+      pages: [{ entries: [entry(1, 10)] }, { entries: [entry(2, 10)] }, { entries: [entry(3, 10)] }],
+      pageParams: [undefined, "b", "c"],
+    });
+    // An infinite query is needed for the refetch to page: observe it.
+    const { InfiniteQueryObserver } = await import("@tanstack/solid-query");
+    const stop = new InfiniteQueryObserver(qc, {
+      queryKey: key,
+      initialPageParam: undefined,
+      getNextPageParam: () => undefined,
+      staleTime: Number.POSITIVE_INFINITY,
+    } as never).subscribe(() => {});
+    await refreshFromTop(qc, key);
+    stop();
+    expect(fetched).toEqual([undefined]);
+    expect(qc.getQueryData<InfiniteData<EntryPage>>(key)?.pages).toHaveLength(1);
   });
 });
 
@@ -133,6 +182,76 @@ describe("live events", () => {
     expect(targetsFor({ type: "entries_changed", ids: [41] })).toEqual(["lists", "library"]);
     // Long after, a change to 41 comes from somewhere else.
     expect(detailIds({ type: "entries_changed", ids: [41] }, now + 60_000)).toEqual([41]);
+  });
+  it("refetches the library at most once a second, and once after the last event", () => {
+    vi.useFakeTimers();
+    const sources: { listeners: Map<string, (e: MessageEvent) => void> }[] = [];
+    class FakeSource {
+      listeners = new Map<string, (e: MessageEvent) => void>();
+      readyState = 1;
+      onopen?: () => void;
+      onerror?: () => void;
+      constructor() {
+        sources.push(this);
+      }
+      addEventListener(name: string, fn: (e: MessageEvent) => void) {
+        this.listeners.set(name, fn);
+      }
+      close() {}
+    }
+    vi.stubGlobal("EventSource", FakeSource);
+    const qc = new QueryClient();
+    const invalidate = vi.spyOn(qc, "invalidateQueries").mockResolvedValue();
+    const stop = connectLiveEvents(qc);
+    const send = () =>
+      sources[0]?.listeners.get("feed_refreshed")?.({ data: '{"type":"feed_refreshed"}' } as MessageEvent);
+    const libraryCalls = () =>
+      invalidate.mock.calls.filter(([f]) => JSON.stringify(f?.queryKey) === JSON.stringify(keys.library))
+        .length;
+    // A refresh of many feeds: an event every 100 ms for 2.5 s.
+    for (let i = 0; i < 25; i++) {
+      send();
+      vi.advanceTimersByTime(100);
+    }
+    expect(libraryCalls()).toBeLessThanOrEqual(3);
+    vi.advanceTimersByTime(2_000);
+    const total = libraryCalls();
+    expect(total).toBeGreaterThanOrEqual(3);
+    expect(total).toBeLessThanOrEqual(4);
+    stop();
+    vi.unstubAllGlobals();
+    vi.useRealTimers();
+  });
+  it("doesn't refetch for the echo of this page's own change", async () => {
+    setTransport(async () => new Response(JSON.stringify({ ids: [77] }), { status: 200 }));
+    const qc = new QueryClient();
+    await setEntryState(qc, [77], { read: true });
+    vi.useFakeTimers();
+    const sources: { listeners: Map<string, (e: MessageEvent) => void> }[] = [];
+    vi.stubGlobal(
+      "EventSource",
+      class {
+        listeners = new Map<string, (e: MessageEvent) => void>();
+        readyState = 1;
+        constructor() {
+          sources.push(this);
+        }
+        addEventListener(name: string, fn: (e: MessageEvent) => void) {
+          this.listeners.set(name, fn);
+        }
+        close() {}
+      },
+    );
+    const invalidate = vi.spyOn(qc, "invalidateQueries").mockResolvedValue();
+    const stop = connectLiveEvents(qc);
+    sources[0]?.listeners.get("entries_changed")?.({
+      data: '{"type":"entries_changed","ids":[77]}',
+    } as MessageEvent);
+    vi.advanceTimersByTime(2_000);
+    expect(invalidate).not.toHaveBeenCalled();
+    stop();
+    vi.unstubAllGlobals();
+    vi.useRealTimers();
   });
   it("refetches everything for events this client doesn't know", () => {
     expect(targetsFor({ type: "something_new" } as unknown as Parameters<typeof targetsFor>[0])).toEqual([

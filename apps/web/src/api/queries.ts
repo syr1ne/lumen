@@ -29,6 +29,8 @@ export interface TimelineFilter {
   hidden?: boolean;
   /** Only entries with a picture to show (the Pictures layout). */
   pictures?: boolean;
+  /** With each Social post's whole text (`inline_html`; the Social layout). */
+  inline?: boolean;
 }
 
 export const keys = {
@@ -155,6 +157,7 @@ async function fetchEntryPage(f: TimelineFilter, cursor: string | undefined): Pr
           ...(f.history && { history: true }),
           ...(f.hidden && { hidden_feeds: true }),
           ...(f.pictures && { with_pictures: true }),
+          ...(f.inline && { inline_html: true }),
           ...(cursor !== undefined && { cursor }),
           limit: PAGE_SIZE,
         },
@@ -215,11 +218,15 @@ export function patchEntriesInCache(qc: QueryClient, ids: readonly number[], pat
       return next;
     });
   }
+  // Only pages holding a changed entry are copied: the rest (and lists
+  // without any) keep their identity, so nothing downstream recomputes.
   qc.setQueriesData<InfiniteData<EntryPage>>({ queryKey: keys.allEntries }, (old) => {
     if (!old) return old;
-    return {
-      ...old,
-      pages: old.pages.map((page) => ({
+    let changed = false;
+    const pages = old.pages.map((page) => {
+      if (!page.entries.some((e) => wanted.has(e.id))) return page;
+      changed = true;
+      return {
         ...page,
         entries: page.entries.map((e) => {
           if (!wanted.has(e.id)) return e;
@@ -227,8 +234,9 @@ export function patchEntriesInCache(qc: QueryClient, ids: readonly number[], pat
           track(e, next);
           return next;
         }),
-      })),
-    };
+      };
+    });
+    return changed ? { ...old, pages } : old;
   });
   if (unreadDelta.size > 0) {
     qc.setQueryData<Library>(keys.library, (old) =>
@@ -243,6 +251,20 @@ export function patchEntriesInCache(qc: QueryClient, ids: readonly number[], pat
         : old,
     );
   }
+}
+
+/**
+ * Refetches a list from the top: its first page only, dropping the pages
+ * scrolled to since (they load again on the way down). A plain refetch of
+ * an infinite query fetches every loaded page, one after another.
+ */
+export function refreshFromTop(qc: QueryClient, queryKey: readonly unknown[]): Promise<void> {
+  qc.setQueryData<InfiniteData<EntryPage>>(queryKey, (old) =>
+    old && old.pages.length > 1
+      ? { pages: old.pages.slice(0, 1), pageParams: old.pageParams.slice(0, 1) }
+      : old,
+  );
+  return qc.refetchQueries({ queryKey, exact: true });
 }
 
 export type EntryFlag = "read" | "starred" | "read_later";

@@ -1,7 +1,8 @@
 import { useNavigate } from "@solidjs/router";
-import { createInfiniteQuery, useQueryClient } from "@tanstack/solid-query";
+import { createInfiniteQuery, focusManager, useQueryClient } from "@tanstack/solid-query";
 import { createVirtualizer } from "@tanstack/solid-virtual";
 import {
+  batch,
   createComputed,
   createEffect,
   createMemo,
@@ -16,7 +17,15 @@ import {
   untrack,
 } from "solid-js";
 import type { EntrySummary } from "../../api/client";
-import { fetchEntries, fetchEntry, keys, setEntryState, useFullLibrary, useLibrary } from "../../api/queries";
+import {
+  fetchEntries,
+  fetchEntry,
+  keys,
+  refreshFromTop,
+  setEntryState,
+  useFullLibrary,
+  useLibrary,
+} from "../../api/queries";
 import { Icon } from "../../components/Icon";
 import { menuTrigger } from "../../components/Menu";
 import { Spinner } from "../../components/Spinner";
@@ -119,6 +128,9 @@ export function Timeline(props: {
     queryFn: ({ pageParam }) => fetchEntries(props.state.filter(), pageParam),
     initialPageParam: undefined as string | undefined,
     getNextPageParam: (last) => last.next_cursor ?? undefined,
+    // A plain focus refetch fetches every page scrolled through, one after
+    // another, and shifts the list under the reader: see the focus listener.
+    refetchOnWindowFocus: false,
   }));
   const scope = () => props.state.scope();
   /** The category whose layout the list uses (a feed's or folder's own too). */
@@ -225,16 +237,36 @@ export function Timeline(props: {
   // entries when the list changes (a refetch after marking read, new entries
   // arriving): measure the rendered rows again in both cases, or rows keep
   // their estimated height and overlap.
+  //
+  // Measured together: each measurement moves the rows below it, so the
+  // moves wait (`batch`) until every row is read. One at a time, each read
+  // would lay the page out again (a layout per row).
+  const measureRows = (rows: Iterable<HTMLElement>) =>
+    batch(() => {
+      for (const el of rows) if (el.isConnected) virtual.measureElement(el);
+    });
   const remeasureRows = () =>
     requestAnimationFrame(() => {
       if (fixedSize() || !scroller) return;
-      for (const el of scroller.querySelectorAll<HTMLElement>(".virtual-row[data-index]"))
-        virtual.measureElement(el);
+      measureRows(scroller.querySelectorAll<HTMLElement>(".virtual-row[data-index]"));
     });
   createEffect(on(items, remeasureRows, { defer: true }));
+  /** Rows rendered this tick, measured together in one microtask. */
+  const newRows = new Set<HTMLElement>();
+  const measureNewRow = (el: HTMLElement) => {
+    if (newRows.size === 0)
+      queueMicrotask(() => {
+        measureRows(newRows);
+        newRows.clear();
+      });
+    newRows.add(el);
+  };
   // Grid tiles are sized from the pane: start over when a size input really
   // changes (memos, so a library refetch with the same values does nothing).
-  const sizeInputs = createMemo(() => [lanes(), layout(), width(), grouped(), shortRows()].join("|"));
+  // Rows of a list are one height whatever the width: dragging a pane edge
+  // doesn't start them over on every frame.
+  const sizeWidth = () => (layout() === "list" || layout() === "audio" ? 0 : width());
+  const sizeInputs = createMemo(() => [lanes(), layout(), sizeWidth(), grouped(), shortRows()].join("|"));
   createEffect(
     on(
       sizeInputs,
@@ -370,8 +402,17 @@ export function Timeline(props: {
   );
   const showNew = () => {
     scroller?.scrollTo({ top: 0 });
-    void query.refetch();
+    void refreshFromTop(qc, keys.entries(props.state.filter()));
   };
+  // Back to the window: a stale list refreshes from the top, if it's shown
+  // from the top (refreshing under someone reading would shift the list;
+  // what arrived meanwhile shows as "N new entries").
+  onCleanup(
+    focusManager.subscribe((focused) => {
+      if (focused && query.isStale && !query.isFetching && (scroller?.scrollTop ?? 0) < 1)
+        void refreshFromTop(qc, keys.entries(props.state.filter()));
+    }),
+  );
   const collection = () => isCollection(scope());
   // The entries' right-click menu.
   const menuContext = (): EntryMenuContext => ({
@@ -549,7 +590,7 @@ export function Timeline(props: {
                       class="virtual-row"
                       data-index={row.index}
                       ref={(el) => {
-                        if (!fixedSize()) queueMicrotask(() => virtual.measureElement(el));
+                        if (!fixedSize()) measureNewRow(el);
                       }}
                       style={style()}
                     >

@@ -115,7 +115,12 @@ export function listFilter(
   const base = q
     ? { ...scopeFilter(s, false, false), q }
     : scopeFilter(s, unread, effectiveOrder(s, library) === "oldest");
-  return scopeView(s, library) === CATEGORY.pictures ? { ...base, pictures: true } : base;
+  const view = scopeView(s, library);
+  if (view === CATEGORY.pictures) return { ...base, pictures: true };
+  // Only Social cards show the whole post; other lists leave it out (it's
+  // most of a list's weight). Keyed on the category, not the layout toggle,
+  // so switching Social to a list and back doesn't refetch it.
+  return view === CATEGORY.social ? { ...base, inline: true } : base;
 }
 
 export function scopeMarkRead(s: Scope): MarkReadScope | undefined {

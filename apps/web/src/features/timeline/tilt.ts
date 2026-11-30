@@ -44,16 +44,14 @@ export function tiltVars(x: number, y: number, width: number, height: number): T
   };
 }
 
-const matches = (query: string) => typeof matchMedia === "function" && matchMedia(query).matches;
+// Parsed once: motionOn runs on every pointer move over a tile.
+const query = (q: string) => (typeof matchMedia === "function" ? matchMedia(q) : undefined);
+const reducedQuery = query("(prefers-reduced-motion: reduce)");
+const fineQuery = query("(pointer: fine)");
 
 /** Whether grid tiles may move now. */
 export function motionOn(): boolean {
-  return (
-    gridMotion() &&
-    !reduceMotion() &&
-    !matches("(prefers-reduced-motion: reduce)") &&
-    matches("(pointer: fine)")
-  );
+  return gridMotion() && !reduceMotion() && !reducedQuery?.matches && !!fineQuery?.matches;
 }
 
 const VARS = ["--rx", "--ry", "--px", "--py", "--gx", "--gy"] as const;

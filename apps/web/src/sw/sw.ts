@@ -27,8 +27,6 @@ import {
   API_CACHE,
   API_LIMITS,
   ASSET_LIMITS,
-  type CachedItem,
-  evictions,
   isServerDown,
   mayKeep,
   notificationPath,
@@ -38,6 +36,7 @@ import {
   THUMB_CACHE,
   THUMB_LIMITS,
 } from "./rules";
+import { AT, BYTES, UsageIndex } from "./usage";
 
 declare const self: ServiceWorkerGlobalScope;
 /** Injected at build time: a hash of index.html, and the files it loads. */
@@ -46,8 +45,24 @@ declare const __SW_SHELL__: string[];
 
 const SHELL = `${SHELL_PREFIX}${__SW_VERSION__}`;
 const INDEX = "/";
-const AT = "x-lumen-at";
-const BYTES = "x-lumen-bytes";
+
+/**
+ * Last use and size of what each trimmed cache holds. The marker, the shell
+ * page and this build's own files aren't tracked (and stay).
+ */
+const usages = new Map<string, UsageIndex>();
+function usageOf(name: string): UsageIndex {
+  let usage = usages.get(name);
+  if (!usage) {
+    usage = new UsageIndex(
+      name,
+      caches,
+      (path) => path.startsWith("/__lumen/") || path === INDEX || __SW_SHELL__.includes(path),
+    );
+    usages.set(name, usage);
+  }
+  return usage;
+}
 
 self.addEventListener("install", (event) => {
   event.waitUntil(
@@ -78,10 +93,19 @@ self.addEventListener("activate", (event) => {
   );
 });
 
-/** Stores a copy with its size and time (re-storing moves it to the newest end). */
-async function putSized(cache: Cache, key: Request | string, response: Response, itemBytes: number) {
+/**
+ * Stores a copy with its size and time (re-storing moves it to the newest
+ * end), then trims the cache soon. Resolves once the index is saved.
+ */
+async function putSized(
+  cache: Cache,
+  name: string,
+  key: Request,
+  response: Response,
+  limits: { count: number; bytes: number; itemBytes: number },
+) {
   const body = await response.arrayBuffer();
-  if (body.byteLength > itemBytes) return;
+  if (body.byteLength > limits.itemBytes) return;
   const headers = new Headers(response.headers);
   headers.set(BYTES, String(body.byteLength));
   headers.set(AT, String(Date.now()));
@@ -89,33 +113,13 @@ async function putSized(cache: Cache, key: Request | string, response: Response,
     key,
     new Response(body, { status: response.status, statusText: response.statusText, headers }),
   );
+  trimSoon(name, limits);
+  await usageOf(name).stored(key.url, body.byteLength);
 }
 
-/** Marks a cached answer as just used (least-recently-used order). */
-async function touch(cache: Cache, key: Request, hit: Response) {
-  const at = Number(hit.headers.get(AT)) || 0;
-  // Once a minute is enough.
-  if (Date.now() - at < 60_000) return;
-  const headers = new Headers(hit.headers);
-  headers.set(AT, String(Date.now()));
-  await cache.put(key, new Response(await hit.clone().arrayBuffer(), { status: hit.status, headers }));
-}
-
-async function trim(name: string, limits: { count: number; bytes: number }) {
-  const cache = await caches.open(name);
-  const items: CachedItem[] = [];
-  for (const req of await cache.keys()) {
-    const path = new URL(req.url).pathname;
-    // The marker, the shell page and this build's own files stay.
-    if (path.startsWith("/__lumen/") || path === INDEX || __SW_SHELL__.includes(path)) continue;
-    const hit = await cache.match(req);
-    items.push({
-      key: req.url,
-      at: Number(hit?.headers.get(AT)) || 0,
-      bytes: Number(hit?.headers.get(BYTES)) || 0,
-    });
-  }
-  for (const key of evictions(items, limits)) await cache.delete(key);
+/** Marks a cached answer as just used (least-recently-used order), in the index only. */
+function touch(name: string, key: Request, hit: Response): Promise<void> {
+  return usageOf(name).used(key.url, Number(hit.headers.get(BYTES)) || 0);
 }
 
 const trimTimers = new Map<string, ReturnType<typeof setTimeout>>();
@@ -125,7 +129,9 @@ function trimSoon(name: string, limits: { count: number; bytes: number }) {
     name,
     setTimeout(() => {
       trimTimers.delete(name);
-      trim(name, limits).catch(() => {});
+      usageOf(name)
+        .trim(limits)
+        .catch(() => {});
     }, 2_000),
   );
 }
@@ -159,17 +165,13 @@ async function apiNetworkFirst(event: FetchEvent): Promise<Response> {
       // forget this account's data. The page keeps its queued changes.
       event.waitUntil(forgetAccount());
     } else if (response.status === 200 && mayKeep(new URL(req.url), response.headers)) {
-      event.waitUntil(
-        putSized(cache, req, response.clone(), API_LIMITS.itemBytes).then(() =>
-          trimSoon(API_CACHE, API_LIMITS),
-        ),
-      );
+      event.waitUntil(putSized(cache, API_CACHE, req, response.clone(), API_LIMITS));
     }
     return response;
   }
   const hit = await cache.match(req, { ignoreVary: true });
   if (hit) {
-    event.waitUntil(touch(cache, req, hit).catch(() => {}));
+    event.waitUntil(touch(API_CACHE, req, hit).catch(() => {}));
     return fromDevice(hit);
   }
   return response ?? offlineJson();
@@ -177,6 +179,8 @@ async function apiNetworkFirst(event: FetchEvent): Promise<Response> {
 
 /** Drops everything kept for the signed-in account. */
 async function forgetAccount() {
+  usageOf(API_CACHE).forget();
+  usageOf(THUMB_CACHE).forget();
   await Promise.all([caches.delete(API_CACHE), caches.delete(THUMB_CACHE)]);
 }
 
@@ -186,17 +190,13 @@ async function thumbnail(event: FetchEvent): Promise<Response> {
   const cache = await caches.open(THUMB_CACHE);
   const hit = await cache.match(req);
   if (hit) {
-    event.waitUntil(touch(cache, req, hit).catch(() => {}));
+    event.waitUntil(touch(THUMB_CACHE, req, hit).catch(() => {}));
     return hit;
   }
   const response = await fetch(req);
   if (response.status === 401) event.waitUntil(forgetAccount());
   else if (response.status === 200 && mayKeep(new URL(req.url), response.headers)) {
-    event.waitUntil(
-      putSized(cache, req, response.clone(), THUMB_LIMITS.itemBytes).then(() =>
-        trimSoon(THUMB_CACHE, THUMB_LIMITS),
-      ),
-    );
+    event.waitUntil(putSized(cache, THUMB_CACHE, req, response.clone(), THUMB_LIMITS));
   }
   return response;
 }
@@ -233,11 +233,7 @@ async function asset(event: FetchEvent): Promise<Response> {
   if (hit) return hit;
   const response = await fetch(event.request);
   if (response.ok && response.status === 200) {
-    event.waitUntil(
-      putSized(cache, event.request, response.clone(), ASSET_LIMITS.itemBytes).then(() =>
-        trimSoon(SHELL, ASSET_LIMITS),
-      ),
-    );
+    event.waitUntil(putSized(cache, SHELL, event.request, response.clone(), ASSET_LIMITS));
   }
   return response;
 }
