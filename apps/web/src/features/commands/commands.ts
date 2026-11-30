@@ -294,9 +294,10 @@ export function useCommands(state: ReaderState, timeline: () => TimelineHandle |
   const view = (n: number) => () => navigate(`/view/${n}`);
   /** The strip's tabs: All, the shown categories, Hidden while unlocked. */
   const tabs = () => stripTabs(visibleCategories(), hiddenUnlocked());
-  /** Where a tab leads, as its cell does (memory.ts). */
+  /** Where a tab leads, and how, as its cell does (memory.ts, state.ts). */
   const toTab = (v: Tab) =>
-    navigate(
+    state.goTab(
+      v,
       tabTarget(v, {
         current: state.tab(),
         collection: collectionOf(state.scope()),

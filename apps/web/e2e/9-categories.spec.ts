@@ -178,6 +178,77 @@ test("a category tab goes back to the feed it was left on; a reload stays; a mov
   }
 });
 
+test("a category tab chosen on Everything opens that tab and its sidebar, even on the feed it was left on", async ({
+  page,
+}) => {
+  const gazette = await follow(page, "/feed.xml", 0);
+  const clips = await follow(page, "/clips.xml", 3);
+  const tab = (name: RegExp) => strip(page).getByRole("link", { name });
+  const path = (want: string) => (url: URL) => url.pathname === want;
+  /** The one tab shown as open, to the eye and to screen readers. */
+  const open = async (name: RegExp) => {
+    await expect(tab(name)).toHaveAttribute("aria-current", "page");
+    await expect(tab(name)).toHaveClass(/\bactive\b/);
+    await expect(strip(page).locator("[aria-current]")).toHaveCount(1);
+    await expect(strip(page).locator(".cell.active")).toHaveCount(1);
+  };
+  const ownSidebar = async (feed: RegExp) => {
+    // The category's own sidebar: no category groups, its feed chosen.
+    await expect(sidebar(page).locator(".category-head")).toHaveCount(0);
+    await expect(sidebar(page).getByRole("link", { name: feed })).toHaveClass(/\bactive\b/);
+  };
+
+  // Each tab left on its feed.
+  await page.goto("/");
+  for (const [name, feed, id] of [
+    [/^Articles/, /E2E Gazette/, gazette.feed_id],
+    [/^Videos/, /E2E Clips/, clips.feed_id],
+  ] as const) {
+    await tab(name).click();
+    await sidebar(page).getByRole("link", { name: feed }).click();
+    await expect(page).toHaveURL(path(`/feed/${id}`));
+    await open(name);
+  }
+
+  // From Everything, each tab opens on its feed, as that tab.
+  for (const [name, feed, id] of [
+    [/^Articles/, /E2E Gazette/, gazette.feed_id],
+    [/^Videos/, /E2E Clips/, clips.feed_id],
+  ] as const) {
+    await tab(/^Everything/).click();
+    await expect(page).toHaveURL(path("/"));
+    await tab(name).click();
+    await expect(page).toHaveURL(path(`/feed/${id}`));
+    await open(name);
+    await ownSidebar(feed);
+  }
+
+  // A feed chosen in Everything's sidebar stays on Everything…
+  await tab(/^Everything/).click();
+  await group(page, "Articles")
+    .getByRole("link", { name: /E2E Gazette/ })
+    .click();
+  await expect(page).toHaveURL(path(`/feed/${gazette.feed_id}`));
+  await open(/^Everything/);
+  await expect(group(page, "Videos")).toBeVisible();
+  // …and its tab, left on that very feed, switches only the tab; Back leaves the feed.
+  await tab(/^Articles/).click();
+  await open(/^Articles/);
+  await expect(page).toHaveURL(path(`/feed/${gazette.feed_id}`));
+  await ownSidebar(/E2E Gazette/);
+  await page.goBack();
+  await expect(page).toHaveURL(path("/"));
+  await open(/^Everything/);
+  await expect(group(page, "Videos")).toBeVisible();
+  // A middle click still opens the tab elsewhere: the cell is a real link.
+  await expect(tab(/^Articles/)).toHaveAttribute("href", `/feed/${gazette.feed_id}`);
+  // Its key does as its cell does.
+  await page.keyboard.press("2");
+  await expect(page).toHaveURL(path(`/feed/${gazette.feed_id}`));
+  await open(/^Articles/);
+  await ownSidebar(/E2E Gazette/);
+});
+
 test("Starred, Read later and History follow the tab (ADR 0021)", async ({ page }) => {
   const gazette = await follow(page, "/feed.xml", 0);
   const clips = await follow(page, "/clips.xml", 3);

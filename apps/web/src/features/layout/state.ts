@@ -3,8 +3,10 @@
 // Everything or within a category; or the same within the hidden feeds)
 // from the path and the open entry from `?entry=`. Keeping it in the URL
 // makes back/forward and links work. The tab strip's active tab follows the
-// scope: a feed or folder chosen in the sidebar shows its category's tab,
-// and a collection keeps the category it narrows (ADR 0021).
+// scope: a feed or folder chosen in the sidebar shows its category's tab
+// (or stays on Everything when chosen there), a collection keeps the
+// category it narrows, and a tab chosen in the strip says so in the
+// history state, so it opens even on a feed it was left on (ADR 0021).
 
 import { useLocation, useNavigate, useParams, useSearchParams } from "@solidjs/router";
 import { createEffect, createMemo, createSignal, untrack } from "solid-js";
@@ -15,7 +17,7 @@ import { t } from "../../i18n";
 import { type SortOrder, sortOrder, unreadOnly } from "../../lib/prefs";
 import { scopeFolderSetting } from "../library/tree";
 import { CATEGORY, CATEGORY_KEYS, type Collection, isWideCategory, type Tab } from "./categories";
-import { rememberSpot, savedTab, saveTab } from "./memory";
+import { isTab, rememberSpot, savedTab, saveTab } from "./memory";
 
 export type Scope =
   | { kind: "all" }
@@ -197,9 +199,11 @@ export function isWideScope(s: Scope, library: Library | undefined): boolean {
  * The tab a scope belongs to: Everything, a category (the one a collection
  * is narrowed to), or Hidden. A feed or folder keeps the tab it was chosen
  * on (`current`) when that tab holds it: Everything holds them all, a
- * category tab its own (ADR 0021); else it shows its category's tab.
- * Undefined while a feed or folder isn't in the library yet: the tab stays
- * as it was.
+ * category tab its own (ADR 0021); else it shows its category's tab. A tab
+ * chosen in the strip is passed as `current` (`tabFromState`), so a
+ * category tab opening the feed it was left on shows that category, even
+ * from Everything. Undefined while a feed or folder isn't in the library
+ * yet: the tab stays as it was.
  */
 export function tabOf(s: Scope, library: Library | undefined, current?: Tab): Tab | undefined {
   if (isHiddenScope(s)) return "hidden";
@@ -221,6 +225,33 @@ export function tabOf(s: Scope, library: Library | undefined, current?: Tab): Ta
     default:
       return undefined;
   }
+}
+
+/** The tab a history entry was opened from in the strip (`{ tab }`), if any. */
+export function tabFromState(state: unknown): Tab | undefined {
+  if (typeof state !== "object" || state === null) return undefined;
+  const tab = (state as { tab?: unknown }).tab;
+  return isTab(tab) ? tab : undefined;
+}
+
+/**
+ * How choosing `tab` in the strip (or by its key) goes to `path`, from
+ * `here` (the open tab, the path, and the path with its query). Another tab
+ * says which it is in the history state, so the reader shows it: on
+ * Everything, Articles may lead to the very feed already open (the one it
+ * was left on), and only the tab changes (in place: Back still leaves the
+ * list). The open tab again: nothing when it's already there, else plainly,
+ * as a sidebar link (to its All, or closing the open entry).
+ */
+export function tabNavigation(
+  tab: Tab,
+  path: string,
+  here: { tab: Tab; pathname: string; url: string },
+): { path: string; options: { state?: { tab: Tab }; replace?: boolean } } | undefined {
+  if (tab !== here.tab) {
+    return { path, options: { state: { tab }, ...(path === here.pathname && { replace: true }) } };
+  }
+  return path === here.url ? undefined : { path, options: {} };
 }
 
 /** The entry order a list uses: its folder's (Edit folder), else the account's. */
@@ -283,9 +314,12 @@ export function useReaderState() {
     { kind: "all" },
     { equals: (a, b) => JSON.stringify(a) === JSON.stringify(b) },
   );
-  // The tab it was chosen on: read, not followed (choosing a tab changes
-  // the scope anyway).
-  const ownTab = createMemo(() => tabOf(scope(), library.data, untrack(lastTab)));
+  // The tab it was chosen on: the strip's tab that opened it (followed: it
+  // may change the tab and not the path), else the one open (read, not
+  // followed: choosing in the sidebar changes the scope anyway).
+  const ownTab = createMemo(() =>
+    tabOf(scope(), library.data, tabFromState(location.state) ?? untrack(lastTab)),
+  );
   createEffect(() => {
     const own = ownTab();
     if (own === undefined) return;
@@ -323,6 +357,15 @@ export function useReaderState() {
     open: (id: number) => setSearch({ entry: String(id) }, { replace: true }),
     close: () => setSearch({ entry: undefined }, { replace: true }),
     go: (s: Scope) => navigate(scopePath(s)),
+    /** Opens `tab` of the strip at `path` (memory.ts `tabTarget`), as its cell does. */
+    goTab: (to: Tab, path: string) => {
+      const step = tabNavigation(to, path, {
+        tab: tab(),
+        pathname: location.pathname,
+        url: location.pathname + location.search,
+      });
+      if (step) navigate(step.path, step.options);
+    },
   };
 }
 

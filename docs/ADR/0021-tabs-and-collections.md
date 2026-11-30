@@ -80,6 +80,14 @@ The owner asked (2026-11-28) for each tab to come back where it was left:
   open collection still carries over to the next tab, as above).
 - A remembered feed or folder that is gone, hidden, shown again or now in
   another category isn't opened: the tab opens on All.
+- Choosing a tab opens that tab, even from Everything on the feed it was
+  left on (fixed 2026-11-30: it showed the feed inside Everything). The
+  strip's cell and its key put the chosen tab in the history state
+  (`state.ts` `tabNavigation`, `tabFromState`), which the reader trusts
+  over "the tab it was chosen on"; when only the tab changes (the feed is
+  already open), the history step is replaced, so Back still leaves it.
+  Sidebar links carry none: a feed chosen in Everything's sidebar stays on
+  Everything.
 - The open tab is kept too, so a reload stays in it instead of falling
   back to Everything.
 - Both live in sessionStorage (`features/layout/memory.ts`): this browser

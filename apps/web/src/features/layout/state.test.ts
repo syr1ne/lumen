@@ -9,7 +9,17 @@ import {
   stripTabs,
   tabPath,
 } from "./categories";
-import { isWideScope, listFilter, parseScope, scopeMarkRead, scopePath, scopeView, tabOf } from "./state";
+import {
+  isWideScope,
+  listFilter,
+  parseScope,
+  scopeMarkRead,
+  scopePath,
+  scopeView,
+  tabFromState,
+  tabNavigation,
+  tabOf,
+} from "./state";
 
 const sub = (id: number, folder: number | null, view: number, hidden = false) => ({
   id,
@@ -77,6 +87,39 @@ describe("scopes and tabs", () => {
     expect(tabOf({ kind: "folder", folderId: 2 }, library, CATEGORY.videos)).toBe(CATEGORY.audio);
     // Hidden feeds stay in the Hidden tab.
     expect(tabOf({ kind: "feed", feedId: 12, hidden: true }, library, "all")).toBe("hidden");
+  });
+
+  it("a tab chosen in the strip opens even on the feed it was left on, from Everything", () => {
+    // The strip's Videos tab, from Everything, to the feed it was left on: Videos.
+    const chosen = tabFromState({ tab: CATEGORY.videos });
+    expect(tabOf({ kind: "feed", feedId: 11 }, library, chosen)).toBe(CATEGORY.videos);
+    expect(tabOf({ kind: "folder", folderId: 3 }, library, chosen)).toBe(CATEGORY.videos);
+    expect(tabFromState({ tab: "all" })).toBe("all");
+    expect(tabFromState({ tab: "hidden" })).toBe("hidden");
+    expect(tabFromState({ tab: 0 })).toBe(0);
+    // Anything else in the history state is no tab.
+    for (const junk of [undefined, null, "all", 3, {}, { tab: 9 }, { tab: -1 }, { tab: 1.5 }, { tab: "x" }]) {
+      expect(tabFromState(junk)).toBeUndefined();
+    }
+  });
+
+  it("choosing a tab: another says which; the open one again only when it goes elsewhere", () => {
+    const here = { tab: "all" as const, pathname: "/feed/11", url: "/feed/11?entry=5" };
+    // Another tab, elsewhere: a new step, naming the tab.
+    expect(tabNavigation(CATEGORY.videos, "/view/3", here)).toEqual({
+      path: "/view/3",
+      options: { state: { tab: CATEGORY.videos } },
+    });
+    // Another tab, on the feed already open: only the tab changes, in place.
+    expect(tabNavigation(CATEGORY.videos, "/feed/11", here)).toEqual({
+      path: "/feed/11",
+      options: { state: { tab: CATEGORY.videos }, replace: true },
+    });
+    // The open tab where it already is: nothing.
+    expect(tabNavigation("all", "/", { tab: "all", pathname: "/", url: "/" })).toBeUndefined();
+    // The open tab elsewhere (its All, or closing the entry): plainly.
+    expect(tabNavigation("all", "/", here)).toEqual({ path: "/", options: {} });
+    expect(tabNavigation("all", "/feed/11", here)).toEqual({ path: "/feed/11", options: {} });
   });
 
   it("parses collections, on Everything or within a category, and builds them back", () => {

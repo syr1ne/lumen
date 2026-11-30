@@ -50,6 +50,11 @@ export function BrandCell() {
  * One tab of the strip; active while its list (or a feed, folder or
  * collection in it) is open. Where it leads is memory.ts `tabTarget`: the
  * open collection, else the feed or folder the tab was left on, else All.
+ * A plain click goes there through `go`, which tells the reader the tab was
+ * chosen (state.ts `tabNavigation`); the link itself still opens elsewhere
+ * (a middle or modified click, a new window). A plain link, not the
+ * router's `A`, which would mark it current by its address: on Everything
+ * with a feed open, the tab left on that feed isn't the one open.
  */
 function TabCell(props: {
   tab: Tab;
@@ -59,14 +64,13 @@ function TabCell(props: {
   icon: IconName;
   label: string;
   count: number;
+  go: () => void;
 }) {
   const current = () => props.active === props.tab;
   return (
-    <A
+    <a
       href={props.href}
       class="cell"
-      activeClass="route-current"
-      end
       classList={{ active: current() }}
       aria-current={current() ? "page" : undefined}
       // On narrow screens only the active tab shows its name: keep it (and
@@ -77,13 +81,18 @@ function TabCell(props: {
           : props.label
       }
       title={`${props.label} (${props.index + 1})`}
+      onClick={(e) => {
+        if (e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+        e.preventDefault();
+        props.go();
+      }}
     >
       <Icon name={props.icon} size={16} />
       <span class="label-text">{props.label}</span>
       <Show when={props.count > 0 && showUnreadCounts()}>
         <span class="count">{props.count}</span>
       </Show>
-    </A>
+    </a>
   );
 }
 
@@ -114,6 +123,7 @@ export function TabStrip(props: { state: ReaderState }) {
         tab="all"
         active={props.state.tab()}
         href={target("all")}
+        go={() => props.state.goTab("all", target("all"))}
         index={0}
         icon="all"
         label={t("nav.everything")}
@@ -125,6 +135,7 @@ export function TabStrip(props: { state: ReaderState }) {
             tab={category}
             active={props.state.tab()}
             href={target(category)}
+            go={() => props.state.goTab(category, target(category))}
             index={i() + 1}
             icon={CATEGORY_ICONS[category] ?? "article"}
             label={t(CATEGORY_KEYS[category] ?? "category.articles")}
@@ -138,6 +149,7 @@ export function TabStrip(props: { state: ReaderState }) {
           tab="hidden"
           active={props.state.tab()}
           href={target("hidden")}
+          go={() => props.state.goTab("hidden", target("hidden"))}
           index={categories().length + 1}
           icon="eye-off"
           label={t("hidden.tab")}

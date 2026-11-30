@@ -40,7 +40,7 @@ function save(key: string, value: unknown): void {
 }
 
 /** A tab as stored: Everything, Hidden or a category number. */
-function isTab(v: unknown): v is Tab {
+export function isTab(v: unknown): v is Tab {
   return v === "all" || v === "hidden" || (typeof v === "number" && Number.isInteger(v) && v >= 0 && v <= 5);
 }
 
