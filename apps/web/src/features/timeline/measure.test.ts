@@ -1,6 +1,6 @@
 import { Virtualizer } from "@tanstack/solid-virtual";
 import { describe, expect, it } from "vitest";
-import { rowMeasurer } from "./measure";
+import { fixedSizeLayout, rowMeasurer } from "./measure";
 
 const ROW = 214;
 
@@ -56,6 +56,15 @@ describe("row measuring", () => {
     expect(v.getTotalSize()).toBe(801 + 9 * ROW);
     expect(v.measurementsCache[0]?.size).toBe(801);
     expect(v.options.measureElement(row(1, 120), entry(row(1, 120), 120), v)).toBe(120);
+  });
+
+  it("rows of a list are fixed like the grids; posts, masonry and notifications are measured", () => {
+    for (const layout of ["list", "audio", "videos", "audio-grid"] as const) {
+      expect(fixedSizeLayout(layout)).toBe(true);
+    }
+    for (const layout of ["social", "pictures", "notifications"] as const) {
+      expect(fixedSizeLayout(layout)).toBe(false);
+    }
   });
 
   it("follows the layout as it changes", () => {

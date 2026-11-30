@@ -36,6 +36,16 @@ and a hover effect on video tiles.
 - **The list** is the Articles layout: rows with the text and a
   thumbnail, beside the reader. Audio's list keeps its play covers and
   episode status. Pictures' list still lists only entries with a picture.
+- **Rows of one height** (owner request, 2026-11-30): measured rows varied
+  with their text, and rows re-used for other entries (a refetch, new
+  entries) could keep a stale height and overlap. Every list row is now one
+  height by kind, set and never measured (`measure.ts`): an article-style
+  row has room for the meta line, a two-line title and a two-line summary
+  (130 px, blank below when shorter); the Videos category as a list shows
+  titles only (94 px); Audio's rows add the episode's line (162 px). The
+  text starts at the top and anything longer is clipped, so a row can't
+  spill into the next. Social posts, the Pictures masonry and Notifications
+  are still measured.
 - **Cards** (owner request, 2026-11-30): a Video or Audio tile is a box,
   the picture on top and a one-line title below (Videos add the feed and
   time), on an **accent plate** that peeks out behind it, with an even

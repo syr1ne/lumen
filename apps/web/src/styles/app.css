@@ -1387,6 +1387,19 @@ kbd {
   letter-spacing: 0.16em;
   text-transform: uppercase;
 }
+/* Tabs whose sections are plain padded boxes (Library, Shortcuts, About,
+   Desktop): the same 720px column and gap as the others (accounts.css
+   .settings-grid, appearance.css .appearance), in line with the search box. */
+.settings-column {
+  max-width: 720px;
+  margin: 0 auto;
+  display: grid;
+  gap: 28px;
+}
+.settings-column > .settings-section {
+  max-width: none;
+  margin: 0;
+}
 /* A section a settings search led to: marked for a moment. */
 /* Scrolled to from a search: clear of the sticky search bar. */
 .settings-section {

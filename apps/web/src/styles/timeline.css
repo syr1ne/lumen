@@ -14,6 +14,31 @@
   text-transform: uppercase;
 }
 
+/* Lists of rows (Articles, any category as a list, Audio's): every row is
+   one height, by kind (measure.ts), whatever its text: the text starts at
+   the top, blank space below, and a row never spills into the next. */
+.virtual-space[data-fixed-rows] > .virtual-row > [data-entry-id],
+.virtual-space[data-fixed-rows] .entry-row-wrap,
+.virtual-space[data-fixed-rows] .date-header {
+  height: 100%;
+}
+.virtual-space[data-fixed-rows] .entry-row {
+  overflow: hidden;
+}
+.virtual-space[data-fixed-rows] .entry-text {
+  align-content: start;
+}
+/* Audio's play button beside the text, at the top with it. */
+.virtual-space[data-fixed-rows] .row-play {
+  align-self: flex-start;
+  margin-top: 14px;
+}
+/* The Videos category as a list: titles only, shorter rows; a thumbnail
+   shown at its own shape keeps within them. */
+.virtual-space[data-short-rows] .entry-thumb {
+  max-height: 64px;
+}
+
 /* Star / read later / read on rows, tiles and Social cards. */
 .entry-actions {
   display: flex;

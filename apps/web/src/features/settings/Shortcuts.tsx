@@ -203,36 +203,38 @@ export default function Shortcuts() {
   };
 
   return (
-    <section class="settings-section shortcut-settings">
-      <h2>{t("shortcuts.title")}</h2>
-      <p class="muted small">{t("shortcuts.intro")}</p>
-      <div class="row">
-        <button
-          type="button"
-          class="button"
-          onClick={async () => {
-            if (!(await confirmAction(t("shortcuts.reset_all_confirm"), t("shortcuts.reset_all")))) return;
-            stop();
-            setPending(undefined);
-            resetAll();
-            toast({ title: t("shortcuts.all_reset") });
-          }}
-        >
-          {t("shortcuts.reset_all")}
-        </button>
-      </div>
-      <For each={CATEGORIES}>
-        {(category) => (
-          <div class="shortcut-group">
-            <h3 class="label">{t(CATEGORY_LABELS[category])}</h3>
-            <ul class="shortcut-list">
-              <For each={COMMAND_DEFS.filter((d) => d.category === category)}>
-                {(def) => <Row def={def} />}
-              </For>
-            </ul>
-          </div>
-        )}
-      </For>
-    </section>
+    <div class="settings-column">
+      <section class="settings-section shortcut-settings">
+        <h2>{t("shortcuts.title")}</h2>
+        <p class="muted small">{t("shortcuts.intro")}</p>
+        <div class="row">
+          <button
+            type="button"
+            class="button"
+            onClick={async () => {
+              if (!(await confirmAction(t("shortcuts.reset_all_confirm"), t("shortcuts.reset_all")))) return;
+              stop();
+              setPending(undefined);
+              resetAll();
+              toast({ title: t("shortcuts.all_reset") });
+            }}
+          >
+            {t("shortcuts.reset_all")}
+          </button>
+        </div>
+        <For each={CATEGORIES}>
+          {(category) => (
+            <div class="shortcut-group">
+              <h3 class="label">{t(CATEGORY_LABELS[category])}</h3>
+              <ul class="shortcut-list">
+                <For each={COMMAND_DEFS.filter((d) => d.category === category)}>
+                  {(def) => <Row def={def} />}
+                </For>
+              </ul>
+            </div>
+          )}
+        </For>
+      </section>
+    </div>
   );
 }

@@ -44,7 +44,7 @@ export function LibrarySettings() {
       .filter((s) => s.error_count > 0)
       .sort((a, b) => (a.error_since ?? "").localeCompare(b.error_since ?? ""));
   return (
-    <>
+    <div class="settings-column">
       <section class="settings-section stack" aria-labelledby="health-h">
         <h2 id="health-h">{t("health.title")}</h2>
         <Show when={failing().length > 0} fallback={<p class="muted">{t("health.all_good")}</p>}>
@@ -201,6 +201,6 @@ export function LibrarySettings() {
           <p class="muted small">{t("opml.folder_menu_hint")}</p>
         </Show>
       </section>
-    </>
+    </div>
   );
 }

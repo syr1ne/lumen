@@ -188,6 +188,79 @@ test("grid or list: each category's own layout, or rows beside the reader (ADR 0
   }
 });
 
+test("list rows are one height, never overlap, and their text fits", async ({ page }) => {
+  await follow(page, "/rows.xml", 0);
+  await follow(page, "/channel.xml", 3);
+  await follow(page, "/podcast.xml", 4);
+  await follow(page, "/sounds.xml", 4);
+  const list = page.getByRole("region", { name: "Entries" });
+  const toggle = page.locator(".layout-toggle");
+  /** The rows on screen, top to bottom: where they are, and whether their text is cut. */
+  const rows = () =>
+    list.locator(".virtual-row").evaluateAll((els) =>
+      els
+        .map((el) => {
+          const r = el.getBoundingClientRect();
+          const row = el.querySelector<HTMLElement>(".entry-row");
+          return {
+            top: r.top,
+            bottom: r.bottom,
+            height: r.height,
+            header: !!el.querySelector(".date-header"),
+            cut: row ? row.scrollHeight > row.clientHeight + 1 : false,
+            summary: !!el.querySelector(".entry-summary"),
+          };
+        })
+        .sort((a, b) => a.top - b.top),
+    );
+  /** Every entry row `height` tall, at least `least` of them, none overlapping, none cut. */
+  const allOf = async (height: number, least = 3) => {
+    await expect(list.locator(".entry-row").first()).toBeVisible();
+    const rs = await rows();
+    expect(rs.filter((r) => !r.header).length).toBeGreaterThanOrEqual(least);
+    for (const [i, r] of rs.entries()) {
+      if (!r.header) expect(Math.abs(r.height - height)).toBeLessThan(0.5);
+      expect(r.cut).toBe(false);
+      if (i > 0) expect(r.top).toBeGreaterThanOrEqual((rs[i - 1]?.bottom ?? 0) - 0.5);
+    }
+    return rs;
+  };
+  try {
+    // Articles: every row one height, whatever its title and summary.
+    const lib = await (await page.request.get("/api/v1/library")).json();
+    const sub = lib.subscriptions.find((s: { url: string }) => s.url === `${BASE}/rows.xml`);
+    await page.goto(`/feed/${sub.feed_id}`);
+    await expect(list.getByText("Row 1", { exact: true })).toBeVisible();
+    await allOf(130);
+    // Opening one marks it read and the list is fetched again: still one height.
+    await list.getByText("Row 3", { exact: true }).click();
+    await expect(page).toHaveURL(/entry=/);
+    await allOf(130);
+    await page.goto("/view/0");
+    await allOf(130);
+
+    // Videos as a list: shorter rows, titles only.
+    await page.goto("/view/3");
+    await expect(list.locator(".tile.video").first()).toBeVisible();
+    await toggle.click();
+    const videos = await allOf(94);
+    expect(videos.some((r) => r.summary)).toBe(false);
+    await toggle.click();
+    await expect(list.locator(".tile.video").first()).toBeVisible();
+
+    // Audio as a list: its rows have the episode's line too.
+    await page.goto("/view/4");
+    await expect(list.locator(".tile.audio").first()).toBeVisible();
+    await toggle.click();
+    await allOf(162, 2);
+  } finally {
+    const doc = await (await page.request.get("/api/v1/account/preferences")).json();
+    await page.request.put("/api/v1/account/preferences", {
+      data: { version: doc.version, prefs: { ...doc.prefs, listCategories: [] } },
+    });
+  }
+});
+
 test("grid cards tilt over their plate and lift, long titles scroll; a switch keeps them still (ADR 0022)", async ({
   page,
 }) => {

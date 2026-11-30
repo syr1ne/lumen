@@ -32,7 +32,7 @@ export default function About() {
   const desktopVersion = () => (isDesktop() ? shell.data?.version : undefined);
   const open = (url: string) => window.open(url, "_blank", "noopener,noreferrer");
   return (
-    <>
+    <div class="settings-column">
       <section class="settings-section stack about">
         <p class="brand">Lumen</p>
         <dl class="about-versions">
@@ -114,6 +114,6 @@ export default function About() {
           </For>
         </dl>
       </section>
-    </>
+    </div>
   );
 }

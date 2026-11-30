@@ -28,7 +28,7 @@ export function DesktopSettings() {
   return (
     <Show when={state.data}>
       {(s) => (
-        <>
+        <div class="settings-column">
           <section class="settings-section stack">
             <h2>{t("desktop.server")}</h2>
             <p>
@@ -131,7 +131,7 @@ export function DesktopSettings() {
             </Show>
           </section>
           <FormStatus ok={status.ok()} error={status.error()} />
-        </>
+        </div>
       )}
     </Show>
   );

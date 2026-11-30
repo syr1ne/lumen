@@ -227,6 +227,23 @@ ${[1, 2, 3]
   .join("\n")}
 </channel></rss>`;
 
+// Rows of every shape (lu-rows): titles of one line and of many, summaries
+// of one line, of many, and none, with and without a picture.
+const WORDS = "lumen reads feeds and keeps the text the pictures and the sounds in one quiet place";
+const ROWS = `<?xml version="1.0"?>
+<rss version="2.0" xmlns:media="http://search.yahoo.com/mrss/"><channel>
+  <title>E2E Rows</title><link>${BASE}/</link>
+${[1, 2, 3, 4, 5, 6, 7, 8]
+  .map(
+    (n) => `  <item><guid>r${n}</guid><link>${BASE}/r${n}</link>
+    <title>${n % 2 ? `Row ${n}` : `Row ${n} ${WORDS} ${WORDS}`}</title>
+    ${n % 3 === 0 ? "" : `<description>${n % 4 === 1 ? "Short." : `${WORDS}. ${WORDS}. ${WORDS}.`}</description>`}
+    ${n % 2 === 0 ? `<media:thumbnail url="${BASE}/p1.png"/>` : ""}
+    <pubDate>${new Date(Date.UTC(2026, 10, 10, n)).toUTCString()}</pubDate></item>`,
+  )
+  .join("\n")}
+</channel></rss>`;
+
 const NOTICES = `<!doctype html><html><head><title>E2E Notices</title></head><body>
 <div class="notice"><h2><a href="/n/1">Road works</a></h2><time datetime="2026-11-20T09:00:00Z">20 Nov</time>
   <div class="text"><p>Main street is closed.</p></div></div>
@@ -253,6 +270,7 @@ export default async function globalSetup() {
       "/channel.xml": ["application/atom+xml", CHANNEL],
       "/secrets.xml": ["application/rss+xml", SECRETS],
       "/fresh.xml": ["application/rss+xml", FRESH],
+      "/rows.xml": ["application/rss+xml", ROWS],
       "/clip.mp4": ["video/mp4", Buffer.alloc(0)],
       "/ep1.vtt": ["text/vtt", TRANSCRIPT],
       "/p1.png": ["image/png", PNG],

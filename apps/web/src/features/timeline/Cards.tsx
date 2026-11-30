@@ -47,6 +47,8 @@ interface CardProps {
   onOpen: () => void;
   /** In the first row on screen: its picture loads first. */
   priority?: boolean;
+  /** A row shows its title, not its summary (the Videos category as a list). */
+  titleOnly?: boolean;
 }
 
 /** How a list shows its entries: `audio` is Audio's list, `audio-grid` its grid. */
@@ -208,7 +210,7 @@ function Row(props: CardProps & { audio?: boolean; compact?: boolean }) {
             <span class="entry-title">
               <Spot text={props.entry.title || t("entry.untitled")} />
             </span>
-            <Show when={props.entry.summary}>
+            <Show when={!props.titleOnly && props.entry.summary}>
               {(summary) => (
                 <span class="entry-summary">
                   <Spot text={summary()} />

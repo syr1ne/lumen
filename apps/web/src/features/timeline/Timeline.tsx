@@ -58,7 +58,7 @@ import { type CardLayout, EntryCard } from "./Cards";
 import { setColumnWidth, toggleOrder } from "./display";
 import { type EntryMenuContext, entryMenu } from "./entryMenu";
 import { entriesToMark, newCount, type Placed, sameDay, type TimelineItem, timelineItems } from "./grouping";
-import { rowMeasurer } from "./measure";
+import { AUDIO_ROW, fixedSizeLayout, HEADER_ROW, LIST_ROW, rowMeasurer, VIDEO_LIST_ROW } from "./measure";
 
 // First-run hints: only new accounts see them.
 const WelcomePanel = lazy(() => import("../layout/Welcome").then((m) => ({ default: m.WelcomePanel })));
@@ -97,8 +97,6 @@ function columnsFor(layout: Layout, width: number): number {
   if (layout === "videos" || layout === "audio-grid") return Math.max(1, Math.floor(width / 260));
   return 1;
 }
-
-const HEADER = 40;
 
 export function Timeline(props: {
   state: ReaderState;
@@ -170,6 +168,10 @@ export function Timeline(props: {
   const masonry = () => layout() === "pictures";
   /** Tiles all the same size (no measuring): the Videos and Audio grids. */
   const fixedGrid = () => layout() === "videos" || layout() === "audio-grid";
+  /** Rows, tiles and headers all the size the layout gives them (measure.ts). */
+  const fixedSize = () => fixedSizeLayout(layout());
+  /** The Videos category as a list: shorter rows, titles only. */
+  const shortRows = () => layout() === "list" && view() === CATEGORY.videos;
   const rowHeight = () => {
     const column = width() / lanes();
     switch (layout()) {
@@ -180,12 +182,14 @@ export function Timeline(props: {
       case "videos":
       case "audio-grid":
         return ((column - 14) * 9) / 16 + 70;
+      case "audio":
+        return AUDIO_ROW;
       case "social":
         return 160;
       case "notifications":
         return 56;
       default:
-        return 88;
+        return shortRows() ? VIDEO_LIST_ROW : LIST_ROW;
     }
   };
   /** The layout toggle: what a click switches to. */
@@ -211,9 +215,9 @@ export function Timeline(props: {
       return lanes();
     },
     getScrollElement: () => scroller ?? null,
-    estimateSize: (i) => (items()[i]?.kind === "header" ? HEADER : rowHeight()),
+    estimateSize: (i) => (items()[i]?.kind === "header" ? HEADER_ROW : rowHeight()),
     getItemKey: (i) => items()[i]?.key ?? i,
-    measureElement: rowMeasurer(fixedGrid),
+    measureElement: rowMeasurer(fixedSize),
     overscan: 10,
   });
   // Rows are measured as they render. Measured sizes are lost whenever the
@@ -223,14 +227,14 @@ export function Timeline(props: {
   // their estimated height and overlap.
   const remeasureRows = () =>
     requestAnimationFrame(() => {
-      if (fixedGrid() || !scroller) return;
+      if (fixedSize() || !scroller) return;
       for (const el of scroller.querySelectorAll<HTMLElement>(".virtual-row[data-index]"))
         virtual.measureElement(el);
     });
   createEffect(on(items, remeasureRows, { defer: true }));
   // Grid tiles are sized from the pane: start over when a size input really
   // changes (memos, so a library refetch with the same values does nothing).
-  const sizeInputs = createMemo(() => [lanes(), layout(), width(), grouped()].join("|"));
+  const sizeInputs = createMemo(() => [lanes(), layout(), width(), grouped(), shortRows()].join("|"));
   createEffect(
     on(
       sizeInputs,
@@ -520,6 +524,8 @@ export function Timeline(props: {
           class="virtual-space"
           data-layout={layout()}
           data-masonry={masonry() ? "" : undefined}
+          data-fixed-rows={layout() === "list" || layout() === "audio" ? "" : undefined}
+          data-short-rows={shortRows() ? "" : undefined}
           style={{ height: `${virtual.getTotalSize()}px` }}
         >
           <For each={virtual.getVirtualItems()}>
@@ -532,7 +538,10 @@ export function Timeline(props: {
                       width: `${100 / lanes()}%`,
                       ...(fixedGrid() && { height: `${row.size}px` }),
                     }
-                  : { transform: `translateY(${row.start}px)` };
+                  : {
+                      transform: `translateY(${row.start}px)`,
+                      ...(fixedSize() && { height: `${row.size}px` }),
+                    };
               return (
                 <Show when={item()}>
                   {(it) => (
@@ -540,7 +549,7 @@ export function Timeline(props: {
                       class="virtual-row"
                       data-index={row.index}
                       ref={(el) => {
-                        if (!fixedGrid()) queueMicrotask(() => virtual.measureElement(el));
+                        if (!fixedSize()) queueMicrotask(() => virtual.measureElement(el));
                       }}
                       style={style()}
                     >
@@ -567,6 +576,7 @@ export function Timeline(props: {
                               selected={props.state.selectedId() === e().id}
                               onOpen={() => openEntry(e().id)}
                               priority={row.index <= lanes()}
+                              titleOnly={shortRows()}
                             />
                           </div>
                         )}
