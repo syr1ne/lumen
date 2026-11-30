@@ -60,3 +60,13 @@ wiremock = "0.6"
 
 [workspace.lints.rust]
 unsafe_code = "forbid"
+
+# Build cache size: full debug info is most of target/ (a dev build of every
+# dependency with DWARF runs to tens of GB). Line tables keep file:line in
+# backtraces and panics; dependencies carry none. Debuggers still step
+# through our own code by line.
+[profile.dev]
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+debug = false
