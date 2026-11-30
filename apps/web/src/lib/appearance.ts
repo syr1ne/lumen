@@ -11,6 +11,7 @@ import {
   customCss,
   dimDialogs,
   dimRead,
+  gridMotion,
   pointerCursor,
   readerColor,
   readerFont,
@@ -20,7 +21,6 @@ import {
   reduceMotion,
   showThumbnails,
   thumbShape,
-  tileHover,
   uiFont,
   uiScale,
 } from "./prefs";
@@ -176,7 +176,7 @@ export function applyAppearance(): void {
     createEffect(() => flag("data-no-dim-read", !dimRead()));
     createEffect(() => flag("data-no-thumbs", !showThumbnails()));
     createEffect(() => flag("data-thumbs", thumbShape() === "original", "original"));
-    createEffect(() => flag("data-tile-hover", tileHover() === "card", "card"));
+    createEffect(() => flag("data-grid-still", !gridMotion()));
     // Custom CSS in its own <style>, last in <head> so it wins.
     createEffect(() => {
       const css = safeMode() ? "" : customCss().slice(0, CUSTOM_CSS_MAX);

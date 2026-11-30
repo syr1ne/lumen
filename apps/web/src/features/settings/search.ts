@@ -70,7 +70,7 @@ export const SETTINGS_SECTIONS: SettingsSection[] = [
       "appearance.thumb_shape",
       "settings.thumbs_via_server",
       "settings.proxy_images",
-      "timeline.tile_hover",
+      "timeline.grid_motion",
     ],
   },
   {

@@ -175,9 +175,11 @@ export function Timeline(props: {
     switch (layout()) {
       case "pictures":
         return column;
+      // A card (ADR 0022): its wrap's 6 px gutter on each side, a 1 px
+      // border, the 16:9 picture, and a body of one-line title (and meta).
       case "videos":
       case "audio-grid":
-        return (column * 9) / 16 + 64;
+        return ((column - 14) * 9) / 16 + 70;
       case "social":
         return 160;
       case "notifications":

@@ -31,6 +31,7 @@ import { ensurePlayback, playbackOf } from "../media/playback";
 import { episode, playFromList, playing } from "../media/player";
 import { columnWidth } from "./display";
 import { EntryActions } from "./EntryActions";
+import { startMarquee, stopMarquee, tiltHandlers } from "./tilt";
 
 /** The feed's own picture (its logo or icon), from the loaded library. */
 function feedImageOf(qc: ReturnType<typeof useQueryClient>, entry: EntrySummary): string | undefined {
@@ -496,6 +497,32 @@ function PictureTile(props: CardProps) {
 }
 
 /**
+ * A Video or Audio card's wrap (ADR 0022): it tilts toward the pointer over
+ * its accent plate, and its title scrolls while hovered or focused when it
+ * is cut off (tilt.ts; media.css draws it).
+ */
+function cardWrap() {
+  const tilt = tiltHandlers();
+  let title: HTMLElement | undefined;
+  return {
+    titleRef: (el: HTMLElement) => {
+      title = el;
+    },
+    props: {
+      "data-card": "",
+      onPointerMove: tilt.onPointerMove,
+      onPointerEnter: () => startMarquee(title),
+      onPointerLeave: (e: PointerEvent) => {
+        tilt.onPointerLeave(e);
+        stopMarquee(title);
+      },
+      onFocusIn: () => startMarquee(title),
+      onFocusOut: () => stopMarquee(title),
+    },
+  };
+}
+
+/**
  * Videos: a 16:9 poster that plays the list's videos in the lightbox, and
  * the title, which opens the entry.
  */
@@ -518,8 +545,9 @@ function VideoTile(props: CardProps) {
     setPreviewing(false);
   };
   onCleanup(() => clearTimeout(hover));
+  const card = cardWrap();
   return (
-    <div class="tile-wrap">
+    <div class="tile-wrap" {...card.props}>
       <div
         class="tile video"
         classList={{ unread: !props.entry.read_at, selected: props.selected, short: isShort(props.entry) }}
@@ -563,10 +591,12 @@ function VideoTile(props: CardProps) {
           </Show>
         </button>
         <button type="button" class="tile-body" onClick={() => props.onOpen()}>
-          <span class="tile-title">
-            <Spot text={props.entry.title || t("entry.untitled")} />
+          <span class="tile-title" ref={card.titleRef}>
+            <span class="marquee">
+              <Spot text={props.entry.title || t("entry.untitled")} />
+            </span>
           </span>
-          <span class="muted small">
+          <span class="tile-meta muted small">
             {props.entry.feed_title} · {relativeTime(props.entry.sort_at)}
           </span>
         </button>
@@ -600,8 +630,9 @@ function AudioTile(props: CardProps) {
     return `${Math.min(100, (s.position / d) * 100).toFixed(1)}%`;
   };
   const title = () => props.entry.title || t("entry.untitled");
+  const card = cardWrap();
   return (
-    <div class="tile-wrap">
+    <div class="tile-wrap" {...card.props}>
       <div
         class="tile audio"
         classList={{ unread: !props.entry.read_at, selected: props.selected, playing: isPlaying() }}
@@ -643,8 +674,10 @@ function AudioTile(props: CardProps) {
           </Show>
         </button>
         <button type="button" class="tile-body" onClick={() => props.onOpen()}>
-          <span class="tile-title">
-            <Spot text={title()} />
+          <span class="tile-title" ref={card.titleRef}>
+            <span class="marquee">
+              <Spot text={title()} />
+            </span>
           </span>
         </button>
       </div>

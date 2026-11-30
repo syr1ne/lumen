@@ -36,16 +36,21 @@ and a hover effect on video tiles.
 - **The list** is the Articles layout: rows with the text and a
   thumbnail, beside the reader. Audio's list keeps its play covers and
   episode status. Pictures' list still lists only entries with a picture.
-- **Hover** on video and audio tiles: the picture leans in a little and
-  dims a touch, the play mark comes forward, an accent line runs along
-  the foot and the title brightens. No leaning in with Reduce motion (the
-  app's or the system's).
-- **Or as cards** (Settings › Appearance › Lists › Grid tiles: Subtle,
-  the default, or Card; synced as `tileHover`): each video and audio tile
-  is a box, picture and title together, that lifts a few pixels under the
-  pointer or keyboard focus with a soft shadow and an accent edge, its
-  hover buttons with it. It replaces the subtle effect; no lift with
-  Reduce motion.
+- **Cards** (owner request, 2026-11-30): a Video or Audio tile is a box,
+  the picture on top and a one-line title below (Videos add the feed and
+  time), on an **accent plate** that peeks out behind it, with an even
+  12 px gutter. Under a mouse the card **tilts toward the pointer** (up to
+  7° / 9°) and lifts, the plate slides out on the far side as the card
+  rises, and a glare follows the pointer; keyboard focus lifts it without
+  the tilt. A **long title scrolls** right to left and back while the card
+  is hovered or focused, else it is cut with an ellipsis. **Pictures** just
+  lift a little. `features/timeline/tilt.ts` turns the pointer into CSS
+  variables; `media.css` ("Grid cards") draws it.
+- **One switch**, Settings › Appearance › Lists › "Animate grid tiles" (on
+  by default; synced as `gridMotion`): off, the cards stay still (plate
+  peeking, titles cut), and only their colours answer the pointer. Reduce
+  motion (the app's or the system's) and touch screens behave the same.
+  It replaces the short-lived "Grid tiles: Subtle / Card" choice.
 - **Remembered per category, synced:** the `listCategories` preference
   (the categories shown as a list), saved to the account like the others.
 - **Removed:** the square Pictures grid (Settings › Appearance and Edit

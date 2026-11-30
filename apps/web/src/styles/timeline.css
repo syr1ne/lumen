@@ -165,6 +165,27 @@
   flex: none;
   min-height: 48px;
 }
+/* A picture lifts a little under the pointer or keyboard focus, unless
+   "Animate grid tiles" is off or motion is reduced (ADR 0022). */
+.tile-wrap[data-masonry] > .tile.picture {
+  transition:
+    transform 260ms var(--ease),
+    box-shadow 260ms var(--ease);
+}
+@media (prefers-reduced-motion: no-preference) {
+  :root:not([data-grid-still]):not([data-reduce-motion])
+    .tile-wrap[data-masonry]:focus-within
+    > .tile.picture {
+    transform: translateY(-3px);
+    box-shadow: 0 14px 24px -16px rgb(0 0 0 / 0.55);
+  }
+}
+@media (hover: hover) and (prefers-reduced-motion: no-preference) {
+  :root:not([data-grid-still]):not([data-reduce-motion]) .tile-wrap[data-masonry]:hover > .tile.picture {
+    transform: translateY(-3px);
+    box-shadow: 0 14px 24px -16px rgb(0 0 0 / 0.55);
+  }
+}
 /* The media box has the picture's shape (aspect-ratio set inline); no
    caption in the grid (the list shows the text; ADR 0022). */
 

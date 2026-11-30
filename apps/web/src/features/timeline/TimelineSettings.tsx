@@ -5,6 +5,7 @@ import { Show } from "solid-js";
 import { t } from "../../i18n";
 import {
   expandSocial,
+  gridMotion,
   groupByDate,
   hoverDelayMs,
   markReadOnHover,
@@ -12,16 +13,14 @@ import {
   markReadOnScroll,
   type SortOrder,
   setExpandSocial,
+  setGridMotion,
   setGroupByDate,
   setHoverDelayMs,
   setMarkReadOnHover,
   setMarkReadOnRender,
   setMarkReadOnScroll,
   setSortOrder,
-  setTileHover,
   sortOrder,
-  type TileHover,
-  tileHover,
 } from "../../lib/prefs";
 import { Choice, SwitchRow } from "../settings/controls";
 
@@ -72,15 +71,11 @@ export function TimelineSettings() {
         />
       </Show>
       <SwitchRow label={t("timeline.expand_social")} checked={expandSocial()} onChange={setExpandSocial} />
-      <Choice<TileHover>
-        label={t("timeline.tile_hover")}
-        hint={t("timeline.tile_hover_hint")}
-        value={tileHover()}
-        onChange={setTileHover}
-        options={[
-          { value: "subtle", label: t("timeline.tile_hover_subtle") },
-          { value: "card", label: t("timeline.tile_hover_card") },
-        ]}
+      <SwitchRow
+        label={t("timeline.grid_motion")}
+        hint={t("timeline.grid_motion_hint")}
+        checked={gridMotion()}
+        onChange={setGridMotion}
       />
     </>
   );

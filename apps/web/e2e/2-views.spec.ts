@@ -188,29 +188,49 @@ test("grid or list: each category's own layout, or rows beside the reader (ADR 0
   }
 });
 
-test("grid tiles as cards: a setting, and the tile lifts under the pointer", async ({ page }) => {
-  await follow(page, "/clips.xml", 3);
-  const choose = async (name: "Card" | "Subtle") => {
+test("grid cards tilt over their plate and lift, long titles scroll; a switch keeps them still (ADR 0022)", async ({
+  page,
+}) => {
+  await follow(page, "/channel.xml", 3);
+  const setMotion = async (on: boolean) => {
     await page.goto("/settings/appearance");
-    const setting = page.getByRole("group", { name: "Grid tiles" });
-    // A radio drawn as a cell: people click the cell.
-    await setting.locator("label", { has: page.getByRole("radio", { name, exact: true }) }).click();
-    await expect(setting.getByRole("radio", { name, exact: true })).toBeChecked();
+    const row = page.getByRole("switch", { name: "Animate grid tiles" });
+    if ((await row.getAttribute("aria-checked")) !== String(on)) await row.click();
+    await expect(row).toHaveAttribute("aria-checked", String(on));
+  };
+  const card = page
+    .locator(".tile-wrap[data-card]")
+    .filter({ hasText: "Channel video 1 with a title long enough to wrap" });
+  const tile = card.locator(".tile.video");
+  const title = card.locator(".tile-title");
+  const hoverCorner = async () => {
+    const box = await card.boundingBox();
+    if (!box) throw new Error("no card");
+    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+    await page.mouse.move(box.x + box.width * 0.2, box.y + box.height * 0.2, { steps: 5 });
   };
   try {
-    await choose("Card");
-    await expect(page.locator("html")).toHaveAttribute("data-tile-hover", "card");
+    // On (the default): the card tilts and lifts, and its long title scrolls.
     await page.goto("/view/3");
-    const wrap = page
-      .locator(".tile-wrap")
-      .filter({ has: page.locator(".tile.video") })
-      .first();
-    await expect(wrap).toBeVisible();
-    await wrap.hover();
-    // Lifted (a transform on the card), unless motion is reduced.
-    await expect.poll(() => wrap.evaluate((el) => getComputedStyle(el).transform)).not.toBe("none");
+    await expect(card).toBeVisible();
+    await hoverCorner();
+    await expect.poll(() => tile.evaluate((el) => getComputedStyle(el).transform)).not.toBe("none");
+    await expect(card).toHaveAttribute("data-tilting", "");
+    await expect(title).toHaveClass(/scrolling/);
+    await page.mouse.move(0, 0);
+    await expect(title).not.toHaveClass(/scrolling/);
+
+    // Off: the same cards, still.
+    await setMotion(false);
+    await expect(page.locator("html")).toHaveAttribute("data-grid-still", "");
+    await page.goto("/view/3");
+    await expect(card).toBeVisible();
+    await hoverCorner();
+    await expect(card).not.toHaveAttribute("data-tilting", "");
+    await expect(title).not.toHaveClass(/scrolling/);
+    expect(await tile.evaluate((el) => getComputedStyle(el).transform)).toBe("none");
   } finally {
-    await choose("Subtle");
-    await expect(page.locator("html")).not.toHaveAttribute("data-tile-hover", "card");
+    await setMotion(true);
+    await expect(page.locator("html")).not.toHaveAttribute("data-grid-still", "");
   }
 });

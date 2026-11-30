@@ -172,16 +172,15 @@ export const [markReadOnRender, setMarkReadOnRender] = pref("markReadOnRender", 
 /** Social: show long posts whole instead of clamped with "Show more". */
 export const [expandSocial, setExpandSocial] = pref("expandSocial", false, isBool);
 /**
+ * Grid tiles move: Video and Audio cards tilt toward the pointer over their
+ * accent plate and lift, Pictures lift, long titles scroll on hover. Off,
+ * the cards stay still (ADR 0022).
+ */
+export const [gridMotion, setGridMotion] = pref("gridMotion", true, isBool);
+/**
  * Social, Pictures, Videos and Audio shown as a list (like Articles, beside
  * the reader) instead of their own layout: the category numbers (ADR 0022).
  */
-/**
- * How Videos and Audio grid tiles answer the pointer: a subtle highlight
- * (the picture leans in, a line runs under it), or the whole tile as a card
- * that lifts (ADR 0022).
- */
-export type TileHover = "subtle" | "card";
-export const [tileHover, setTileHover] = pref<TileHover>("tileHover", "subtle", oneOf("subtle", "card"));
 export const [listCategories, setListCategories] = pref(
   "listCategories",
   [] as number[],

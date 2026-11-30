@@ -907,6 +907,12 @@ kbd {
   left: 0;
   width: 100%;
 }
+/* A hovered or focused card rises above its neighbours (its plate and
+   shadow reach past its cell; ADR 0022). */
+.virtual-row:hover,
+.virtual-row:focus-within {
+  z-index: 1;
+}
 .entry-row {
   display: flex;
   gap: 14px;
@@ -1683,10 +1689,7 @@ kbd {
   font-size: 12px;
   background: var(--bg);
 }
-.tile.video,
-.tile.audio {
-  padding: 6px;
-}
+/* Video and Audio tiles are cards (media.css "Grid cards"). */
 .tile-frame {
   position: relative;
   aspect-ratio: 16 / 9;

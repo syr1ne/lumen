@@ -376,119 +376,165 @@
   display: block;
 }
 
-/* Hovered (or focused from the keyboard), the picture leans in a little and
-   dims a touch, the play mark comes forward, an accent line runs along the
-   foot and the title brightens: what a click does, and nothing louder. */
-.tile.video > .tile-frame img,
-.tile.audio > .tile-frame img {
-  transition:
-    transform var(--slow) var(--ease),
-    filter var(--fast) var(--ease);
+/* ── Grid cards (ADR 0022) ─────────────────────────────────────────────────
+   A Video or Audio tile is a card: the picture on top, a one-line title
+   below, on an accent plate that peeks out behind it. Under a mouse the
+   card tilts toward the pointer and lifts, the plate slides out on the far
+   side (it stays behind as the card rises) and a glare follows the
+   pointer; a long title scrolls. With
+   "Animate grid tiles" off (data-grid-still), Reduce motion or a touch
+   screen the card stays still and only its colours answer. tilt.ts sets
+   --rx/--ry, --px/--py, --gx/--gy (and data-tilting while it moves). */
+.tile-wrap[data-card] {
+  padding: 6px;
+  perspective: 900px;
+  isolation: isolate;
 }
-.tile.video > .tile-frame::after,
-.tile.audio > .tile-frame::after {
+/* The plate: the card's own box, behind it. */
+.tile-wrap[data-card]::before {
   content: "";
   position: absolute;
-  z-index: 1;
-  inset-inline: 0;
-  bottom: 0;
-  height: 2px;
-  background: var(--accent);
-  transform: scaleX(0);
-  transform-origin: left center;
-  transition: transform var(--slow) var(--ease);
+  inset: 6px;
+  z-index: 0;
+  background: linear-gradient(135deg, var(--accent), color-mix(in srgb, var(--accent) 45%, var(--bg)));
+  opacity: 0.5;
+  transform: translate(3px, 3px);
+  transition:
+    transform 320ms var(--ease),
+    opacity var(--fast) var(--ease);
   pointer-events: none;
+}
+.tile-wrap[data-card] > .tile {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 0;
+  height: 100%;
+  padding: 0;
+  border: 1px solid var(--line);
+  background: var(--surface);
+  transition:
+    transform 320ms var(--ease),
+    box-shadow 320ms var(--ease),
+    border-color var(--fast) var(--ease);
+}
+.tile-wrap[data-card] > .tile > .tile-frame {
+  flex: none;
+}
+.tile-wrap[data-card] > .tile > .tile-body {
+  flex: 1;
+  min-height: 0;
+  align-content: start;
+  gap: 2px;
+  padding: 8px 10px;
+}
+/* The glare: light where the pointer is. */
+.tile-wrap[data-card] > .tile::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  background: radial-gradient(
+    circle at var(--gx, 50%) var(--gy, 30%),
+    rgb(255 255 255 / 0.2),
+    transparent 55%
+  );
+  opacity: 0;
+  transition: opacity var(--fast) var(--ease);
+  pointer-events: none;
+}
+.tile-wrap[data-card] > .entry-actions {
+  z-index: 3;
+}
+/* One line: cut with an ellipsis, scrolled right to left on hover (tilt.ts). */
+.tile-wrap[data-card] .tile-title {
+  display: block;
+  overflow: hidden;
+}
+.tile-wrap[data-card] .marquee {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.tile-wrap[data-card] .tile-title.scrolling .marquee {
+  display: inline-block;
+  overflow: visible;
+  text-overflow: clip;
+  animation: card-marquee var(--dur, 6s) ease-in-out infinite alternate;
+}
+@keyframes card-marquee {
+  0%,
+  15% {
+    transform: translateX(0);
+  }
+  85%,
+  100% {
+    transform: translateX(calc(-1 * var(--shift, 0px)));
+  }
+}
+.tile-wrap[data-card] .tile-meta {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .tile-play {
   transition:
     opacity var(--fast) var(--ease),
     transform var(--fast) var(--ease);
 }
-:root:not([data-tile-hover="card"]) :is(.tile.video, .tile.audio) > .tile-frame:focus-visible img {
-  filter: brightness(0.88);
+
+/* Answering, always (hover, keyboard): the plate and the edge light up. */
+.tile-wrap[data-card]:focus-within::before {
+  opacity: 1;
 }
-.tile.video > .tile-frame:focus-visible::after,
-.tile.audio > .tile-frame:focus-visible::after {
-  transform: scaleX(1);
+.tile-wrap[data-card]:focus-within > .tile {
+  border-color: color-mix(in srgb, var(--accent) 60%, var(--line));
 }
 @media (hover: hover) {
-  :root:not([data-tile-hover="card"]) :is(.tile.video, .tile.audio) > .tile-frame:hover img {
-    filter: brightness(0.88);
-  }
-  .tile.video > .tile-frame:hover::after,
-  .tile.audio > .tile-frame:hover::after {
-    transform: scaleX(1);
-  }
-  .tile.video > .tile-frame:hover .tile-play {
+  .tile-wrap[data-card]:hover::before {
     opacity: 1;
-    transform: scale(1.12);
   }
-  .tile.video:hover .tile-title,
-  .tile.audio:hover .tile-title {
+  .tile-wrap[data-card]:hover > .tile {
+    border-color: color-mix(in srgb, var(--accent) 60%, var(--line));
+  }
+  .tile-wrap[data-card]:hover .tile-title {
     color: var(--fg);
   }
-}
-/* Leaning in only when motion is welcome (not with Reduce motion, the
-   app's or the system's). */
-@media (prefers-reduced-motion: no-preference) {
-  :root:not([data-reduce-motion]):not([data-tile-hover="card"])
-    :is(.tile.video, .tile.audio)
-    > .tile-frame:focus-visible
-    img {
-    transform: scale(1.04);
-  }
-}
-@media (hover: hover) and (prefers-reduced-motion: no-preference) {
-  :root:not([data-reduce-motion]):not([data-tile-hover="card"])
-    :is(.tile.video, .tile.audio)
-    > .tile-frame:hover
-    img {
-    transform: scale(1.04);
+  .tile-wrap[data-card]:hover .tile-play {
+    opacity: 1;
   }
 }
 
-/* Grid tiles as cards (Settings › Appearance › Lists › Grid tiles: Card):
-   the picture and title in one box that lifts a little under the pointer
-   (or keyboard focus), with a soft shadow and an accent edge, its hover
-   buttons with it. It replaces the subtle effect (no leaning picture, no
-   line); still with Reduce motion. The wrap's padding leaves room so the
-   top row's lift isn't cut off. */
-:root[data-tile-hover="card"]
-  :is(.virtual-space[data-layout="videos"], .virtual-space[data-layout="audio-grid"])
-  .tile-wrap {
-  padding: 4px;
-  transition: transform var(--fast) var(--ease);
-}
-:root[data-tile-hover="card"] :is(.tile.video, .tile.audio) {
-  border: 1px solid var(--line);
-  background: var(--surface);
-  transition:
-    border-color var(--fast) var(--ease),
-    box-shadow var(--fast) var(--ease);
-}
-:root[data-tile-hover="card"] :is(.tile.video, .tile.audio) > .tile-frame::after {
-  display: none;
-}
-:root[data-tile-hover="card"] .tile-wrap:focus-within > :is(.tile.video, .tile.audio) {
-  border-color: color-mix(in srgb, var(--accent) 55%, var(--line));
-  box-shadow: 0 12px 24px -14px rgb(0 0 0 / 0.5);
-}
-@media (hover: hover) {
-  :root[data-tile-hover="card"] .tile-wrap:hover > :is(.tile.video, .tile.audio) {
-    border-color: color-mix(in srgb, var(--accent) 55%, var(--line));
-    box-shadow: 0 12px 24px -14px rgb(0 0 0 / 0.5);
-  }
-}
+/* Moving, when motion is welcome: lift (keyboard too), tilt and glare (mouse). */
 @media (prefers-reduced-motion: no-preference) {
-  :root[data-tile-hover="card"]:not([data-reduce-motion])
-    .tile-wrap:focus-within:has(> :is(.tile.video, .tile.audio)) {
-    transform: translateY(-3px);
+  :root:not([data-grid-still]):not([data-reduce-motion]) .tile-wrap[data-card]:focus-within > .tile {
+    transform: translateY(-4px);
+    box-shadow: 0 18px 30px -18px rgb(0 0 0 / 0.55);
+  }
+  :root:not([data-grid-still]):not([data-reduce-motion]) .tile-wrap[data-card]:focus-within::before {
+    transform: translate(5px, 7px);
   }
 }
-@media (hover: hover) and (prefers-reduced-motion: no-preference) {
-  :root[data-tile-hover="card"]:not([data-reduce-motion])
-    .tile-wrap:hover:has(> :is(.tile.video, .tile.audio)) {
-    transform: translateY(-3px);
+@media (hover: hover) and (pointer: fine) and (prefers-reduced-motion: no-preference) {
+  :root:not([data-grid-still]):not([data-reduce-motion]) .tile-wrap[data-card]:hover > .tile {
+    transform: translateY(-4px) rotateX(var(--rx, 0deg)) rotateY(var(--ry, 0deg));
+    box-shadow: 0 18px 30px -18px rgb(0 0 0 / 0.55);
+  }
+  :root:not([data-grid-still]):not([data-reduce-motion]) .tile-wrap[data-card]:hover::before {
+    transform: translate(calc(5px - var(--px, 0px)), calc(7px - var(--py, 0px)));
+  }
+  :root:not([data-grid-still]):not([data-reduce-motion]) .tile-wrap[data-card]:hover > .tile::after {
+    opacity: 1;
+  }
+  :root:not([data-grid-still]):not([data-reduce-motion]) .tile-wrap[data-card]:hover .tile-play {
+    transform: scale(1.12);
+  }
+  /* Following the pointer: quick, so it keeps up; leaving eases back. */
+  .tile-wrap[data-card][data-tilting]::before,
+  .tile-wrap[data-card][data-tilting] > .tile {
+    transition-duration: 80ms;
   }
 }
 
