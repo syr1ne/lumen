@@ -84,27 +84,40 @@ export default function QuickLook(props: {
     <Dialog open={id() !== undefined} onClose={close} title={t("reader.quick_look")} class="quick-look">
       {/* biome-ignore lint/a11y/noStaticElementInteractions: ← / → step through the list anywhere in the window. */}
       <div class="quick-look-frame" onKeyDown={onKeyDown}>
+        {/* Phones: along the bottom instead, Close in the thumb's corner
+            (styles/reader-phone.css); the title row goes. */}
         <div class="quick-look-tools cells">
           <button
             type="button"
-            class="icon-button"
-            disabled={index() <= 0}
-            aria-label={t("lightbox.previous")}
-            title={t("lightbox.previous")}
-            onClick={() => step(-1)}
+            class="icon-button ql-close"
+            aria-label={t("action.close")}
+            title={t("action.close")}
+            onClick={close}
           >
-            <Icon name="back" />
+            <Icon name="x" />
           </button>
-          <button
-            type="button"
-            class="icon-button"
-            disabled={index() < 0 || index() >= props.entries().length - 1}
-            aria-label={t("lightbox.next")}
-            title={t("lightbox.next")}
-            onClick={() => step(1)}
-          >
-            <Icon name="chevron" />
-          </button>
+          <span class="ql-steps">
+            <button
+              type="button"
+              class="icon-button"
+              disabled={index() <= 0}
+              aria-label={t("lightbox.previous")}
+              title={t("lightbox.previous")}
+              onClick={() => step(-1)}
+            >
+              <Icon name="back" />
+            </button>
+            <button
+              type="button"
+              class="icon-button"
+              disabled={index() < 0 || index() >= props.entries().length - 1}
+              aria-label={t("lightbox.next")}
+              title={t("lightbox.next")}
+              onClick={() => step(1)}
+            >
+              <Icon name="chevron" />
+            </button>
+          </span>
           <Show when={query.data}>
             {(e) => (
               <>
@@ -113,12 +126,17 @@ export default function QuickLook(props: {
                   <button
                     type="button"
                     class="cell quick-look-open"
+                    aria-label={t("reader.open_in_reader")}
+                    title={t("reader.open_in_reader")}
                     onClick={() => {
                       close();
                       props.onOpen(e().id);
                     }}
                   >
-                    {t("reader.open_in_reader")}
+                    <span class="ql-open-icon" aria-hidden="true">
+                      <Icon name="article" />
+                    </span>
+                    <span class="ql-open-text">{t("reader.open_in_reader")}</span>
                   </button>
                 </Show>
               </>

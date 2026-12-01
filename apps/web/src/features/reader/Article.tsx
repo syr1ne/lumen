@@ -48,11 +48,13 @@ import { episode, playEntry, playing } from "../media/player";
 import {
   collectHeadings,
   currentHeading,
+  deadAttachment,
   fileName,
   type Heading,
   hostOf,
   humanSize,
   TOC_MIN,
+  untitledHeadline,
 } from "./extras";
 import { guardLink } from "./links";
 
@@ -179,7 +181,9 @@ export function Article(props: ArticleProps) {
   createEffect(() => props.onBody?.(body()));
   onCleanup(() => props.onBody?.(undefined));
 
-  const title = () => props.entry.title || t("entry.untitled");
+  // No title (a social post): the start of its text, set smaller.
+  const untitled = () => !props.entry.title?.trim();
+  const title = () => (untitled() ? untitledHeadline(props.entry) : props.entry.title) || t("entry.untitled");
   // A Pictures feed's entry: its pictures as a grid on top, its text's hidden.
   const library = useLibrary();
   const picturesEntry = () =>
@@ -191,7 +195,7 @@ export function Article(props: ArticleProps) {
   return (
     <article class="article" lang={lang()} ref={setArticle} data-pictures={picturesEntry() ? "" : undefined}>
       <Breadcrumb entry={props.entry} onNavigate={props.onNavigate} />
-      <h1 class="article-title">
+      <h1 class="article-title" data-untitled={untitled() ? "" : undefined}>
         <Show when={safeUrl(props.entry.url)} fallback={<Spot text={title()} />}>
           {(url) => (
             <a href={url()} target="_blank" rel="noopener noreferrer" onClick={guardLink}>
@@ -445,7 +449,8 @@ function Toc(props: {
 /** The entry's files (not its transcript): play, view or download each. */
 function Attachments(props: { entry: Entry }) {
   const qc = useQueryClient();
-  const files = () => attachmentsOf(props.entry).filter((a) => a.rel !== "transcript" && safeUrl(a.url));
+  const files = () =>
+    attachmentsOf(props.entry).filter((a) => a.rel !== "transcript" && !deadAttachment(a) && safeUrl(a.url));
   const mainAudio = () => audioOf(props.entry)?.url;
   return (
     <Show when={files().length > 0}>

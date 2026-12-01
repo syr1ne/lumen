@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { deadAttachment, plainText, untitledHeadline } from "./extras";
 import { barAfterScroll, inSideScroller, progressOf, swipeAxis } from "./phone";
 
 describe("phone reader: the bottom bar while scrolling", () => {
@@ -40,5 +41,38 @@ describe("phone reader: swipes", () => {
     const stop = document.getElementById("scroller");
     expect(inSideScroller(document.getElementById("code"), stop)).toBe(true);
     expect(inSideScroller(document.getElementById("text"), stop)).toBe(false);
+  });
+});
+
+describe("entries without a title", () => {
+  it("take their first words", () => {
+    expect(untitledHeadline({ content_html: "<p>Short <b>post</b></p><p>Two</p>" })).toBe("Short post Two");
+    const long = `<p>${"word ".repeat(40)}</p>`;
+    const h = untitledHeadline({ content_html: long }) ?? "";
+    expect(h.endsWith("…")).toBe(true);
+    expect(h.length).toBeLessThanOrEqual(91);
+    expect(h).not.toMatch(/ …$/);
+  });
+  it("keep a hashtag together", () => {
+    expect(untitledHeadline({ content_html: '<p>On <a href="#">#<span>Tag</span></a> now</p>' })).toBe(
+      "On #Tag now",
+    );
+  });
+  it("fall back to the summary, then the author", () => {
+    expect(untitledHeadline({ summary: "  Plain   text " })).toBe("Plain text");
+    expect(untitledHeadline({ author: "Ada" })).toBe("Ada");
+    expect(untitledHeadline({})).toBeUndefined();
+  });
+  it("plain text runs nothing", () => {
+    expect(plainText('<img src=x onerror="window.__x=1"><p>a</p>')).toBe("a ");
+    expect((window as unknown as { __x?: number }).__x).toBeUndefined();
+  });
+});
+
+describe("attachments", () => {
+  it("drop the Flash player YouTube feeds list", () => {
+    expect(deadAttachment({ mime: "application/x-shockwave-flash" })).toBe(true);
+    expect(deadAttachment({ mime: "audio/mpeg" })).toBe(false);
+    expect(deadAttachment({})).toBe(false);
   });
 });
