@@ -661,26 +661,8 @@ kbd {
     border-inline-start: 0;
     border-inline-end: 1px solid var(--line);
   }
-  /* Tabs: in reading order whatever the side, no rules between them; the
-     open one is marked by an accent line on top. */
-  [data-side="right"] > .phone-tabs {
-    direction: ltr;
-  }
-  .phone-tabs .cell {
-    min-height: 52px;
-    gap: 4px;
-    color: var(--muted);
-    font: 500 9px / 1 var(--mono);
-    letter-spacing: 0.1em;
-    text-transform: uppercase;
-    text-decoration: none;
-  }
-  .phone-tabs .cell + .cell,
-  [data-side="right"] > .phone-tabs .cell + .cell {
-    border-inline: 0;
-  }
-  /* Thumbs: the list's bar and its search row sit at the bottom, just above
-     the tabs, with the buttons in the corner of the hand the layout is set
+  /* Thumbs: the list's bar and its search row sit at the bottom, with the
+     buttons in the corner of the hand the layout is set
      for (the sidebar's side): Feeds in the corner, then More, then Search.
      The left side mirrors it. */
   .timeline > .phone-head {
@@ -732,26 +714,6 @@ kbd {
   .phone-head > .icon-button {
     width: 48px;
     min-height: 48px;
-  }
-  .phone-tabs .cell.active {
-    color: var(--accent);
-    box-shadow: inset 0 2px 0 var(--accent);
-  }
-  .phone-tabs .tab-icon {
-    position: relative;
-    display: grid;
-  }
-  .phone-tabs .badge {
-    position: absolute;
-    top: -6px;
-    left: calc(100% - 4px);
-    min-width: 16px;
-    padding: 2px 3px;
-    background: var(--accent-soft);
-    color: var(--accent);
-    font: 500 8px / 1 var(--mono);
-    letter-spacing: 0;
-    text-align: center;
   }
 }
 

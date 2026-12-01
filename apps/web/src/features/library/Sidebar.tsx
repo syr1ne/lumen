@@ -562,7 +562,8 @@ function visibleRows(groups: readonly Group[], bare: boolean): RowKey[] {
  * category's own tab the group is bare: the tab already names it, so its
  * folders and feeds stand on their own, always open.
  */
-function CategoryGroup(props: RowProps & { group: Group; bare: boolean }) {
+function CategoryGroup(props: RowProps & { group: Group; bare: boolean; current?: boolean }) {
+  const navigate = useNavigate();
   const open = () => props.bare || !closedGroups().has(props.group.key);
   const rows = treePresence(open);
   const label = () => t(CATEGORY_KEYS[props.group.category] ?? "category.articles");
@@ -592,11 +593,18 @@ function CategoryGroup(props: RowProps & { group: Group; bare: boolean }) {
           >
             <Icon name="chevron" size={12} />
           </button>
+          {/* Phones (no tabs): the name opens the category; the arrow folds it. */}
           <button
             type="button"
             class="group-link"
-            aria-expanded={open()}
-            onClick={() => toggleCategoryGroup(props.group.key)}
+            classList={{ active: !!props.current }}
+            aria-current={props.current ? "page" : undefined}
+            aria-expanded={isPhone() ? undefined : open()}
+            onClick={() => {
+              if (!isPhone()) return toggleCategoryGroup(props.group.key);
+              setDrawerOpen(false);
+              navigate(props.ctx.hidden ? "/hidden" : tabPath(props.group.category));
+            }}
           >
             <Icon name={CATEGORY_ICONS[props.group.category] ?? "article"} size={14} />
             <span class="group-label">{label()}</span>
@@ -627,7 +635,13 @@ export function Sidebar(props: { state: ReaderState }) {
   const location = useLocation();
   const library = useLibrary();
   const full = useFullLibrary();
-  const inHidden = () => props.state.tab() === "hidden";
+  /**
+   * The tab the sidebar lists for. Phones have no tabs (the drawer is how
+   * people move around): it always lists everything, with the hidden feeds
+   * at the end while they are unlocked (hiddenGroups).
+   */
+  const listTab = () => (isPhone() ? "all" : props.state.tab());
+  const inHidden = () => listTab() === "hidden";
   /** What this tab lists from: the hidden feeds in the Hidden tab, else the rest. */
   const source = createMemo<Library | undefined>(() => {
     if (!inHidden()) return library.data;
@@ -650,7 +664,7 @@ export function Sidebar(props: { state: ReaderState }) {
   const groups = createMemo<Group[] | undefined>(() => {
     const lib = source();
     if (!lib) return undefined;
-    const tab = props.state.tab();
+    const tab = listTab();
     const categories = typeof tab === "number" ? [tab] : visibleCategories();
     const hideRead = hideReadFeeds();
     // What is open stays even with hide-read on (and matters only then).
@@ -669,8 +683,24 @@ export function Sidebar(props: { state: ReaderState }) {
     return inHidden() ? out.filter((g) => g.tree.folders.length + g.tree.subscriptions.length > 0) : out;
   });
   /** A category tab lists only its own category: no group header to repeat the tab's name. */
-  const bare = () => typeof props.state.tab() === "number";
+  const bare = () => typeof listTab() === "number";
   const order = createMemo(() => visibleRows(groups() ?? [], bare()));
+  /** Phones: the hidden feeds' categories that hold something, while unlocked. */
+  const hiddenSource = createMemo(() =>
+    isPhone() && hiddenUnlocked() && full.data ? hiddenLibrary(full.data) : undefined,
+  );
+  const hiddenGroups = createMemo<Group[]>(() => {
+    const lib = hiddenSource();
+    if (!lib) return [];
+    return visibleCategories()
+      .map((category) => ({
+        category,
+        key: groupKey(category, true),
+        tree: buildTree(categoryLibrary(lib, category), { sort: subscriptionSort(), hideRead: false }),
+      }))
+      .filter((g) => g.tree.folders.length + g.tree.subscriptions.length > 0);
+  });
+  const hiddenOrder = createMemo(() => visibleRows(hiddenGroups(), false));
   // The selection holds only rows this tab lists: switching tabs or
   // deleting a row doesn't leave invisible rows in a drag or a bulk action.
   createEffect(() => {
@@ -686,6 +716,14 @@ export function Sidebar(props: { state: ReaderState }) {
     // A removed feed or folder that was open: back to the tab it was in.
     leave: (path) => {
       if (location.pathname === path) navigate(inHidden() ? "/hidden" : tabPath(currentTab()));
+    },
+  };
+  const hiddenCtx: MenuContext = {
+    qc,
+    library: hiddenSource,
+    hidden: true,
+    leave: (path) => {
+      if (location.pathname === path) navigate("/hidden");
     },
   };
   const shownFolders = createMemo(() =>
@@ -884,20 +922,12 @@ export function Sidebar(props: { state: ReaderState }) {
       <div class="sidebar-scroll">
         {/* The tab picks the category, these the collection (ADR 0021):
             All is every entry of the tab, Starred its starred ones. */}
-        <NavLink href={tabPath(props.state.tab())} icon="all" label={t("nav.all")} />
-        <NavLink href={collectionPath(props.state.tab(), "starred")} icon="star" label={t("nav.starred")} />
+        <NavLink href={tabPath(listTab())} icon="all" label={t("nav.all")} />
+        <NavLink href={collectionPath(listTab(), "starred")} icon="star" label={t("nav.starred")} />
+        <NavLink href={collectionPath(listTab(), "later")} icon="bookmark" label={t("nav.read_later")} />
+        <NavLink href={collectionPath(listTab(), "history")} icon="history" label={t("nav.history")} />
         <NavLink
-          href={collectionPath(props.state.tab(), "later")}
-          icon="bookmark"
-          label={t("nav.read_later")}
-        />
-        <NavLink
-          href={collectionPath(props.state.tab(), "history")}
-          icon="history"
-          label={t("nav.history")}
-        />
-        <NavLink
-          href={collectionPath(props.state.tab(), "highlights")}
+          href={collectionPath(listTab(), "highlights")}
           icon="highlight"
           label={t("nav.highlights")}
         />
@@ -946,9 +976,35 @@ export function Sidebar(props: { state: ReaderState }) {
             <>
               <ul class="tree category-groups">
                 <ByKey each={list()} by={(g) => g.key}>
-                  {(group) => <CategoryGroup group={group()} bare={bare()} ctx={ctx} order={order} />}
+                  {(group) => (
+                    <CategoryGroup
+                      group={group()}
+                      bare={bare()}
+                      ctx={ctx}
+                      order={order}
+                      current={isPhone() && props.state.tab() === group().category}
+                    />
+                  )}
                 </ByKey>
               </ul>
+              <Show when={hiddenGroups().length > 0}>
+                <div class="sidebar-section hidden-section">
+                  <span>{t("hidden.tab")}</span>
+                </div>
+                <ul class="tree category-groups">
+                  <ByKey each={hiddenGroups()} by={(g) => g.key}>
+                    {(group) => (
+                      <CategoryGroup
+                        group={group()}
+                        bare={false}
+                        ctx={hiddenCtx}
+                        order={hiddenOrder}
+                        current={props.state.tab() === "hidden"}
+                      />
+                    )}
+                  </ByKey>
+                </ul>
+              </Show>
               <Show when={dragging().length > 0}>
                 <div class="root-drop" data-drop-root="" data-drop={rootMark()}>
                   {t("library.drop_top_level")}

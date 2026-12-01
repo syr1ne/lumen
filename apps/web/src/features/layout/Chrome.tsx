@@ -173,54 +173,6 @@ export function TabStrip(props: { state: ReaderState }) {
   );
 }
 
-/** How many tabs the phone's bottom bar holds; the rest are in the list's More menu. */
-export const PHONE_TABS = 5;
-
-/**
- * Phones: Everything and the first categories as tabs along the bottom, an
- * icon over a short name, the unread count as a badge.
- */
-export function PhoneTabs(props: { state: ReaderState }) {
-  const tabs = useTabs(props.state);
-  return (
-    <nav class="bottom-bar phone-tabs" aria-label={t("nav.tabs")}>
-      <For each={tabs().slice(0, PHONE_TABS)}>
-        {(x) => {
-          const current = () => props.state.tab() === x.tab;
-          return (
-            <a
-              href={x.href}
-              class="cell"
-              classList={{ active: current() }}
-              aria-current={current() ? "page" : undefined}
-              aria-label={
-                x.count > 0 && showUnreadCounts()
-                  ? t("nav.tab_unread", { label: x.label, count: x.count })
-                  : x.label
-              }
-              onClick={(e) => {
-                if (e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
-                e.preventDefault();
-                x.go();
-              }}
-            >
-              <span class="tab-icon">
-                <Icon name={x.icon} size={18} />
-                <Show when={x.count > 0 && showUnreadCounts()}>
-                  <span class="badge" aria-hidden="true">
-                    {x.count > 999 ? "999+" : x.count}
-                  </span>
-                </Show>
-              </span>
-              <span aria-hidden="true">{x.tab === "all" ? t("nav.all") : x.label}</span>
-            </a>
-          );
-        }}
-      </For>
-    </nav>
-  );
-}
-
 /** "Ask AI": in its place already; AI itself arrives in Phase 5. */
 export function AskAi(props: { short?: boolean }) {
   return (
@@ -238,12 +190,12 @@ export function AskAi(props: { short?: boolean }) {
 }
 
 /**
- * Phones: along the bottom, the category tabs (PhoneTabs); while reading,
- * the entry's actions instead.
+ * Phones, while reading: the entry's actions along the bottom. No tabs
+ * there: the drawer lists every category (Sidebar.tsx listTab).
  */
 export function BottomBar(props: { state: ReaderState; commands: Accessor<Command[]> }) {
   return (
-    <Show when={props.state.selectedId() !== undefined} fallback={<PhoneTabs state={props.state} />}>
+    <Show when={props.state.selectedId() !== undefined}>
       <ReadingBar state={props.state} commands={props.commands} />
     </Show>
   );

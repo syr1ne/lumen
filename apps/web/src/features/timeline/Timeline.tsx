@@ -45,12 +45,10 @@ import {
   setShowShorts,
   setUnreadOnly,
   showShorts,
-  showUnreadCounts,
   unreadOnly,
   welcomeDone,
 } from "../../lib/prefs";
 import type { TimelineHandle } from "../commands/commands";
-import { PHONE_TABS, useTabs } from "../layout/Chrome";
 import { CATEGORY, hasOwnLayout, setShowsAsList, showsAsList } from "../layout/categories";
 import {
   effectiveOrder,
@@ -449,13 +447,11 @@ export function Timeline(props: {
         ? t("timeline.search_results", { q: props.state.query() })
         : t("timeline.search_in", { q: props.state.query(), list: scopeTitle(scope(), library.data) })
       : scopeTitle(scope(), library.data);
-  // Phones: the list's head is the one bar on top: the title, Search, More
-  // (what the wide head shows as cells, the tabs past the bottom bar's, and
-  // Settings) and the feeds drawer, on the sidebar's side.
-  const tabs = useTabs(props.state);
+  // Phones: the list's one bar (at the bottom, app.css): the title, Search,
+  // More (what the wide head shows as cells, and Settings) and the drawer,
+  // which is where categories are picked.
   const moreMenu = (): MenuSpec => {
     const plain = !props.state.query() && !collection();
-    const extraTabs = tabs().slice(PHONE_TABS);
     const items: MenuEntry[] = [];
     if (!collection())
       items.push({
@@ -492,16 +488,6 @@ export function Timeline(props: {
         icon: layoutIcon(),
         run: () => setShowsAsList(view(), !showsAsList(view())),
       });
-    if (extraTabs.length > 0) {
-      items.push({ kind: "separator" });
-      for (const x of extraTabs)
-        items.push({
-          label: x.count > 0 && showUnreadCounts() ? `${x.label} · ${x.count}` : x.label,
-          icon: x.icon,
-          ...(props.state.tab() === x.tab && { checked: true, role: "radio" as const }),
-          run: x.go,
-        });
-    }
     items.push({ kind: "separator" });
     // One tap from a sheet is easy to make by mistake: ask first.
     if (plain)

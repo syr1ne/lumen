@@ -22,7 +22,7 @@ async function useSide(page: Page, side: "left" | "right") {
 
 async function openList(page: Page) {
   await page.goto("/");
-  await expect(page.locator(".phone-tabs")).toBeVisible();
+  await expect(page.locator(".phone-head")).toBeVisible();
   await page.locator(".entry-row, .pane-center").first().waitFor();
 }
 
@@ -70,19 +70,31 @@ for (const side of ["right", "left"] as const) {
       const feeds = await centreX(page, ".phone-head .phone-feeds");
       if (side === "right") expect(feeds).toBeGreaterThan(0.8);
       else expect(feeds).toBeLessThan(0.2);
-      // Above the tabs, below the list.
+      // The one bar, along the bottom (no tab bar on phones).
       const head = await page.locator(".phone-head").boundingBox();
-      const tabs = await page.locator(".phone-tabs").boundingBox();
-      expect(head && tabs && head.y + head.height <= tabs.y + 1).toBe(true);
+      const height = page.viewportSize()?.height ?? 0;
+      expect(head && Math.round(head.y + head.height)).toBeGreaterThanOrEqual(height - 1);
+      await expect(page.locator(".view-strip, .phone-tabs")).toHaveCount(0);
     });
 
-    test("tabs switch lists; More is a sheet at the bottom; Mark all read asks first", async ({ page }) => {
-      await openList(page);
-      await page.locator(".phone-tabs a").nth(1).click();
-      await expect(page.locator(".phone-tabs a.active")).toHaveCount(1);
-      await expect(page.locator(".phone-tabs a").nth(1)).toHaveClass(/active/);
+    test("the drawer lists every category, and a category's name opens it", async ({ page }) => {
+      await page.goto("/view/0");
+      await expect(page.locator(".phone-head")).toBeVisible();
+      await page.getByRole("button", { name: "Open the menu" }).click();
+      // Everything's groups, whatever list is open.
+      expect(await page.locator(".sidebar .category-group").count()).toBeGreaterThan(1);
+      await expect(page.locator(".sidebar .group-link.active")).toHaveCount(1);
+      await page.locator(".sidebar .category-group[data-category='1'] .group-link").click();
+      await expect(page).toHaveURL(/\/view\/1$/);
+      await expect(page.locator(".reader-layout[data-drawer]")).toHaveCount(0);
+      await page.getByRole("button", { name: "Open the menu" }).click();
+      await expect(page.locator(".sidebar .category-group[data-category='1'] .group-link")).toHaveClass(
+        /active/,
+      );
+    });
 
-      await page.locator(".phone-tabs a").first().click();
+    test("More is a sheet at the bottom; Mark all read asks first", async ({ page }) => {
+      await openList(page);
       await page.getByRole("button", { name: "More" }).click();
       const sheet = page.locator(".menu[data-sheet]");
       await expect(sheet).toBeVisible();
