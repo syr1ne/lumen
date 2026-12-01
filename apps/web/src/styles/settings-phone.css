@@ -153,4 +153,20 @@
   .settings-page[data-side="right"] .settings-bar-title {
     text-align: start;
   }
+
+  /* About's credits: a long list of names wraps instead of pushing the
+     licence column past the screen's edge. */
+  .about-credits {
+    grid-template-columns: minmax(0, max-content) auto;
+  }
+
+  /* Every tab's column: one track that may shrink to the screen (an
+     implicit auto track grows to its widest content, e.g. Appearance's
+     choice cells at 320 px; a rule's sample entries, whose titles then
+     ellipsize), as .settings-column already does. */
+  .appearance,
+  .settings-grid,
+  .rule-samples {
+    grid-template-columns: minmax(0, 1fr);
+  }
 }
