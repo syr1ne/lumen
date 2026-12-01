@@ -996,8 +996,8 @@ export interface paths {
          * Load an image through the server: for `http:` images on an `https:`
          *     page, and for people who don't want image hosts to see their address.
          *     Signed-in only; raster images only; at most 12 MB. With `w`, a resized
-         *     copy for grid tiles and cards, kept in the disk cache and cacheable for a
-         *     year. With `download`, the image comes as a file to save (the lightbox's
+         *     copy for grid tiles and cards (of originals up to 256 MB), kept in the
+         *     disk cache and cacheable for a year. With `download`, the image comes as a file to save (the lightbox's
          *     download button).
          */
         get: operations["image"];

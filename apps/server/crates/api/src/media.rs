@@ -248,8 +248,8 @@ fn percent_decode(s: &str) -> String {
 /// Load an image through the server: for `http:` images on an `https:`
 /// page, and for people who don't want image hosts to see their address.
 /// Signed-in only; raster images only; at most 12 MB. With `w`, a resized
-/// copy for grid tiles and cards, kept in the disk cache and cacheable for a
-/// year. With `download`, the image comes as a file to save (the lightbox's
+/// copy for grid tiles and cards (of originals up to 256 MB), kept in the
+/// disk cache and cacheable for a year. With `download`, the image comes as a file to save (the lightbox's
 /// download button).
 #[utoipa::path(get, path = "/api/v1/proxy/image", tag = "entries", params(ImageQuery),
     responses(
@@ -286,6 +286,11 @@ pub async fn image(
     let (content_type, body) = loaded.map_err(|e| match e {
         LoadError::Fetch(e) => fetch_error(&e),
         LoadError::NotAnImage => not_an_image(),
+        LoadError::TooLarge => ApiError::new(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "too_large",
+            "that image is too large to make a thumbnail of",
+        ),
     })?;
     // Checked again here: a cache file written by an older version may
     // carry the host's own spelling.

@@ -295,6 +295,23 @@ export function thumbSrc(url: string, cssWidth: number): string {
 }
 
 /**
+ * The width of the low-resolution copy grid tiles show first, while their
+ * sharp one loads (lumen-api `thumbnail::LOW_WIDTH`; the server makes both
+ * from one fetch of the original).
+ */
+export const LOW_THUMB_WIDTH = 160;
+
+/**
+ * The low-resolution copy of a picture for a grid tile: a few kilobytes,
+ * shown at once and replaced by `thumbSrc`'s sharp one when that has
+ * loaded. Without server thumbnails, the same address as `thumbSrc`.
+ */
+export function lowThumbSrc(url: string): string {
+  if (!thumbsViaServer() || !/^https?:/i.test(url)) return imageSrc(url);
+  return proxiedSrc(url, LOW_THUMB_WIDTH);
+}
+
+/**
  * For a picture's `error` event: when a thumbnail failed (the server
  * couldn't fetch it, or it isn't a raster image), tries the picture the
  * usual way once, and returns true. False: it failed for good. With the

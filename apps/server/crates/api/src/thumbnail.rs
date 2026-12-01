@@ -5,11 +5,15 @@
 //! Widths are snapped to a few sizes ([`WIDTHS`]), so each picture has at
 //! most a handful of copies. Only JPEG, PNG and WebP are decoded, in pure
 //! Rust; anything else (GIF, AVIF, BMP, icons), animations, pictures that
-//! are already that narrow, pictures too large to decode safely and copies
-//! that wouldn't be smaller are passed through as they are. Opaque copies
-//! are JPEG; ones with transparency are lossless WebP (the pure-Rust WebP
-//! encoders that are mature and permissively licensed are lossless only).
-//! Decoding and encoding run on the blocking pool, a few at a time. SVG
+//! are already that narrow and copies that wouldn't be smaller are passed
+//! through as they are. Very large JPEGs and PNGs (photo archives publish
+//! 100+ MB, 100+ megapixel originals) are scaled while they are decoded,
+//! so they get a thumbnail too, and a grid never loads them whole. Each
+//! original is decoded once for the grid's widths ([`MADE_TOGETHER`]).
+//! Opaque copies are JPEG; ones with transparency are lossless WebP (the
+//! pure-Rust WebP encoders that are mature and permissively licensed are
+//! lossless only). Decoding and encoding run on the blocking pool, a few at
+//! a time. SVG
 //! never gets here: the proxy refuses it before anything is decoded.
 //! Identical thumbnail requests at once share one fetch and resize, and
 //! only a few originals are held in memory at once.
@@ -50,13 +54,37 @@ pub const PREFETCH_WIDTH: u32 = 480;
 pub const MAX_WARM_PER_REFRESH: usize = 20;
 /// Images larger than this aren't proxied.
 pub const MAX_IMAGE_BYTES: usize = 12 * 1024 * 1024;
+/// Originals up to this size still get a thumbnail (fetched one at a time,
+/// [`BIG_AT_ONCE`]); they are never passed on whole.
+pub const MAX_THUMB_SOURCE_BYTES: usize = 256 * 1024 * 1024;
 const FETCH_TIMEOUT: Duration = Duration::from_secs(20);
+/// For originals larger than [`MAX_IMAGE_BYTES`].
+const BIG_FETCH_TIMEOUT: Duration = Duration::from_secs(120);
+/// Originals larger than [`MAX_IMAGE_BYTES`] in memory at once, server-wide.
+const BIG_AT_ONCE: usize = 1;
+/// The widths made together from one original (whichever is asked for
+/// first): the low-resolution copy grid tiles show while their sharp one
+/// loads ([`LOW_WIDTH`]), and the widths tiles and cards use.
+const MADE_TOGETHER: [u32; 4] = [LOW_WIDTH, 320, 480, 640];
+/// The width of the low-resolution copy grid tiles load first (the web
+/// client's `LOW_THUMB_WIDTH`).
+pub const LOW_WIDTH: u32 = 160;
 /// Decompression bombs: pictures wider or taller than this, with more
 /// pixels than [`MAX_PIXELS`], or needing more memory than [`MAX_ALLOC`] to
 /// decode, are passed through instead.
 const MAX_SIDE: u32 = 16_384;
 const MAX_PIXELS: u64 = 40_000_000;
 const MAX_ALLOC: u64 = 256 * 1024 * 1024;
+/// Pictures larger than [`MAX_PIXELS`] (or wider or taller than
+/// [`MAX_SIDE`]) are scaled while decoding, up to this many pixels; larger
+/// ones get no thumbnail.
+const MAX_SCALED_PIXELS: u64 = 200_000_000;
+/// A progressive JPEG keeps every coefficient (2 bytes per sample) until
+/// its last scan, whatever the scale: larger ones get no thumbnail, and
+/// those over [`MAX_ALLOC`] are decoded one at a time ([`PROGRESSIVE`]).
+const MAX_PROGRESSIVE_ALLOC: u64 = 512 * 1024 * 1024;
+/// Held while a progressive JPEG over [`MAX_ALLOC`] is decoded.
+static PROGRESSIVE: Mutex<()> = Mutex::new(());
 const JPEG_QUALITY: u8 = 80;
 /// Pictures waiting to be warmed, server-wide; more are skipped.
 const MAX_WARM_QUEUE: usize = 500;
@@ -137,30 +165,145 @@ pub struct Thumb {
     pub body: Vec<u8>,
 }
 
-/// Downscales a picture to `width` pixels (its height keeps the shape).
-/// `None`: pass the original through (see the module docs for when).
-pub fn resize(data: &[u8], width: u32) -> Option<Thumb> {
-    let format = image::guess_format(data).ok()?;
-    let animated = match format {
-        ImageFormat::Jpeg => false,
-        ImageFormat::Png => PngDecoder::new(Cursor::new(data)).ok()?.is_apng().ok()?,
-        ImageFormat::WebP => WebPDecoder::new(Cursor::new(data)).ok()?.has_animation(),
-        _ => return None,
-    };
-    if animated {
-        return None;
+/// What [`resize`] made of a picture.
+#[derive(Debug)]
+pub enum Resized {
+    /// A smaller copy.
+    Thumb(Thumb),
+    /// The original is fine as it is: already that narrow, a format that
+    /// isn't decoded (GIF, AVIF, …), an animation, or a copy that wouldn't
+    /// be smaller.
+    Original,
+    /// Too large to decode safely, even scaled down: no copy, and the
+    /// original is far too heavy to show in a grid.
+    TooLarge,
+}
+
+impl Resized {
+    /// The copy, if one was made (tests).
+    #[cfg(test)]
+    fn thumb(self) -> Option<Thumb> {
+        match self {
+            Self::Thumb(t) => Some(t),
+            _ => None,
+        }
     }
+}
+
+/// Downscales a picture to `width` pixels (its height keeps the shape).
+/// Pictures within [`MAX_PIXELS`] are decoded whole; larger JPEGs are
+/// decoded at 1/2, 1/4 or 1/8 scale and larger PNGs a row at a time, up to
+/// [`MAX_SCALED_PIXELS`], so memory stays small whatever the original's size.
+pub fn resize(data: &[u8], width: u32) -> Resized {
+    resize_many(data, &[width])
+        .pop()
+        .unwrap_or(Resized::Original)
+}
+
+/// [`resize`] to several widths at once, from one decode: one answer per
+/// width, in order.
+pub fn resize_many(data: &[u8], widths: &[u32]) -> Vec<Resized> {
+    let answer = |r: fn() -> Resized| widths.iter().map(|_| r()).collect();
+    let narrowest = widths.iter().copied().min().unwrap_or(0);
+    let widest = widths.iter().copied().max().unwrap_or(0);
+    let (img, icc, scaled) = match decode_for(data, narrowest, widest) {
+        Decoded::Image { img, icc, scaled } => (img, icc, scaled),
+        Decoded::Original => return answer(|| Resized::Original),
+        Decoded::TooLarge => return answer(|| Resized::TooLarge),
+    };
+    widths
+        .iter()
+        .map(|&width| {
+            let copy = if img.width() > width {
+                encode(&downscale(&img, width), icc.clone())
+            } else if scaled {
+                // Only scaling made it that narrow: the original is larger still.
+                encode(&img, icc.clone())
+            } else {
+                // Never upscale.
+                return Resized::Original;
+            };
+            match copy {
+                Some(t) if scaled || t.body.len() < data.len() => Resized::Thumb(t),
+                Some(_) => Resized::Original,
+                None if scaled => Resized::TooLarge,
+                None => Resized::Original,
+            }
+        })
+        .collect()
+}
+
+/// A picture decoded for copies `narrowest`–`widest` pixels wide.
+enum Decoded {
+    /// Turned upright. `scaled`: decoded smaller than the original.
+    Image {
+        img: DynamicImage,
+        icc: Option<Vec<u8>>,
+        scaled: bool,
+    },
+    /// No copy: pass the original on (see [`Resized::Original`]).
+    Original,
+    /// No copy, and the original is too heavy to pass on.
+    TooLarge,
+}
+
+fn decode_for(data: &[u8], narrowest: u32, widest: u32) -> Decoded {
+    let Ok(format) = image::guess_format(data) else {
+        return Decoded::Original;
+    };
+    let animated = match format {
+        ImageFormat::Jpeg => Some(false),
+        ImageFormat::Png => PngDecoder::new(Cursor::new(data))
+            .ok()
+            .and_then(|d| d.is_apng().ok()),
+        ImageFormat::WebP => WebPDecoder::new(Cursor::new(data))
+            .ok()
+            .map(|d| d.has_animation()),
+        _ => return Decoded::Original,
+    };
+    if animated != Some(false) {
+        return Decoded::Original;
+    }
+    // The header alone: the size decides how the picture is decoded.
+    let Ok((w, h)) = ImageReader::with_format(Cursor::new(data), format).into_dimensions() else {
+        return Decoded::Original;
+    };
+    let pixels = u64::from(w) * u64::from(h);
+    if w <= MAX_SIDE && h <= MAX_SIDE && pixels <= MAX_PIXELS {
+        return decode_whole(data, format, narrowest);
+    }
+    if pixels > MAX_SCALED_PIXELS {
+        return Decoded::TooLarge;
+    }
+    let scaled = match format {
+        ImageFormat::Jpeg => jpeg_scaled(data, widest),
+        ImageFormat::Png => png_scaled(data, widest),
+        _ => None,
+    };
+    let Some((mut img, orientation, icc)) = scaled else {
+        return Decoded::TooLarge;
+    };
+    img.apply_orientation(orientation);
+    Decoded::Image {
+        img,
+        icc,
+        scaled: true,
+    }
+}
+
+/// [`decode_for`] for pictures small enough to decode whole; `Original`
+/// when the picture is no wider than `narrowest` already.
+fn decode_whole(data: &[u8], format: ImageFormat, narrowest: u32) -> Decoded {
     let mut reader = ImageReader::with_format(Cursor::new(data), format);
     let mut limits = Limits::default();
     limits.max_image_width = Some(MAX_SIDE);
     limits.max_image_height = Some(MAX_SIDE);
     limits.max_alloc = Some(MAX_ALLOC);
     reader.limits(limits);
-    let mut decoder = reader.into_decoder().ok()?;
+    let Ok(mut decoder) = reader.into_decoder() else {
+        return Decoded::Original;
+    };
     let (w, h) = decoder.dimensions();
-    if u64::from(w) * u64::from(h) > MAX_PIXELS {
-        return None;
-    }
     let orientation = decoder.orientation().unwrap_or(Orientation::NoTransforms);
     let shown_width = match orientation {
         Orientation::Rotate90
@@ -170,21 +313,137 @@ pub fn resize(data: &[u8], width: u32) -> Option<Thumb> {
         _ => w,
     };
     // Never upscale.
-    if shown_width <= width {
-        return None;
+    if shown_width <= narrowest {
+        return Decoded::Original;
     }
-    // Kept for colour-managed (wide-gamut) photos, when it describes RGB.
-    let icc = decoder
-        .icc_profile()
-        .ok()
-        .flatten()
-        .filter(|p| p.get(16..20) == Some(b"RGB "));
-    let mut img = DynamicImage::from_decoder(decoder).ok()?;
+    let icc = rgb_icc(decoder.icc_profile().ok().flatten());
+    let Ok(mut img) = DynamicImage::from_decoder(decoder) else {
+        return Decoded::Original;
+    };
     // The browser turns the original by its EXIF orientation; the copy
     // has no EXIF, so it is turned here.
     img.apply_orientation(orientation);
-    let thumb = encode(&downscale(&img, width), icc)?;
-    (thumb.body.len() < data.len()).then_some(thumb)
+    Decoded::Image {
+        img,
+        icc,
+        scaled: false,
+    }
+}
+
+/// An ICC profile kept for colour-managed (wide-gamut) photos, when it
+/// describes RGB.
+fn rgb_icc(icc: Option<Vec<u8>>) -> Option<Vec<u8>> {
+    icc.filter(|p| p.get(16..20) == Some(b"RGB "))
+}
+
+/// A decoded picture, its EXIF orientation and its RGB ICC profile.
+type Scaled = (DynamicImage, Orientation, Option<Vec<u8>>);
+
+/// The smallest of the original's 1/8, 1/4, 1/2 scales that is still at
+/// least twice `width` on its shorter side (so any orientation is), for the
+/// filter's last step.
+fn jpeg_scaled(data: &[u8], width: u32) -> Option<Scaled> {
+    let mut decoder = jpeg_decoder::Decoder::new(Cursor::new(data));
+    decoder.set_max_decoding_buffer_size(usize::try_from(MAX_ALLOC).ok()?);
+    decoder.read_info().ok()?;
+    let info = decoder.info()?;
+    let (w, h) = (u32::from(info.width), u32::from(info.height));
+    let short = w.min(h).max(1);
+    let want = |side: u32| {
+        let side = u64::from(side) * u64::from(width.saturating_mul(2)) / u64::from(short);
+        u16::try_from(side.max(1)).unwrap_or(u16::MAX)
+    };
+    let (sw, sh) = decoder.scale(want(w), want(h)).ok()?;
+    if u64::from(sw) * u64::from(sh) > MAX_PIXELS {
+        return None;
+    }
+    let coefficients = u64::from(w) * u64::from(h) * info.pixel_format.pixel_bytes() as u64 * 2;
+    let progressive = info.coding_process == jpeg_decoder::CodingProcess::DctProgressive;
+    if progressive && coefficients > MAX_PROGRESSIVE_ALLOC {
+        return None;
+    }
+    let _one_at_a_time = (progressive && coefficients > MAX_ALLOC)
+        .then(|| PROGRESSIVE.lock().unwrap_or_else(PoisonError::into_inner));
+    let pixels = decoder.decode().ok()?;
+    let (sw, sh) = (u32::from(sw), u32::from(sh));
+    let img = match decoder.info()?.pixel_format {
+        jpeg_decoder::PixelFormat::RGB24 => {
+            DynamicImage::ImageRgb8(image::RgbImage::from_raw(sw, sh, pixels)?)
+        }
+        jpeg_decoder::PixelFormat::L8 => {
+            DynamicImage::ImageLuma8(image::GrayImage::from_raw(sw, sh, pixels)?)
+        }
+        // CMYK and 16-bit grey: rare in photos this large.
+        _ => return None,
+    };
+    let orientation = decoder
+        .exif_data()
+        .and_then(Orientation::from_exif_chunk)
+        .unwrap_or(Orientation::NoTransforms);
+    Some((img, orientation, rgb_icc(decoder.icc_profile())))
+}
+
+/// A PNG read a row at a time, each block of `f`×`f` pixels averaged into
+/// one, where `f` keeps the shorter side at least twice `width`. Only the
+/// smaller copy is held in memory. Interlaced PNGs aren't (their rows come
+/// in passes).
+fn png_scaled(data: &[u8], width: u32) -> Option<Scaled> {
+    let mut decoder = png::Decoder::new(Cursor::new(data));
+    decoder.set_transformations(png::Transformations::normalize_to_color8());
+    let mut reader = decoder.read_info().ok()?;
+    if reader.info().interlaced {
+        return None;
+    }
+    let (w, h) = (reader.info().width, reader.info().height);
+    let icc = rgb_icc(reader.info().icc_profile.as_ref().map(|p| p.to_vec()));
+    let channels: usize = match reader.output_color_type().0 {
+        png::ColorType::Grayscale => 1,
+        png::ColorType::GrayscaleAlpha => 2,
+        png::ColorType::Rgb => 3,
+        png::ColorType::Rgba => 4,
+        png::ColorType::Indexed => return None,
+    };
+    let f = (w.min(h) / width.saturating_mul(2).max(1)).max(1);
+    let (ow, oh) = (w / f, h / f);
+    if u64::from(ow) * u64::from(oh) > MAX_PIXELS {
+        return None;
+    }
+    let (fu, row_len) = (
+        usize::try_from(f).ok()?,
+        usize::try_from(ow).ok()? * channels,
+    );
+    let block = u32::try_from(fu * fu).ok()?;
+    let mut sums = vec![0u32; row_len];
+    let mut out = Vec::with_capacity(row_len * usize::try_from(oh).ok()?);
+    for y in 0..oh * f {
+        let row = reader.next_row().ok()??;
+        let data = row.data();
+        for (x, sum) in sums.iter_mut().enumerate() {
+            let (px, c) = (x / channels, x % channels);
+            // This channel of the block's `f` pixels in the row.
+            let start = px * fu * channels + c;
+            *sum += data
+                .get(start..start + (fu - 1) * channels + 1)?
+                .iter()
+                .step_by(channels)
+                .map(|&v| u32::from(v))
+                .sum::<u32>();
+        }
+        if (y + 1) % f == 0 {
+            out.extend(
+                sums.iter()
+                    .map(|&v| u8::try_from(v / block).unwrap_or(u8::MAX)),
+            );
+            sums.fill(0);
+        }
+    }
+    let img = match channels {
+        1 => DynamicImage::ImageLuma8(image::GrayImage::from_raw(ow, oh, out)?),
+        2 => DynamicImage::ImageLumaA8(image::GrayAlphaImage::from_raw(ow, oh, out)?),
+        3 => DynamicImage::ImageRgb8(image::RgbImage::from_raw(ow, oh, out)?),
+        _ => DynamicImage::ImageRgba8(image::RgbaImage::from_raw(ow, oh, out)?),
+    };
+    Some((img, Orientation::NoTransforms, icc))
 }
 
 /// `img` at `width` pixels wide. Big reductions average blocks of pixels
@@ -251,9 +510,12 @@ pub enum LoadError {
     Fetch(FetchError),
     /// The address answered with something other than a raster image.
     NotAnImage,
+    /// Too large to make a thumbnail of, and to pass on.
+    TooLarge,
 }
 
 type Loaded = Result<(String, Bytes), LoadError>;
+
 type Work = BoxFuture<'static, Loaded>;
 
 /// Thumbnails being made, by [`variant_key`]: a request for one already
@@ -337,6 +599,8 @@ pub struct ImageLoader {
     queued: Arc<AtomicUsize>,
     /// Originals in memory at once ([`ORIGINALS_AT_ONCE`]).
     originals: Arc<Semaphore>,
+    /// Originals over [`MAX_IMAGE_BYTES`] in memory at once ([`BIG_AT_ONCE`]).
+    big: Arc<Semaphore>,
     /// Thumbnails being made.
     flights: Arc<Flights>,
 }
@@ -351,6 +615,7 @@ impl ImageLoader {
             warm: Arc::new(Semaphore::new(WARM_AT_ONCE)),
             queued: Arc::new(AtomicUsize::new(0)),
             originals: Arc::new(Semaphore::new(ORIGINALS_AT_ONCE)),
+            big: Arc::new(Semaphore::new(BIG_AT_ONCE)),
             flights: Arc::default(),
         }
     }
@@ -362,7 +627,7 @@ impl ImageLoader {
         }
         let (content_type, body) = {
             let _original = self.originals.acquire().await;
-            self.fetch(url).await?
+            self.fetch(url, MAX_IMAGE_BYTES, FETCH_TIMEOUT).await?
         };
         self.cache.put(url, &content_type, &body).await;
         Ok((content_type, body))
@@ -384,7 +649,10 @@ impl ImageLoader {
             .await
     }
 
-    /// The thumbnail under `key`, from the cache or made now.
+    /// The thumbnail under `key`, from the cache or made now. The grid's
+    /// other widths ([`MADE_TOGETHER`]: the low-resolution copy tiles show
+    /// first, and the sharp ones they switch to) are made from the same
+    /// original and kept too, so asking for them next costs no fetch.
     async fn make_thumbnail(&self, url: &str, width: u32, key: &str) -> Loaded {
         if let Some(hit) = self.cache.get(key).await {
             return Ok(hit);
@@ -393,34 +661,67 @@ impl ImageLoader {
         // memory too.
         let _original = self.originals.acquire().await;
         // The original from the cache when it is there; one fetched for a
-        // thumbnail isn't kept (the copy is what is asked for again).
-        let (content_type, body) = match self.cache.get(url).await {
-            Some(hit) => hit,
-            None => self.fetch(url).await?,
+        // thumbnail isn't kept (the copies are what is asked for again).
+        let fetched = match self.cache.get(url).await {
+            Some(hit) => Ok(hit),
+            None => self.fetch(url, MAX_IMAGE_BYTES, FETCH_TIMEOUT).await,
         };
-        let (content_type, body) = match self.resized(body.clone(), width).await {
-            Some(t) => (t.content_type.to_owned(), Bytes::from(t.body)),
-            None => (content_type, body),
+        // Larger originals: one at a time, and only ever for copies.
+        let mut _big = None;
+        let original = match fetched {
+            Err(LoadError::Fetch(FetchError::TooLarge { .. })) => {
+                _big = self.big.acquire().await.ok();
+                self.fetch(url, MAX_THUMB_SOURCE_BYTES, BIG_FETCH_TIMEOUT)
+                    .await?
+            }
+            other => other?,
         };
-        self.cache.put(key, &content_type, &body).await;
-        Ok((content_type, body))
+        let mut widths: Vec<u32> = MADE_TOGETHER.to_vec();
+        widths.retain(|&w| w != width);
+        widths.insert(0, width);
+        let mut made = self
+            .resized(original.1.clone(), widths.clone())
+            .await
+            .into_iter();
+        let answer = match made.next().unwrap_or(Resized::Original) {
+            Resized::Thumb(t) => (t.content_type.to_owned(), Bytes::from(t.body)),
+            Resized::Original if original.1.len() <= MAX_IMAGE_BYTES => original,
+            // Clients load the original themselves then (it is too large
+            // for the proxy to pass on).
+            Resized::Original | Resized::TooLarge => return Err(LoadError::TooLarge),
+        };
+        self.cache.put(key, &answer.0, &answer.1).await;
+        for (w, copy) in widths.into_iter().skip(1).zip(made) {
+            if let Resized::Thumb(t) = copy {
+                self.cache
+                    .put(&variant_key(url, w), t.content_type, &Bytes::from(t.body))
+                    .await;
+            }
+        }
+        Ok(answer)
     }
 
-    async fn resized(&self, body: Bytes, width: u32) -> Option<Thumb> {
-        let permit = self.cpu.clone().acquire_owned().await.ok()?;
+    async fn resized(&self, body: Bytes, widths: Vec<u32>) -> Vec<Resized> {
+        let Ok(permit) = self.cpu.clone().acquire_owned().await else {
+            return vec![];
+        };
         tokio::task::spawn_blocking(move || {
             let _permit = permit;
-            resize(&body, width)
+            resize_many(&body, &widths)
         })
         .await
-        .ok()
-        .flatten()
+        .unwrap_or_default()
     }
 
-    async fn fetch(&self, url: &str) -> Result<(String, Bytes), LoadError> {
+    async fn fetch(
+        &self,
+        url: &str,
+        max_bytes: usize,
+        timeout: Duration,
+    ) -> Result<(String, Bytes), LoadError> {
         let img = self
             .fetcher
-            .get(url, MAX_IMAGE_BYTES, Some(FETCH_TIMEOUT))
+            .get(url, max_bytes, Some(timeout))
             .await
             .map_err(LoadError::Fetch)?;
         let content_type = img
@@ -522,7 +823,7 @@ mod tests {
     #[test]
     fn photos_shrink_to_jpeg() {
         let original = photo(1600, 1200);
-        let t = resize(&original, 320).expect("resized");
+        let t = resize(&original, 320).thumb().expect("resized");
         assert_eq!(t.content_type, "image/jpeg");
         assert!(t.body.len() < original.len() / 4, "{}", t.body.len());
         let img = image::load_from_memory(&t.body).unwrap();
@@ -532,13 +833,22 @@ mod tests {
     #[test]
     fn small_ones_and_others_pass_through() {
         // Never upscaled.
-        assert!(resize(&photo(300, 200), 320).is_none());
-        assert!(resize(&photo(320, 200), 320).is_none());
+        assert!(matches!(resize(&photo(300, 200), 320), Resized::Original));
+        assert!(matches!(resize(&photo(320, 200), 320), Resized::Original));
         // Not a picture, or a format that isn't decoded.
-        assert!(resize(b"\x89PNG\r\n\x1a\nfake", 320).is_none());
-        assert!(resize(b"GIF89a\x01\x00\x01\x00", 320).is_none());
-        assert!(resize(b"<svg xmlns=\"http://www.w3.org/2000/svg\"/>", 320).is_none());
-        assert!(resize(b"", 320).is_none());
+        assert!(matches!(
+            resize(b"\x89PNG\r\n\x1a\nfake", 320),
+            Resized::Original
+        ));
+        assert!(matches!(
+            resize(b"GIF89a\x01\x00\x01\x00", 320),
+            Resized::Original
+        ));
+        assert!(matches!(
+            resize(b"<svg xmlns=\"http://www.w3.org/2000/svg\"/>", 320),
+            Resized::Original
+        ));
+        assert!(matches!(resize(b"", 320), Resized::Original));
     }
 
     #[test]
@@ -546,7 +856,7 @@ mod tests {
         let img = DynamicImage::ImageRgba8(RgbaImage::from_fn(800, 400, |x, _| {
             Rgba([200, 30, 30, if x < 400 { 0 } else { 255 }])
         }));
-        let t = resize(&png(&img), 160).expect("resized");
+        let t = resize(&png(&img), 160).thumb().expect("resized");
         assert_eq!(t.content_type, "image/webp");
         let back = image::load_from_memory(&t.body).unwrap();
         assert_eq!(back.dimensions(), (160, 80));
@@ -561,31 +871,201 @@ mod tests {
             ])
         }));
         assert_eq!(
-            resize(&png(&opaque), 160).unwrap().content_type,
+            resize(&png(&opaque), 160).thumb().unwrap().content_type,
             "image/jpeg"
         );
     }
 
-    #[test]
-    fn decompression_bombs_are_not_decoded() {
-        let grey = |w: u32, h: u32| {
-            let mut out = Vec::new();
-            let pixels = vec![0u8; usize::try_from(w * h).unwrap()];
-            image::codecs::png::PngEncoder::new_with_quality(
-                &mut out,
-                image::codecs::png::CompressionType::Fast,
-                image::codecs::png::FilterType::NoFilter,
-            )
-            .write_image(&pixels, w, h, ExtendedColorType::L8)
-            .unwrap();
+    fn grey(w: u32, h: u32) -> Vec<u8> {
+        let mut out = Vec::new();
+        let pixels = vec![0u8; usize::try_from(w * h).unwrap()];
+        image::codecs::png::PngEncoder::new_with_quality(
+            &mut out,
+            image::codecs::png::CompressionType::Fast,
+            image::codecs::png::FilterType::NoFilter,
+        )
+        .write_image(&pixels, w, h, ExtendedColorType::L8)
+        .unwrap();
+        out
+    }
+
+    /// A PNG that claims to be `w`×`h` (its header only, then a stub).
+    fn png_claiming(w: u32, h: u32) -> Vec<u8> {
+        fn crc32(bytes: &[u8]) -> u32 {
+            let mut c = 0xffff_ffff_u32;
+            for &b in bytes {
+                c ^= u32::from(b);
+                for _ in 0..8 {
+                    c = if c & 1 == 1 {
+                        0xedb8_8320 ^ (c >> 1)
+                    } else {
+                        c >> 1
+                    };
+                }
+            }
+            !c
+        }
+        let chunk = |kind: &[u8], data: &[u8]| {
+            let mut out = u32::try_from(data.len()).unwrap().to_be_bytes().to_vec();
+            let body = [kind, data].concat();
+            out.extend(&body);
+            out.extend(crc32(&body).to_be_bytes());
             out
         };
-        // Wider than the side limit; more pixels than the pixel limit
-        // (a few hundred kilobytes that would decode to 168 MB as RGBA).
-        assert!(resize(&grey(20_000, 2), 320).is_none());
-        assert!(resize(&grey(7_000, 6_000), 320).is_none());
-        // Just under both: resized.
-        assert!(resize(&grey(6_000, 4_000), 320).is_some());
+        let mut ihdr = w.to_be_bytes().to_vec();
+        ihdr.extend(h.to_be_bytes());
+        ihdr.extend([8, 0, 0, 0, 0]);
+        [
+            b"\x89PNG\r\n\x1a\n".to_vec(),
+            chunk(b"IHDR", &ihdr),
+            chunk(b"IDAT", &[0x78, 0x01, 0x01, 0x00, 0x00, 0xff, 0xff]),
+            chunk(b"IEND", &[]),
+        ]
+        .concat()
+    }
+
+    #[test]
+    fn pictures_too_large_to_decode_whole_are_scaled_while_decoding() {
+        // Wider than the side limit, or more pixels than the pixel limit
+        // (a few hundred kilobytes that would decode to 168 MB as RGBA):
+        // read a row at a time into a smaller copy.
+        for (w, h) in [(20_000, 2), (7_000, 6_000)] {
+            let t = resize(&grey(w, h), 320).thumb().expect("scaled");
+            let img = image::load_from_memory(&t.body).unwrap();
+            assert_eq!(img.width(), 320, "{w}x{h}");
+        }
+        // Colour, and blocks that fit the width exactly (the last block of
+        // each row ends at the row's end).
+        let rgb = DynamicImage::ImageRgb8(RgbImage::from_fn(16_400, 4, |x, _| {
+            Rgb([u8::try_from(x % 256).unwrap(), 9, 200])
+        }));
+        let t = resize(&png(&rgb), 320).thumb().expect("scaled");
+        assert_eq!(image::load_from_memory(&t.body).unwrap().width(), 320);
+        // Just under both: decoded whole, as before.
+        assert!(resize(&grey(6_000, 4_000), 320).thumb().is_some());
+        // A JPEG over the pixel limit: decoded at 1/8 scale. Its shape is kept.
+        let big = photo(8_000, 6_000);
+        let t = resize(&big, 480).thumb().expect("scaled");
+        let img = image::load_from_memory(&t.body).unwrap();
+        assert_eq!(img.dimensions(), (480, 360));
+        assert_eq!(t.content_type, "image/jpeg");
+    }
+
+    #[test]
+    fn decompression_bombs_are_not_decoded() {
+        // Beyond what is scaled while decoding: no copy, and not the original.
+        assert!(matches!(
+            resize(&png_claiming(20_000, 20_000), 320),
+            Resized::TooLarge
+        ));
+        assert!(matches!(
+            resize(&png_claiming(100_000, 3_000), 320),
+            Resized::TooLarge
+        ));
+    }
+
+    #[test]
+    fn one_decode_makes_every_width() {
+        let made = resize_many(&photo(1600, 1200), &[480, 160, 320, 2000]);
+        let widths: Vec<_> = made
+            .into_iter()
+            .map(|r| match r {
+                Resized::Thumb(t) => Some(image::load_from_memory(&t.body).unwrap().width()),
+                _ => None,
+            })
+            .collect();
+        // Never upscaled: the original for a width it doesn't reach.
+        assert_eq!(widths, [Some(480), Some(160), Some(320), None]);
+        // Scaled while decoding: every width from the one smaller decode.
+        let made = resize_many(&photo(8_000, 6_000), &[160, 640]);
+        assert!(made.iter().all(|r| matches!(r, Resized::Thumb(_))));
+    }
+
+    /// Originals over the proxy's limit still get a thumbnail; ones that
+    /// can't be made smaller are refused (never passed on whole).
+    #[tokio::test]
+    async fn large_originals_get_a_thumbnail() {
+        use lumen_core::{FetchSettings, Guard, PrivateNetworks};
+        use wiremock::{Mock, MockServer, ResponseTemplate, matchers::path};
+
+        let origin = MockServer::start().await;
+        // Over MAX_IMAGE_BYTES (decoders ignore what follows the picture).
+        let padding = vec![0u8; MAX_IMAGE_BYTES + 1024];
+        let big_jpeg = [photo(1600, 1200), padding.clone()].concat();
+        let big_gif = [b"GIF89a\x01\x00\x01\x00".to_vec(), padding].concat();
+        for (name, kind, body) in [
+            ("big.jpg", "image/jpeg", big_jpeg),
+            ("big.gif", "image/gif", big_gif),
+        ] {
+            Mock::given(path(format!("/{name}")))
+                .respond_with(
+                    ResponseTemplate::new(200)
+                        .insert_header("content-type", kind)
+                        .set_body_bytes(body),
+                )
+                .mount(&origin)
+                .await;
+        }
+        let guard = Guard::new(PrivateNetworks::Block, ["127.0.0.1"]);
+        let fetcher = Fetcher::new(&FetchSettings::default(), guard).unwrap();
+        let loader = ImageLoader::new(ImageCache::new(None), fetcher);
+
+        let (kind, body) = loader
+            .thumbnail(&format!("{}/big.jpg", origin.uri()), 320)
+            .await
+            .unwrap();
+        assert_eq!(kind, "image/jpeg");
+        assert_eq!(
+            image::load_from_memory(&body).unwrap().dimensions(),
+            (320, 240)
+        );
+
+        assert!(matches!(
+            loader
+                .thumbnail(&format!("{}/big.gif", origin.uri()), 320)
+                .await,
+            Err(LoadError::TooLarge)
+        ));
+
+        // The full-size proxy keeps its limit.
+        assert!(matches!(
+            loader.original(&format!("{}/big.jpg", origin.uri())).await,
+            Err(LoadError::Fetch(FetchError::TooLarge { .. }))
+        ));
+    }
+
+    /// The low-resolution copy a tile asks for first brings the sharp
+    /// widths with it: asking for one next is a cache hit, not a fetch.
+    #[tokio::test]
+    async fn the_low_resolution_copy_brings_the_sharp_ones() {
+        use lumen_core::{FetchSettings, Guard, PrivateNetworks};
+        use wiremock::{Mock, MockServer, ResponseTemplate, matchers::path};
+
+        let origin = MockServer::start().await;
+        Mock::given(path("/p.jpg"))
+            .respond_with(
+                ResponseTemplate::new(200)
+                    .insert_header("content-type", "image/jpeg")
+                    .set_body_bytes(photo(1600, 1200)),
+            )
+            .expect(1)
+            .mount(&origin)
+            .await;
+        let dir = std::env::temp_dir().join(format!("lumen-thumb-low-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let cache = ImageCache::new(Some(dir.clone()));
+        cache.set_max_bytes(64 * 1024 * 1024);
+        let guard = Guard::new(PrivateNetworks::Block, ["127.0.0.1"]);
+        let fetcher = Fetcher::new(&FetchSettings::default(), guard).unwrap();
+        let loader = ImageLoader::new(cache, fetcher);
+        let url = format!("{}/p.jpg", origin.uri());
+        for width in [LOW_WIDTH, 480, 320, 640] {
+            let (_, body) = loader.thumbnail(&url, width).await.unwrap();
+            assert_eq!(image::load_from_memory(&body).unwrap().width(), width);
+        }
+        // `expect(1)`: one fetch of the original for all four.
+        drop(origin);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// Identical requests at once fetch and resize once and get the same

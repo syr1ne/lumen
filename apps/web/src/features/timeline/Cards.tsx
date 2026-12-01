@@ -30,6 +30,7 @@ import {
   clock,
   imagesOf,
   isShort,
+  lowThumbSrc,
   retryWithoutThumb,
   thumbnailOf,
   thumbSrc,
@@ -476,6 +477,37 @@ function PictureTile(props: CardProps) {
     const first = media()[0];
     return first?.width && first.height ? `${first.width} / ${first.height}` : (loaded() ?? "1 / 1");
   };
+  // Low resolution first (a few kilobytes, so the grid fills at once), then
+  // the sharp copy for the column once it has loaded in the background. A
+  // sharp copy that fails leaves the low one; a low one that fails is
+  // retried the usual way (retryWithoutThumb).
+  const lowSrc = () => {
+    const url = thumb();
+    return url ? lowThumbSrc(url) : undefined;
+  };
+  const sharpSrc = () => {
+    const url = thumb();
+    return url ? thumbSrc(url, columnWidth()) : undefined;
+  };
+  const [lowLoaded, setLowLoaded] = createSignal(false);
+  const [sharpShown, setSharpShown] = createSignal<string>();
+  createEffect(() => {
+    const want = sharpSrc();
+    if (!want || !lowLoaded() || want === sharpShown()) return;
+    if (want === lowSrc()) {
+      setSharpShown(want);
+      return;
+    }
+    const sharp = new Image();
+    sharp.decoding = "async";
+    sharp.referrerPolicy = "no-referrer";
+    sharp.onload = () => setSharpShown(want);
+    sharp.src = want;
+    onCleanup(() => {
+      sharp.onload = null;
+      sharp.removeAttribute("src");
+    });
+  });
   // Every picture of the list, from this entry's first; each marks its entry read.
   const open = () => {
     if (!openStream(props.entry, "pictures")) props.onOpen();
@@ -494,7 +526,7 @@ function PictureTile(props: CardProps) {
           <Show when={thumb()} fallback={<span class="tile-empty">{t("entry.no_media")}</span>}>
             {(src) => (
               <img
-                src={thumbSrc(src(), columnWidth())}
+                src={sharpShown() ?? lowSrc()}
                 alt=""
                 loading={props.priority ? "eager" : "lazy"}
                 fetchpriority={props.priority ? "high" : "auto"}
@@ -505,6 +537,7 @@ function PictureTile(props: CardProps) {
                   const img = e.currentTarget;
                   if (img.naturalWidth && img.naturalHeight)
                     setLoaded(`${img.naturalWidth} / ${img.naturalHeight}`);
+                  if (img.getAttribute("src") === lowSrc()) setLowLoaded(true);
                 }}
               />
             )}

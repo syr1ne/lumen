@@ -14,6 +14,7 @@ import {
   installImageFallback,
   isDirectVideo,
   isShort,
+  lowThumbSrc,
   proxiedSrc,
   proxyBase,
   readerGallery,
@@ -117,6 +118,18 @@ describe("thumbnails through the server", () => {
       setThumbsViaServer(true);
       setProxyImages(false);
       Object.defineProperty(globalThis, "devicePixelRatio", { value: dpr, configurable: true });
+    }
+  });
+
+  it("asks for a low-resolution copy first, whatever the column", () => {
+    const url = "https://cdn.example/a.jpg";
+    expect(lowThumbSrc(url)).toBe(`/api/v1/proxy/image?url=${encodeURIComponent(url)}&w=160`);
+    expect(lowThumbSrc("data:image/png;base64,AAAA")).toBe("data:image/png;base64,AAAA");
+    try {
+      setThumbsViaServer(false);
+      expect(lowThumbSrc(url)).toBe(thumbSrc(url, 200));
+    } finally {
+      setThumbsViaServer(true);
     }
   });
 
