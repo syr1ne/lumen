@@ -188,10 +188,13 @@ pub struct ImageQuery {
     #[serde(default)]
     pub download: bool,
     /// A thumbnail at most this many pixels wide instead of the original
-    /// (rounded up to 160, 320, 480, 640, 960 or 1280). Larger pictures are
+    /// (rounded up to 160, 320, 480, 640, 960 or 1280 for grids, or 1920,
+    /// 2560 or 3840 for the lightbox's screen-sized copy). Larger pictures are
     /// downscaled and re-encoded (JPEG, or lossless WebP when transparent);
-    /// smaller ones, GIFs, animations and formats the server doesn't decode
-    /// come as they are. Ignored with `download`.
+    /// smaller ones (but for the lightbox's widths, heavy ones are encoded
+    /// again at their own width when that halves them), GIFs, animations
+    /// and formats the server doesn't decode come as they are. Ignored with
+    /// `download`.
     #[param(minimum = 1)]
     pub w: Option<u32>,
 }
@@ -263,8 +266,9 @@ fn percent_decode(s: &str) -> String {
 /// copy for grid tiles and cards (of originals up to 256 MB), kept in the
 /// disk cache and cacheable for a year; one not made within 1.5 s is
 /// answered with a transparent 1×1 PNG marked `X-Lumen-Pending` and
-/// `no-store` while it goes on being made (ask again shortly). With `download`, the image comes as a file to save (the lightbox's
-/// download button).
+/// `no-store` while it goes on being made (ask again shortly). With
+/// `download`, the original comes as a file to save (the lightbox's
+/// download button), up to 64 MB.
 #[utoipa::path(get, path = "/api/v1/proxy/image", tag = "entries", params(ImageQuery),
     responses(
         (status = 200, description = "The image", content_type = "image/*"),
@@ -295,6 +299,7 @@ pub async fn image(
             Ready::Done(loaded) => loaded,
             Ready::Pending => return Ok(pending_image()),
         },
+        None if q.download => s.images.download(parsed.as_str()).await,
         None => s.images.original(parsed.as_str()).await,
     };
     let not_an_image = || {

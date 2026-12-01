@@ -3,7 +3,9 @@
 //! in the disk cache ([`ImageCache`]).
 //!
 //! Widths are snapped to a few sizes ([`WIDTHS`]), so each picture has at
-//! most a handful of copies. Only JPEG, PNG and WebP are decoded, in pure
+//! most a handful of copies: the grid's, and screen-sized ones for the
+//! lightbox ([`VIEW_WIDTHS`]), which shows a copy as wide as the screen
+//! rather than a 50-megapixel original. Only JPEG, PNG and WebP are decoded, in pure
 //! Rust; anything else (GIF, AVIF, BMP, icons), animations, pictures that
 //! are already that narrow and copies that wouldn't be smaller are passed
 //! through as they are. Very large JPEGs and PNGs (photo archives publish
@@ -46,14 +48,24 @@ use tokio::sync::Semaphore;
 use crate::image_cache::{ImageCache, variant_key};
 
 /// The widths thumbnails are made at, in pixels; others are rounded up to
-/// the next one (and down to the largest).
-pub const WIDTHS: [u32; 6] = [160, 320, 480, 640, 960, 1280];
+/// the next one (and down to the largest). Up to [`MAX_GRID_WIDTH`] for
+/// tiles, cards and lists; the rest ([`VIEW_WIDTHS`]) for the lightbox.
+pub const WIDTHS: [u32; 9] = [160, 320, 480, 640, 960, 1280, 1920, 2560, 3840];
+/// The widest grid copy (the web client's `THUMB_WIDTHS`).
+pub const MAX_GRID_WIDTH: u32 = 1280;
+/// The screen-sized copies the lightbox shows (the web client's
+/// `VIEW_WIDTHS`): its width times the device pixel ratio, rounded up.
+pub const VIEW_WIDTHS: [u32; 4] = [1280, 1920, 2560, 3840];
 /// The width warmed after a refresh: a 200–240 px grid tile on a 2x screen.
 pub const PREFETCH_WIDTH: u32 = 480;
 /// Most new entries per refresh whose first picture is warmed.
 pub const MAX_WARM_PER_REFRESH: usize = 20;
 /// Images larger than this aren't proxied.
 pub const MAX_IMAGE_BYTES: usize = 12 * 1024 * 1024;
+/// Largest original passed on as a download (the lightbox's Download
+/// button, `download=true`): fetched a few at a time ([`BIG_AT_ONCE`]) and
+/// never kept in the cache.
+pub const MAX_DOWNLOAD_BYTES: usize = 64 * 1024 * 1024;
 /// Originals up to this size still get a thumbnail (fetched one at a time,
 /// [`BIG_AT_ONCE`]); they are never passed on whole.
 pub const MAX_THUMB_SOURCE_BYTES: usize = 256 * 1024 * 1024;
@@ -93,13 +105,19 @@ pub enum Ready {
     Pending,
 }
 
-/// The widths made together from one original (whichever is asked for
-/// first): the low-resolution copy grid tiles show while their sharp one
-/// loads ([`LOW_WIDTH`]), and the widths tiles and cards use.
+/// The widths made together from one original (whichever grid width is
+/// asked for first): the low-resolution copy grid tiles show while their
+/// sharp one loads ([`LOW_WIDTH`]), and the widths tiles and cards use. A
+/// lightbox copy ([`VIEW_WIDTHS`] above [`MAX_GRID_WIDTH`]) is made alone:
+/// the grid has made its own by then.
 const MADE_TOGETHER: [u32; 4] = [LOW_WIDTH, 320, 480, 640];
 /// The width of the low-resolution copy grid tiles load first (the web
 /// client's `LOW_THUMB_WIDTH`).
 pub const LOW_WIDTH: u32 = 160;
+/// A lightbox copy ([`VIEW_WIDTHS`]) of an original no wider than it is
+/// still made from originals heavier than this (PNG photos run to several
+/// megabytes), when it is at most half their size.
+const REENCODE_OVER: usize = 2 * 1024 * 1024;
 /// Decompression bombs: pictures wider or taller than this, with more
 /// pixels than [`MAX_PIXELS`], or needing more memory than [`MAX_ALLOC`] to
 /// decode, are passed through instead.
@@ -244,6 +262,10 @@ pub fn resize_many(data: &[u8], widths: &[u32]) -> Vec<Resized> {
 struct Copies<'a> {
     data: &'a [u8],
     decoded: Decoded,
+    /// A lightbox copy of a heavy original no wider than it (a 9 MB PNG
+    /// photo, say): encoded again at its own width when that is much
+    /// lighter ([`REENCODE_OVER`]).
+    reencode: bool,
     /// Copies made so far, before encoding.
     made: Vec<DynamicImage>,
 }
@@ -253,9 +275,12 @@ impl<'a> Copies<'a> {
     fn new(data: &'a [u8], widths: &[u32]) -> Self {
         let narrowest = widths.iter().copied().min().unwrap_or(0);
         let widest = widths.iter().copied().max().unwrap_or(0);
+        let reencode = narrowest > MAX_GRID_WIDTH && data.len() > REENCODE_OVER;
         Self {
             data,
-            decoded: decode_for(data, narrowest, widest),
+            // Decoded even when it is no wider than the copy, to encode it again.
+            decoded: decode_for(data, if reencode { 0 } else { narrowest }, widest),
+            reencode,
             made: Vec::new(),
         }
     }
@@ -278,15 +303,23 @@ impl<'a> Copies<'a> {
             let encoded = encode(&small, icc.clone());
             self.made.push(small);
             encoded
-        } else if scaled {
+        } else if scaled || self.reencode {
             // Only scaling made it that narrow: the original is larger still.
+            // Or a heavy original for the lightbox, at its own width.
             encode(img, icc.clone())
         } else {
             // Never upscale.
             return Resized::Original;
         };
+        let lighter = |t: &Thumb| {
+            if self.reencode && img.width() <= width {
+                t.body.len() < self.data.len() / 2
+            } else {
+                t.body.len() < self.data.len()
+            }
+        };
         match copy {
-            Some(t) if scaled || t.body.len() < self.data.len() => Resized::Thumb(t),
+            Some(t) if scaled || lighter(&t) => Resized::Thumb(t),
             Some(_) => Resized::Original,
             None if scaled => Resized::TooLarge,
             None => Resized::Original,
@@ -400,21 +433,36 @@ fn rgb_icc(icc: Option<Vec<u8>>) -> Option<Vec<u8>> {
 /// A decoded picture, its EXIF orientation and its RGB ICC profile.
 type Scaled = (DynamicImage, Orientation, Option<Vec<u8>>);
 
-/// The smallest of the original's 1/8, 1/4, 1/2 scales that is still at
-/// least twice `width` on its shorter side (so any orientation is), for the
-/// filter's last step.
+/// The scale (1/`n`) a `w`×`h` JPEG is decoded at for a copy `width` wide:
+/// the smallest of 1/8, 1/4, 1/2 and 1 that is still at least twice `width`
+/// on its shorter side (so any orientation is), for the filter's last step;
+/// when that one has more than [`MAX_PIXELS`] (a lightbox copy of a very
+/// large original), the largest that doesn't. `None`: none does.
+fn jpeg_scale(w: u32, h: u32, width: u32) -> Option<u32> {
+    let short = w.min(h);
+    let fits = |n: u32| u64::from(w.div_ceil(n)) * u64::from(h.div_ceil(n)) <= MAX_PIXELS;
+    let sharp = [8, 4, 2, 1]
+        .into_iter()
+        .find(|&n| short.div_ceil(n) >= width.saturating_mul(2))
+        .unwrap_or(1);
+    [1, 2, 4, 8]
+        .into_iter()
+        .filter(|&n| n >= sharp)
+        .find(|&n| fits(n))
+}
+
+/// A JPEG too large to decode whole, decoded at a smaller scale
+/// ([`jpeg_scale`]).
 fn jpeg_scaled(data: &[u8], width: u32) -> Option<Scaled> {
     let mut decoder = jpeg_decoder::Decoder::new(Cursor::new(data));
     decoder.set_max_decoding_buffer_size(usize::try_from(MAX_ALLOC).ok()?);
     decoder.read_info().ok()?;
     let info = decoder.info()?;
     let (w, h) = (u32::from(info.width), u32::from(info.height));
-    let short = w.min(h).max(1);
-    let want = |side: u32| {
-        let side = u64::from(side) * u64::from(width.saturating_mul(2)) / u64::from(short);
-        u16::try_from(side.max(1)).unwrap_or(u16::MAX)
-    };
-    let (sw, sh) = decoder.scale(want(w), want(h)).ok()?;
+    let n = jpeg_scale(w, h, width)?;
+    // The decoder picks the smallest scale at least this large: 1/n.
+    let side = |s: u32| u16::try_from(s.div_ceil(n).max(1)).unwrap_or(u16::MAX);
+    let (sw, sh) = decoder.scale(side(w), side(h)).ok()?;
     if u64::from(sw) * u64::from(sh) > MAX_PIXELS {
         return None;
     }
@@ -453,9 +501,10 @@ fn scaled_png_fits(ow: u32, oh: u32, channels: usize) -> bool {
 }
 
 /// A PNG read a row at a time, each block of `f`×`f` pixels averaged into
-/// one, where `f` keeps the shorter side at least twice `width`. Only the
-/// smaller copy is held in memory. Interlaced PNGs aren't (their rows come
-/// in passes).
+/// one, where `f` keeps the shorter side at least twice `width` (or, for a
+/// lightbox copy of a very large original, the copy within [`MAX_PIXELS`]).
+/// Only the smaller copy is held in memory. Interlaced PNGs aren't (their
+/// rows come in passes).
 fn png_scaled(data: &[u8], width: u32) -> Option<Scaled> {
     let mut decoder = png::Decoder::new(Cursor::new(data));
     decoder.set_transformations(png::Transformations::normalize_to_color8());
@@ -472,7 +521,10 @@ fn png_scaled(data: &[u8], width: u32) -> Option<Scaled> {
         png::ColorType::Rgba => 4,
         png::ColorType::Indexed => return None,
     };
-    let f = (w.min(h) / width.saturating_mul(2).max(1)).max(1);
+    let mut f = (w.min(h) / width.saturating_mul(2).max(1)).max(1);
+    while f < w.min(h) && u64::from(w / f) * u64::from(h / f) > MAX_PIXELS {
+        f += 1;
+    }
     let (ow, oh) = (w / f, h / f);
     if u64::from(ow) * u64::from(oh) > MAX_PIXELS || !scaled_png_fits(ow, oh, channels) {
         return None;
@@ -748,6 +800,19 @@ impl ImageLoader {
         Ok((content_type, body))
     }
 
+    /// The original for the lightbox's Download button: as
+    /// [`Self::original`], and up to [`MAX_DOWNLOAD_BYTES`] for larger ones
+    /// (a few at a time, not cached).
+    pub async fn download(&self, url: &str) -> Result<(String, Bytes), LoadError> {
+        match self.original(url).await {
+            Err(LoadError::Fetch(FetchError::TooLarge { .. })) => {
+                let _big = self.big.acquire().await;
+                self.fetch(url, MAX_DOWNLOAD_BYTES, BIG_FETCH_TIMEOUT).await
+            }
+            other => other,
+        }
+    }
+
     /// The image at most `width` pixels wide (snapped to [`WIDTHS`]), or
     /// the original when it isn't resized.
     /// Identical requests at once share one load.
@@ -837,7 +902,7 @@ impl ImageLoader {
         let others: Vec<u32> = MADE_TOGETHER
             .iter()
             .copied()
-            .filter(|&w| w != width && self.cache.is_enabled())
+            .filter(|&w| w != width && width <= MAX_GRID_WIDTH && self.cache.is_enabled())
             .collect();
         let (first, rest) = self
             .make_copies(original.1.clone(), width, others.clone())
@@ -1070,8 +1135,67 @@ mod tests {
         assert_eq!(snap_width(480), 480);
         assert_eq!(snap_width(700), 960);
         assert_eq!(snap_width(1280), 1280);
-        assert_eq!(snap_width(5000), 1280);
-        assert_eq!(snap_width(u32::MAX), 1280);
+        // The lightbox's screen-sized copies.
+        assert_eq!(snap_width(1281), 1920);
+        assert_eq!(snap_width(2800), 3840);
+        assert_eq!(snap_width(5000), 3840);
+        assert_eq!(snap_width(u32::MAX), 3840);
+        for w in VIEW_WIDTHS {
+            assert_eq!(snap_width(w), w);
+        }
+        assert!(WIDTHS.contains(&MAX_GRID_WIDTH));
+        assert!(MADE_TOGETHER.iter().all(|&w| w <= MAX_GRID_WIDTH));
+    }
+
+    #[test]
+    fn large_jpegs_decode_at_a_scale_that_fits() {
+        // Grid widths: the smallest scale still twice as wide, as before.
+        assert_eq!(jpeg_scale(8_000, 6_000, 480), Some(4));
+        assert_eq!(jpeg_scale(8_192, 5_464, 1_280), Some(2));
+        // A lightbox copy of a 45-megapixel photo: full scale would be over
+        // the pixel limit, so the largest scale within it.
+        assert_eq!(jpeg_scale(8_192, 5_464, 2_560), Some(2));
+        assert_eq!(jpeg_scale(8_192, 5_464, 3_840), Some(2));
+        assert_eq!(jpeg_scale(20_000, 10_000, 3_840), Some(4));
+        // Nothing fits.
+        assert_eq!(jpeg_scale(65_535, 65_535, 3_840), None);
+    }
+
+    #[test]
+    fn large_pictures_get_a_screen_sized_copy() {
+        // Over the pixel limit, so scaled while decoding: still a copy as
+        // wide as the lightbox asks (before, the 2x scale overflowed it).
+        let t = resize(&grey(9_000, 5_000), 3_840).thumb().expect("scaled");
+        assert_eq!(image::load_from_memory(&t.body).unwrap().width(), 3_840);
+        let t = resize(&photo(8_200, 5_000), 2_560).thumb().expect("scaled");
+        let img = image::load_from_memory(&t.body).unwrap();
+        assert_eq!(img.width(), 2_560);
+        assert_eq!(t.content_type, "image/jpeg");
+        // A picture narrower than the copy asked for comes as it is.
+        assert!(matches!(
+            resize(&photo(1_600, 1_200), 1_920),
+            Resized::Original
+        ));
+        // Unless it is a heavy one (a PNG photo): then a JPEG at its own
+        // width, when that is much lighter.
+        let noisy = DynamicImage::ImageRgb8(RgbImage::from_fn(1_200, 1_400, |x, y| {
+            let n = (x.wrapping_mul(7919) ^ y.wrapping_mul(104_729)) % 251;
+            Rgb([u8::try_from(n).unwrap(), u8::try_from(x % 256).unwrap(), 90])
+        }));
+        let heavy = png(&noisy);
+        assert!(heavy.len() > REENCODE_OVER, "{}", heavy.len());
+        let t = resize(&heavy, 1_920).thumb().expect("encoded again");
+        assert_eq!(t.content_type, "image/jpeg");
+        assert!(t.body.len() < heavy.len() / 2);
+        assert_eq!(
+            image::load_from_memory(&t.body).unwrap().dimensions(),
+            (1_200, 1_400)
+        );
+        // Grid widths never do that.
+        assert!(matches!(resize(&heavy, 1_280), Resized::Original));
+        // Nor light originals.
+        let small = png(&DynamicImage::ImageRgb8(RgbImage::new(900, 600)));
+        assert!(matches!(resize(&small, 1_920), Resized::Original));
     }
 
     #[test]
@@ -1327,6 +1451,75 @@ mod tests {
         }
         // `expect(1)`: one fetch of the original for all four.
         drop(origin);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A lightbox copy is made alone (the grid made its own widths), and a
+    /// download passes on originals over the proxy's usual limit.
+    #[tokio::test]
+    async fn screen_sized_copies_and_large_downloads() {
+        use lumen_core::{FetchSettings, Guard, PrivateNetworks};
+        use wiremock::{Mock, MockServer, ResponseTemplate, matchers::path};
+
+        let origin = MockServer::start().await;
+        let padded = |n: usize| [photo(2_400, 1_600), vec![0u8; n]].concat();
+        for (name, body) in [
+            ("p.jpg", photo(2_400, 1_600)),
+            ("big.jpg", padded(MAX_IMAGE_BYTES + 1024)),
+            ("huge.jpg", padded(MAX_DOWNLOAD_BYTES + 1024)),
+        ] {
+            Mock::given(path(format!("/{name}")))
+                .respond_with(
+                    ResponseTemplate::new(200)
+                        .insert_header("content-type", "image/jpeg")
+                        .set_body_bytes(body),
+                )
+                .mount(&origin)
+                .await;
+        }
+        let dir = std::env::temp_dir().join(format!("lumen-thumb-view-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let cache = ImageCache::new(Some(dir.clone()));
+        cache.set_max_bytes(256 * 1024 * 1024);
+        let guard = Guard::new(PrivateNetworks::Block, ["127.0.0.1"]);
+        let fetcher = Fetcher::new(&FetchSettings::default(), guard).unwrap();
+        let loader = ImageLoader::new(cache.clone(), fetcher);
+
+        let url = format!("{}/p.jpg", origin.uri());
+        let (kind, body) = loader.thumbnail(&url, 1_500).await.unwrap();
+        assert_eq!(kind, "image/jpeg");
+        assert_eq!(
+            image::load_from_memory(&body).unwrap().dimensions(),
+            (1_920, 1_280)
+        );
+        assert!(cache.get(&variant_key(&url, 1_920)).await.is_some());
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        for w in MADE_TOGETHER {
+            assert!(cache.get(&variant_key(&url, w)).await.is_none(), "{w}");
+        }
+
+        // Downloads: the original, whole, up to their own limit.
+        let big = format!("{}/big.jpg", origin.uri());
+        assert!(matches!(
+            loader.original(&big).await,
+            Err(LoadError::Fetch(FetchError::TooLarge { .. }))
+        ));
+        let (kind, body) = loader.download(&big).await.unwrap();
+        assert_eq!(kind, "image/jpeg");
+        assert_eq!(
+            body.len(),
+            photo(2_400, 1_600).len() + MAX_IMAGE_BYTES + 1024
+        );
+        // Too large to keep.
+        assert!(cache.get(&big).await.is_none());
+        let huge = format!("{}/huge.jpg", origin.uri());
+        assert!(matches!(
+            loader.download(&huge).await,
+            Err(LoadError::Fetch(FetchError::TooLarge { .. }))
+        ));
+        // A small one is the cached original.
+        let (_, body) = loader.download(&url).await.unwrap();
+        assert_eq!(body.len(), photo(2_400, 1_600).len());
         let _ = std::fs::remove_dir_all(&dir);
     }
 

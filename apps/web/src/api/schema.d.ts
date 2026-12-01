@@ -999,8 +999,9 @@ export interface paths {
          *     copy for grid tiles and cards (of originals up to 256 MB), kept in the
          *     disk cache and cacheable for a year; one not made within 1.5 s is
          *     answered with a transparent 1×1 PNG marked `X-Lumen-Pending` and
-         *     `no-store` while it goes on being made (ask again shortly). With `download`, the image comes as a file to save (the lightbox's
-         *     download button).
+         *     `no-store` while it goes on being made (ask again shortly). With
+         *     `download`, the original comes as a file to save (the lightbox's
+         *     download button), up to 64 MB.
          */
         get: operations["image"];
         put?: never;
@@ -5325,10 +5326,13 @@ export interface operations {
                 download?: boolean;
                 /**
                  * @description A thumbnail at most this many pixels wide instead of the original
-                 *     (rounded up to 160, 320, 480, 640, 960 or 1280). Larger pictures are
+                 *     (rounded up to 160, 320, 480, 640, 960 or 1280 for grids, or 1920,
+                 *     2560 or 3840 for the lightbox's screen-sized copy). Larger pictures are
                  *     downscaled and re-encoded (JPEG, or lossless WebP when transparent);
-                 *     smaller ones, GIFs, animations and formats the server doesn't decode
-                 *     come as they are. Ignored with `download`.
+                 *     smaller ones (but for the lightbox's widths, heavy ones are encoded
+                 *     again at their own width when that halves them), GIFs, animations
+                 *     and formats the server doesn't decode come as they are. Ignored with
+                 *     `download`.
                  */
                 w?: number;
             };

@@ -307,10 +307,15 @@ async fn image_proxy_makes_thumbnails(pool: sqlx::PgPool) {
     let img = image::load_from_memory(&body).unwrap();
     assert_eq!((img.width(), img.height()), (320, 240));
 
-    // Widths are capped at 1280.
-    let (status, _, body) = e.send("GET", &q("/photo.jpg", "5000")).await;
+    // Grid widths round up to at most 1280.
+    let (status, _, body) = e.send("GET", &q("/photo.jpg", "1000")).await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(image::load_from_memory(&body).unwrap().width(), 1280);
+    // Larger ones are the lightbox's (up to 3840), never upscaled: this
+    // photo comes as it is.
+    let (status, _, body) = e.send("GET", &q("/photo.jpg", "5000")).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body, photo);
 
     // Not decodable: passed through. SVG: refused before any decoding.
     let (status, headers, body) = e.send("GET", &q("/a.png", "320")).await;
