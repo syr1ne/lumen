@@ -133,7 +133,11 @@ reclaimed after ten minutes.
     stores the extracted article on the shared entry.
   - **Failures** back off exponentially and honour `Retry-After`.
   - **`rsshub://` feeds** use the configured instance; without one, they're
-    refused.
+    refused. RSSHub's error page is read for its reason, and adding a feed
+    answers 422 `rsshub_not_found` (no such account or page),
+    `rsshub_needs_setup` (the route needs a key or cookie on the instance)
+    or `rsshub_failed` (anything else), with RSSHub's own message as the
+    detail.
   - **Page-to-feed feeds** (`scrape://…`, ADR 0016) fetch their page (at
     most 5 MB) and run their CSS selectors on a blocking thread instead of
     the feed parser; everything after that is the same.
@@ -154,7 +158,14 @@ reclaimed after ten minutes.
 - **Thumbnails** (`lumen-api::thumbnail`): `/proxy/image?w=` downscales
   JPEG, PNG and WebP pictures (pure Rust, the `image` crate) to one of six
   widths on the blocking pool, at most four at a time, with decoding limits
-  against decompression bombs; everything else passes through. The web
+  against decompression bombs; everything else passes through. Large JPEGs
+  and PNGs are scaled while decoding (`jpeg-decoder`, `png`), from originals
+  of up to 256 MB. One download makes the 160, 320, 480 and 640 pixel
+  copies (the asked-for one answers first); narrower copies come from wider
+  cached ones. A large original still downloading after 1.5 s answers a
+  1×1 "pending" PNG (`x-lumen-pending`, `no-store`) that the client retries,
+  so slow pictures don't hold the browser's six connections. Grid tiles
+  show the 160 pixel copy first, then the sharp one. The web
   client loads grid tiles, cards and list thumbnails this way by default
   (the desktop app through the shell's `lumen-image:` scheme).
   After a refresh, the refresher warms the first picture of up to 20 new
@@ -411,9 +422,13 @@ turned push on, a Web Push (`lumen-api::push`, `lumen-core::webpush`):
 
 ## Web client (`apps/web`)
 
-SolidJS + TypeScript (strict), built by Vite; one bundle of about 63 KB
-gzip. It is the only UI: browsers load it from the server
-(`LUMEN_WEB_DIR`), the desktop shell bundles it.
+SolidJS + TypeScript (strict), built by Vite; about 150 KB of initial
+JavaScript gzipped (budget 200 KB, `pnpm check:size`), with secondary
+screens and the other languages in lazy chunks. It is the only UI: browsers
+load it from the server (`LUMEN_WEB_DIR`), the desktop shell bundles it.
+Lists and entries are fetched ahead on intent (`features/layout/prefetch.ts`:
+a pointer resting on a link or a list row, keyboard focus, a press), never
+offline, with Save-Data, on 2G or for hidden feeds.
 
 | Folder | Holds |
 |---|---|

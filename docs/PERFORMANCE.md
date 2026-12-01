@@ -1,6 +1,6 @@
 # Performance budgets
 
-Budgets Lumen is held to, how each is checked, and the latest measurement. `scripts/check.sh` enforces the rebuild's ones marked **check.sh** (there is no hosted CI); the rest are checked by hand at the end of each milestone. The database budgets are timed by `cargo run --release -p lumen-db --example bench` (`crates/db/examples/bench.rs`), which fails when a budgeted median is over its budget.
+Budgets Lumen is held to, how each is checked, and the latest measurement. `scripts/check.sh` enforces the rebuild's ones marked **check.sh** (there is no hosted CI); the rest are checked by hand at the end of each milestone. The database budgets under "Legacy" were timed by the legacy app's `lumen-db` bench (tag `legacy-v0`); the rebuild has no bench yet.
 
 ## Rebuild (`apps/`, ADR 0014)
 
@@ -53,11 +53,10 @@ Budgets Lumen is held to, how each is checked, and the latest measurement. `scri
 ## How to measure
 
 ```bash
-(cd crates/web && trunk build --release)
-for f in crates/web/dist/*.{wasm,js,css}; do printf '%s ' "$f"; gzip -9c "$f" | wc -c; done
+(cd apps/web && pnpm build && pnpm check:size)   # initial JS, gzipped, against the budget
 # First paint with a slow server: serve a build through a proxy that delays
-# /api by 300 ms, then time the first .entry-row / .prose with Playwright
-# (MutationObserver from addInitScript; warm reloads, median of 7).
-docker build -t lumen . && docker image inspect lumen --format '{{.Size}}'
-cargo run --release -p lumen-db --example bench -- --entries 100000   # add --keep to keep the database for EXPLAIN QUERY PLAN
+# /api by 300 ms, then time the first .entry-row / .article-main with
+# Playwright (MutationObserver from addInitScript; warm reloads, median of 7).
+docker build --build-context web=apps/web -t lumen-server apps/server \
+  && docker image inspect lumen-server --format '{{.Size}}'
 ```
