@@ -18,6 +18,22 @@
     overflow: clip;
   }
 
+  /* Find in the article: above the bottom bar, not on top; Close at the
+     thumb's corner. */
+  .reader > .find-bar {
+    order: 1;
+    min-height: 48px;
+    border-top: 1px solid var(--line);
+    border-bottom: 0;
+  }
+  .reader-layout[data-side="left"] > .reader > .find-bar {
+    flex-direction: row-reverse;
+  }
+  .reader-layout[data-side="left"] > .reader > .find-bar > * + * {
+    border-inline-start: 0;
+    border-inline-end: 1px solid var(--line);
+  }
+
   /* How far it's read: a hairline along the top, filled in the accent. */
   .read-progress {
     display: block;
