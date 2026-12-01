@@ -191,6 +191,69 @@
   }
 }
 
+/* Phones (PlayerBar.tsx MiniBar): one 56px row; play in the thumb's corner
+   (the sidebar's side; the left side mirrors), progress along the top. */
+.player-bar.mini {
+  grid-template-columns: minmax(0, 1fr) 48px 56px;
+  grid-template-areas: none;
+  min-height: 56px;
+  border-top: 0;
+  background:
+    linear-gradient(var(--accent), var(--accent)) 0 0 / var(--pct, 0%) 2px no-repeat,
+    linear-gradient(var(--line), var(--line)) 0 0 / 100% 1px no-repeat,
+    var(--sidebar);
+}
+:root[data-side="left"] .player-bar.mini {
+  direction: rtl;
+  background-position:
+    100% 0,
+    0 0,
+    0 0;
+}
+.player-bar.mini > * {
+  direction: ltr;
+  grid-area: auto;
+  border: 0;
+}
+.player-bar.mini > .player-info {
+  min-width: 0;
+}
+.player-bar.mini > .icon-button {
+  width: auto;
+  height: auto;
+  min-height: 56px;
+}
+.player-bar.mini > .play {
+  color: var(--accent);
+}
+
+/* Phones: the full player's bar (collapse, show notes) at the bottom. */
+@media (max-width: 700px) {
+  .expanded-player[open] {
+    grid-template-rows: minmax(0, 1fr) auto;
+  }
+  .expanded-player .xp-bar {
+    order: 2;
+    padding-top: 0;
+    padding-bottom: env(safe-area-inset-bottom);
+    border-bottom: 0;
+    border-top: 1px solid var(--line);
+  }
+  .expanded-player .xp-bar > .icon-button {
+    width: 56px;
+    min-height: 56px;
+  }
+  .expanded-player .xp-body {
+    padding-top: env(safe-area-inset-top);
+  }
+  .expanded-player .xp-main {
+    padding-bottom: 16px;
+  }
+  :root[data-side="right"] .expanded-player .xp-bar {
+    flex-direction: row-reverse;
+  }
+}
+
 /* ── Full-screen player ───────────────────────────────────────────────────── */
 .expanded-player {
   width: calc(100 * var(--vw));
