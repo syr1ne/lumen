@@ -103,7 +103,7 @@ for (const side of ["right", "left"] as const) {
       await expect(input).toBeVisible();
       const box = await input.boundingBox();
       const height = page.viewportSize()?.height ?? 0;
-      expect(box && box.y).toBeGreaterThan(height * 0.6);
+      expect(box?.y).toBeGreaterThan(height * 0.6);
     });
 
     test("the drawer opens from the thumb's side with its tools at the bottom", async ({ page }) => {
@@ -116,7 +116,7 @@ for (const side of ["right", "left"] as const) {
       else expect(x).toBeLessThan(0.5);
       const tools = await page.locator(".sidebar-tools").boundingBox();
       const height = page.viewportSize()?.height ?? 0;
-      expect(tools && tools.y).toBeGreaterThan(height * 0.7);
+      expect(tools?.y).toBeGreaterThan(height * 0.7);
       // Thumb-size targets in the drawer.
       const small = await page.evaluate(
         () =>
