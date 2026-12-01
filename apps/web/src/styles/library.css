@@ -467,6 +467,31 @@
   width: auto;
   min-height: 36px;
 }
+/* Phones: the filter and the bulk actions under the table, in thumb reach
+   (the dialog's own bar, with Close, is the sheet's last row: app.css). */
+@media (max-width: 700px) {
+  .manager > .manager-scroll {
+    order: 1;
+    flex: 1 1 auto;
+  }
+  .manager > .manager-bulk {
+    order: 2;
+    border-bottom: 0;
+    border-top: 1px solid var(--line);
+  }
+  .manager > .manager-tools {
+    order: 3;
+    border-bottom: 0;
+    border-top: 1px solid var(--line);
+  }
+  .manager-tools input {
+    flex-basis: 100%;
+  }
+  /* Room for the table: the bulk actions once something is ticked. */
+  .manager > .manager-bulk:not([data-active]) {
+    display: none;
+  }
+}
 .manager-buttons {
   border: 1px solid var(--line-strong);
 }
