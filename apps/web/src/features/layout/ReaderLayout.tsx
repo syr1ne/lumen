@@ -15,7 +15,7 @@ import { useFullLibrary } from "../../api/queries";
 import { MenuHost } from "../../components/Menu";
 import { boxyWave, WAVES, waveEnabled, waveTrigger } from "../../lib/boxyWave";
 import { swapWave } from "../../lib/boxyWave/solid";
-import { layout, sidebarHidden, sidebarSide } from "../../lib/prefs";
+import { isPhone, layout, sidebarHidden, sidebarSide } from "../../lib/prefs";
 import { installShortcuts, type Shortcut } from "../../lib/shortcuts";
 import { shortcutsFor } from "../commands/bindings";
 import { type TimelineHandle, useCommands } from "../commands/commands";
@@ -223,8 +223,11 @@ export function ReaderLayout() {
       <VersionBanner />
       <FirstRun />
       <Reconnecting />
-      <BrandCell />
-      <TabStrip state={state} />
+      {/* Phones: no brand row or strip; the tabs are along the bottom (BottomBar). */}
+      <Show when={!isPhone()}>
+        <BrandCell />
+        <TabStrip state={state} />
+      </Show>
       <Sidebar state={state} />
       <Show when={!sidebarHidden()}>
         <Resizer pane="sidebar" side={sidebarSide()} width={sidebarWidth()} onWidth={setSidebarWidth} />

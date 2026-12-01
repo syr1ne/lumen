@@ -27,7 +27,7 @@ import {
   useLibrary,
 } from "../../api/queries";
 import { Icon } from "../../components/Icon";
-import { menuTrigger } from "../../components/Menu";
+import { type MenuEntry, type MenuSpec, menuTrigger, openMenu } from "../../components/Menu";
 import { Spinner } from "../../components/Spinner";
 import { toastError } from "../../components/Toasts";
 import { locale, t } from "../../i18n";
@@ -37,16 +37,19 @@ import { errorText } from "../../lib/errors";
 import {
   groupByDate,
   hoverDelayMs,
+  isPhone,
   markReadOnHover,
   markReadOnRender,
   markReadOnScroll,
   setShowShorts,
   setUnreadOnly,
   showShorts,
+  showUnreadCounts,
   unreadOnly,
   welcomeDone,
 } from "../../lib/prefs";
 import type { TimelineHandle } from "../commands/commands";
+import { PHONE_TABS, useTabs } from "../layout/Chrome";
 import { CATEGORY, hasOwnLayout, setShowsAsList, showsAsList } from "../layout/categories";
 import {
   effectiveOrder,
@@ -57,7 +60,7 @@ import {
   scopeTitle,
   scopeView,
 } from "../layout/state";
-import { arrivals, searchOpen, setSearchOpen } from "../layout/ui";
+import { arrivals, searchOpen, setDrawerOpen, setSearchOpen } from "../layout/ui";
 import { refreshScope } from "../library/actions";
 import { hiddenLibrary } from "../library/tree";
 import { isShort } from "../media/media";
@@ -431,93 +434,182 @@ export function Timeline(props: {
     WAVES.large,
   );
 
+  const title = () =>
+    props.state.query()
+      ? scope().kind === "all"
+        ? t("timeline.search_results", { q: props.state.query() })
+        : t("timeline.search_in", { q: props.state.query(), list: scopeTitle(scope(), library.data) })
+      : scopeTitle(scope(), library.data);
+  // Phones: the list's head is the one bar on top: the title, Search, More
+  // (what the wide head shows as cells, the tabs past the bottom bar's, and
+  // Settings) and the feeds drawer, on the sidebar's side.
+  const tabs = useTabs(props.state);
+  const moreMenu = (): MenuSpec => {
+    const plain = !props.state.query() && !collection();
+    const extraTabs = tabs().slice(PHONE_TABS);
+    const items: MenuEntry[] = [];
+    if (!collection())
+      items.push({
+        label: t("command.refresh"),
+        icon: "refresh",
+        run: () => void refreshScope(qc, scope(), library.data).catch(toastError),
+      });
+    if (plain) {
+      items.push(
+        {
+          label: t("timeline.only_unread"),
+          role: "checkbox",
+          checked: unreadOnly(),
+          run: () => setUnreadOnly(!unreadOnly()),
+        },
+        {
+          label: t("timeline.oldest_first"),
+          role: "checkbox",
+          checked: oldest(),
+          run: () => toggleOrder(scope(), library.data),
+        },
+      );
+    }
+    if (layout() === "videos")
+      items.push({
+        label: t("timeline.show_shorts"),
+        role: "checkbox",
+        checked: showShorts(),
+        run: () => setShowShorts(!showShorts()),
+      });
+    if (hasOwnLayout(view()))
+      items.push({
+        label: layoutLabel(),
+        icon: layoutIcon(),
+        run: () => setShowsAsList(view(), !showsAsList(view())),
+      });
+    if (extraTabs.length > 0) {
+      items.push({ kind: "separator" });
+      for (const x of extraTabs)
+        items.push({
+          label: x.count > 0 && showUnreadCounts() ? `${x.label} · ${x.count}` : x.label,
+          icon: x.icon,
+          ...(props.state.tab() === x.tab && { checked: true, role: "radio" as const }),
+          run: x.go,
+        });
+    }
+    items.push({ kind: "separator" });
+    if (plain)
+      items.push({ label: t("action.mark_all_read"), icon: "checks", run: () => void markAllRead() });
+    items.push({ label: t("nav.settings"), icon: "settings", run: () => navigate("/settings") });
+    return { label: t("timeline.more"), items };
+  };
+  const PhoneHead = (p: { title: string }) => (
+    <header class="pane-head phone-head">
+      <h1 class="pane-title">{p.title}</h1>
+      <button
+        type="button"
+        class="icon-button"
+        aria-label={t("timeline.search")}
+        aria-pressed={searchOpen() || !!props.state.query()}
+        onClick={() => setSearchOpen(!searchOpen())}
+      >
+        <Icon name="search" />
+      </button>
+      <button
+        type="button"
+        class="icon-button"
+        aria-label={t("timeline.more")}
+        aria-haspopup="menu"
+        onClick={(e) => openMenu(moreMenu(), e.currentTarget.getBoundingClientRect(), e.currentTarget)}
+      >
+        <Icon name="more" />
+      </button>
+      <button
+        type="button"
+        class="icon-button phone-feeds"
+        aria-label={t("nav.open_menu")}
+        onClick={() => setDrawerOpen(true)}
+      >
+        <Icon name="menu" />
+      </button>
+    </header>
+  );
+
   return (
     <section class="timeline" aria-label={t("timeline.label")}>
-      <header class="pane-head">
-        <h1 class="pane-title">
-          {props.state.query()
-            ? scope().kind === "all"
-              ? t("timeline.search_results", { q: props.state.query() })
-              : t("timeline.search_in", {
-                  q: props.state.query(),
-                  list: scopeTitle(scope(), library.data),
-                })
-            : scopeTitle(scope(), library.data)}
-        </h1>
-        {/* Search and Mark all read: on phones the bottom bar holds both. */}
-        <button
-          type="button"
-          class="icon-button not-narrow"
-          aria-label={t("timeline.search")}
-          aria-pressed={searchOpen() || !!props.state.query()}
-          onClick={() => setSearchOpen(!searchOpen())}
-        >
-          <Icon name="search" />
-        </button>
-        <Show when={!collection()}>
+      <Show when={!isPhone()} fallback={<PhoneHead title={title()} />}>
+        <header class="pane-head">
+          <h1 class="pane-title">{title()}</h1>
           <button
             type="button"
             class="icon-button"
-            aria-label={t("command.refresh")}
-            title={`${t("command.refresh")} (R)`}
-            onClick={() => void refreshScope(qc, scope(), library.data).catch(toastError)}
+            aria-label={t("timeline.search")}
+            aria-pressed={searchOpen() || !!props.state.query()}
+            onClick={() => setSearchOpen(!searchOpen())}
           >
-            <Icon name="refresh" />
+            <Icon name="search" />
           </button>
-        </Show>
-        <Show when={layout() === "videos"}>
-          <button
-            type="button"
-            class="toggle"
-            aria-pressed={showShorts()}
-            title={t("timeline.show_shorts_title")}
-            onClick={() => setShowShorts(!showShorts())}
-          >
-            {t("timeline.show_shorts")}
-          </button>
-        </Show>
-        {/* Grid or list (ADR 0022): the icon and name say what a click shows. */}
-        <Show when={hasOwnLayout(view())}>
-          <button
-            type="button"
-            class="icon-button layout-toggle"
-            aria-label={layoutLabel()}
-            title={layoutLabel()}
-            onClick={() => setShowsAsList(view(), !showsAsList(view()))}
-          >
-            <Icon name={layoutIcon()} />
-          </button>
-        </Show>
-        <Show when={!props.state.query() && !collection()}>
-          <button
-            type="button"
-            class="icon-button"
-            aria-pressed={oldest()}
-            aria-label={t("timeline.oldest_first")}
-            title={oldest() ? t("timeline.sorted_oldest") : t("timeline.sorted_newest")}
-            onClick={() => toggleOrder(scope(), library.data)}
-          >
-            <Icon name={oldest() ? "sort-up" : "sort-down"} />
-          </button>
-          <button
-            type="button"
-            class="toggle"
-            aria-pressed={unreadOnly()}
-            onClick={() => setUnreadOnly(!unreadOnly())}
-            title={t("timeline.unread_only")}
-          >
-            {unreadOnly() ? t("timeline.unread") : t("timeline.all")}
-          </button>
-          <button
-            type="button"
-            class="icon-button not-narrow"
-            aria-label={t("action.mark_all_read")}
-            onClick={() => void markAllRead()}
-          >
-            <Icon name="checks" />
-          </button>
-        </Show>
-      </header>
+          <Show when={!collection()}>
+            <button
+              type="button"
+              class="icon-button"
+              aria-label={t("command.refresh")}
+              title={`${t("command.refresh")} (R)`}
+              onClick={() => void refreshScope(qc, scope(), library.data).catch(toastError)}
+            >
+              <Icon name="refresh" />
+            </button>
+          </Show>
+          <Show when={layout() === "videos"}>
+            <button
+              type="button"
+              class="toggle"
+              aria-pressed={showShorts()}
+              title={t("timeline.show_shorts_title")}
+              onClick={() => setShowShorts(!showShorts())}
+            >
+              {t("timeline.show_shorts")}
+            </button>
+          </Show>
+          {/* Grid or list (ADR 0022): the icon and name say what a click shows. */}
+          <Show when={hasOwnLayout(view())}>
+            <button
+              type="button"
+              class="icon-button layout-toggle"
+              aria-label={layoutLabel()}
+              title={layoutLabel()}
+              onClick={() => setShowsAsList(view(), !showsAsList(view()))}
+            >
+              <Icon name={layoutIcon()} />
+            </button>
+          </Show>
+          <Show when={!props.state.query() && !collection()}>
+            <button
+              type="button"
+              class="icon-button"
+              aria-pressed={oldest()}
+              aria-label={t("timeline.oldest_first")}
+              title={oldest() ? t("timeline.sorted_oldest") : t("timeline.sorted_newest")}
+              onClick={() => toggleOrder(scope(), library.data)}
+            >
+              <Icon name={oldest() ? "sort-up" : "sort-down"} />
+            </button>
+            <button
+              type="button"
+              class="toggle"
+              aria-pressed={unreadOnly()}
+              onClick={() => setUnreadOnly(!unreadOnly())}
+              title={t("timeline.unread_only")}
+            >
+              {unreadOnly() ? t("timeline.unread") : t("timeline.all")}
+            </button>
+            <button
+              type="button"
+              class="icon-button"
+              aria-label={t("action.mark_all_read")}
+              onClick={() => void markAllRead()}
+            >
+              <Icon name="checks" />
+            </button>
+          </Show>
+        </header>
+      </Show>
       <Show when={searchOpen() || props.state.query()}>
         <SearchBox state={props.state} />
       </Show>
