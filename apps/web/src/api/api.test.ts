@@ -1,4 +1,4 @@
-import { type InfiniteData, QueryClient } from "@tanstack/solid-query";
+import { type InfiniteData, QueryClient, QueryObserver } from "@tanstack/solid-query";
 import { describe, expect, it, vi } from "vitest";
 import { errorText } from "../lib/errors";
 import { ApiError, type EntryPage, type EntrySummary, type Library, setTransport } from "./client";
@@ -162,6 +162,28 @@ describe("fetchEntries", () => {
     expect(q.has("with_pictures")).toBe(false);
     await fetchEntries({ view: 2, pictures: true }, undefined);
     expect(new URL(url).searchParams.get("with_pictures")).toBe("true");
+  });
+});
+
+describe("local changes and lists not on screen", () => {
+  it("marks lists not on screen stale; the one on screen keeps its rows", async () => {
+    setTransport(async () => new Response(JSON.stringify({ ids: [5] }), { status: 200 }));
+    const qc = new QueryClient();
+    const page = { pages: [{ entries: [entry(5, 10)] }], pageParams: [undefined] };
+    const onScreen = keys.entries({ feedId: 10 });
+    const elsewhere = keys.entries({ starred: true });
+    qc.setQueryData(onScreen, page);
+    qc.setQueryData(elsewhere, page);
+    const observer = new QueryObserver(qc, {
+      queryKey: onScreen,
+      queryFn: async () => page,
+      staleTime: Infinity,
+    });
+    const stop = observer.subscribe(() => {});
+    await setEntryState(qc, [5], { starred: true });
+    expect(qc.getQueryState(elsewhere)?.isInvalidated).toBe(true);
+    expect(qc.getQueryState(onScreen)?.isInvalidated).toBe(false);
+    stop();
   });
 });
 

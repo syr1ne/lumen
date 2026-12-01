@@ -280,6 +280,52 @@ const COLLECTION_PATH = /^(?:\/view\/\d+)?\/(starred|later|history|highlights)$/
 const HIDDEN_COLLECTION_PATH = /^\/hidden\/(starred|later|history|highlights)$/;
 
 /** Parses the reader's path into a scope. */
+/** Every path the reader (sidebar, list, article) shows: the router's (App.tsx). */
+export const READER_PATHS = [
+  "/",
+  "/feed/:feedId",
+  "/folder/:folderId",
+  "/view/:view",
+  "/hidden",
+  "/hidden/feed/:feedId",
+  "/hidden/folder/:folderId",
+  "/hidden/view/:view",
+  // The Hidden tab's collections: its starred, read later… (ADR 0021).
+  "/hidden/starred",
+  "/hidden/later",
+  "/hidden/history",
+  "/hidden/highlights",
+  // A sidebar collection within a category (ADR 0021).
+  "/view/:view/starred",
+  "/view/:view/later",
+  "/view/:view/history",
+  "/view/:view/highlights",
+  "/starred",
+  "/later",
+  "/history",
+  "/highlights",
+];
+
+/**
+ * The scope a reader path opens (as the router would match it), or
+ * `undefined` for any other path.
+ */
+export function scopeForPath(pathname: string): Scope | undefined {
+  const parts = pathname.split("/").filter(Boolean);
+  for (const pattern of READER_PATHS) {
+    const want = pattern.split("/").filter(Boolean);
+    if (want.length !== parts.length) continue;
+    const params: Record<string, string> = {};
+    const fits = want.every((w, i) => {
+      const part = parts[i] ?? "";
+      if (w.startsWith(":")) params[w.slice(1)] = decodeURIComponent(part);
+      return w.startsWith(":") || w === part;
+    });
+    if (fits) return parseScope(pathname, params);
+  }
+  return undefined;
+}
+
 export function parseScope(
   pathname: string,
   params: { feedId?: string | undefined; folderId?: string | undefined; view?: string | undefined },

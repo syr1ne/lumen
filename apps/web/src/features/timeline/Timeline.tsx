@@ -18,8 +18,8 @@ import {
 } from "solid-js";
 import type { EntrySummary } from "../../api/client";
 import {
-  fetchEntries,
-  fetchEntry,
+  entriesQuery,
+  entryQuery,
   keys,
   refreshFromTop,
   setEntryState,
@@ -124,10 +124,7 @@ export function Timeline(props: {
     },
   };
   const query = createInfiniteQuery(() => ({
-    queryKey: keys.entries(props.state.filter()),
-    queryFn: ({ pageParam }) => fetchEntries(props.state.filter(), pageParam),
-    initialPageParam: undefined as string | undefined,
-    getNextPageParam: (last) => last.next_cursor ?? undefined,
+    ...entriesQuery(props.state.filter()),
     // A plain focus refetch fetches every page scrolled through, one after
     // another, and shifts the list under the reader: see the focus listener.
     refetchOnWindowFocus: false,
@@ -327,7 +324,7 @@ export function Timeline(props: {
         const list = untrack(entries);
         const next = list[list.findIndex((e) => e.id === id) + 1];
         if (id !== undefined && next) {
-          void qc.prefetchQuery({ queryKey: keys.entry(next.id), queryFn: () => fetchEntry(next.id) });
+          void qc.prefetchQuery(entryQuery(next.id));
         }
       },
     ),

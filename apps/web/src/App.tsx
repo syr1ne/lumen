@@ -16,6 +16,7 @@ import { listenShellCommands } from "./features/commands/shellCommands";
 import { UnlockHost } from "./features/hidden/UnlockHost";
 import { legacyPath } from "./features/layout/legacy";
 import { ReaderLayout } from "./features/layout/ReaderLayout";
+import { READER_PATHS } from "./features/layout/state";
 import { setAddFeedInput, setAddFeedOpen } from "./features/layout/ui";
 import { locale, t } from "./i18n";
 
@@ -61,32 +62,6 @@ export function makeQueryClient(): QueryClient {
   });
   return client;
 }
-
-/** Every path the reader (sidebar, list, article) shows. */
-const READER_PATHS = [
-  "/",
-  "/feed/:feedId",
-  "/folder/:folderId",
-  "/view/:view",
-  "/hidden",
-  "/hidden/feed/:feedId",
-  "/hidden/folder/:folderId",
-  "/hidden/view/:view",
-  // The Hidden tab's collections: its starred, read later… (ADR 0021).
-  "/hidden/starred",
-  "/hidden/later",
-  "/hidden/history",
-  "/hidden/highlights",
-  // A sidebar collection within a category (ADR 0021).
-  "/view/:view/starred",
-  "/view/:view/later",
-  "/view/:view/history",
-  "/view/:view/highlights",
-  "/starred",
-  "/later",
-  "/history",
-  "/highlights",
-];
 
 function Signed(props: RouteSectionProps) {
   return (

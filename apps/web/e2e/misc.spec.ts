@@ -269,3 +269,35 @@ test("Settings search finds a setting on another tab and opens its section", asy
   await search.press("Enter");
   await expect(page).toHaveURL(/\/settings\/(library|server)$/);
 });
+
+test("a list is fetched ahead while the pointer rests on its link: opening it asks for nothing more", async ({
+  page,
+}) => {
+  await signIn(page);
+  const { feed } = await gazette(page);
+  await page.goto("/");
+  const link = page.locator(`.sidebar a[href="/feed/${feed}"]`).first();
+  await expect(link).toBeVisible();
+  const listRequests = () => {
+    const seen: string[] = [];
+    page.on("request", (r) => {
+      const url = new URL(r.url());
+      if (url.pathname === "/api/v1/entries" && url.searchParams.get("feed_id") === String(feed))
+        seen.push(r.url());
+    });
+    return seen;
+  };
+  const seen = listRequests();
+  // Resting on the link fetches its first page once…
+  await link.hover();
+  await expect.poll(() => seen.length).toBe(1);
+  await page.waitForTimeout(300);
+  // …and opening it shows that page without asking again.
+  await link.click();
+  await expect(page).toHaveURL(new RegExp(`/feed/${feed}$`));
+  await expect(
+    page.getByRole("region", { name: "Entries" }).getByText("First story", { exact: true }),
+  ).toBeVisible();
+  await page.waitForTimeout(500);
+  expect(seen.length).toBe(1);
+});
