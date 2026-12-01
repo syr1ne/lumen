@@ -64,3 +64,8 @@ export function swipeStep(dx: number, dy: number, zoomed: boolean): -1 | 0 | 1 {
   if (zoomed || Math.abs(dx) < 60 || Math.abs(dx) < Math.abs(dy) * 1.2) return 0;
   return dx < 0 ? 1 : -1;
 }
+
+/** A swipe down on a fitted picture closes the viewer: far enough, and more down than sideways. */
+export function swipeClose(dx: number, dy: number, zoomed: boolean): boolean {
+  return !zoomed && dy >= 90 && dy > Math.abs(dx) * 1.5;
+}

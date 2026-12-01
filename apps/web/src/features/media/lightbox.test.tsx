@@ -24,6 +24,7 @@ HTMLDialogElement.prototype.close ??= function (this: HTMLDialogElement) {
 };
 
 const { closeLightbox, gallery, openLightbox } = await import("./gallery");
+const { setSidebarSide } = await import("../../lib/prefs");
 const { default: Lightbox } = await import("./Lightbox");
 
 const press = (target: Element, key: string) =>
@@ -147,5 +148,63 @@ describe("Lightbox pictures", () => {
     await new Promise((r) => setTimeout(r, 0));
     expect(calls.filter(([cmd]) => cmd === "save_image")).toEqual([["save_image", { url: NASA }]]);
     expect(button?.disabled).toBe(false);
+  });
+});
+
+describe("Lightbox on phones", () => {
+  let dispose = () => {};
+  const realMatchMedia = window.matchMedia;
+  afterEach(() => {
+    dispose();
+    closeLightbox();
+    document.body.innerHTML = "";
+    window.matchMedia = realMatchMedia;
+    setSidebarSide("right");
+  });
+  const open = (slides: string[]) => {
+    window.matchMedia = ((query: string) => ({
+      matches: query.includes("max-width: 700px"),
+      media: query,
+      addEventListener: () => {},
+      removeEventListener: () => {},
+    })) as unknown as typeof window.matchMedia;
+    openLightbox(slides);
+    dispose = render(
+      () => (
+        <QueryClientProvider client={new QueryClient()}>
+          <Lightbox onOpenEntry={() => {}} onSeen={() => {}} />
+        </QueryClientProvider>
+      ),
+      document.body,
+    );
+  };
+  const mainRow = () =>
+    [...document.querySelectorAll(".lb-dock .lb-main > *")].map((el) =>
+      el.classList.contains("lb-close")
+        ? "close"
+        : el.classList.contains("lb-download")
+          ? "download"
+          : "step",
+    );
+
+  it("puts every control in a bar at the bottom, the close button in the thumb's corner", () => {
+    open(["https://example.com/a.jpg", "https://example.com/b.jpg"]);
+    expect(document.querySelector(".lightbox.compact")).not.toBeNull();
+    expect(document.querySelector("header.lb-bar")).toBeNull();
+    expect(document.querySelector(".lb-nav")).toBeNull();
+    const dialog = document.querySelector(".lightbox");
+    // The bar comes after the picture.
+    expect(dialog?.lastElementChild?.classList.contains("lb-dock")).toBe(true);
+    expect(mainRow()).toEqual(["step", "step", "download", "close"]);
+    // At the first picture, Previous stays in place, disabled.
+    const steps = [...document.querySelectorAll<HTMLButtonElement>(".lb-step")];
+    expect(steps.map((b) => b.disabled)).toEqual([true, false]);
+  });
+
+  it("mirrors for the left hand, and leaves out the steps for one picture", () => {
+    setSidebarSide("left");
+    open(["https://example.com/a.jpg"]);
+    expect(document.querySelector(".lb-dock.left")).not.toBeNull();
+    expect(mainRow()).toEqual(["close", "download"]);
   });
 });

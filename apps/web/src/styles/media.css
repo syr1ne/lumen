@@ -775,10 +775,16 @@
   background: rgb(0 0 0 / 0.92);
   color: #fff;
   overflow: hidden;
+  /* What the picture leaves to the bar and a margin, vertically. */
+  --lb-chrome: calc(var(--cell) + 32px);
 }
 .lightbox[open] {
   display: grid;
   grid-template-rows: auto minmax(0, 1fr);
+  /* Never wider than the window: a long caption or row of buttons would
+     widen the column, and the picture (centred in it) and the close
+     button would move off to the right. */
+  grid-template-columns: minmax(0, 1fr);
   animation: fade var(--fast) var(--ease);
 }
 .lightbox::backdrop {
@@ -885,7 +891,7 @@
 .lb-image img {
   display: block;
   max-width: calc(96 * var(--vw));
-  max-height: calc(100 * var(--dvh) - var(--cell) - 32px);
+  max-height: calc(100 * var(--dvh) - var(--lb-chrome));
   object-fit: contain;
   -webkit-user-drag: none;
 }
@@ -901,7 +907,7 @@
   opacity: 0;
 }
 .lb-low.fit {
-  width: min(calc(96 * var(--vw)), calc((100 * var(--dvh) - var(--cell) - 32px) * var(--lb-ratio)));
+  width: min(calc(96 * var(--vw)), calc((100 * var(--dvh) - var(--lb-chrome)) * var(--lb-ratio)));
   height: auto;
   aspect-ratio: var(--lb-ratio);
 }
@@ -926,7 +932,7 @@
 .lb-video,
 .lb-embed {
   width: min(96 * var(--vw), 1280px);
-  max-height: calc(100 * var(--dvh) - var(--cell) - 32px);
+  max-height: calc(100 * var(--dvh) - var(--lb-chrome));
   border: 0;
   background: #000;
 }
@@ -956,29 +962,87 @@
   color: #fff;
   border-color: rgb(255 255 255 / 0.4);
 }
-/* Phones: the count and close on top, the actions below (pinch and double
-   tap zoom, so the step buttons go). */
-@media (max-width: 700px) {
-  .lb-bar {
-    flex-wrap: wrap;
+/* Phones (also held sideways): the picture on top, every control in one
+   bar at the bottom within reach of the thumb. Its rows lean toward the
+   layout's side, the close button in that corner (`.left` mirrors it).
+   Pinch and double tap zoom, so the step buttons go. */
+.lightbox.compact[open] {
+  grid-template-rows: minmax(0, 1fr) auto;
+}
+.lightbox.compact {
+  --lb-chrome: calc(var(--lb-bar, 152px) + env(safe-area-inset-top) + 16px);
+}
+.lightbox.compact .lb-stage {
+  padding-top: env(safe-area-inset-top);
+}
+.lb-dock {
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  padding-top: 0;
+  padding-bottom: env(safe-area-inset-bottom);
+  padding-inline: env(safe-area-inset-left) env(safe-area-inset-right);
+  border-top: 1px solid rgb(255 255 255 / 0.16);
+  border-bottom: 0;
+  /* Opaque: the app's own bottom bar is right behind it. */
+  background: #000;
+}
+.lb-dock.left {
+  justify-content: flex-start;
+}
+.lb-info {
+  display: flex;
+  flex: 1 0 100%;
+  align-items: center;
+  min-width: 0;
+  min-height: 36px;
+}
+.lb-info .lb-zoom-level {
+  min-width: 56px;
+  min-height: 36px;
+}
+.lb-dock.left .lb-info .lb-zoom-level {
+  order: -1;
+}
+/* A row each, its buttons toward the thumb. */
+.lb-tools,
+.lb-main {
+  display: flex;
+  flex: 1 0 100%;
+  justify-content: flex-end;
+  min-width: 0;
+  border-top: 1px solid rgb(255 255 255 / 0.16);
+}
+.lb-dock.left .lb-tools,
+.lb-dock.left .lb-main {
+  justify-content: flex-start;
+}
+/* Auto margins rather than justify-content, which would push what doesn't
+   fit on a narrow phone out of reach of scrolling. */
+.lb-dock .lb-tools {
+  justify-content: flex-start;
+  overflow-x: auto;
+}
+.lb-dock:not(.left) .lb-tools > :first-child {
+  margin-inline-start: auto;
+}
+.lb-dock.left .lb-tools > :last-child {
+  margin-inline-end: auto;
+}
+/* Sideways, the rows fit on one line beside the caption. */
+@media (min-width: 560px) {
+  .lb-info {
+    flex: 1 1 0;
   }
-  .lb-count {
-    order: 1;
-    white-space: nowrap;
+  .lb-tools,
+  .lb-main {
+    flex: none;
+    border-top: 0;
+    border-inline-start: 1px solid rgb(255 255 255 / 0.16);
   }
-  .lb-caption {
-    order: 2;
+  .lb-dock.left .lb-main {
+    order: -2;
   }
-  .lb-close {
-    order: 3;
-  }
-  .lb-actions {
-    order: 4;
-    flex: 1 0 100%;
-    border-inline-start: 0;
-    border-top: 1px solid rgb(255 255 255 / 0.16);
-  }
-  .lb-zoom-step {
-    display: none;
+  .lb-dock.left .lb-tools {
+    order: -1;
   }
 }
