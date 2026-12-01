@@ -1046,3 +1046,22 @@
     order: -1;
   }
 }
+
+/* ── A video's frame as its picture (VideoFrame.tsx) ────────────────────────
+   Hidden until the frame is there (no black box while it loads); it never
+   takes clicks, the tile or row under it does. */
+.video-frame-still {
+  object-fit: cover;
+  background: transparent;
+  opacity: 0;
+  transition: opacity var(--fast) var(--ease);
+  pointer-events: none;
+}
+.video-frame-still.shown {
+  opacity: 1;
+}
+.tile-frame > .video-frame-still {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
