@@ -2598,6 +2598,7 @@ dependencies = [
  "keyring",
  "objc2",
  "objc2-foundation",
+ "percent-encoding",
  "reqwest",
  "serde",
  "serde_json",

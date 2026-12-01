@@ -22,6 +22,8 @@ const MAX_BODY: usize = 32 * 1024 * 1024;
 
 /// How long the shell's own calls (unread count, OPML export) may take.
 const GET_TIMEOUT: Duration = Duration::from_secs(30);
+/// For files the shell saves (a picture's original, up to 64 MB).
+const FILE_TIMEOUT: Duration = Duration::from_secs(300);
 
 const LOGIN: &str = "/api/v1/auth/login";
 const SIGNUP: &str = "/api/v1/auth/signup";
@@ -309,6 +311,15 @@ impl Connection {
             .map_err(|e| without_url(&e))
     }
 
+    /// `GET` a file (a picture's original to save) with the token: a longer
+    /// timeout than [`Self::get`], for large files. A 401 that rejects the
+    /// token signs out.
+    pub async fn get_file(&self, path: &str) -> Result<reqwest::Response, String> {
+        let url = api_url(&self.base, path)?;
+        self.send_authed(self.http.get(url).timeout(FILE_TIMEOUT))
+            .await
+    }
+
     /// `POST` JSON to an API path with the token (the tray's "Refresh all").
     pub async fn post_json(
         &self,
@@ -394,7 +405,7 @@ impl Connection {
 
 /// Reads a body of at most `max` bytes, without holding more than that in
 /// memory if the server sends more.
-async fn read_capped(mut resp: reqwest::Response, max: usize) -> Result<Vec<u8>, String> {
+pub async fn read_capped(mut resp: reqwest::Response, max: usize) -> Result<Vec<u8>, String> {
     if resp.content_length().is_some_and(|n| n > max as u64) {
         return Err("the server's answer is too large".into());
     }

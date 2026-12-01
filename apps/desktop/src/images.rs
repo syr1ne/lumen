@@ -16,11 +16,15 @@
 //! - At most [`MAX_IN_FLIGHT`] at a time, so a grid of tiles doesn't flood
 //!   the server.
 //! - A 401 is passed on as it is: signing out is `api_request`'s business.
+//!
+//! The lightbox's Download button (`save_image`) gets a picture's original
+//! the same way: an address checked as above, the proxy's `download` answer
+//! with the token, raster images only and at most [`files::MAX_IMAGE`].
 
 use tauri::http::{self, HeaderValue, Method, Response, StatusCode, header};
 use tokio::sync::Semaphore;
 
-use crate::connection::Connection;
+use crate::{connection::Connection, files};
 
 /// The scheme's name (`tauri.conf.json`'s `img-src` lists it).
 pub const SCHEME: &str = "lumen-image";
@@ -73,14 +77,7 @@ impl ImageRequest {
                 return Err("a parameter appears twice");
             }
         }
-        let raw = url.ok_or("the picture's address is missing")?;
-        if raw.len() > MAX_URL {
-            return Err("the picture's address is too long");
-        }
-        let url = url::Url::parse(&raw).map_err(|_| "not a valid picture address")?;
-        if !matches!(url.scheme(), "http" | "https") || url.host_str().is_none() {
-            return Err("only http and https pictures load");
-        }
+        let url = picture_url(&url.ok_or("the picture's address is missing")?)?;
         let width = match width {
             None => None,
             Some(w) => {
@@ -105,6 +102,64 @@ impl ImageRequest {
         }
         format!("/api/v1/proxy/image?{}", query.finish())
     }
+}
+
+/// A picture's address from the page: http or https, with a host, at most
+/// [`MAX_URL`] characters.
+pub fn picture_url(raw: &str) -> Result<url::Url, &'static str> {
+    if raw.is_empty() {
+        return Err("the picture's address is missing");
+    }
+    if raw.len() > MAX_URL {
+        return Err("the picture's address is too long");
+    }
+    let url = url::Url::parse(raw).map_err(|_| "not a valid picture address")?;
+    if !matches!(url.scheme(), "http" | "https") || url.host_str().is_none() {
+        return Err("only http and https pictures load");
+    }
+    Ok(url)
+}
+
+/// The proxy's path for a picture's original as a file to save.
+fn download_path(url: &url::Url) -> String {
+    let mut query = url::form_urlencoded::Serializer::new(String::new());
+    query.append_pair("url", url.as_str());
+    query.append_pair("download", "true");
+    format!("/api/v1/proxy/image?{}", query.finish())
+}
+
+/// A picture's original through the server's proxy with the device token,
+/// for the Download button: raster images only (the type is checked again
+/// from the bytes when saving), at most [`files::MAX_IMAGE`].
+pub async fn fetch_original(conn: &Connection, url: &url::Url) -> Result<Vec<u8>, String> {
+    let resp = conn.get_file(&download_path(url)).await?;
+    let status = resp.status();
+    if !status.is_success() {
+        return Err(match status {
+            StatusCode::UNSUPPORTED_MEDIA_TYPE => "that address isn't a picture".into(),
+            StatusCode::UNPROCESSABLE_ENTITY => {
+                "the server couldn't fetch the picture, or it is too large".into()
+            }
+            _ => format!("the server answered {status}"),
+        });
+    }
+    let raster = resp
+        .headers()
+        .get(header::CONTENT_TYPE)
+        .and_then(|v| v.to_str().ok())
+        .is_some_and(is_raster);
+    if !raster {
+        return Err("that address isn't a picture".into());
+    }
+    crate::connection::read_capped(resp, files::MAX_IMAGE)
+        .await
+        .map_err(|e| {
+            if e.contains("too large") {
+                "the picture is too large to save".into()
+            } else {
+                e
+            }
+        })
 }
 
 /// An answer with a short plain-text reason (or none).
@@ -418,6 +473,108 @@ mod tests {
         assert_eq!(resp.headers()["x-content-type-options"], "nosniff");
         assert!(resp.headers().get("set-cookie").is_none());
         assert_eq!(resp.body(), &[0xff, 0xd8, 0xff, 0xe0]);
+    }
+
+    #[test]
+    fn download_paths_carry_the_checked_address_only() {
+        let url = picture_url("https://cdn.example/a.png?x=1&y=2#frag").unwrap();
+        assert_eq!(
+            download_path(&url),
+            "/api/v1/proxy/image?url=https%3A%2F%2Fcdn.example%2Fa.png%3Fx%3D1%26y%3D2%23frag&download=true"
+        );
+        for bad in [
+            "",
+            "/api/v1/library",
+            "file:///etc/passwd",
+            "javascript:alert(1)",
+            "data:image/png;base64,AAAA",
+            "ftp://x.example/a.png",
+            "https://",
+            "not a url",
+        ] {
+            assert!(picture_url(bad).is_err(), "{bad}");
+        }
+        let long = format!("https://cdn.example/{}", "a".repeat(MAX_URL));
+        assert!(picture_url(&long).is_err());
+    }
+
+    #[tokio::test]
+    async fn originals_to_save_come_through_the_proxy_with_the_token() {
+        let server = MockServer::start().await;
+        let jpeg = vec![0xff, 0xd8, 0xff, 0xe0, 1, 2, 3];
+        Mock::given(method("GET"))
+            .and(path("/api/v1/proxy/image"))
+            .and(query_param("url", "https://cdn.example/a.jpg"))
+            .and(query_param("download", "true"))
+            .and(has_header("authorization", "Bearer lmn_kept"))
+            .respond_with(
+                ResponseTemplate::new(200)
+                    .insert_header("content-type", "image/jpeg")
+                    .set_body_bytes(jpeg.clone()),
+            )
+            .expect(1)
+            .mount(&server)
+            .await;
+        let conn = signed_in(&server).await;
+        let url = picture_url("https://cdn.example/a.jpg").unwrap();
+        assert_eq!(fetch_original(&conn, &url).await.unwrap(), jpeg);
+    }
+
+    #[tokio::test]
+    async fn originals_to_save_are_raster_pictures_within_the_cap() {
+        let server = MockServer::start().await;
+        let answer = |pic: &str, r: ResponseTemplate| {
+            Mock::given(query_param("url", format!("https://cdn.example/{pic}"))).respond_with(r)
+        };
+        answer(
+            "svg",
+            ResponseTemplate::new(200)
+                .insert_header("content-type", "image/svg+xml")
+                .set_body_string("<svg/>"),
+        )
+        .mount(&server)
+        .await;
+        answer(
+            "html",
+            ResponseTemplate::new(200)
+                .insert_header("content-type", "text/html")
+                .set_body_string("<script>"),
+        )
+        .mount(&server)
+        .await;
+        answer("refused", ResponseTemplate::new(415))
+            .mount(&server)
+            .await;
+        answer("toolarge", ResponseTemplate::new(422))
+            .mount(&server)
+            .await;
+        answer(
+            "huge",
+            ResponseTemplate::new(200)
+                .insert_header("content-type", "image/jpeg")
+                .set_body_bytes(vec![0xff; files::MAX_IMAGE + 1]),
+        )
+        .mount(&server)
+        .await;
+        let conn = signed_in(&server).await;
+        for pic in ["svg", "html", "refused", "toolarge", "huge"] {
+            let url = picture_url(&format!("https://cdn.example/{pic}")).unwrap();
+            assert!(fetch_original(&conn, &url).await.is_err(), "{pic}");
+        }
+    }
+
+    #[tokio::test]
+    async fn saving_needs_a_signed_in_connection() {
+        let server = MockServer::start().await;
+        Mock::given(wiremock::matchers::any())
+            .respond_with(ResponseTemplate::new(200))
+            .expect(0)
+            .mount(&server)
+            .await;
+        let conn = signed_in(&server).await;
+        conn.forget_token().await;
+        let url = picture_url("https://cdn.example/a.jpg").unwrap();
+        assert!(fetch_original(&conn, &url).await.is_err());
     }
 
     #[tokio::test]

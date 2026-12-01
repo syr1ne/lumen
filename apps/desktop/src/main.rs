@@ -787,6 +787,26 @@ async fn save_export(app: AppHandle, request: tauri::ipc::Request<'_>) -> Result
     Ok(path.display().to_string())
 }
 
+/// Saves a picture's original (the lightbox's Download button) to the
+/// Downloads folder and returns its path. The page hands over only the
+/// picture's address; the shell fetches it through the server's image proxy
+/// with the device token (`images.rs`), checks from its bytes that it is a
+/// raster picture, and writes it under the address's cleaned-up name, never
+/// over an existing file (`files.rs`).
+#[tauri::command]
+async fn save_image(app: AppHandle, url: String) -> Result<String, String> {
+    let url = images::picture_url(&url)?;
+    let conn = shell(&app)
+        .conn
+        .read()
+        .await
+        .clone()
+        .ok_or("connect to a Lumen server first")?;
+    let body = images::fetch_original(&conn, &url).await?;
+    let path = files::save_image(&downloads(&app)?, &url, &body)?;
+    Ok(path.display().to_string())
+}
+
 #[derive(Serialize)]
 struct UpdateInfo {
     version: String,
@@ -1197,6 +1217,7 @@ fn main() {
             set_notifications,
             set_menu_labels,
             save_export,
+            save_image,
         ])
         .build(tauri::generate_context!())
         .expect("the Lumen desktop app starts");
@@ -1471,6 +1492,7 @@ mod tests {
                 "allow-set-notifications",
                 "allow-set-menu-labels",
                 "allow-save-export",
+                "allow-save-image",
             ]
         );
     }
