@@ -180,6 +180,12 @@ async fn unlock_lock_and_idle_expiry(pool: sqlx::PgPool) {
     assert_eq!(r.body["separate_password"], false);
     assert_eq!(r.body["idle_secs"], 600);
     assert!(!r.headers.contains_key("x-lumen-hidden"));
+    assert_ne!(
+        r.headers
+            .get("cache-control")
+            .map(|v| v.to_str().unwrap_or("")),
+        Some("no-store")
+    );
 
     // Wrong password, then the account password.
     let r = c.unlock(&me, "not my password").await;
@@ -192,6 +198,8 @@ async fn unlock_lock_and_idle_expiry(pool: sqlx::PgPool) {
     let r = c.get("/api/v1/library?include_hidden=true", &me).await;
     assert_eq!(r.status, StatusCode::OK);
     assert_eq!(r.headers["x-lumen-hidden"], "unlocked");
+    // …and no cache keeps them (the browser's own, the desktop web view's).
+    assert_eq!(r.headers["cache-control"], "no-store");
 
     // Only this session: another sign-in of the same account is locked.
     let other_session = c.login("me@example.com").await;

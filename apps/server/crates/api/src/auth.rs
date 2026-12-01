@@ -30,7 +30,9 @@ use crate::{
 /// The session cookie's name.
 pub const COOKIE: &str = "lumen_session";
 /// Set on every answer to a session that unlocked hidden feeds: the web
-/// client's service worker never keeps such answers offline.
+/// client's service worker never keeps such answers offline. Those answers
+/// also say `Cache-Control: no-store`, so no browser or web view cache keeps
+/// them on disk either (pictures included, which otherwise cache for a year).
 pub const HIDDEN_HEADER: &str = "x-lumen-hidden";
 /// A browser session ends after this long without use.
 pub const BROWSER_IDLE: Duration = Duration::from_secs(30 * 86_400);
@@ -420,8 +422,9 @@ pub async fn require_auth(State(s): State<AppState>, mut req: Request, next: Nex
             req.extensions_mut().insert(found.current);
             let mut resp = next.run(req).await;
             if unlocked {
-                resp.headers_mut()
-                    .insert(HIDDEN_HEADER, HeaderValue::from_static("unlocked"));
+                let headers = resp.headers_mut();
+                headers.insert(HIDDEN_HEADER, HeaderValue::from_static("unlocked"));
+                headers.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
             }
             if let Some(cookie) = renewal
                 && !resp.headers().contains_key(header::SET_COOKIE)
