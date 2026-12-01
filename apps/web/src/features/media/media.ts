@@ -305,6 +305,52 @@ export function thumbSrc(url: string, cssWidth: number): string {
 }
 
 /**
+ * The widths of the lightbox's screen-sized copies (lumen-api
+ * `thumbnail::VIEW_WIDTHS`): few, so each picture has few copies and the
+ * browser's cache serves the next opening.
+ */
+const VIEW_WIDTHS = [1280, 1920, 2560, 3840] as const;
+const MAX_VIEW_WIDTH = 3840;
+
+/** The lightbox copy's width for a screen `px` device pixels wide: the next size up, at most the largest. */
+export function viewWidth(px: number): number {
+  return VIEW_WIDTHS.find((w) => w >= px) ?? MAX_VIEW_WIDTH;
+}
+
+/** The window's width in device pixels: as wide as a fitted picture can be shown. */
+export function screenWidthPx(): number {
+  const dpr = typeof devicePixelRatio === "number" && devicePixelRatio > 0 ? devicePixelRatio : 1;
+  const css = typeof innerWidth === "number" && innerWidth > 0 ? innerWidth : 1280;
+  return Math.ceil(css * dpr);
+}
+
+/**
+ * The address the lightbox shows a picture from: a copy the server makes
+ * as wide as the screen (`viewWidth`, kept and cached like thumbnails),
+ * rather than the original, which can be a 17 MB, 50-megapixel photo that
+ * is slow to load and to decode for a screen a few thousand pixels wide.
+ * The original (`imageSrc`) without server thumbnails or for addresses
+ * that aren't the web's. Zooming in past the copy's own pixels and
+ * Download get the original.
+ */
+export function viewSrc(url: string, width = viewWidth(screenWidthPx())): string {
+  if (!thumbsViaServer() || !/^https?:/i.test(url)) return imageSrc(url);
+  return proxiedSrc(url, width);
+}
+
+/**
+ * What the lightbox shows while a picture loads: the feed's own preview,
+ * else the low-resolution copy grid tiles showed (usually in the browser's
+ * cache already). None without server thumbnails (that would be the
+ * original itself).
+ */
+export function previewSrc(slide: { src: string; preview?: string | undefined }): string | undefined {
+  if (slide.preview) return imageSrc(slide.preview);
+  if (!thumbsViaServer() || !/^https?:/i.test(slide.src)) return undefined;
+  return lowThumbSrc(slide.src);
+}
+
+/**
  * The width of the low-resolution copy grid tiles show first, while their
  * sharp one loads (lumen-api `thumbnail::LOW_WIDTH`; the server makes both
  * from one fetch of the original).

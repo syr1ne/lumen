@@ -889,14 +889,39 @@
   object-fit: contain;
   -webkit-user-drag: none;
 }
-/* The preview shows until the full image is ready, which then takes its place. */
+/* The preview shows until the screen-sized copy is loaded and decoded,
+   which then takes its place in one frame. Once its shape is known, the
+   preview (usually far smaller) is stretched to the size the picture will
+   have, so nothing moves when it is replaced. */
 .lb-low {
   filter: blur(6px);
+}
+/* Until its shape is known (a frame, for the grid's copy), it isn't shown at its own tiny size. */
+.lb-low:not(.fit) {
+  opacity: 0;
+}
+.lb-low.fit {
+  width: min(calc(96 * var(--vw)), calc((100 * var(--dvh) - var(--cell) - 32px) * var(--lb-ratio)));
+  height: auto;
+  aspect-ratio: var(--lb-ratio);
+}
+.lb-full:not(.ready) {
+  opacity: 0;
 }
 .lb-low + .lb-full:not(.ready) {
   position: absolute;
   inset: 0;
+}
+/* The original, on top of the copy once zoomed in past the copy's pixels. */
+.lb-image .lb-deep {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
   opacity: 0;
+}
+.lb-image .lb-deep.ready {
+  opacity: 1;
 }
 .lb-video,
 .lb-embed {

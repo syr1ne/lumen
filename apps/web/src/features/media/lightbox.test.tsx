@@ -1,4 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/solid-query";
+import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
 import { render } from "solid-js/web";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
@@ -65,5 +66,86 @@ describe("Lightbox keys", () => {
     expect(space.defaultPrevented).toBe(false);
     press(fit as Element, "ArrowRight");
     expect(gallery()?.index).toBe(1);
+  });
+});
+
+describe("Lightbox pictures", () => {
+  let dispose = () => {};
+  afterEach(() => {
+    dispose();
+    closeLightbox();
+    clearMocks();
+    document.body.innerHTML = "";
+  });
+  const NASA = "https://www.nasa.gov/wp-content/uploads/2026/11/iss075e0274930orig.jpg";
+  const open = (src = NASA) => {
+    openLightbox([src]);
+    dispose = render(
+      () => (
+        <QueryClientProvider client={new QueryClient()}>
+          <Lightbox onOpenEntry={() => {}} onSeen={() => {}} />
+        </QueryClientProvider>
+      ),
+      document.body,
+    );
+  };
+  const full = () => document.querySelector<HTMLImageElement>(".lb-full");
+  const w = (img: HTMLImageElement | null) =>
+    new URL(img?.getAttribute("src") ?? "", location.href).searchParams.get("w");
+
+  it("shows a screen-sized copy over the grid's low copy, and falls back to the original", () => {
+    open();
+    expect(w(full())).toMatch(/^(1280|1920|2560|3840)$/);
+    const low = document.querySelector<HTMLImageElement>(".lb-low");
+    expect(w(low)).toBe("160");
+    // Hidden until loaded and decoded.
+    expect(full()?.classList.contains("ready")).toBe(false);
+    // The copy couldn't be made: the original.
+    full()?.dispatchEvent(new Event("error"));
+    expect(full()?.getAttribute("src")).toBe(NASA);
+    // Then that failed too: Retry, the preview stays.
+    full()?.dispatchEvent(new Event("error"));
+    expect(full()).toBeNull();
+    expect(document.querySelector(".lb-error")).not.toBeNull();
+    expect(document.querySelector(".lb-low")).not.toBeNull();
+  });
+
+  it("shows the copy once decoded", async () => {
+    open();
+    const img = full() as HTMLImageElement;
+    let decodes = 0;
+    img.decode = () => {
+      decodes++;
+      return Promise.resolve();
+    };
+    img.dispatchEvent(new Event("load"));
+    await new Promise((r) => setTimeout(r, 0));
+    expect(decodes).toBe(1);
+    expect(img.classList.contains("ready")).toBe(true);
+    expect(document.querySelector(".lb-low")).toBeNull();
+  });
+
+  it("links Download to the original in browsers", () => {
+    open();
+    const link = document.querySelector<HTMLAnchorElement>(`a[aria-label="${"Download image"}"]`);
+    expect(link?.getAttribute("href")).toBe(
+      `/api/v1/proxy/image?url=${encodeURIComponent(NASA)}&download=true`,
+    );
+  });
+
+  it("asks the desktop app to save the original", async () => {
+    const calls: [string, unknown][] = [];
+    mockIPC((cmd, args) => {
+      calls.push([cmd, args]);
+      return cmd === "save_image" ? "/Users/me/Downloads/iss075e0274930orig.jpg" : null;
+    });
+    open();
+    expect(document.querySelector(`a[aria-label="${"Download image"}"]`)).toBeNull();
+    const button = document.querySelector<HTMLButtonElement>("button.lb-download");
+    button?.click();
+    expect(button?.disabled).toBe(true);
+    await new Promise((r) => setTimeout(r, 0));
+    expect(calls.filter(([cmd]) => cmd === "save_image")).toEqual([["save_image", { url: NASA }]]);
+    expect(button?.disabled).toBe(false);
   });
 });

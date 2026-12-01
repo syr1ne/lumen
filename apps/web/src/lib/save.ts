@@ -28,3 +28,16 @@ export async function saveBlob(blob: Blob, name: string): Promise<void> {
   a.remove();
   setTimeout(() => URL.revokeObjectURL(url), 10_000);
 }
+
+/**
+ * Saves a picture's original to Downloads in the desktop app (browsers
+ * follow the Download link instead) and says where, or why it couldn't.
+ */
+export async function saveImage(url: string): Promise<void> {
+  try {
+    const path = await desktop.saveImage(url);
+    toast({ title: t("desktop.saved_to", { path }) });
+  } catch (e) {
+    toast({ title: t("error.invalid", { detail: shellMessage(e) }) });
+  }
+}

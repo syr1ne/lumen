@@ -10,12 +10,13 @@ import { Icon } from "../../components/Icon";
 import { t } from "../../i18n";
 import { boxyWave, WAVES, waveTrigger } from "../../lib/boxyWave";
 import { safeUrl } from "../../lib/html";
+import { saveImage } from "../../lib/save";
 import { uiZoom } from "../../lib/uiZoom";
 import { focusOwnsKey } from "../reader/extras";
 import { guardLink } from "../reader/links";
 import { EntryFlagButtons } from "../timeline/EntryActions";
 import { closeLightbox, copyLink, gallery, type Slide, shareLink, slideEntry, stepLightbox } from "./gallery";
-import { imageSrc } from "./media";
+import { imageSrc, previewSrc, screenWidthPx, viewSrc, viewWidth } from "./media";
 import {
   FIT,
   isFit,
@@ -31,13 +32,11 @@ import {
 } from "./zoom";
 
 /**
- * The image's download address: through the server, which names it as an
- * attachment. None in the desktop app: its web view can't follow a download
- * link, the shell's `lumen-image:` scheme serves pictures to show, and its
- * save-to-Downloads (`save_export`) takes only files the page makes.
+ * The image's download address: the original through the server, which
+ * names it as an attachment. The desktop app's web view can't follow a
+ * download link: there the button asks the shell (`saveImage`).
  */
-function downloadUrl(original: string): string | undefined {
-  if (isDesktop() || !/^https?:/i.test(original)) return undefined;
+function downloadUrl(original: string): string {
   return `/api/v1/proxy/image?url=${encodeURIComponent(original)}&download=true`;
 }
 
@@ -82,7 +81,8 @@ export default function Lightbox(props: { onOpenEntry: (id: number) => void; onS
   );
 
   // The pictures before and after this one load in the background, so
-  // stepping shows them at once (kept until the next step or closing).
+  // stepping shows them at once (kept until the next step or closing): the
+  // same screen-sized copies the slide asks for.
   let preloads: HTMLImageElement[] = [];
   createEffect(() => {
     const g = gallery();
@@ -93,7 +93,7 @@ export default function Lightbox(props: { onOpenEntry: (id: number) => void; onS
         const img = new Image();
         img.referrerPolicy = "no-referrer";
         img.decoding = "async";
-        img.src = imageSrc(n.src);
+        img.src = viewSrc(n.src);
         return img;
       });
   });
@@ -102,6 +102,8 @@ export default function Lightbox(props: { onOpenEntry: (id: number) => void; onS
   });
 
   const close = closeLightbox;
+  /** The desktop app is saving a picture to Downloads. */
+  const [saving, setSaving] = createSignal(false);
 
   /**
    * The fitted image's size (in the app's CSS pixels, which the transform
@@ -328,18 +330,36 @@ export default function Lightbox(props: { onOpenEntry: (id: number) => void; onS
                       >
                         <Icon name="image" />
                       </a>
-                      <Show when={isImage() && downloadUrl(url())}>
-                        {(href) => (
-                          <a
-                            class="icon-button"
-                            href={href()}
-                            download=""
+                      <Show when={isImage() && /^https?:/i.test(url())}>
+                        <Show
+                          when={isDesktop()}
+                          fallback={
+                            <a
+                              class="icon-button"
+                              href={downloadUrl(url())}
+                              download=""
+                              aria-label={t("lightbox.download")}
+                              title={t("lightbox.download")}
+                            >
+                              <Icon name="download" />
+                            </a>
+                          }
+                        >
+                          <button
+                            type="button"
+                            class="icon-button lb-download"
                             aria-label={t("lightbox.download")}
                             title={t("lightbox.download")}
+                            disabled={saving()}
+                            aria-busy={saving()}
+                            onClick={() => {
+                              setSaving(true);
+                              void saveImage(url()).finally(() => setSaving(false));
+                            }}
                           >
                             <Icon name="download" />
-                          </a>
-                        )}
+                          </button>
+                        </Show>
                       </Show>
                       <button
                         type="button"
@@ -450,48 +470,137 @@ export default function Lightbox(props: { onOpenEntry: (id: number) => void; onS
   );
 }
 
-/** One image: the preview first, then the full one; a failed load offers Retry. */
+/**
+ * Waits until a loaded picture is decoded, so it is shown in one frame (a
+ * large one would otherwise be decoded while it is painted, and the swap
+ * stutters). Resolves false when the picture changed meanwhile.
+ */
+async function decoded(img: HTMLImageElement): Promise<boolean> {
+  const src = img.currentSrc || img.src;
+  await img.decode().catch(() => {});
+  return img.isConnected && (img.currentSrc || img.src) === src;
+}
+
+/**
+ * One image, in up to three layers that all take the same place on screen:
+ * the preview (blurred, stretched to the picture's shape, so nothing moves
+ * when it goes), then the screen-sized copy (`viewSrc`) once decoded, and
+ * the original on top once zoomed in past the copy's own pixels. A failed
+ * copy falls back to the original; a failed original offers Retry.
+ */
 function ImageSlide(props: { slide: Slide; zoom: Zoom; ref: (el: HTMLDivElement) => void }) {
-  const [loaded, setLoaded] = createSignal(false);
+  /** The copy's width, for this window. */
+  const width = viewWidth(screenWidthPx());
+  const [shown, setShown] = createSignal(false);
   const [failed, setFailed] = createSignal(false);
   const [attempt, setAttempt] = createSignal(0);
+  /** The copy failed: the original instead. */
+  const [whole, setWhole] = createSignal(false);
+  /** The picture's shape (width / height), from the preview. */
+  const [ratio, setRatio] = createSignal<number>();
+  /** Zoomed in past the copy's pixels: the original goes on top. */
+  const [deep, setDeep] = createSignal(false);
+  const [deepShown, setDeepShown] = createSignal(false);
+  /** The original failed to load on top: the copy stays. */
+  let deepFailed = false;
+  let full: HTMLImageElement | undefined;
   createEffect(
     on(
       () => props.slide.src,
       () => {
-        setLoaded(false);
+        setShown(false);
         setFailed(false);
         setAttempt(0);
+        setWhole(false);
+        setRatio(undefined);
+        setDeep(false);
+        setDeepShown(false);
+        deepFailed = false;
       },
     ),
   );
+  const original = () => imageSrc(props.slide.src);
+  const preview = () => previewSrc(props.slide);
   const src = () => {
-    const base = imageSrc(props.slide.src);
+    const base = whole() ? original() : viewSrc(props.slide.src, width);
     const n = attempt();
     return n === 0 ? base : `${base}${base.includes("?") ? "&" : "?"}_r=${n}`;
   };
+  // Zoomed past what the copy has (its pixels against the device pixels it
+  // covers now): the original, unless the copy is the original already (a
+  // picture no wider than the copy comes as it is).
+  createEffect(() => {
+    const z = props.zoom;
+    if (deep() || deepFailed || !shown() || isFit(z) || whole() || !full) return;
+    if (viewSrc(props.slide.src, width) === original() || full.naturalWidth < width) return;
+    const covered = full.getBoundingClientRect().width * (devicePixelRatio || 1);
+    if (covered > full.naturalWidth * 1.1) setDeep(true);
+  });
   return (
     <>
       <div class="lb-image" ref={props.ref} style={{ transform: transform(props.zoom) }}>
-        <Show when={props.slide.preview && !loaded()}>
-          <img class="lb-low" src={imageSrc(props.slide.preview ?? "")} alt="" referrerpolicy="no-referrer" />
+        <Show when={preview() && !shown() ? preview() : undefined}>
+          {(p) => (
+            <img
+              class="lb-low"
+              classList={{ fit: ratio() !== undefined }}
+              style={ratio() ? { "--lb-ratio": String(ratio()) } : undefined}
+              src={p()}
+              alt=""
+              referrerpolicy="no-referrer"
+              onLoad={(e) => {
+                const img = e.currentTarget;
+                if (img.naturalWidth > 1 && img.naturalHeight > 1)
+                  setRatio(img.naturalWidth / img.naturalHeight);
+              }}
+            />
+          )}
         </Show>
         <Show when={!failed()}>
           <img
+            ref={full}
             class="lb-full"
-            classList={{ ready: loaded() }}
+            classList={{ ready: shown() }}
             src={src()}
             alt={props.slide.caption ?? ""}
             draggable={false}
             referrerpolicy="no-referrer"
-            onLoad={() => setLoaded(true)}
-            onError={() => setFailed(true)}
+            onLoad={(e) => {
+              const img = e.currentTarget;
+              // Its exact shape (the preview's is rounded to a few pixels), so
+              // the preview already has the picture's size when they swap.
+              if (img.naturalWidth > 1 && img.naturalHeight > 1)
+                setRatio(img.naturalWidth / img.naturalHeight);
+              void decoded(img).then((same) => same && setShown(true));
+            }}
+            onError={() => {
+              if (!whole() && viewSrc(props.slide.src, width) !== original()) setWhole(true);
+              else setFailed(true);
+            }}
+          />
+        </Show>
+        <Show when={deep() && !failed()}>
+          <img
+            class="lb-deep"
+            classList={{ ready: deepShown() }}
+            src={original()}
+            alt=""
+            draggable={false}
+            referrerpolicy="no-referrer"
+            onLoad={(e) => {
+              const img = e.currentTarget;
+              void decoded(img).then((same) => same && setDeepShown(true));
+            }}
+            onError={() => {
+              deepFailed = true;
+              setDeep(false);
+            }}
           />
         </Show>
       </div>
       <Show when={failed()}>
         <div class="lb-error" role="alert">
-          <p>{props.slide.preview ? t("lightbox.load_failed_preview") : t("lightbox.load_failed")}</p>
+          <p>{preview() ? t("lightbox.load_failed_preview") : t("lightbox.load_failed")}</p>
           <button
             type="button"
             class="button"

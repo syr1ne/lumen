@@ -123,6 +123,12 @@ export const desktop = {
     invoke<string>("save_export", new Uint8Array(await blob.arrayBuffer()), {
       headers: { "x-lumen-file-name": exportName(name) },
     }),
+  /**
+   * Saves a picture's original (the lightbox's Download button) to
+   * Downloads: the shell fetches it through the server's image proxy and
+   * checks it is a picture. Returns the file's path.
+   */
+  saveImage: (url: string) => invoke<string>("save_image", { url }),
   checkUpdate: () => invoke<{ version: string; notes: string | null } | null>("check_update"),
   installUpdate: () => invoke<void>("install_update"),
 };

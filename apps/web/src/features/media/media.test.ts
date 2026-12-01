@@ -18,6 +18,7 @@ import {
   lowThumbSrc,
   PENDING_RETRY_MS,
   PENDING_TRIES,
+  previewSrc,
   proxiedSrc,
   proxyBase,
   readerGallery,
@@ -28,6 +29,8 @@ import {
   thumbSrc,
   videoDurationOf,
   videoOf,
+  viewSrc,
+  viewWidth,
   youtubeId,
   youtubeStart,
 } from "./media";
@@ -131,6 +134,53 @@ describe("thumbnails through the server", () => {
     try {
       setThumbsViaServer(false);
       expect(lowThumbSrc(url)).toBe(thumbSrc(url, 200));
+    } finally {
+      setThumbsViaServer(true);
+    }
+  });
+
+  it("shows the lightbox a screen-sized copy, unless turned off", () => {
+    expect(viewWidth(0)).toBe(1280);
+    expect(viewWidth(1280)).toBe(1280);
+    expect(viewWidth(1281)).toBe(1920);
+    expect(viewWidth(2800)).toBe(3840);
+    expect(viewWidth(10_000)).toBe(3840);
+    const dpr = globalThis.devicePixelRatio;
+    const width = globalThis.innerWidth;
+    try {
+      // 1400 CSS pixels at 2x: 2800 device pixels, the 3840 copy.
+      Object.defineProperty(globalThis, "devicePixelRatio", { value: 2, configurable: true });
+      Object.defineProperty(globalThis, "innerWidth", { value: 1400, configurable: true });
+      const url = "https://www.nasa.gov/wp-content/uploads/2026/11/iss075e0274930orig.jpg";
+      expect(viewSrc(url)).toBe(`/api/v1/proxy/image?url=${encodeURIComponent(url)}&w=3840`);
+      // A phone: 390 at 3x.
+      Object.defineProperty(globalThis, "devicePixelRatio", { value: 3, configurable: true });
+      Object.defineProperty(globalThis, "innerWidth", { value: 390, configurable: true });
+      expect(viewSrc(url)).toContain("&w=1280");
+      expect(viewSrc(url, 1920)).toContain("&w=1920");
+      expect(viewSrc("data:image/png;base64,AAAA")).toBe("data:image/png;base64,AAAA");
+      // Without server thumbnails: the original, as before.
+      setThumbsViaServer(false);
+      expect(viewSrc(url)).toBe(url);
+      setProxyImages(true);
+      expect(viewSrc(url)).toBe(`/api/v1/proxy/image?url=${encodeURIComponent(url)}`);
+    } finally {
+      setThumbsViaServer(true);
+      setProxyImages(false);
+      Object.defineProperty(globalThis, "devicePixelRatio", { value: dpr, configurable: true });
+      Object.defineProperty(globalThis, "innerWidth", { value: width, configurable: true });
+    }
+  });
+
+  it("previews a picture with the feed's preview, else the grid's low copy", () => {
+    const src = "https://cdn.example/a.jpg";
+    expect(previewSrc({ src, preview: "https://cdn.example/a_s.jpg" })).toBe("https://cdn.example/a_s.jpg");
+    expect(previewSrc({ src })).toBe(lowThumbSrc(src));
+    expect(previewSrc({ src: "data:image/png;base64,AAAA" })).toBeUndefined();
+    try {
+      // Never the original as its own preview.
+      setThumbsViaServer(false);
+      expect(previewSrc({ src })).toBeUndefined();
     } finally {
       setThumbsViaServer(true);
     }
