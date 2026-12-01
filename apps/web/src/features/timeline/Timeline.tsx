@@ -26,6 +26,7 @@ import {
   useFullLibrary,
   useLibrary,
 } from "../../api/queries";
+import { confirmAction } from "../../components/Confirm";
 import { Icon } from "../../components/Icon";
 import { type MenuEntry, type MenuSpec, menuTrigger, openMenu } from "../../components/Menu";
 import { Spinner } from "../../components/Spinner";
@@ -494,8 +495,19 @@ export function Timeline(props: {
         });
     }
     items.push({ kind: "separator" });
+    // One tap from a sheet is easy to make by mistake: ask first.
     if (plain)
-      items.push({ label: t("action.mark_all_read"), icon: "checks", run: () => void markAllRead() });
+      items.push({
+        label: t("action.mark_all_read"),
+        icon: "checks",
+        run: () =>
+          void confirmAction(
+            t("timeline.mark_all_confirm", { list: scopeTitle(scope(), library.data) }),
+            t("action.mark_all_read"),
+          ).then((yes) => {
+            if (yes) void markAllRead();
+          }),
+      });
     items.push({ label: t("nav.settings"), icon: "settings", run: () => navigate("/settings") });
     return { label: t("timeline.more"), items };
   };

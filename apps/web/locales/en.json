@@ -1188,6 +1188,7 @@
   "timeline.hover_delay": "Hover delay",
   "timeline.label": "Entries",
   "timeline.layout_none": "Only Social, Pictures, Videos and Audio have a grid or list",
+  "timeline.mark_all_confirm": "Mark everything in {list} as read?",
   "timeline.mark_on_hover": "Mark read on hover",
   "timeline.mark_on_hover_hint": "After resting the mouse on an entry.",
   "timeline.mark_on_render": "Mark read when shown (Social, Pictures)",

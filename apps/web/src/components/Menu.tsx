@@ -9,6 +9,7 @@
 
 import { createEffect, createSignal, For, Match, onCleanup, Show, Switch } from "solid-js";
 import { boxyWave, WAVES, waveTrigger } from "../lib/boxyWave";
+import { isPhone } from "../lib/prefs";
 import { uiZoom } from "../lib/uiZoom";
 import { Icon, type IconName } from "./Icon";
 
@@ -183,6 +184,8 @@ export function MenuHost() {
     const current = open();
     setPos(undefined);
     if (!current || !ref) return;
+    // Phones: a sheet along the bottom, under the thumb (CSS places it).
+    if (isPhone()) setPos({ x: 0, y: 0 });
     const rect = ref.getBoundingClientRect();
     const p = placeMenu(
       current.at,
@@ -195,7 +198,7 @@ export function MenuHost() {
     const at = rtl ? { x: window.innerWidth - p.x - rect.width, y: p.y } : p;
     // Placed in window pixels; the menu's offsets are in the zoomed app's.
     const k = uiZoom(ref);
-    setPos({ x: at.x / k, y: at.y / k });
+    if (!isPhone()) setPos({ x: at.x / k, y: at.y / k });
     queueMicrotask(() => {
       focusAt(0);
       // Placed by now (and not painted yet).
@@ -266,69 +269,85 @@ export function MenuHost() {
   return (
     <Show when={open()}>
       {(m) => (
-        <div
-          ref={(el) => {
-            ref = el;
-            menuEl = el;
-          }}
-          class="menu"
-          role="menu"
-          aria-label={m().label}
-          tabIndex={-1}
-          data-placed={pos() ? "" : undefined}
-          style={{
-            "inset-inline-start": `${pos()?.x ?? 0}px`,
-            "inset-block-start": `${pos()?.y ?? 0}px`,
-          }}
-          on:keydown={onKey}
-        >
-          <For each={m().items}>
-            {(entry) => (
-              <Switch>
-                <Match when={entry.kind === "separator"}>
-                  <hr class="menu-separator" />
-                </Match>
-                <Match when={entry.kind === "heading" && entry}>
-                  {(h) => <div class="menu-heading label">{h().label}</div>}
-                </Match>
-                <Match when={(entry.kind ?? "item") === "item" && entry.kind !== "heading" && entry}>
-                  {(raw) => {
-                    const item = raw() as Extract<MenuEntry, { run: () => void }>;
-                    return (
-                      <button
-                        type="button"
-                        data-menu-item
-                        class="menu-item"
-                        classList={{ danger: !!item.danger }}
-                        {...(item.role
-                          ? { role: `menuitem${item.role}`, "aria-checked": item.checked ?? false }
-                          : { role: "menuitem" })}
-                        tabIndex={-1}
-                        disabled={item.disabled}
-                        onClick={() => {
-                          closeMenu();
-                          item.run();
-                        }}
-                      >
-                        <span class="menu-mark" aria-hidden="true">
-                          <Show
-                            when={item.checked !== undefined}
-                            fallback={item.icon ? <Icon name={item.icon} size={16} /> : null}
-                          >
-                            <Show when={item.checked}>
-                              <Icon name="check" size={16} />
+        <>
+          {/* Behind the sheet; a tap on it is a tap away, which closes. */}
+          <Show when={isPhone()}>
+            <div class="menu-scrim" aria-hidden="true" />
+          </Show>
+          <div
+            ref={(el) => {
+              ref = el;
+              menuEl = el;
+            }}
+            class="menu"
+            role="menu"
+            aria-label={m().label}
+            tabIndex={-1}
+            data-placed={pos() ? "" : undefined}
+            data-sheet={isPhone() ? "" : undefined}
+            style={
+              isPhone()
+                ? undefined
+                : {
+                    "inset-inline-start": `${pos()?.x ?? 0}px`,
+                    "inset-block-start": `${pos()?.y ?? 0}px`,
+                  }
+            }
+            on:keydown={onKey}
+          >
+            <Show when={isPhone()}>
+              <div class="menu-sheet-head label" aria-hidden="true">
+                {m().label}
+              </div>
+            </Show>
+            <For each={m().items}>
+              {(entry) => (
+                <Switch>
+                  <Match when={entry.kind === "separator"}>
+                    <hr class="menu-separator" />
+                  </Match>
+                  <Match when={entry.kind === "heading" && entry}>
+                    {(h) => <div class="menu-heading label">{h().label}</div>}
+                  </Match>
+                  <Match when={(entry.kind ?? "item") === "item" && entry.kind !== "heading" && entry}>
+                    {(raw) => {
+                      const item = raw() as Extract<MenuEntry, { run: () => void }>;
+                      return (
+                        <button
+                          type="button"
+                          data-menu-item
+                          class="menu-item"
+                          classList={{ danger: !!item.danger }}
+                          {...(item.role
+                            ? { role: `menuitem${item.role}`, "aria-checked": item.checked ?? false }
+                            : { role: "menuitem" })}
+                          tabIndex={-1}
+                          disabled={item.disabled}
+                          onClick={() => {
+                            closeMenu();
+                            item.run();
+                          }}
+                        >
+                          <span class="menu-mark" aria-hidden="true">
+                            <Show
+                              when={item.checked !== undefined}
+                              fallback={item.icon ? <Icon name={item.icon} size={16} /> : null}
+                            >
+                              <Show when={item.checked}>
+                                <Icon name="check" size={16} />
+                              </Show>
                             </Show>
-                          </Show>
-                        </span>
-                        <span class="menu-label">{item.label}</span>
-                      </button>
-                    );
-                  }}
-                </Match>
-              </Switch>
-            )}
-          </For>
-        </div>
+                          </span>
+                          <span class="menu-label">{item.label}</span>
+                        </button>
+                      );
+                    }}
+                  </Match>
+                </Switch>
+              )}
+            </For>
+          </div>
+        </>
       )}
     </Show>
   );

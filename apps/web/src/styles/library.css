@@ -154,6 +154,71 @@
   }
 }
 
+/* Phones: the menu is a sheet along the bottom, over a scrim, its name on
+   top; checkable items end in a switch. */
+.menu-scrim {
+  position: fixed;
+  inset: 0;
+  z-index: 59;
+  background: var(--scrim);
+  animation: fade var(--fast) var(--ease);
+}
+.menu[data-sheet] {
+  inset: auto 0 0;
+  width: 100%;
+  min-width: 0;
+  max-width: none;
+  max-height: calc(75 * var(--vh));
+  padding-bottom: env(safe-area-inset-bottom);
+  border-inline: 0;
+  border-bottom: 0;
+  box-shadow: 0 -12px 32px rgb(0 0 0 / 0.24);
+  overscroll-behavior: contain;
+}
+.menu[data-sheet][data-placed] {
+  animation: sheet-rise var(--slow) var(--ease);
+}
+@keyframes sheet-rise {
+  from {
+    transform: translateY(24px);
+    opacity: 0;
+  }
+}
+.menu-sheet-head {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  padding: 14px 16px 10px;
+  border-bottom: 1px solid var(--line);
+  background: var(--surface);
+  color: var(--faint);
+}
+.menu[data-sheet] .menu-item {
+  min-height: 48px;
+  gap: 14px;
+  padding-inline: 16px;
+  font-size: 15px;
+}
+.menu[data-sheet] [role="menuitemcheckbox"]::after {
+  content: "";
+  flex: none;
+  width: 32px;
+  height: 18px;
+  border: 1px solid var(--line-strong);
+  background: linear-gradient(var(--faint), var(--faint)) 2px 50% / 12px 12px no-repeat;
+  transition: background var(--fast) var(--ease);
+}
+.menu[data-sheet] [role="menuitemcheckbox"][aria-checked="true"]::after {
+  border-color: var(--accent);
+  background:
+    linear-gradient(var(--accent-fg), var(--accent-fg)) calc(100% - 2px) 50% / 12px 12px no-repeat
+    var(--accent);
+}
+/* The switch says it; no check mark as well. */
+.menu[data-sheet] [role="menuitemcheckbox"] .menu-mark {
+  visibility: hidden;
+}
+
 /* ── Sidebar additions ── */
 .tree-row {
   /* Long-press opens our menu, not the browser's link preview. */

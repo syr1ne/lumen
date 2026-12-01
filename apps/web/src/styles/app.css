@@ -839,6 +839,26 @@ kbd {
   color: var(--faint);
   cursor: pointer;
 }
+/* Touch: rows, folder toggles and row buttons big enough for a thumb, and
+   no keyboard-shortcuts sheet (no keyboard). */
+@media (pointer: coarse) {
+  .nav-item {
+    min-height: 44px;
+  }
+  .twisty,
+  .category-head > .twisty {
+    width: 28px;
+    height: 44px;
+  }
+  .row-action,
+  .sidebar .icon-button.small {
+    width: 44px;
+    height: 44px;
+  }
+  .sidebar-foot .help-cell {
+    display: none;
+  }
+}
 .twisty .icon {
   transition: transform var(--fast) var(--ease);
 }

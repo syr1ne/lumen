@@ -1188,6 +1188,7 @@
   "timeline.hover_delay": "悬停延迟",
   "timeline.label": "文章",
   "timeline.layout_none": "只有社交、图片、视频和音频可以切换网格或列表",
+  "timeline.mark_all_confirm": "将「{list}」全部标为已读？",
   "timeline.mark_on_hover": "悬停时标为已读",
   "timeline.mark_on_hover_hint": "鼠标在条目上停留一段时间后。",
   "timeline.mark_on_render": "显示后标为已读（社交、图片）",

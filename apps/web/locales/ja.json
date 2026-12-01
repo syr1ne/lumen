@@ -1188,6 +1188,7 @@
   "timeline.hover_delay": "待ち時間",
   "timeline.label": "記事",
   "timeline.layout_none": "グリッドとリストを切り替えられるのはソーシャル、画像、動画、音声だけです",
+  "timeline.mark_all_confirm": "{list} をすべて既読にしますか？",
   "timeline.mark_on_hover": "マウスを重ねたら既読にする",
   "timeline.mark_on_hover_hint": "エントリーの上にしばらくマウスを置いたとき。",
   "timeline.mark_on_render": "表示されたら既読にする（ソーシャル・画像）",

@@ -1003,7 +1003,7 @@ export function Sidebar(props: { state: ReaderState }) {
         </button>
         <button
           type="button"
-          class="cell"
+          class="cell help-cell"
           aria-label={t("command.help")}
           title={`${t("command.help")} (?)`}
           onClick={() => {
