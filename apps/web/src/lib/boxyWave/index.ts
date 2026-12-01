@@ -43,7 +43,7 @@ import {
   waveDelays,
 } from "./wave";
 
-export type { ColorMode, WaveMode } from "./wave";
+export type { ColorMode } from "./wave";
 
 export interface BoxyWaveOptions {
   /** The blocks' side in CSS pixels (they grow on big areas to keep the count down). */
@@ -122,11 +122,6 @@ export function waveTrigger(key: string): { animate: boolean; signal: AbortSigna
   areaRuns.set(key, run);
   const quiet = calm(key);
   return { animate: quiet && waveEnabled(), signal: run.signal, end: () => run.abort() };
-}
-
-/** Ends whatever runs in area `key` at once (the area shows its final state). */
-export function endArea(key: string): void {
-  areaRuns.get(key)?.abort();
 }
 
 let listening = false;

@@ -84,7 +84,7 @@ import {
   toggle as togglePlayer,
 } from "../media/player";
 import { copyEntry, openGallery, shareEntry } from "../reader/actions";
-import { openExternal } from "../reader/links";
+import { openExternal, openNow } from "../reader/links";
 import { pointedEntry, quickLook, setQuickLook } from "../reader/peek";
 import { toggleOrder } from "../timeline/display";
 import { runProvided } from "./handlers";
@@ -141,7 +141,7 @@ function linkRow(el: Element | undefined): TreeKey | undefined {
 
 function openUrl(url: string | null | undefined): void {
   const safe = safeUrl(url);
-  if (safe) window.open(safe, "_blank", "noopener,noreferrer");
+  if (safe) openNow(safe);
 }
 
 export function useCommands(state: ReaderState, timeline: () => TimelineHandle | undefined): () => Command[] {

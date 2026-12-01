@@ -7,7 +7,7 @@
 import type { Key } from "../../i18n";
 import { TABS } from "./tabs";
 
-export interface SettingsSection {
+interface SettingsSection {
   tab: string;
   /** The section's heading (its `<h2>`): how a result finds it on the page. */
   title: Key;

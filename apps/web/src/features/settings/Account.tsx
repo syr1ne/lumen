@@ -15,21 +15,14 @@ import { saveBlob } from "../../lib/save";
 import { useUser } from "../auth/AuthGate";
 import { leaveDeletedAccount, signOut } from "../auth/signOut";
 import { hiddenUnlocked } from "../hidden/lock";
-import { FieldCell, FormActions } from "./forms";
+import { FieldCell, FormActions, wrongPassword } from "./forms";
 import { HiddenFeedsSettings } from "./HiddenSettings";
-
-/** A wrong current password reads as such, not as "wrong email or password". */
-function passwordError(e: unknown): unknown {
-  return e instanceof ApiError && e.code === "bad_credentials"
-    ? new ApiError(422, "wrong_password", t("account.wrong_password"))
-    : e;
-}
 
 async function checked<T>(call: Promise<T>): Promise<T> {
   try {
     return await call;
   } catch (e) {
-    throw passwordError(e);
+    throw wrongPassword(e);
   }
 }
 

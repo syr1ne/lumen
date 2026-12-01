@@ -299,7 +299,7 @@ export function thumbSrc(url: string, cssWidth: number): string {
  * sharp one loads (lumen-api `thumbnail::LOW_WIDTH`; the server makes both
  * from one fetch of the original).
  */
-export const LOW_THUMB_WIDTH = 160;
+const LOW_THUMB_WIDTH = 160;
 
 /**
  * The low-resolution copy of a picture for a grid tile: a few kilobytes,

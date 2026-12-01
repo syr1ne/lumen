@@ -242,11 +242,7 @@ pub fn normalize_feed_url(raw: &str) -> ApiResult<String> {
     if raw.len() > 2048 {
         return Err(ApiError::invalid("that URL is too long"));
     }
-    let with_scheme = if raw.contains("://") {
-        raw.to_owned()
-    } else {
-        format!("https://{raw}")
-    };
+    let with_scheme = lumen_core::discover::assume_https(raw);
     let mut url = url::Url::parse(&with_scheme)
         .map_err(|_| ApiError::invalid("that doesn't look like a URL"))?;
     match url.scheme() {

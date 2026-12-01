@@ -18,7 +18,7 @@ import { type BoxyWaveOptions, boxyWave, isWaving, waveTrigger } from ".";
  * Plays 'appear' on a freshly mounted element once it is in the page (before
  * it is painted). Not inside something that is appearing already.
  */
-export function appearOnMount(el: HTMLElement, key: string, preset: BoxyWaveOptions): void {
+function appearOnMount(el: HTMLElement, key: string, preset: BoxyWaveOptions): void {
   queueMicrotask(() => {
     if (!el.isConnected || isWaving(el.parentElement)) return;
     const run = waveTrigger(key);

@@ -449,13 +449,3 @@ onFeedRefreshed((e) => {
   refetching.delete(e.feed_id);
   toast({ title: refetchMessage(e), error: !!e.error });
 });
-
-/** Copies text and says so (only once the clipboard took it). */
-export async function copyText(text: string, done: string): Promise<void> {
-  try {
-    await navigator.clipboard.writeText(text);
-    toast({ title: done });
-  } catch (err) {
-    toastError(err);
-  }
-}

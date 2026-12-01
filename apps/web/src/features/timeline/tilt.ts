@@ -18,7 +18,7 @@ const MAX_SHIFT = 6;
 const round = (n: number) => Math.round(n * 100) / 100;
 const clamp01 = (n: number) => (Number.isFinite(n) ? Math.min(1, Math.max(0, n)) : 0.5);
 
-export interface Tilt {
+interface Tilt {
   /** rotateX / rotateY, degrees: the side under the pointer comes forward. */
   rx: number;
   ry: number;
@@ -50,7 +50,7 @@ const reducedQuery = query("(prefers-reduced-motion: reduce)");
 const fineQuery = query("(pointer: fine)");
 
 /** Whether grid tiles may move now. */
-export function motionOn(): boolean {
+function motionOn(): boolean {
   return gridMotion() && !reduceMotion() && !reducedQuery?.matches && !!fineQuery?.matches;
 }
 

@@ -5,21 +5,13 @@
 // can be unlocked.
 
 import { createSignal, Show } from "solid-js";
-import { ApiError } from "../../api/client";
 import { FormStatus, useFormStatus } from "../../components/FormStatus";
 import { Icon } from "../../components/Icon";
 import { t } from "../../i18n";
 import { hiddenUnlocked } from "../hidden/lock";
 import { lockHidden, separatePassword, setHiddenPassword, setUnlockDialog } from "../hidden/state";
 import { HiddenPasswordUser } from "../hidden/UnlockHost";
-import { FieldCell, FormActions } from "./forms";
-
-/** A wrong current password reads as such. */
-function wrongPassword(e: unknown): unknown {
-  return e instanceof ApiError && e.code === "bad_credentials"
-    ? new ApiError(422, "wrong_password", t("account.wrong_password"))
-    : e;
-}
+import { FieldCell, FormActions, wrongPassword } from "./forms";
 
 function PasswordChoice() {
   const status = useFormStatus();

@@ -263,7 +263,7 @@ fn is_cjk(c: char) -> bool {
 }
 
 /// `%term%` for ILIKE, with the pattern characters escaped.
-fn like_pattern(term: &str) -> String {
+pub(crate) fn like_pattern(term: &str) -> String {
     let mut out = String::with_capacity(term.len() + 2);
     out.push('%');
     for c in term.chars() {

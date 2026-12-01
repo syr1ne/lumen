@@ -8,6 +8,7 @@ import { toast } from "../../components/Toasts";
 import { t } from "../../i18n";
 import { RELEASES } from "../../lib/about";
 import { seenVersion, setSeenVersion, setWelcomeDone, welcomeDone } from "../../lib/prefs";
+import { openNow } from "../reader/links";
 
 /**
  * What to do about a server version: note it quietly the first time
@@ -38,7 +39,7 @@ export function FirstRun() {
     if (news === "announce")
       toast({
         title: t("about.updated", { version: current }),
-        action: () => window.open(RELEASES, "_blank", "noopener,noreferrer"),
+        action: () => openNow(RELEASES),
         actionLabel: t("about.whats_new"),
       });
   });

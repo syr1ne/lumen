@@ -15,14 +15,14 @@
 import type { ColorMode, Grid, Rgb } from "./wave";
 
 /** The animated part of the element, in window pixels, aligned to device pixels. */
-export interface Area {
+interface Area {
   left: number;
   top: number;
   width: number;
   height: number;
 }
 
-export interface Capture {
+interface Capture {
   /** Red, green, blue and alpha (0–255) per block, row by row. */
   data: Uint8ClampedArray;
   /** Cross-origin images, one pixel per block, already in `colorMode`. */

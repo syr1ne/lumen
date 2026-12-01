@@ -221,11 +221,7 @@ pub fn map(input: &str) -> Option<SiteFeed> {
     if s.starts_with("rsshub://") {
         return None;
     }
-    let with_scheme = if s.contains("://") {
-        s.to_string()
-    } else {
-        format!("https://{s}")
-    };
+    let with_scheme = crate::discover::assume_https(s);
     let u = Url::parse(&with_scheme).ok()?;
     if !matches!(u.scheme(), "http" | "https") {
         return None;

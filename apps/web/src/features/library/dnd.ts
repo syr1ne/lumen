@@ -41,7 +41,7 @@ export interface Move {
 type Refusal = "self" | "cycle" | "missing" | "shown";
 
 /** How a drop is planned. */
-export interface DropOptions {
+interface DropOptions {
   /**
    * The Hidden tab: only hidden rows move (a folder shown there only for
    * the hidden feeds inside would take its other feeds along), and each
