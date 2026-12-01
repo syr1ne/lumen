@@ -894,12 +894,16 @@ kbd {
   .nav-item {
     min-height: 44px;
   }
-  .twisty,
-  .category-head > .twisty {
+  /* Prefixed: these beat the rules for each kind further on. */
+  .sidebar .twisty,
+  .sidebar .category-head > .twisty {
     width: 28px;
     height: 44px;
   }
-  .row-action,
+  .sidebar .group-link {
+    min-height: 44px;
+  }
+  .sidebar .row-action,
   .sidebar .icon-button.small {
     width: 44px;
     height: 44px;

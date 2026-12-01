@@ -18,12 +18,19 @@ export default defineConfig({
     serviceWorkers: "block",
   },
   projects: [
-    { name: "desktop", use: { ...devices["Desktop Chrome"], viewport: { width: 1400, height: 900 } } },
+    {
+      name: "desktop",
+      testIgnore: /phone\.spec\.ts/,
+      use: { ...devices["Desktop Chrome"], viewport: { width: 1400, height: 900 } },
+    },
     // The desktop app is WebKit: the specs for what showed only there.
     {
       name: "webkit",
       testMatch: /9-videos-grid\.spec\.ts/,
       use: { ...devices["Desktop Safari"], viewport: { width: 1400, height: 900 } },
     },
+    // Phones (lu-hpw): the thumb layout, after the desktop specs set the
+    // account up. `pnpm e2e --project phone` alone needs that account.
+    { name: "phone", testMatch: /phone\.spec\.ts/, use: { ...devices["iPhone 15"] } },
   ],
 });
