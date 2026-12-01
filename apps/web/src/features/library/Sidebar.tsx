@@ -10,7 +10,7 @@ import { toastError } from "../../components/Toasts";
 import { t } from "../../i18n";
 import { WAVES } from "../../lib/boxyWave";
 import { createPresence } from "../../lib/boxyWave/solid";
-import { isDark, setSidebarSide, showUnreadCounts, sidebarSide, toggleTheme } from "../../lib/prefs";
+import { isDark, isPhone, setSidebarSide, showUnreadCounts, sidebarSide, toggleTheme } from "../../lib/prefs";
 import { composing, displayKeys } from "../../lib/shortcuts";
 import { offerUndo } from "../../lib/undo";
 import { hiddenUnlocked } from "../hidden/lock";
@@ -865,6 +865,21 @@ export function Sidebar(props: { state: ReaderState }) {
         >
           <Icon name={sidebarSide() === "right" ? "panel-left" : "panel-right"} />
         </button>
+        {/* Phones: the subscriptions' options here, in thumb reach, instead
+            of the section's buttons up in the list (hidden there). */}
+        <Show when={isPhone()}>
+          <button
+            type="button"
+            class="cell"
+            aria-label={t("library.options")}
+            aria-haspopup="menu"
+            onClick={(e) =>
+              openMenu(sidebarOptionsMenu(ctx), e.currentTarget.getBoundingClientRect(), e.currentTarget)
+            }
+          >
+            <Icon name="more" />
+          </button>
+        </Show>
       </div>
       <div class="sidebar-scroll">
         {/* The tab picks the category, these the collection (ADR 0021):
