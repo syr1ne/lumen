@@ -997,7 +997,9 @@ export interface paths {
          *     page, and for people who don't want image hosts to see their address.
          *     Signed-in only; raster images only; at most 12 MB. With `w`, a resized
          *     copy for grid tiles and cards (of originals up to 256 MB), kept in the
-         *     disk cache and cacheable for a year. With `download`, the image comes as a file to save (the lightbox's
+         *     disk cache and cacheable for a year; one not made within 1.5 s is
+         *     answered with a transparent 1×1 PNG marked `X-Lumen-Pending` and
+         *     `no-store` while it goes on being made (ask again shortly). With `download`, the image comes as a file to save (the lightbox's
          *     download button).
          */
         get: operations["image"];

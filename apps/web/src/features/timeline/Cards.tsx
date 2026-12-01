@@ -29,8 +29,12 @@ import {
   audioOf,
   clock,
   imagesOf,
+  isPendingThumb,
   isShort,
   lowThumbSrc,
+  nthTry,
+  PENDING_RETRY_MS,
+  PENDING_TRIES,
   retryWithoutThumb,
   thumbnailOf,
   thumbSrc,
@@ -501,9 +505,18 @@ function PictureTile(props: CardProps) {
     const sharp = new Image();
     sharp.decoding = "async";
     sharp.referrerPolicy = "no-referrer";
-    sharp.onload = () => setSharpShown(want);
+    let tries = 0;
+    let retry: ReturnType<typeof setTimeout> | undefined;
+    sharp.onload = () => {
+      // Still being made (media.ts isPendingThumb): ask again shortly; the
+      // low copy stays meanwhile.
+      if (!isPendingThumb(sharp)) setSharpShown(want);
+      else if (++tries <= PENDING_TRIES)
+        retry = setTimeout(() => (sharp.src = nthTry(want, tries)), PENDING_RETRY_MS);
+    };
     sharp.src = want;
     onCleanup(() => {
+      clearTimeout(retry);
       sharp.onload = null;
       sharp.removeAttribute("src");
     });
@@ -537,7 +550,9 @@ function PictureTile(props: CardProps) {
                   const img = e.currentTarget;
                   if (img.naturalWidth && img.naturalHeight)
                     setLoaded(`${img.naturalWidth} / ${img.naturalHeight}`);
-                  if (img.getAttribute("src") === lowSrc()) setLowLoaded(true);
+                  // The low copy (asked again while it was being made, or
+                  // the original it fell back to): now the sharp one.
+                  if (!sharpShown()) setLowLoaded(true);
                 }}
               />
             )}

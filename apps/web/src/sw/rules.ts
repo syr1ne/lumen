@@ -42,7 +42,8 @@ export function isCacheableApi(pathname: string): boolean {
  * or answered to a session that unlocked them (`x-lumen-hidden`).
  */
 export function mayKeep(url: URL, headers: Headers): boolean {
-  if (headers.has("x-lumen-hidden")) return false;
+  // Hidden feeds' answers, and "not ready yet" answers to thumbnails.
+  if (headers.has("x-lumen-hidden") || headers.has("x-lumen-pending")) return false;
   return !url.searchParams.has("hidden_feeds") && !url.searchParams.has("include_hidden");
 }
 

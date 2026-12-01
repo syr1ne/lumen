@@ -61,7 +61,38 @@ const FETCH_TIMEOUT: Duration = Duration::from_secs(20);
 /// For originals larger than [`MAX_IMAGE_BYTES`].
 const BIG_FETCH_TIMEOUT: Duration = Duration::from_secs(120);
 /// Originals larger than [`MAX_IMAGE_BYTES`] in memory at once, server-wide.
-const BIG_AT_ONCE: usize = 1;
+const BIG_AT_ONCE: usize = 3;
+/// How long a thumbnail request waits for a copy being made before it is
+/// answered "not ready yet" ([`PENDING_PNG`]) while the copy goes on being
+/// made. A browser opens only six connections to a server over plain HTTP:
+/// a few pictures that take long (a 100 MB original to download) would
+/// otherwise hold them all, and every other picture would wait behind them.
+pub const ANSWER_WITHIN: Duration = Duration::from_millis(1500);
+/// Copies still being made after their request was answered, server-wide;
+/// beyond that, requests wait for their copy as before (holding their
+/// connection), so scrolling past hundreds of pictures doesn't leave
+/// hundreds of downloads running unasked.
+const DETACHED_AT_ONCE: usize = 24;
+/// The "not ready yet" answer: a transparent 1×1 PNG, never cached. Clients
+/// keep the picture's place and ask again shortly (the web client's
+/// `installImageFallback`).
+pub const PENDING_PNG: &[u8] = &[
+    0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d, 0x49, 0x48, 0x44, 0x52,
+    0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01, 0x08, 0x06, 0x00, 0x00, 0x00, 0x1f, 0x15, 0xc4,
+    0x89, 0x00, 0x00, 0x00, 0x0b, 0x49, 0x44, 0x41, 0x54, 0x78, 0xda, 0x63, 0x60, 0x00, 0x02, 0x00,
+    0x00, 0x05, 0x00, 0x01, 0xe9, 0xfa, 0xdc, 0xd8, 0x00, 0x00, 0x00, 0x00, 0x49, 0x45, 0x4e, 0x44,
+    0xae, 0x42, 0x60, 0x82,
+];
+
+/// A thumbnail request's answer within [`ANSWER_WITHIN`].
+#[derive(Debug)]
+pub enum Ready {
+    /// Made (or failed) in time.
+    Done(Result<(String, Bytes), LoadError>),
+    /// Still being made: ask again shortly.
+    Pending,
+}
+
 /// The widths made together from one original (whichever is asked for
 /// first): the low-resolution copy grid tiles show while their sharp one
 /// loads ([`LOW_WIDTH`]), and the widths tiles and cards use.
@@ -93,7 +124,7 @@ const WARM_AT_ONCE: usize = 2;
 /// Originals in memory at once, server-wide: those being fetched, and for
 /// thumbnails, those waiting for or in a resize (each up to
 /// [`MAX_IMAGE_BYTES`]).
-const ORIGINALS_AT_ONCE: usize = 16;
+const ORIGINALS_AT_ONCE: usize = 8;
 
 /// The thumbnail width for a requested one.
 pub fn snap_width(width: u32) -> u32 {
@@ -159,14 +190,14 @@ pub fn first_picture(media: &serde_json::Value) -> Option<String> {
 }
 
 /// A resized picture.
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct Thumb {
     pub content_type: &'static str,
     pub body: Vec<u8>,
 }
 
 /// What [`resize`] made of a picture.
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub enum Resized {
     /// A smaller copy.
     Thumb(Thumb),
@@ -203,34 +234,64 @@ pub fn resize(data: &[u8], width: u32) -> Resized {
 /// [`resize`] to several widths at once, from one decode: one answer per
 /// width, in order.
 pub fn resize_many(data: &[u8], widths: &[u32]) -> Vec<Resized> {
-    let answer = |r: fn() -> Resized| widths.iter().map(|_| r()).collect();
-    let narrowest = widths.iter().copied().min().unwrap_or(0);
-    let widest = widths.iter().copied().max().unwrap_or(0);
-    let (img, icc, scaled) = match decode_for(data, narrowest, widest) {
-        Decoded::Image { img, icc, scaled } => (img, icc, scaled),
-        Decoded::Original => return answer(|| Resized::Original),
-        Decoded::TooLarge => return answer(|| Resized::TooLarge),
-    };
-    widths
-        .iter()
-        .map(|&width| {
-            let copy = if img.width() > width {
-                encode(&downscale(&img, width), icc.clone())
-            } else if scaled {
-                // Only scaling made it that narrow: the original is larger still.
-                encode(&img, icc.clone())
-            } else {
-                // Never upscale.
-                return Resized::Original;
-            };
-            match copy {
-                Some(t) if scaled || t.body.len() < data.len() => Resized::Thumb(t),
-                Some(_) => Resized::Original,
-                None if scaled => Resized::TooLarge,
-                None => Resized::Original,
-            }
-        })
-        .collect()
+    let mut copies = Copies::new(data, widths);
+    widths.iter().map(|&w| copies.at(w)).collect()
+}
+
+/// One decode of a picture and the copies made from it. Each copy is made
+/// from the narrowest one already made that is wider (or the decode), so a
+/// few widths cost little more than the widest.
+struct Copies<'a> {
+    data: &'a [u8],
+    decoded: Decoded,
+    /// Copies made so far, before encoding.
+    made: Vec<DynamicImage>,
+}
+
+impl<'a> Copies<'a> {
+    /// Decodes `data` for copies at `widths`.
+    fn new(data: &'a [u8], widths: &[u32]) -> Self {
+        let narrowest = widths.iter().copied().min().unwrap_or(0);
+        let widest = widths.iter().copied().max().unwrap_or(0);
+        Self {
+            data,
+            decoded: decode_for(data, narrowest, widest),
+            made: Vec::new(),
+        }
+    }
+
+    /// The copy `width` pixels wide.
+    fn at(&mut self, width: u32) -> Resized {
+        let (img, icc, scaled) = match &self.decoded {
+            Decoded::Image { img, icc, scaled } => (img, icc, *scaled),
+            Decoded::Original => return Resized::Original,
+            Decoded::TooLarge => return Resized::TooLarge,
+        };
+        let copy = if img.width() > width {
+            let from = self
+                .made
+                .iter()
+                .filter(|m| m.width() > width)
+                .min_by_key(|m| m.width())
+                .unwrap_or(img);
+            let small = downscale(from, width);
+            let encoded = encode(&small, icc.clone());
+            self.made.push(small);
+            encoded
+        } else if scaled {
+            // Only scaling made it that narrow: the original is larger still.
+            encode(img, icc.clone())
+        } else {
+            // Never upscale.
+            return Resized::Original;
+        };
+        match copy {
+            Some(t) if scaled || t.body.len() < self.data.len() => Resized::Thumb(t),
+            Some(_) => Resized::Original,
+            None if scaled => Resized::TooLarge,
+            None => Resized::Original,
+        }
+    }
 }
 
 /// A picture decoded for copies `narrowest`–`widest` pixels wide.
@@ -538,6 +599,17 @@ impl Flights {
         self.0.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
+    /// Lists `flight` as the work under `key` unless other work is under
+    /// way there, so requests for `key` join it. The caller keeps it alive.
+    fn adopt(&self, key: String, flight: &Shared<Work>) {
+        let mut map = self.lock();
+        if map.get(&key).and_then(WeakShared::upgrade).is_none()
+            && let Some(weak) = flight.downgrade()
+        {
+            map.insert(key, weak);
+        }
+    }
+
     /// The result of the work under `key`: joins the one under way, or
     /// starts `start`'s.
     async fn run(&self, key: String, start: impl FnOnce() -> Work) -> Loaded {
@@ -560,6 +632,33 @@ impl Flights {
             flight: Some(flight),
         };
         waiter.flight.as_mut().expect("set above").await
+    }
+}
+
+/// An original listed in [`ImageLoader::big_downloads`] while it downloads.
+struct BigDownload {
+    set: Arc<Mutex<std::collections::HashSet<String>>>,
+    url: String,
+}
+
+impl BigDownload {
+    fn start(set: &Arc<Mutex<std::collections::HashSet<String>>>, url: &str) -> Self {
+        set.lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .insert(url.to_owned());
+        Self {
+            set: set.clone(),
+            url: url.to_owned(),
+        }
+    }
+}
+
+impl Drop for BigDownload {
+    fn drop(&mut self) {
+        self.set
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .remove(&self.url);
     }
 }
 
@@ -601,6 +700,12 @@ pub struct ImageLoader {
     originals: Arc<Semaphore>,
     /// Originals over [`MAX_IMAGE_BYTES`] in memory at once ([`BIG_AT_ONCE`]).
     big: Arc<Semaphore>,
+    /// Copies still being made after their request was answered
+    /// ([`DETACHED_AT_ONCE`]).
+    detached: Arc<AtomicUsize>,
+    /// Originals larger than [`MAX_IMAGE_BYTES`] being downloaded: their
+    /// copies take long, so requests for them are answered "pending".
+    big_downloads: Arc<Mutex<std::collections::HashSet<String>>>,
     /// Thumbnails being made.
     flights: Arc<Flights>,
 }
@@ -616,6 +721,8 @@ impl ImageLoader {
             queued: Arc::new(AtomicUsize::new(0)),
             originals: Arc::new(Semaphore::new(ORIGINALS_AT_ONCE)),
             big: Arc::new(Semaphore::new(BIG_AT_ONCE)),
+            detached: Arc::default(),
+            big_downloads: Arc::default(),
             flights: Arc::default(),
         }
     }
@@ -649,41 +756,85 @@ impl ImageLoader {
             .await
     }
 
-    /// The thumbnail under `key`, from the cache or made now. The grid's
-    /// other widths ([`MADE_TOGETHER`]: the low-resolution copy tiles show
-    /// first, and the sharp ones they switch to) are made from the same
-    /// original and kept too, so asking for them next costs no fetch.
+    /// [`Self::thumbnail`], except that one whose original is a large
+    /// download still under way after `wait` is [`Ready::Pending`] and goes
+    /// on being made. Others are waited for, as are all once
+    /// [`DETACHED_AT_ONCE`] are going on that way (never abandoned: that
+    /// would waste the download). Pictures that are merely slow keep their
+    /// connection, so the browser's queue still serves the pictures on
+    /// screen first.
+    pub async fn thumbnail_within(&self, url: &str, width: u32, wait: Duration) -> Ready {
+        let me = self.clone();
+        let source = url.to_owned();
+        let mut job = tokio::spawn(async move { me.thumbnail(&source, width).await });
+        let big = || {
+            self.big_downloads
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .contains(url)
+        };
+        // After `wait`, checked again every so often: whether the original
+        // is a large download shows only once its answer starts.
+        let started = tokio::time::Instant::now();
+        let mut step = wait;
+        loop {
+            match tokio::time::timeout(step, &mut job).await {
+                // The work panicked: asking again starts it over.
+                Ok(joined) => return joined.map_or(Ready::Pending, Ready::Done),
+                Err(_) if started.elapsed() < wait || !big() => step = Duration::from_millis(100),
+                Err(_) => break,
+            }
+        }
+        if self.detached.fetch_add(1, Ordering::Relaxed) >= DETACHED_AT_ONCE {
+            self.detached.fetch_sub(1, Ordering::Relaxed);
+            return job.await.map_or(Ready::Pending, Ready::Done);
+        }
+        let detached = self.detached.clone();
+        tokio::spawn(async move {
+            let _ = job.await;
+            detached.fetch_sub(1, Ordering::Relaxed);
+        });
+        Ready::Pending
+    }
+
+    /// The thumbnail under `key`, from the cache or made now. It is
+    /// answered as soon as it is made; the grid's other widths
+    /// ([`MADE_TOGETHER`]: the low-resolution copy tiles show first, and the
+    /// sharp ones they switch to) are made from the same decode afterwards
+    /// and kept too. Requests for those meanwhile wait for them rather than
+    /// fetch the original again.
     async fn make_thumbnail(&self, url: &str, width: u32, key: &str) -> Loaded {
         if let Some(hit) = self.cache.get(key).await {
             return Ok(hit);
         }
+        // A wider copy already kept is a good enough source, and far
+        // smaller than the original (after an upgrade, the new widths come
+        // from the old copies).
+        if let Some(made) = self.copy_of_wider_copy(url, width, key).await {
+            return Ok(made);
+        }
         // Held until the copy is made: originals waiting for a resize take
         // memory too.
         let _original = self.originals.acquire().await;
-        // The original from the cache when it is there; one fetched for a
-        // thumbnail isn't kept (the copies are what is asked for again).
-        let fetched = match self.cache.get(url).await {
-            Some(hit) => Ok(hit),
-            None => self.fetch(url, MAX_IMAGE_BYTES, FETCH_TIMEOUT).await,
-        };
-        // Larger originals: one at a time, and only ever for copies.
-        let mut _big = None;
-        let original = match fetched {
-            Err(LoadError::Fetch(FetchError::TooLarge { .. })) => {
-                _big = self.big.acquire().await.ok();
-                self.fetch(url, MAX_THUMB_SOURCE_BYTES, BIG_FETCH_TIMEOUT)
-                    .await?
-            }
-            other => other?,
-        };
-        let mut widths: Vec<u32> = MADE_TOGETHER.to_vec();
-        widths.retain(|&w| w != width);
-        widths.insert(0, width);
-        let mut made = self
-            .resized(original.1.clone(), widths.clone())
-            .await
-            .into_iter();
-        let answer = match made.next().unwrap_or(Resized::Original) {
+        // One download of the original for every width asked for at once
+        // (a tile's copy and the refresher's warming, say).
+        let me = self.clone();
+        let source = url.to_owned();
+        let original = self
+            .flights
+            .run(format!("original\n{url}"), move || {
+                async move { me.original_for_copies(&source).await }.boxed()
+            })
+            .await?;
+        let others: Vec<u32> = MADE_TOGETHER
+            .iter()
+            .copied()
+            .filter(|&w| w != width && self.cache.is_enabled())
+            .collect();
+        let (first, rest) = self
+            .make_copies(original.1.clone(), width, others.clone())
+            .await;
+        let answer = match first {
             Resized::Thumb(t) => (t.content_type.to_owned(), Bytes::from(t.body)),
             Resized::Original if original.1.len() <= MAX_IMAGE_BYTES => original,
             // Clients load the original themselves then (it is too large
@@ -691,26 +842,121 @@ impl ImageLoader {
             Resized::Original | Resized::TooLarge => return Err(LoadError::TooLarge),
         };
         self.cache.put(key, &answer.0, &answer.1).await;
-        for (w, copy) in widths.into_iter().skip(1).zip(made) {
-            if let Resized::Thumb(t) = copy {
-                self.cache
-                    .put(&variant_key(url, w), t.content_type, &Bytes::from(t.body))
-                    .await;
-            }
-        }
+        self.keep_others(url, others, rest);
         Ok(answer)
     }
 
-    async fn resized(&self, body: Bytes, widths: Vec<u32>) -> Vec<Resized> {
-        let Ok(permit) = self.cpu.clone().acquire_owned().await else {
-            return vec![];
+    /// The original, for copies: from the cache when it is there (one
+    /// fetched for copies isn't kept: the copies are what is asked for
+    /// again); larger than [`MAX_IMAGE_BYTES`], a few at a time.
+    async fn original_for_copies(&self, url: &str) -> Loaded {
+        let fetched = match self.cache.get(url).await {
+            Some(hit) => Ok(hit),
+            None => self.fetch(url, MAX_IMAGE_BYTES, FETCH_TIMEOUT).await,
         };
-        tokio::task::spawn_blocking(move || {
-            let _permit = permit;
-            resize_many(&body, &widths)
-        })
-        .await
-        .unwrap_or_default()
+        match fetched {
+            Err(LoadError::Fetch(FetchError::TooLarge { .. })) => {
+                let _downloading = BigDownload::start(&self.big_downloads, url);
+                let _big = self.big.acquire().await;
+                self.fetch(url, MAX_THUMB_SOURCE_BYTES, BIG_FETCH_TIMEOUT)
+                    .await
+            }
+            other => other,
+        }
+    }
+
+    /// The copy `width` wide made from the narrowest wider copy in the
+    /// cache, if there is one.
+    async fn copy_of_wider_copy(
+        &self,
+        url: &str,
+        width: u32,
+        key: &str,
+    ) -> Option<(String, Bytes)> {
+        for wider in WIDTHS.iter().copied().filter(|&w| w > width) {
+            let Some((_, body)) = self.cache.get(&variant_key(url, wider)).await else {
+                continue;
+            };
+            // A small picture: decoded at once, not queued behind originals.
+            let first = tokio::task::spawn_blocking(move || resize(&body, width))
+                .await
+                .unwrap_or(Resized::Original);
+            let Resized::Thumb(t) = first else {
+                return None;
+            };
+            let made = (t.content_type.to_owned(), Bytes::from(t.body));
+            self.cache.put(key, &made.0, &made.1).await;
+            return Some(made);
+        }
+        None
+    }
+
+    /// Decodes `body` once: the copy `width` wide as soon as it is made,
+    /// and the copies at `others` (in that order) when they are.
+    async fn make_copies(
+        &self,
+        body: Bytes,
+        width: u32,
+        others: Vec<u32>,
+    ) -> (Resized, Shared<BoxFuture<'static, Arc<Vec<Resized>>>>) {
+        let (first_tx, first_rx) = tokio::sync::oneshot::channel();
+        let job = match self.cpu.clone().acquire_owned().await {
+            Ok(permit) => Some(tokio::task::spawn_blocking(move || {
+                let _permit = permit;
+                let mut widths = vec![width];
+                widths.extend(&others);
+                let mut copies = Copies::new(&body, &widths);
+                let _ = first_tx.send(copies.at(width));
+                others.iter().map(|&w| copies.at(w)).collect::<Vec<_>>()
+            })),
+            Err(_) => None,
+        };
+        let rest = async move {
+            Arc::new(match job {
+                Some(job) => job.await.unwrap_or_default(),
+                None => vec![],
+            })
+        }
+        .boxed()
+        .shared();
+        (first_rx.await.unwrap_or(Resized::Original), rest)
+    }
+
+    /// Keeps the copies at `widths` once `rest` has made them. Each is
+    /// listed as under way first, so a request for it waits for this rather
+    /// than fetching the original again; one that wasn't made is made the
+    /// usual way when asked for.
+    fn keep_others(
+        &self,
+        url: &str,
+        widths: Vec<u32>,
+        rest: Shared<BoxFuture<'static, Arc<Vec<Resized>>>>,
+    ) {
+        let mut works = Vec::new();
+        for (i, w) in widths.into_iter().enumerate() {
+            let key = variant_key(url, w);
+            let me = self.clone();
+            let rest = rest.clone();
+            let url = url.to_owned();
+            let work_key = key.clone();
+            let work: Work = async move {
+                match rest.await.get(i) {
+                    Some(Resized::Thumb(t)) => {
+                        let made = (t.content_type.to_owned(), Bytes::from(t.body.clone()));
+                        me.cache.put(&work_key, &made.0, &made.1).await;
+                        Ok(made)
+                    }
+                    _ => me.make_thumbnail(&url, w, &work_key).await,
+                }
+            }
+            .boxed();
+            let flight = work.shared();
+            self.flights.adopt(key, &flight);
+            works.push(flight);
+        }
+        if !works.is_empty() {
+            tokio::spawn(futures::future::join_all(works));
+        }
     }
 
     async fn fetch(
@@ -1066,6 +1312,111 @@ mod tests {
         // `expect(1)`: one fetch of the original for all four.
         drop(origin);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A copy kept at a wider width is the source for a narrower one: no
+    /// fetch of the original (after an upgrade, the new low-resolution copies
+    /// come from the old ones).
+    #[tokio::test]
+    async fn narrower_copies_come_from_wider_ones_kept() {
+        use lumen_core::{FetchSettings, Guard, PrivateNetworks};
+        use wiremock::{Mock, MockServer, ResponseTemplate, matchers::path};
+
+        let origin = MockServer::start().await;
+        Mock::given(path("/p.jpg"))
+            .respond_with(ResponseTemplate::new(200))
+            .expect(0)
+            .mount(&origin)
+            .await;
+        let dir = std::env::temp_dir().join(format!("lumen-thumb-wider-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let cache = ImageCache::new(Some(dir.clone()));
+        cache.set_max_bytes(64 * 1024 * 1024);
+        let url = format!("{}/p.jpg", origin.uri());
+        let kept = resize(&photo(1600, 1200), 480).thumb().unwrap();
+        cache
+            .put(
+                &variant_key(&url, 480),
+                kept.content_type,
+                &Bytes::from(kept.body),
+            )
+            .await;
+        let guard = Guard::new(PrivateNetworks::Block, ["127.0.0.1"]);
+        let fetcher = Fetcher::new(&FetchSettings::default(), guard).unwrap();
+        let loader = ImageLoader::new(cache, fetcher);
+        let (kind, body) = loader.thumbnail(&url, LOW_WIDTH).await.unwrap();
+        assert_eq!(kind, "image/jpeg");
+        assert_eq!(
+            image::load_from_memory(&body).unwrap().dimensions(),
+            (160, 120)
+        );
+        drop(origin);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A copy of a large original still downloading is answered "pending"
+    /// in time and goes on being made: asked again, it is ready. A small
+    /// original that is merely slow is waited for.
+    #[tokio::test]
+    async fn large_downloads_are_pending_then_ready() {
+        use lumen_core::{FetchSettings, Guard, PrivateNetworks};
+        use wiremock::{Mock, MockServer, ResponseTemplate, matchers::path};
+
+        let origin = MockServer::start().await;
+        let big = [photo(1600, 1200), vec![0u8; MAX_IMAGE_BYTES + 1024]].concat();
+        for (name, body) in [("big.jpg", big), ("small.jpg", photo(1600, 1200))] {
+            Mock::given(path(format!("/{name}")))
+                .respond_with(
+                    ResponseTemplate::new(200)
+                        .insert_header("content-type", "image/jpeg")
+                        .set_body_bytes(body)
+                        .set_delay(Duration::from_millis(600)),
+                )
+                .mount(&origin)
+                .await;
+        }
+        let guard = Guard::new(PrivateNetworks::Block, ["127.0.0.1"]);
+        let fetcher = Fetcher::new(&FetchSettings::default(), guard).unwrap();
+        let loader = ImageLoader::new(ImageCache::new(None), fetcher);
+        let wait = Duration::from_millis(100);
+
+        let small = format!("{}/small.jpg", origin.uri());
+        assert!(matches!(
+            loader.thumbnail_within(&small, 320, wait).await,
+            Ready::Done(Ok(_))
+        ));
+
+        let url = format!("{}/big.jpg", origin.uri());
+        let mut pending = 0;
+        let mut ready = None;
+        for _ in 0..100 {
+            match loader.thumbnail_within(&url, 320, wait).await {
+                Ready::Done(loaded) => {
+                    ready = Some(loaded.unwrap());
+                    break;
+                }
+                Ready::Pending => pending += 1,
+            }
+        }
+        assert!(pending > 0, "answered pending while downloading");
+        let (kind, body) = ready.expect("ready in time");
+        assert_eq!(kind, "image/jpeg");
+        assert_eq!(image::load_from_memory(&body).unwrap().width(), 320);
+        // The background work is done and counted out.
+        for _ in 0..100 {
+            if loader.detached.load(Ordering::Relaxed) == 0 {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        assert_eq!(loader.detached.load(Ordering::Relaxed), 0);
+        assert!(loader.big_downloads.lock().unwrap().is_empty());
+    }
+
+    #[test]
+    fn the_pending_answer_is_a_1x1_png() {
+        let img = image::load_from_memory(PENDING_PNG).unwrap();
+        assert_eq!(img.dimensions(), (1, 1));
     }
 
     /// Identical requests at once fetch and resize once and get the same
