@@ -676,10 +676,51 @@ kbd {
   [data-side="right"] > .phone-tabs .cell + .cell {
     border-inline: 0;
   }
-  /* The feeds button on the drawer's side. */
-  [data-side="left"] .phone-head .phone-feeds {
-    order: -1;
-    border-inline: 0 1px solid var(--line);
+  /* Thumbs: the list's bar and its search row sit at the bottom, just above
+     the tabs, with the buttons in the corner of the hand the layout is set
+     for (the sidebar's side): Feeds in the corner, then More, then Search.
+     The left side mirrors it. */
+  .timeline > .phone-head {
+    order: 3;
+    border-bottom: 0;
+    border-top: 1px solid var(--line);
+    background: var(--sidebar);
+  }
+  .timeline > .search-box {
+    order: 2;
+    border-bottom: 0;
+    border-top: 1px solid var(--line);
+  }
+  .timeline > .search-box input {
+    align-self: stretch;
+    font-size: 16px; /* 16px or more: iOS doesn't zoom in on focus */
+  }
+  .timeline > .search-box .icon-button {
+    width: 48px;
+    height: 48px;
+  }
+  [data-side="left"] .timeline > .search-box {
+    flex-direction: row-reverse;
+    padding-inline: 0 12px;
+  }
+  [data-side="left"] .phone-head {
+    flex-direction: row-reverse;
+  }
+  /* The drawer's tools join its foot at the bottom, in thumb reach. */
+  .reader-layout > .sidebar > .sidebar-tools {
+    order: 2;
+    border-bottom: 0;
+    border-top: 1px solid var(--line);
+  }
+  .reader-layout > .sidebar > .sidebar-foot {
+    order: 3;
+  }
+  [data-side="left"] .phone-head > .pane-title {
+    text-align: end;
+  }
+  .phone-head > .icon-button {
+    width: 48px;
+    min-height: 48px;
   }
   .phone-tabs .cell.active {
     color: var(--accent);
