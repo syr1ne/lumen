@@ -30,6 +30,7 @@ import { currentRules, highlightDom } from "../../lib/spotlight";
 import { type HighlightActions, Highlights } from "../highlights/Highlights";
 import { CATEGORY } from "../layout/categories";
 import { feedHtmlClick } from "../media/article";
+import { FRAME_AT, frameOf, frameSrc } from "../media/frame";
 import { openLightbox } from "../media/gallery";
 import {
   attachmentsOf,
@@ -556,6 +557,10 @@ export function EntryMedia(props: { entry: Entry; bodyHtml: string; pictures: bo
       <Show when={video()}>
         {(v) => {
           const current = v();
+          // Without a poster, the player shows a frame (frame.ts) and
+          // starts from the beginning when played.
+          const still = "src" in current && !current.poster && !!frameOf(props.entry, undefined);
+          let started = false;
           return "embed" in current ? (
             <div class="video-frame">
               <iframe
@@ -574,8 +579,14 @@ export function EntryMedia(props: { entry: Entry; bodyHtml: string; pictures: bo
               controls
               playsinline
               preload="metadata"
-              src={current.src}
+              src={still ? frameSrc(current.src) : current.src}
               poster={current.poster ? imageSrc(current.poster) : undefined}
+              onPlay={(e) => {
+                if (started) return;
+                started = true;
+                const player = e.currentTarget;
+                if (still && Math.abs(player.currentTime - FRAME_AT) < 0.05) player.currentTime = 0;
+              }}
             />
           );
         }}
