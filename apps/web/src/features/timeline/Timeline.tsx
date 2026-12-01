@@ -62,7 +62,7 @@ import {
 import { arrivals, searchOpen, setDrawerOpen, setSearchOpen } from "../layout/ui";
 import { refreshScope } from "../library/actions";
 import { hiddenLibrary } from "../library/tree";
-import { isShort } from "../media/media";
+import { hasVideoOrGif, isShort } from "../media/media";
 import { setQuickLook } from "../reader/peek";
 import { markAll, markRelative } from "./actions";
 import { type CardLayout, EntryCard } from "./Cards";
@@ -147,10 +147,14 @@ export function Timeline(props: {
   const wide = createMemo(() => isWideScope(scope(), library.data));
   const openEntry = (id: number) => (wide() ? setQuickLook(id) : props.state.open(id));
   const all = createMemo(() => query.data?.pages.flatMap((p) => p.entries) ?? []);
-  // Shorts stay out of the Videos view unless asked for.
+  // The Videos grid shows only what has a video or a GIF to play (an
+  // article filed under Videos stays in the list view), and Shorts only
+  // when asked for.
   const entries = createMemo(() =>
-    layout() === "videos" && !showShorts() ? all().filter((e) => !isShort(e)) : all(),
+    layout() === "videos" ? all().filter((e) => hasVideoOrGif(e) && (showShorts() || !isShort(e))) : all(),
   );
+  /** Entries there, but none the grid shows (no video or GIF, or only Shorts). */
+  const filteredAway = () => all().length > 0 && entries().length === 0;
 
   // Date headers in row and Social lists (not while searching); History
   // groups by when entries were read.
@@ -641,11 +645,33 @@ export function Timeline(props: {
         <Show when={welcome.shown()}>
           <WelcomePanel ref={welcome.ref} />
         </Show>
-        <Show when={query.isSuccess && entries().length === 0 && !firstRun() && !welcome.shown()}>
+        <Show
+          when={
+            query.isSuccess &&
+            entries().length === 0 &&
+            // Filtered to nothing so far: the next page may have some.
+            !(filteredAway() && query.hasNextPage) &&
+            !firstRun() &&
+            !welcome.shown()
+          }
+        >
           <div class="pane-center muted">
-            <p>
-              {emptyText(props.state, !isHiddenScope(scope()) && visible.data?.subscriptions.length === 0)}
-            </p>
+            <Show
+              when={filteredAway()}
+              fallback={
+                <p>
+                  {emptyText(
+                    props.state,
+                    !isHiddenScope(scope()) && visible.data?.subscriptions.length === 0,
+                  )}
+                </p>
+              }
+            >
+              <p>{t("timeline.grid_only_videos")}</p>
+              <button type="button" class="button" onClick={() => setShowsAsList(view(), true)}>
+                {t("timeline.show_list")}
+              </button>
+            </Show>
             <Show when={props.state.query() && scope().kind !== "all"}>
               <button
                 type="button"

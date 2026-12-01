@@ -1189,6 +1189,7 @@
   "timeline.folder_overrides": "The folder “{name}” sets this for its feeds",
   "timeline.grid_motion": "Animate grid tiles",
   "timeline.grid_motion_hint": "Video and Audio cards tilt over their plate and lift under the pointer, Pictures lift, long titles scroll; off, the grid stays still",
+  "timeline.grid_only_videos": "Nothing here has a video or GIF to play. The grid shows only those; the list shows everything.",
   "timeline.group_by_date": "Group by date",
   "timeline.group_by_date_hint": "Today, Yesterday and date headers in lists (not while searching).",
   "timeline.hn_comments": "{n} comments",

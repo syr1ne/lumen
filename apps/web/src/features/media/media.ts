@@ -204,6 +204,21 @@ export function videoOf(
   return file ? withPoster({ src: file.url }) : undefined;
 }
 
+/** A GIF (by MIME type or extension; imgur's .gifv is a video page). */
+function isGif(m: Media): boolean {
+  if (m.mime?.toLowerCase() === "image/gif") return true;
+  const path = m.url.split(/[?#]/)[0]?.toLowerCase() ?? "";
+  return /\.gifv?$/.test(path);
+}
+
+/**
+ * Whether an entry has something that moves: a video (videoOf) or a GIF.
+ * The Videos grid shows only these; the list shows everything.
+ */
+export function hasVideoOrGif(e: Pick<EntrySummary, "url" | "media">): boolean {
+  return videoOf(e) !== undefined || mediaOf(e).some(isGif);
+}
+
 /** Hosts whose frames are video players (a body framing one already shows its video). */
 const VIDEO_FRAME =
   /^https:\/\/(?:www\.)?(?:youtube(?:-nocookie)?\.com|player\.vimeo\.com|player\.bilibili\.com|dailymotion\.com|player\.twitch\.tv)\//i;

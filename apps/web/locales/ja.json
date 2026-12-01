@@ -1189,6 +1189,7 @@
   "timeline.folder_overrides": "フォルダ「{name}」が中のフィードに対してこれを設定しています",
   "timeline.grid_motion": "グリッドのタイルを動かす",
   "timeline.grid_motion_hint": "動画と音声のカードがポインターに合わせて傾いて浮き、画像は浮き、長いタイトルはスクロールします。オフでは静止します",
+  "timeline.grid_only_videos": "ここには再生できる動画や GIF がありません。グリッドにはそれらだけが表示され、リストにはすべてが表示されます。",
   "timeline.group_by_date": "日付ごとにまとめる",
   "timeline.group_by_date_hint": "リストに「今日」「昨日」や日付の見出しを付けます（検索中は除く）。",
   "timeline.hn_comments": "コメント {n} 件",

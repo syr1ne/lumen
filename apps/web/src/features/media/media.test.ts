@@ -10,6 +10,7 @@ import {
   clock,
   embedUrl,
   hasTranscript,
+  hasVideoOrGif,
   imageSrc,
   installImageFallback,
   isDirectVideo,
@@ -352,6 +353,38 @@ describe("article pictures", () => {
     ]);
     // The picture clicked stays, however small.
     expect(articleSlides(block, pixel).map((s) => s.src)).toContain("https://x/pixel.gif");
+  });
+});
+
+describe("hasVideoOrGif", () => {
+  const entry = (url: string, media: object[]) =>
+    ({ url, media }) as unknown as Parameters<typeof hasVideoOrGif>[0];
+  it("is true for videos: a player link, a video item, a file", () => {
+    expect(hasVideoOrGif(entry("https://www.youtube.com/watch?v=dQw4w9WgXcQ", []))).toBe(true);
+    expect(
+      hasVideoOrGif(entry("https://x.example/a", [{ kind: "video", url: "https://v.example/c.mp4" }])),
+    ).toBe(true);
+    expect(
+      hasVideoOrGif(
+        entry("https://x.example/a", [{ kind: "video", url: "https://v.example/c", mime: "video/webm" }]),
+      ),
+    ).toBe(true);
+  });
+  it("is true for GIFs, by type or extension", () => {
+    expect(
+      hasVideoOrGif(entry("https://x.example/a", [{ kind: "image", url: "https://i.example/a.gif?w=1" }])),
+    ).toBe(true);
+    expect(
+      hasVideoOrGif(
+        entry("https://x.example/a", [{ kind: "image", url: "https://i.example/a", mime: "image/gif" }]),
+      ),
+    ).toBe(true);
+  });
+  it("is false for articles and still pictures", () => {
+    expect(hasVideoOrGif(entry("https://www.theverge.com/story", []))).toBe(false);
+    expect(
+      hasVideoOrGif(entry("https://x.example/a", [{ kind: "image", url: "https://i.example/a.jpg" }])),
+    ).toBe(false);
   });
 });
 
