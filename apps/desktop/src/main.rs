@@ -983,11 +983,38 @@ fn is_server_embed(u: &url::Url, origin: Option<&str>) -> bool {
 }
 
 fn open_external(app: &AppHandle, u: &url::Url) {
-    if matches!(u.scheme(), "http" | "https" | "mailto")
-        && let Err(e) = app.opener().open_url(u.as_str(), None::<&str>)
-    {
+    if !matches!(u.scheme(), "http" | "https" | "mailto") {
+        return;
+    }
+    let u = if u.scheme() == "mailto" {
+        plain_mailto(u)
+    } else {
+        u.clone()
+    };
+    if let Err(e) = app.opener().open_url(u.as_str(), None::<&str>) {
         tracing::warn!(error = %e, "couldn't open the link");
     }
+}
+
+/// A `mailto:` link from a feed keeps its addressees, subject and body only:
+/// some mail programs read `attach=` (a local file) or extra headers from it.
+fn plain_mailto(u: &url::Url) -> url::Url {
+    let kept: Vec<(String, String)> = u
+        .query_pairs()
+        .filter(|(k, _)| {
+            matches!(
+                k.to_ascii_lowercase().as_str(),
+                "subject" | "body" | "cc" | "to"
+            )
+        })
+        .map(|(k, v)| (k.into_owned(), v.into_owned()))
+        .collect();
+    let mut out = u.clone();
+    out.set_query(None);
+    if !kept.is_empty() {
+        out.query_pairs_mut().extend_pairs(kept);
+    }
+    out
 }
 
 fn build_window(app: &AppHandle, visible: bool) -> tauri::Result<WebviewWindow> {
@@ -1187,6 +1214,17 @@ fn main() {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn mailto_links_lose_attachments_and_headers() {
+        let u =
+            url::Url::parse("mailto:a@example.com?subject=Hi&attach=/etc/passwd&X-Hdr=1&body=Yo")
+                .unwrap();
+        let out = super::plain_mailto(&u);
+        assert_eq!(out.as_str(), "mailto:a@example.com?subject=Hi&body=Yo");
+        let bare = url::Url::parse("mailto:a@example.com?attach=~/.ssh/id_rsa").unwrap();
+        assert_eq!(super::plain_mailto(&bare).as_str(), "mailto:a@example.com");
+    }
+
     use serde_json::Value;
 
     use super::*;

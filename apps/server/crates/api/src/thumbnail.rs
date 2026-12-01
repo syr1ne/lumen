@@ -444,6 +444,14 @@ fn jpeg_scaled(data: &[u8], width: u32) -> Option<Scaled> {
     Some((img, orientation, rgb_icc(decoder.icc_profile())))
 }
 
+/// Whether the buffers a scaled PNG decode holds (a row of `u32` sums and the
+/// copy itself) stay within [`MAX_ALLOC`]: a very wide, short picture passes
+/// the pixel limit but would need far more for its row sums.
+fn scaled_png_fits(ow: u32, oh: u32, channels: usize) -> bool {
+    let row = u64::from(ow) * channels as u64;
+    row * 4 + row * u64::from(oh) <= MAX_ALLOC
+}
+
 /// A PNG read a row at a time, each block of `f`×`f` pixels averaged into
 /// one, where `f` keeps the shorter side at least twice `width`. Only the
 /// smaller copy is held in memory. Interlaced PNGs aren't (their rows come
@@ -466,7 +474,7 @@ fn png_scaled(data: &[u8], width: u32) -> Option<Scaled> {
     };
     let f = (w.min(h) / width.saturating_mul(2).max(1)).max(1);
     let (ow, oh) = (w / f, h / f);
-    if u64::from(ow) * u64::from(oh) > MAX_PIXELS {
+    if u64::from(ow) * u64::from(oh) > MAX_PIXELS || !scaled_png_fits(ow, oh, channels) {
         return None;
     }
     let (fu, row_len) = (
@@ -1195,6 +1203,14 @@ mod tests {
         let img = image::load_from_memory(&t.body).unwrap();
         assert_eq!(img.dimensions(), (480, 360));
         assert_eq!(t.content_type, "image/jpeg");
+    }
+
+    #[test]
+    fn wide_short_pngs_stay_within_the_memory_cap() {
+        // 10 million by 4 RGBA passes the pixel limit, but its row sums and
+        // copy would take about 320 MB.
+        assert!(!scaled_png_fits(10_000_000, 4, 4));
+        assert!(scaled_png_fits(8_000, 6_000, 4));
     }
 
     #[test]

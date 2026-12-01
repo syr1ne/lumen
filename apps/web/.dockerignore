@@ -1,6 +1,13 @@
-node_modules
-tools/openapi/node_modules
-dist
-coverage
-test-results
-playwright-report
+# The image runs `pnpm install` and `pnpm build` itself (apps/server/Dockerfile).
+node_modules/
+tools/openapi/node_modules/
+dist/
+test-results/
+playwright-report/
+blob-report/
+coverage/
+.vite/
+*.tsbuildinfo
+.env
+.env.*
+.DS_Store

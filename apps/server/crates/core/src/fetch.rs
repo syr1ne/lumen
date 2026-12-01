@@ -220,7 +220,11 @@ fn build_client(settings: &FetchSettings, guard: &Guard) -> Result<Client, Fetch
         .connect_timeout(Duration::from_secs(10))
         .pool_idle_timeout(Duration::from_secs(30))
         .redirect(reqwest::redirect::Policy::none())
-        .dns_resolver(guard.resolver());
+        .dns_resolver(guard.resolver())
+        // Never a proxy from the environment (HTTP_PROXY, HTTPS_PROXY,
+        // ALL_PROXY): it would resolve names itself, out of the guard's
+        // sight. Only the one the admin set in FETCH_PROXY is used.
+        .no_proxy();
     if let Some(p) = settings.proxy.as_deref().filter(|p| !p.is_empty()) {
         b = b.proxy(reqwest::Proxy::all(p)?);
     }
