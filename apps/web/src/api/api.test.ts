@@ -302,6 +302,15 @@ describe("errorText", () => {
     expect(errorText(new ApiError(422, "invalid", "name too long"))).toContain("name too long");
     expect(errorText(new Error("boom"))).toMatch(/went wrong/);
   });
+  it("explains RSSHub failures with RSSHub's own words", () => {
+    const notFound = errorText(new ApiError(422, "rsshub_not_found", "Instagram user @nobody not found"));
+    expect(notFound).toContain("Instagram user @nobody not found");
+    expect(notFound).toMatch(/check the username or link/i);
+    expect(errorText(new ApiError(422, "rsshub_needs_setup", "HTTP 403 Forbidden"))).toMatch(/isn't set up/);
+    expect(errorText(new ApiError(422, "rsshub_failed", "Failed to fetch thread data"))).toMatch(
+      /try again later/,
+    );
+  });
 });
 
 describe("provisional feed titles (lu-chd)", () => {

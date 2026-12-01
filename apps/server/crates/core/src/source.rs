@@ -7,7 +7,7 @@ use crate::{
     fetch::{FetchError, FetchOutcome, Fetched, Fetcher, Validators},
     parse::{ParseError, ParsedFeed, parse_feed},
     rsshub::{self, RsshubSettings},
-    sites::{self, SiteFeed},
+    sites::{self, RsshubFailure, SiteFeed},
 };
 
 /// User input resolved to something fetchable.
@@ -42,7 +42,7 @@ pub enum SourceError {
     InvalidInput(String),
     /// Every RSSHub instance failed; the message explains what to do.
     #[error("{0}")]
-    Rsshub(String),
+    Rsshub(RsshubFailure),
     /// The request failed.
     #[error(transparent)]
     Fetch(#[from] FetchError),
@@ -157,13 +157,26 @@ pub async fn fetch_feed(
                     "the server answered 304 to an unconditional request".into(),
                 ));
             }
-            Err(e) => last_err = Some(e),
+            // RSSHub's explanation (an instance that says the account
+            // doesn't exist) wins over a fallback's bare failure.
+            Err(e) => {
+                let explained = |e: &FetchError| {
+                    matches!(
+                        e,
+                        FetchError::Status {
+                            detail: Some(_),
+                            ..
+                        }
+                    )
+                };
+                if !last_err.as_ref().is_some_and(explained) || explained(&e) {
+                    last_err = Some(e);
+                }
+            }
         }
     }
     Err(match (last_err, &resolved.route) {
-        (Some(e), Some(r)) => {
-            SourceError::Rsshub(sites::rsshub_failure(r, &rsshub.url, &e.to_string()))
-        }
+        (Some(e), Some(r)) => SourceError::Rsshub(sites::rsshub_failure(r, &rsshub.url, &e)),
         (Some(e), None) => SourceError::Fetch(e),
         (None, _) => SourceError::InvalidInput("nothing to fetch".into()),
     })

@@ -13,6 +13,7 @@ use lumen_core::{
     RsshubSettings, SourceError, ViewType, discover_input,
     opml::{self, OpmlDoc, OpmlFeed, OpmlLayout, OpmlNode},
     resolve_input, rsshub,
+    sites::RsshubFailureKind,
 };
 use lumen_store::{Folder, NewSubscription, StoreError, Subscription};
 use serde::{Deserialize, Serialize};
@@ -75,6 +76,17 @@ pub(crate) fn source_error(e: SourceError) -> ApiError {
             "not_a_feed",
             format!("that isn't a feed: {e}"),
         ),
+        // The message is RSSHub's short explanation; clients put it in
+        // their own sentence for the code (the full English one is logged).
+        SourceError::Rsshub(f) => {
+            tracing::debug!(kind = ?f.kind, "{}", f.message);
+            let code = match f.kind {
+                RsshubFailureKind::NotFound => "rsshub_not_found",
+                RsshubFailureKind::NeedsSetup => "rsshub_needs_setup",
+                RsshubFailureKind::Unavailable => "rsshub_failed",
+            };
+            ApiError::new(StatusCode::UNPROCESSABLE_ENTITY, code, f.detail)
+        }
         other => ApiError::invalid(other.to_string()),
     }
 }

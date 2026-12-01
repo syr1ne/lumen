@@ -28,6 +28,8 @@ pub const DEFAULT_USER_AGENT: &str = concat!(
 
 /// Feeds and pages larger than this are rejected.
 pub const MAX_BODY_BYTES: usize = 25 * 1024 * 1024;
+/// How much of an error page is read for its explanation.
+const ERROR_PAGE_BYTES: usize = 64 * 1024;
 
 /// Redirect hops followed before giving up.
 pub const MAX_REDIRECTS: usize = 8;
@@ -78,12 +80,15 @@ pub struct Validators {
 #[derive(Debug, Clone, thiserror::Error)]
 pub enum FetchError {
     /// Non-success status. `retry_after` is in seconds (from `Retry-After`).
-    #[error("HTTP {status}")]
+    #[error("HTTP {status}{}", detail.as_ref().map(|d| format!(": {d}")).unwrap_or_default())]
     Status {
         /// The status the server answered with.
         status: StatusCode,
         /// Seconds the server asked us to wait, if it said.
         retry_after: Option<i64>,
+        /// What the server said went wrong, when it explains in a form
+        /// Lumen knows (RSSHub's error page: [`crate::rsshub::error_message`]).
+        detail: Option<String>,
     },
     /// More than [`MAX_REDIRECTS`] hops.
     #[error("too many redirects")]
@@ -295,6 +300,7 @@ impl Fetcher {
             FetchOutcome::NotModified { .. } => Err(FetchError::Status {
                 status: StatusCode::NOT_MODIFIED,
                 retry_after: None,
+                detail: None,
             }),
         }
     }
@@ -321,6 +327,7 @@ impl Fetcher {
             FetchOutcome::NotModified { .. } => Err(FetchError::Status {
                 status: StatusCode::NOT_MODIFIED,
                 retry_after: None,
+                detail: None,
             }),
         }
     }
@@ -412,9 +419,17 @@ impl Fetcher {
                 .get(header::RETRY_AFTER)
                 .and_then(|v| v.to_str().ok())
                 .and_then(parse_retry_after);
+            // The start of the error page, for its explanation (RSSHub
+            // says which account or route wasn't found). Never fails the
+            // fetch more than the status already has.
+            let detail = read_body(resp, ERROR_PAGE_BYTES, true)
+                .await
+                .ok()
+                .and_then(|body| crate::rsshub::error_message(&body));
             return Err(FetchError::Status {
                 status,
                 retry_after,
+                detail,
             });
         }
         let final_url = resp.url().to_string();

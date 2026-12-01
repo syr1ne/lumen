@@ -24,10 +24,22 @@ const BY_CODE: Record<string, Key> = {
   internal: "error.internal",
 };
 
+/**
+ * Codes whose message is a short explanation from elsewhere (RSSHub's own
+ * words: "Instagram user @x not found"), put inside a translated sentence.
+ */
+const WITH_DETAIL: Record<string, Key> = {
+  rsshub_not_found: "error.rsshub_not_found",
+  rsshub_needs_setup: "error.rsshub_needs_setup",
+  rsshub_failed: "error.rsshub_failed",
+};
+
 export function errorText(e: unknown): string {
   if (e instanceof ApiError) {
     const key = BY_CODE[e.code];
     if (key) return t(key);
+    const withDetail = WITH_DETAIL[e.code];
+    if (withDetail) return t(withDetail, { detail: e.message || e.code });
     // Validation messages (422) are specific; the detail is the server's
     // (English) text inside a translated sentence.
     if (e.status === 422 && e.message) return t("error.invalid", { detail: e.message });

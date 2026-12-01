@@ -9,6 +9,8 @@
 
 use url::Url;
 
+use crate::fetch::FetchError;
+
 /// What a site address maps to.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SiteFeed {
@@ -61,21 +63,107 @@ pub fn route_site(route: &str) -> Option<(&'static str, bool)> {
         })
 }
 
-/// The message shown when RSSHub can't serve a route.
-pub fn rsshub_failure(route: &str, instance: &str, error: &str) -> String {
-    match route_site(route) {
-        Some((site, true)) => format!(
+/// Why RSSHub couldn't serve a route.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RsshubFailureKind {
+    /// The account, channel or route doesn't exist (RSSHub's
+    /// `NotFoundError`, or the site answered 404 to RSSHub).
+    NotFound,
+    /// The instance isn't set up for this route (no credentials for the
+    /// site, `ConfigNotFoundError`).
+    NeedsSetup,
+    /// Anything else: the site refused or failed, RSSHub is down or slow.
+    Unavailable,
+}
+
+/// RSSHub couldn't serve a route: what kind of failure, RSSHub's own short
+/// explanation, and a full sentence for logs and API clients.
+#[derive(Debug, Clone)]
+pub struct RsshubFailure {
+    /// What kind of failure.
+    pub kind: RsshubFailureKind,
+    /// What went wrong, briefly: RSSHub's words when it gave them
+    /// (`Instagram user @x not found`), else the HTTP error.
+    pub detail: String,
+    /// The whole explanation, with what to do.
+    pub message: String,
+}
+
+impl std::fmt::Display for RsshubFailure {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.message)
+    }
+}
+
+/// RSSHub's explanation without its error class (`NotFoundError: `) and,
+/// when it says more, without its stock "route does not exist" sentence.
+fn tidy_detail(detail: &str) -> String {
+    let detail = match detail.split_once(": ") {
+        Some((class, rest)) if class.ends_with("Error") && !class.contains(' ') => rest,
+        _ => detail,
+    };
+    let stock = "The route does not exist or has been deleted.";
+    match detail.strip_suffix(stock).map(str::trim_end) {
+        Some(before) if !before.is_empty() => before.trim_end_matches('.').to_string(),
+        _ => detail.to_string(),
+    }
+}
+
+/// Explains why RSSHub couldn't serve `route` from `instance`.
+pub fn rsshub_failure(route: &str, instance: &str, error: &FetchError) -> RsshubFailure {
+    let (status, said) = match error {
+        FetchError::Status { status, detail, .. } => (Some(status.as_u16()), detail.as_deref()),
+        _ => (None, None),
+    };
+    let site = route_site(route);
+    let needs_login = site.is_some_and(|(_, login)| login);
+    let said_ = said.unwrap_or("");
+    // RSSHub answers 503 when the site it asked answered 404.
+    let site_404 =
+        said_.contains("status code 404") || said_.ends_with(": 404") || said_.contains(": 404 ");
+    let kind = if said_.starts_with("ConfigNotFoundError") {
+        RsshubFailureKind::NeedsSetup
+    } else if said_.starts_with("NotFoundError") || site_404 {
+        RsshubFailureKind::NotFound
+    } else if needs_login && said.is_none() && matches!(status, Some(401 | 403 | 404)) {
+        // The public instance refuses these sites without explaining.
+        RsshubFailureKind::NeedsSetup
+    } else if status == Some(404) {
+        RsshubFailureKind::NotFound
+    } else {
+        RsshubFailureKind::Unavailable
+    };
+    let detail = said.map_or_else(|| error.to_string(), tidy_detail);
+    let message = match (kind, site) {
+        (RsshubFailureKind::NotFound, _) => format!(
+            "RSSHub ({instance}) couldn't find this ({detail}). Check the username, channel or \
+             address and try again."
+        ),
+        (RsshubFailureKind::NeedsSetup, Some((site, true))) => format!(
             "{site} has no RSS feed of its own, so Lumen asked RSSHub ({instance}), which \
-             refused ({error}). {site} feeds need an RSSHub instance with {site} credentials \
+             refused ({detail}). {site} feeds need an RSSHub instance with {site} credentials \
              set up; the public instance doesn't serve them. Add your own instance under \
              Settings › Feeds › RSSHub instance."
         ),
-        Some((site, false)) => format!(
-            "{site} has no RSS feed of its own, and RSSHub ({instance}) couldn't provide one \
-             ({error}). Try again later, or use another instance under Settings › Feeds › \
-             RSSHub instance."
+        (RsshubFailureKind::NeedsSetup, _) => format!(
+            "RSSHub ({instance}) isn't set up for this route ({detail}). The route's page in \
+             RSSHub's documentation lists what the instance needs."
         ),
-        None => format!("RSSHub ({instance}) couldn't provide this feed ({error})."),
+        (RsshubFailureKind::Unavailable, Some((site, _))) => format!(
+            "{site} has no RSS feed of its own, and RSSHub ({instance}) couldn't provide one \
+             ({detail}). Check the username or address; if it is right, the site may be \
+             refusing RSSHub: try again later, or use another instance under Settings › Feeds \
+             › RSSHub instance."
+        ),
+        (RsshubFailureKind::Unavailable, None) => format!(
+            "RSSHub ({instance}) couldn't provide this feed ({detail}). Check the address; if \
+             it is right, try again later."
+        ),
+    };
+    RsshubFailure {
+        kind,
+        detail,
+        message,
     }
 }
 
@@ -346,15 +434,81 @@ mod tests {
 
     #[test]
     fn explains_rsshub_failures() {
-        let m = rsshub_failure(
-            "twitter/user/nasa",
-            "https://rsshub.app",
-            "HTTP 404 Not Found",
+        use reqwest::StatusCode;
+        let status = |code: u16, detail: Option<&str>| FetchError::Status {
+            status: StatusCode::from_u16(code).unwrap(),
+            retry_after: None,
+            detail: detail.map(String::from),
+        };
+        let hub = "https://rsshub.app";
+        // The public instance refuses X without saying why: credentials.
+        let f = rsshub_failure("twitter/user/nasa", hub, &status(404, None));
+        assert_eq!(f.kind, RsshubFailureKind::NeedsSetup);
+        assert!(f.message.contains("X credentials"), "{f}");
+        assert!(f.message.contains(hub));
+        // An account that doesn't exist, as RSSHub says it.
+        let f = rsshub_failure(
+            "instagram/user/nobody",
+            hub,
+            &status(
+                404,
+                Some(
+                    "NotFoundError: Instagram user @nobody not found. The route does not exist or has been deleted.",
+                ),
+            ),
         );
-        assert!(m.contains("X credentials"), "{m}");
-        assert!(m.contains("https://rsshub.app"));
-        let m = rsshub_failure("threads/zuck", "https://rsshub.app", "HTTP 503");
-        assert!(m.contains("Threads") && !m.contains("credentials"), "{m}");
+        assert_eq!(f.kind, RsshubFailureKind::NotFound);
+        assert_eq!(f.detail, "Instagram user @nobody not found");
+        assert!(!f.message.contains("credentials"), "{f}");
+        // The site answered RSSHub 404 (RSSHub says 503).
+        for said in [
+            "FetchError: [GET] \"https://api.github.com\": 404",
+            "Error: Request to https://www.youtube.com/youtubei/v1/x failed with status code 404",
+        ] {
+            let f = rsshub_failure("github/repos/nobody", hub, &status(503, Some(said)));
+            assert_eq!(f.kind, RsshubFailureKind::NotFound, "{said}");
+        }
+        // A route RSSHub doesn't have.
+        let f = rsshub_failure(
+            "nosuch/route",
+            hub,
+            &status(
+                404,
+                Some("NotFoundError: The route does not exist or has been deleted."),
+            ),
+        );
+        assert_eq!(f.kind, RsshubFailureKind::NotFound);
+        assert_eq!(f.detail, "The route does not exist or has been deleted.");
+        // The instance lacks a site's configuration.
+        let f = rsshub_failure(
+            "spotify/playlist/x",
+            hub,
+            &status(
+                503,
+                Some(
+                    "ConfigNotFoundError: Spotify RSS is disabled due to the lack of relevant config",
+                ),
+            ),
+        );
+        assert_eq!(f.kind, RsshubFailureKind::NeedsSetup);
+        // Anything else: try again later.
+        let f = rsshub_failure(
+            "threads/zuck",
+            hub,
+            &status(503, Some("Error: Failed to fetch thread data")),
+        );
+        assert_eq!(f.kind, RsshubFailureKind::Unavailable);
+        assert!(
+            f.message.contains("Threads") && !f.message.contains("credentials"),
+            "{f}"
+        );
+        assert_eq!(f.detail, "Failed to fetch thread data");
+        let f = rsshub_failure(
+            "threads/zuck",
+            hub,
+            &FetchError::Request("timed out".into()),
+        );
+        assert_eq!(f.kind, RsshubFailureKind::Unavailable);
         assert_eq!(route_site("instagram/user/x"), Some(("Instagram", true)));
         assert_eq!(route_site("github/repos/x"), None);
     }
