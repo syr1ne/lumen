@@ -45,6 +45,7 @@ import { ensurePlayback, playbackOf } from "../media/playback";
 import { episode, playFromList, playing } from "../media/player";
 import { columnWidth } from "./display";
 import { EntryActions } from "./EntryActions";
+import { rowSummary } from "./summary";
 import { startMarquee, stopMarquee, tiltHandlers } from "./tilt";
 
 /** Feed id → its picture, once per loaded library (not a search per card). */
@@ -235,7 +236,7 @@ function Row(props: CardProps & { audio?: boolean; compact?: boolean }) {
             <Show when={!props.titleOnly && props.entry.summary}>
               {(summary) => (
                 <span class="entry-summary">
-                  <Spot text={summary()} />
+                  <Spot text={rowSummary(summary())} />
                 </span>
               )}
             </Show>

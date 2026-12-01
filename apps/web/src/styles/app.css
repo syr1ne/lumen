@@ -1098,6 +1098,12 @@ kbd {
 .entry-row:not(.unread) .entry-summary {
   color: var(--faint);
 }
+/* Phones: one line of summary, so rows are shorter (measure.ts PHONE_LIST_ROW). */
+@media (max-width: 700px) {
+  .entry-summary {
+    -webkit-line-clamp: 1;
+  }
+}
 .entry-thumb {
   flex: none;
   width: 64px;

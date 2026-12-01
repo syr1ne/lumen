@@ -71,7 +71,15 @@ import { type CardLayout, EntryCard } from "./Cards";
 import { setColumnWidth, toggleOrder } from "./display";
 import { type EntryMenuContext, entryMenu } from "./entryMenu";
 import { entriesToMark, newCount, type Placed, sameDay, type TimelineItem, timelineItems } from "./grouping";
-import { AUDIO_ROW, fixedSizeLayout, HEADER_ROW, LIST_ROW, rowMeasurer, VIDEO_LIST_ROW } from "./measure";
+import {
+  AUDIO_ROW,
+  fixedSizeLayout,
+  HEADER_ROW,
+  LIST_ROW,
+  PHONE_LIST_ROW,
+  rowMeasurer,
+  VIDEO_LIST_ROW,
+} from "./measure";
 
 // First-run hints: only new accounts see them.
 const WelcomePanel = lazy(() => import("../layout/Welcome").then((m) => ({ default: m.WelcomePanel })));
@@ -202,7 +210,7 @@ export function Timeline(props: {
       case "notifications":
         return 56;
       default:
-        return shortRows() ? VIDEO_LIST_ROW : LIST_ROW;
+        return shortRows() ? VIDEO_LIST_ROW : isPhone() ? PHONE_LIST_ROW : LIST_ROW;
     }
   };
   /** The layout toggle: what a click switches to. */
