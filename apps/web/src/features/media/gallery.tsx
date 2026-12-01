@@ -92,6 +92,8 @@ let listEntries: () => readonly EntrySummary[] = () => [];
 export function setLightboxList(fn: () => readonly EntrySummary[]): void {
   listEntries = fn;
 }
+/** The list on screen, in order (the phone reader's Previous / Next). */
+export const listOnScreen = (): readonly EntrySummary[] => listEntries();
 
 /** A slide's entry as the list on screen has it (its star and read-later state follow changes). */
 export function slideEntry(id: number | undefined): EntrySummary | undefined {

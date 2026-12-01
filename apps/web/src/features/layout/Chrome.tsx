@@ -13,6 +13,7 @@ import { showUnreadCounts } from "../../lib/prefs";
 import type { Command } from "../commands/commands";
 import { hiddenUnlocked } from "../hidden/lock";
 import { allUnread, hiddenLibrary } from "../library/tree";
+import { ReadingBar } from "../reader/ReadingBar";
 import { CATEGORY_ICONS, CATEGORY_KEYS, type Tab, visibleCategories } from "./categories";
 import { tabTarget } from "./memory";
 import { collectionOf, type ReaderState } from "./state";
@@ -241,25 +242,9 @@ export function AskAi(props: { short?: boolean }) {
  * the entry's actions instead.
  */
 export function BottomBar(props: { state: ReaderState; commands: Accessor<Command[]> }) {
-  const run = (id: string) =>
-    props
-      .commands()
-      .find((c) => c.id === id)
-      ?.run();
-  const Cell = (p: { icon: IconName; label: string; id?: string; onClick?: () => void }) => (
-    <button type="button" class="cell" onClick={() => (p.onClick ? p.onClick() : p.id && run(p.id))}>
-      <Icon name={p.icon} size={18} />
-      <span>{p.label}</span>
-    </button>
-  );
   return (
     <Show when={props.state.selectedId() !== undefined} fallback={<PhoneTabs state={props.state} />}>
-      <nav class="bottom-bar" aria-label={t("layout.actions")}>
-        <Cell icon="back" label={t("action.back")} onClick={() => props.state.close()} />
-        <Cell icon="check" label={t("entry.read_short")} id="entry.read" />
-        <Cell icon="star" label={t("entry.star")} id="entry.star" />
-        <Cell icon="external" label={t("entry.open_short")} id="entry.browser" />
-      </nav>
+      <ReadingBar state={props.state} commands={props.commands} />
     </Show>
   );
 }

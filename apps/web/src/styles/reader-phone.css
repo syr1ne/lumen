@@ -1,0 +1,79 @@
+/* Phones (the 700px layout): no controls on top. The reader's actions are
+   in one bar along the bottom (features/reader/ReadingBar.tsx), with Back
+   and the most used in the thumb's corner: bottom right when the layout's
+   side is right, bottom left when it's left. Larger screens are untouched. */
+
+.read-progress {
+  display: none;
+}
+
+@media (max-width: 700px) {
+  /* The toolbar's actions are in the bottom bar and its More sheet. */
+  .reader > .reader-tools {
+    display: none;
+  }
+  /* The article slides with a swipe (Reader.tsx); nothing spills sideways. */
+  .reader-layout > .reader {
+    position: relative;
+    overflow: clip;
+  }
+
+  /* How far it's read: a hairline along the top, filled in the accent. */
+  .read-progress {
+    display: block;
+    position: absolute;
+    inset: 0 0 auto;
+    z-index: 3;
+    height: 2px;
+    background: var(--line);
+    pointer-events: none;
+  }
+  .read-progress > span {
+    display: block;
+    height: 100%;
+    background: var(--accent);
+    transform-origin: left;
+    transition: transform var(--fast) linear;
+  }
+  :root[dir="rtl"] .read-progress > span {
+    transform-origin: right;
+  }
+
+  /* The bar: the first cell (Back) in the corner on the layout's side;
+     app.css mirrors .bottom-bar with [data-side]. It slides down out of the
+     way while scrolling down, and the article takes its room. */
+  .reader-layout > .reading-bar {
+    --reading-bar: 56px;
+    transition:
+      margin-bottom var(--fast) var(--ease),
+      transform var(--fast) var(--ease),
+      visibility 0s;
+  }
+  .reader-layout > .reading-bar .cell {
+    min-height: var(--reading-bar);
+    gap: 5px;
+    color: var(--muted);
+    font: 500 9px / 1 var(--mono);
+    letter-spacing: 0.1em;
+    text-transform: uppercase;
+  }
+  .reader-layout > .reading-bar .cell[aria-pressed="true"] {
+    color: var(--accent);
+  }
+  .reader-layout > .reading-bar .cell:active {
+    background: var(--hover);
+  }
+  .reader-layout > .reading-bar[data-hidden] {
+    margin-bottom: calc(-1px - var(--reading-bar) - env(safe-area-inset-bottom));
+    transform: translateY(100%);
+    visibility: hidden;
+    transition:
+      margin-bottom var(--fast) var(--ease),
+      transform var(--fast) var(--ease),
+      visibility 0s linear var(--fast);
+  }
+  /* With the bar away, the player keeps clear of the home indicator. */
+  .reader-layout:has(> .reading-bar[data-hidden]) > .player-bar {
+    padding-bottom: env(safe-area-inset-bottom);
+  }
+}

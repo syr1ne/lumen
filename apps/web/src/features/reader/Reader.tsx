@@ -1,5 +1,16 @@
 import { createQuery, useQueryClient } from "@tanstack/solid-query";
-import { createEffect, createMemo, createSignal, For, type JSX, Match, on, Show, Switch } from "solid-js";
+import {
+  createEffect,
+  createMemo,
+  createSignal,
+  For,
+  type JSX,
+  Match,
+  on,
+  onCleanup,
+  Show,
+  Switch,
+} from "solid-js";
 import { api, unwrap } from "../../api/client";
 import { fetchEntry, keys, setEntryState, toggleEntryFlag } from "../../api/queries";
 import { FormStatus } from "../../components/FormStatus";
@@ -13,7 +24,7 @@ import { boxyWave, isWaving, WAVES, waveEnabled, waveTrigger } from "../../lib/b
 import { createPresence } from "../../lib/boxyWave/solid";
 import { errorText } from "../../lib/errors";
 import { safeUrl, textParagraph } from "../../lib/html";
-import { autoHideToolbar, inlineStyles, markReadOnOpen } from "../../lib/prefs";
+import { autoHideToolbar, inlineStyles, isPhone, markReadOnOpen } from "../../lib/prefs";
 import { provideCommand } from "../commands/handlers";
 import { AskAi } from "../layout/Chrome";
 import type { ReaderState } from "../layout/state";
@@ -26,6 +37,18 @@ import { type Heading, TOC_MIN } from "./extras";
 import FindBar from "./FindBar";
 import { createFullText } from "./fullText";
 import { guardLink } from "./links";
+import {
+  barAfterScroll,
+  EDGE,
+  inSideScroller,
+  progressOf,
+  readProgress,
+  SWIPE_COMMIT,
+  setReaderInfo,
+  setReadingBarHidden,
+  setReadProgress,
+  swipeAxis,
+} from "./phone";
 import { READER_TOOLS, shownTools } from "./tools";
 
 const WIDE = new Set(READER_TOOLS.filter((x) => x.wide).map((x) => x.id));
@@ -95,6 +118,8 @@ export function Reader(props: { state: ReaderState; step: (delta: number) => voi
       () => {
         setTocOpen(false);
         setBarHidden(false);
+        setReadingBarHidden(false);
+        setReadProgress(0);
       },
     ),
   );
@@ -203,10 +228,28 @@ export function Reader(props: { state: ReaderState; step: (delta: number) => voi
     }),
   );
 
+  // Phones: the More sheet shows these (the bottom bar is outside the reader).
+  createEffect(() => setReaderInfo({ full: showFull(), hasToc: headings().length >= TOC_MIN }));
+  onCleanup(() => setReadingBarHidden(false));
+
   // Auto-hide (a setting): the toolbar slides away while scrolling down.
+  // Phones: always the bottom bar, which comes back at the end; and the
+  // progress line follows.
   let lastTop = 0;
   const onScroll = (e: Event) => {
-    const top = (e.currentTarget as HTMLElement).scrollTop;
+    const el = e.currentTarget as HTMLElement;
+    const top = el.scrollTop;
+    if (isPhone()) {
+      setReadProgress(progressOf(top, el.scrollHeight, el.clientHeight));
+      const hide = findOpen()
+        ? false
+        : barAfterScroll({ top, last: lastTop, height: el.scrollHeight, view: el.clientHeight });
+      if (hide !== undefined) {
+        setReadingBarHidden(hide);
+        lastTop = top;
+      }
+      return;
+    }
     if (!autoHideToolbar() || findOpen()) {
       if (barHidden()) setBarHidden(false);
       lastTop = top;
@@ -218,6 +261,94 @@ export function Reader(props: { state: ReaderState; step: (delta: number) => voi
     }
   };
 
+  // Phones: a swipe to the right goes back to the list (from the screen's
+  // edge, or anywhere when clearly sideways); to the left, on to the next
+  // entry. The article follows the finger and springs back short of
+  // SWIPE_COMMIT. What scrolls sideways (code, tables) keeps its own swipes.
+  createEffect(() => {
+    const el = scroller();
+    if (!el) return;
+    let start: { x: number; y: number; edge: boolean; side: boolean } | undefined;
+    let axis: "x" | "y" | undefined;
+    let sign = 0;
+    let dx = 0;
+    const settle = (animate: boolean) => {
+      el.style.transition = animate
+        ? "transform var(--fast) var(--ease), opacity var(--fast) var(--ease)"
+        : "";
+      el.style.transform = "";
+      el.style.opacity = "";
+    };
+    const down = (e: TouchEvent) => {
+      start = undefined;
+      const touch = e.touches[0];
+      if (!isPhone() || e.touches.length !== 1 || !touch) return;
+      // Selecting text or zoomed in: the finger has other work.
+      if (!(getSelection()?.isCollapsed ?? true) || (visualViewport?.scale ?? 1) > 1.01) return;
+      start = {
+        x: touch.clientX,
+        y: touch.clientY,
+        edge: touch.clientX < EDGE,
+        side: inSideScroller(e.target, el),
+      };
+      axis = undefined;
+      dx = 0;
+    };
+    const move = (e: TouchEvent) => {
+      const touch = e.touches[0];
+      if (!start || !touch) return;
+      if (e.touches.length !== 1) {
+        start = undefined;
+        settle(true);
+        return;
+      }
+      const x = touch.clientX - start.x;
+      if (!axis) {
+        axis = swipeAxis(x, touch.clientY - start.y);
+        if (!axis) return;
+        // On a sideways scroller only the edge's swipe back counts.
+        if (axis === "y" || (start.side && !(start.edge && x > 0))) {
+          start = undefined;
+          return;
+        }
+        sign = Math.sign(x);
+      }
+      // Only the way it started: turning back undoes it.
+      dx = sign > 0 ? Math.max(0, x) : Math.min(0, x);
+      if (e.cancelable) e.preventDefault();
+      el.style.transition = "none";
+      el.style.transform = `translateX(${Math.round(dx * 0.7)}px)`;
+      el.style.opacity = String(1 - Math.min(0.5, Math.abs(dx) / 500));
+    };
+    const up = () => {
+      const swiped = start && axis === "x";
+      start = undefined;
+      if (!swiped) return;
+      if (dx >= SWIPE_COMMIT) {
+        settle(false);
+        props.state.close();
+      } else if (dx <= -SWIPE_COMMIT) {
+        settle(true);
+        props.step(1);
+      } else settle(true);
+    };
+    const cancel = () => {
+      if (start && axis === "x") settle(true);
+      start = undefined;
+    };
+    el.addEventListener("touchstart", down, { passive: true });
+    el.addEventListener("touchmove", move, { passive: false });
+    el.addEventListener("touchend", up);
+    el.addEventListener("touchcancel", cancel);
+    onCleanup(() => {
+      el.removeEventListener("touchstart", down);
+      el.removeEventListener("touchmove", move);
+      el.removeEventListener("touchend", up);
+      el.removeEventListener("touchcancel", cancel);
+      settle(false);
+    });
+  });
+
   return (
     <section class="reader" aria-label={t("reader.label")} data-bar-hidden={barHidden() ? "" : undefined}>
       <Show
@@ -228,6 +359,10 @@ export function Reader(props: { state: ReaderState; step: (delta: number) => voi
           </div>
         }
       >
+        {/* Phones: how far it's read, a thin line along the top (the toolbar is gone). */}
+        <div class="read-progress" aria-hidden="true">
+          <span style={{ transform: `scaleX(${readProgress()})` }} />
+        </div>
         <header class="pane-head reader-tools" ref={scrollHints}>
           <ScrollHint side="start" />
           <button
