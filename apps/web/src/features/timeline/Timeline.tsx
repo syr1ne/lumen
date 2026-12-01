@@ -444,9 +444,10 @@ export function Timeline(props: {
                 })
             : scopeTitle(scope(), library.data)}
         </h1>
+        {/* Search and Mark all read: on phones the bottom bar holds both. */}
         <button
           type="button"
-          class="icon-button"
+          class="icon-button not-narrow"
           aria-label={t("timeline.search")}
           aria-pressed={searchOpen() || !!props.state.query()}
           onClick={() => setSearchOpen(!searchOpen())}
@@ -509,7 +510,7 @@ export function Timeline(props: {
           </button>
           <button
             type="button"
-            class="icon-button"
+            class="icon-button not-narrow"
             aria-label={t("action.mark_all_read")}
             onClick={() => void markAllRead()}
           >

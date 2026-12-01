@@ -1394,6 +1394,9 @@ kbd {
   max-width: 720px;
   margin: 0 auto;
   display: grid;
+  /* One track that may shrink below its content's widest line (the About
+     link cells): an implicit auto track grew past a phone's width. */
+  grid-template-columns: minmax(0, 1fr);
   gap: 28px;
 }
 .settings-column > .settings-section {

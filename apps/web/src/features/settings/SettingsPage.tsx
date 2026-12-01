@@ -54,6 +54,20 @@ export function SettingsPage() {
   const tabs = () => TABS.filter((x) => (!x.admin || user().is_admin) && (!x.desktop || isDesktop()));
   let content: HTMLDivElement | undefined;
   let input: HTMLInputElement | undefined;
+  let nav: HTMLElement | undefined;
+  // On phones the tabs are one row that scrolls sideways: bring the open one
+  // into view (centred), so a tab opened from a link or a search isn't off
+  // the edge. The row doesn't scroll on wider screens, so this does nothing.
+  createEffect(
+    on(tab, (id) => {
+      // By its address: the router marks the Back link (to "/") active too.
+      const item = nav?.querySelector<HTMLElement>(`a[href="/settings/${id}"]`);
+      if (!nav || !item || nav.scrollWidth <= nav.clientWidth) return;
+      const box = nav.getBoundingClientRect();
+      const at = item.getBoundingClientRect();
+      nav.scrollLeft += at.left - box.left - (box.width - at.width) / 2;
+    }),
+  );
   // Another section: the old one leaves as ash while the new one settles in
   // (once a lazily loaded one has arrived). Before the page changes.
   createComputed(
@@ -123,7 +137,7 @@ export function SettingsPage() {
   onCleanup(() => document.removeEventListener("keydown", onKey));
   return (
     <div class="settings-page">
-      <nav class="settings-nav" aria-label={t("nav.settings")}>
+      <nav ref={nav} class="settings-nav" aria-label={t("nav.settings")}>
         <A href="/" class="nav-item">
           <Icon name="back" />
           <span class="nav-label">{t("settings.back")}</span>

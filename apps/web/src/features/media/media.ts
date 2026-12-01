@@ -53,8 +53,18 @@ export function readerGallery(e: Pick<EntrySummary, "media">, bodyHtml: string, 
   const images = imagesOf(e);
   if (pictures) return images;
   return images.filter(
-    (m) => !bodyHtml.includes(m.url) && !(m.preview_url && bodyHtml.includes(m.preview_url)),
+    (m) => !inBody(bodyHtml, m.url) && !(m.preview_url && inBody(bodyHtml, m.preview_url)),
   );
+}
+
+/**
+ * Whether the text already shows a picture. By its address without the
+ * query: the HTML writes `&` as `&amp;`, and feeds often add size or
+ * quality parameters to the same picture (The Verge does both).
+ */
+function inBody(bodyHtml: string, url: string): boolean {
+  const bare = url.split(/[?#]/, 1)[0] ?? url;
+  return bodyHtml.includes(bare.length > 12 ? bare : url);
 }
 
 /** How long an entry's video is, when the feed says (seconds). */

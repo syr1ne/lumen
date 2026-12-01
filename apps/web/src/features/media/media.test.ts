@@ -320,6 +320,17 @@ describe("readerGallery", () => {
       "https://i.example/a.jpg",
     ]);
   });
+  it("knows a picture in the text by its address without the query", () => {
+    const verge = {
+      media: [{ kind: "image", url: "https://i.example/car.jpg?quality=90&strip=all" }],
+    } as unknown as Parameters<typeof readerGallery>[0];
+    // The HTML escapes `&`, and the text may ask for another size.
+    expect(
+      readerGallery(verge, '<img src="https://i.example/car.jpg?quality=90&amp;strip=all">', false),
+    ).toEqual([]);
+    expect(readerGallery(verge, '<img src="https://i.example/car.jpg?w=1200">', false)).toEqual([]);
+    expect(readerGallery(verge, '<img src="https://i.example/other.jpg">', false)).toHaveLength(1);
+  });
   it("shows every picture of a Pictures entry", () => {
     expect(readerGallery(e, '<img src="https://i.example/a.jpg">', true)).toHaveLength(2);
   });
