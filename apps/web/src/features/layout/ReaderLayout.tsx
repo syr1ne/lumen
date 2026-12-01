@@ -1,4 +1,5 @@
 import { useNavigate } from "@solidjs/router";
+import { useQueryClient } from "@tanstack/solid-query";
 import {
   createComputed,
   createEffect,
@@ -30,6 +31,7 @@ import { Reader } from "../reader/Reader";
 import { Timeline } from "../timeline/Timeline";
 import { BottomBar, BrandCell, TabStrip } from "./Chrome";
 import { FirstRun } from "./FirstRun";
+import { installIntentPrefetch } from "./prefetch";
 import { Reconnecting } from "./Reconnecting";
 import { listWidth, Resizer, setListWidth, setSidebarWidth, sidebarWidth } from "./Resizer";
 import { isHiddenScope, isWideScope, useReaderState } from "./state";
@@ -148,6 +150,11 @@ export function ReaderLayout() {
   // between them, the one going leaves as ash while the other comes in. Not
   // in Social, Pictures and Videos, which open entries over the list.
   let root: HTMLDivElement | undefined;
+  // Lists and entries fetched ahead on hover, focus or press (prefetch.ts).
+  const qc = useQueryClient();
+  onMount(() => {
+    if (root) onCleanup(installIntentPrefetch(root, { qc, library: () => library.data }));
+  });
   const reading = createMemo(() => state.selectedId() !== undefined);
   const paneOf = (name: "timeline" | "reader") =>
     root?.querySelector<HTMLElement>(`:scope > .${name}`) ?? undefined;

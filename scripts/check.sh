@@ -95,7 +95,7 @@ check_e2e() {
   cd "$ROOT/apps/web"
   pnpm install --frozen-lockfile
   pnpm build
-  pnpm exec playwright install chromium
+  pnpm exec playwright install chromium webkit
   local url port log
   start_postgres
   url=$PG_URL

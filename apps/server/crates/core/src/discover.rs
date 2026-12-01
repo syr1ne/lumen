@@ -107,11 +107,7 @@ pub fn normalize_input(input: &str) -> Result<Url, DiscoverError> {
         .strip_prefix("feed:")
         .map(|r| r.trim_start_matches("//"))
         .unwrap_or(s);
-    let with_scheme = if s.contains("://") {
-        s.to_string()
-    } else {
-        format!("https://{s}")
-    };
+    let with_scheme = assume_https(s);
     let u = Url::parse(&with_scheme)
         .map_err(|e| DiscoverError::InvalidInput(format!("that isn't a valid address ({e})")))?;
     if !matches!(u.scheme(), "http" | "https") {
@@ -177,6 +173,15 @@ async fn probe_common_paths(fetcher: &Fetcher, base: &Url) -> Vec<Candidate> {
         }
     }
     out
+}
+
+/// An address someone typed, with `https://` added when it names no scheme.
+pub fn assume_https(input: &str) -> String {
+    if input.contains("://") {
+        input.to_owned()
+    } else {
+        format!("https://{input}")
+    }
 }
 
 #[cfg(test)]

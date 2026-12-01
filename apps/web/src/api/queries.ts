@@ -1,7 +1,12 @@
 // Server state, only through TanStack Query. Query keys live here so
 // invalidation (live events, mutations) stays in one place.
 
-import { createQuery, type InfiniteData, type QueryClient } from "@tanstack/solid-query";
+import {
+  createQuery,
+  type InfiniteData,
+  infiniteQueryOptions,
+  type QueryClient,
+} from "@tanstack/solid-query";
 import { toast } from "../components/Toasts";
 import { hiddenUnlocked, noteHiddenLocked } from "../features/hidden/lock";
 import { CATEGORY } from "../features/layout/categories";
@@ -169,6 +174,22 @@ async function fetchEntryPage(f: TimelineFilter, cursor: string | undefined): Pr
 export const fetchEntry = (id: number) =>
   unwrap(api.GET("/api/v1/entries/{id}", { params: { path: { id } } }));
 
+/**
+ * A list of entries, page by page: what the timeline shows and what a
+ * prefetch (features/layout/prefetch.ts) fills in ahead of a click. One
+ * definition, so both use the same key and the same pages.
+ */
+export const entriesQuery = (f: TimelineFilter) =>
+  infiniteQueryOptions({
+    queryKey: keys.entries(f),
+    queryFn: ({ pageParam }) => fetchEntries(f, pageParam),
+    initialPageParam: undefined as string | undefined,
+    getNextPageParam: (last: EntryPage) => last.next_cursor ?? undefined,
+  });
+
+/** One entry with its text: the reader, quick look and prefetches. */
+export const entryQuery = (id: number) => ({ queryKey: keys.entry(id), queryFn: () => fetchEntry(id) });
+
 /** Read / starred / read-later flags to set; missing ones stay as they are. */
 interface StatePatch {
   read?: boolean;
@@ -307,6 +328,10 @@ export async function setEntryState(
   if (ids.length === 0) return;
   noteOwnChanges(ids);
   patchEntriesInCache(qc, ids, patch);
+  // Lists not on screen (visited earlier, or fetched ahead on hover) may
+  // gain or lose these entries (Starred, Unread): they are fetched again
+  // when they next open. The list on screen keeps its rows.
+  void qc.invalidateQueries({ queryKey: keys.allEntries, type: "inactive", refetchType: "none" });
   try {
     // Saved on the device first, then sent (lib/offline/sync.ts): offline,
     // it waits and the change stays on screen.

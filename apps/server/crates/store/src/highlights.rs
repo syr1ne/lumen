@@ -144,20 +144,6 @@ pub struct HighlightQuery {
 const COLUMNS: &str = "h.id, h.entry_id, h.body, h.quote, h.prefix, h.suffix, h.start_offset,
     h.end_offset, h.color, h.note, h.created_at, h.updated_at";
 
-/// `%term%` for ILIKE, with the pattern characters escaped.
-fn like_pattern(term: &str) -> String {
-    let mut out = String::with_capacity(term.len() + 2);
-    out.push('%');
-    for c in term.chars() {
-        if matches!(c, '%' | '_' | '\\') {
-            out.push('\\');
-        }
-        out.push(c);
-    }
-    out.push('%');
-    out
-}
-
 /// Most words a search uses.
 const MAX_SEARCH_WORDS: usize = 8;
 
@@ -294,7 +280,7 @@ impl Store {
         }
         if let Some(search) = q.search.as_deref() {
             for word in search.split_whitespace().take(MAX_SEARCH_WORDS) {
-                let pattern = like_pattern(word);
+                let pattern = crate::entries::like_pattern(word);
                 qb.push(" AND (h.quote ILIKE ")
                     .push_bind(pattern.clone())
                     .push(" OR h.note ILIKE ")

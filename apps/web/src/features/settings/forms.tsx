@@ -3,9 +3,17 @@
 // cells, and a secret the server shows once sits in its own row with Copy.
 
 import { type JSX, Show } from "solid-js";
+import { ApiError } from "../../api/client";
 import { Icon } from "../../components/Icon";
-import { toast, toastError } from "../../components/Toasts";
 import { t } from "../../i18n";
+import { copyLink } from "../media/share";
+
+/** A wrong current password reads as such, not as "wrong email or password". */
+export function wrongPassword(e: unknown): unknown {
+  return e instanceof ApiError && e.code === "bad_credentials"
+    ? new ApiError(422, "wrong_password", t("account.wrong_password"))
+    : e;
+}
 
 /** One input with its name (and an optional hint) above it. */
 export function FieldCell(props: { label: string; hint?: string; children: JSX.Element }) {
@@ -26,16 +34,6 @@ export function FormActions(props: { children: JSX.Element }) {
   return <div class="form-actions">{props.children}</div>;
 }
 
-/** Copies text, saying whether it worked (the clipboard can refuse). */
-async function copyText(text: string): Promise<void> {
-  try {
-    await navigator.clipboard.writeText(text);
-    toast({ title: t("secret.copied") });
-  } catch (e) {
-    toastError(e);
-  }
-}
-
 /** A secret shown once (a token, a new password), with Copy. */
 export function OnceSecret(props: { label: string; value: string; onDone?: () => void }) {
   return (
@@ -43,7 +41,7 @@ export function OnceSecret(props: { label: string; value: string; onDone?: () =>
       <p class="label">{props.label}</p>
       <div class="once-secret-row">
         <code data-testid="once-secret">{props.value}</code>
-        <button type="button" class="cell" onClick={() => void copyText(props.value)}>
+        <button type="button" class="cell" onClick={() => void copyLink(props.value, t("secret.copied"))}>
           <Icon name="copy" size={16} /> {t("secret.copy")}
         </button>
         <Show when={props.onDone}>

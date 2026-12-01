@@ -22,4 +22,4 @@ pnpm e2e
 The tests expect an empty database (the first one creates the admin).
 The `webkit` project runs the specs for what showed only in WebKit (the
 desktop app); `pnpm e2e --project desktop` leaves it out.
-`web.yml` runs the same steps in CI.
+`scripts/check.sh e2e` runs the same steps (there is no hosted CI).

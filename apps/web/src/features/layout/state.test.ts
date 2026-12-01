@@ -13,6 +13,7 @@ import {
   isWideScope,
   listFilter,
   parseScope,
+  scopeForPath,
   scopeMarkRead,
   scopePath,
   scopeView,
@@ -274,5 +275,30 @@ describe("scopes and tabs", () => {
     expect(stepTab(["all", 2, 0], undefined, 1)).toBe("all");
     expect(tabPath("hidden")).toBe("/hidden");
     expect(tabPath(3)).toBe("/view/3");
+  });
+});
+
+describe("scopeForPath", () => {
+  it("reads a reader path as the router would", () => {
+    expect(scopeForPath("/")).toEqual({ kind: "all" });
+    expect(scopeForPath("/feed/12")).toEqual({ kind: "feed", feedId: 12 });
+    expect(scopeForPath("/folder/3")).toEqual({ kind: "folder", folderId: 3 });
+    expect(scopeForPath("/view/2")).toEqual({ kind: "view", view: 2 });
+    expect(scopeForPath("/view/2/starred")).toEqual({ kind: "starred", view: 2 });
+    expect(scopeForPath("/later")).toEqual({ kind: "later" });
+    expect(scopeForPath("/hidden/feed/4")).toEqual({ kind: "feed", feedId: 4, hidden: true });
+    expect(scopeForPath("/highlights")).toEqual({ kind: "highlights" });
+  });
+  it("leaves every other path alone", () => {
+    for (const path of [
+      "/settings",
+      "/settings/library",
+      "/feed",
+      "/feed/1/x",
+      "/signin",
+      "/view/2/nothing",
+    ]) {
+      expect(scopeForPath(path)).toBeUndefined();
+    }
   });
 });

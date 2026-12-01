@@ -2608,7 +2608,7 @@
         "tags": [
           "entries"
         ],
-        "summary": "Load an image through the server: for `http:` images on an `https:`\npage, and for people who don't want image hosts to see their address.\nSigned-in only; raster images only; at most 12 MB. With `w`, a resized\ncopy for grid tiles and cards, kept in the disk cache and cacheable for a\nyear. With `download`, the image comes as a file to save (the lightbox's\ndownload button).",
+        "summary": "Load an image through the server: for `http:` images on an `https:`\npage, and for people who don't want image hosts to see their address.\nSigned-in only; raster images only; at most 12 MB. With `w`, a resized\ncopy for grid tiles and cards (of originals up to 256 MB), kept in the\ndisk cache and cacheable for a year; one not made within 1.5 s is\nanswered with a transparent 1×1 PNG marked `X-Lumen-Pending` and\n`no-store` while it goes on being made (ask again shortly). With `download`, the image comes as a file to save (the lightbox's\ndownload button).",
         "operationId": "image",
         "parameters": [
           {

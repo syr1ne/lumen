@@ -18,10 +18,11 @@ import {
   setNewFolderOpen,
   setNewFolderParent,
 } from "../layout/ui";
+import { copyLink } from "../media/share";
+import { openNow } from "../reader/links";
 import { markScopeRead } from "../timeline/actions";
 import {
   bulk,
-  copyText,
   deleteFolderWithUndo,
   refetchSubscription,
   refreshFeeds,
@@ -93,10 +94,6 @@ async function bulkWithToast(
   }
 }
 
-function openExternal(url: string) {
-  window.open(url, "_blank", "noopener,noreferrer");
-}
-
 export function feedMenu(ctx: MenuContext, sub: Subscription): MenuSpec {
   const site = safeUrl(sub.site_url ?? "");
   const feedUrl = safeUrl(sub.url);
@@ -134,11 +131,11 @@ export function feedMenu(ctx: MenuContext, sub: Subscription): MenuSpec {
         },
     SEP,
   ];
-  if (site) items.push({ label: t("feed.open_website"), icon: "external", run: () => openExternal(site) });
-  if (feedUrl) items.push({ label: t("feed.open_feed"), icon: "rss", run: () => openExternal(feedUrl) });
+  if (site) items.push({ label: t("feed.open_website"), icon: "external", run: () => openNow(site) });
+  if (feedUrl) items.push({ label: t("feed.open_feed"), icon: "rss", run: () => openNow(feedUrl) });
   items.push(
-    { label: t("feed.copy_url"), icon: "copy", run: () => void copyText(sub.url, t("feed.copied_url")) },
-    { label: t("feed.copy_id"), run: () => void copyText(String(sub.feed_id), t("feed.copied_id")) },
+    { label: t("feed.copy_url"), icon: "copy", run: () => void copyLink(sub.url, t("feed.copied_url")) },
+    { label: t("feed.copy_id"), run: () => void copyLink(String(sub.feed_id), t("feed.copied_id")) },
   );
   items.push(
     SEP,

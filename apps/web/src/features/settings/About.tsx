@@ -10,7 +10,8 @@ import { Icon } from "../../components/Icon";
 import { type Key, locale, t } from "../../i18n";
 import { diagnostics, NEW_ISSUE, RELEASES, REPO } from "../../lib/about";
 import { setWelcomeOpen } from "../layout/ui";
-import { copyText } from "../library/actions";
+import { copyLink } from "../media/share";
+import { openNow } from "../reader/links";
 
 /** What Lumen is built with and their licences (the parts people download). */
 const CREDITS: [name: string, licence: string][] = [
@@ -30,7 +31,6 @@ export default function About() {
   const shell = useDesktopState();
   const server = () => meta.data?.server_version;
   const desktopVersion = () => (isDesktop() ? shell.data?.version : undefined);
-  const open = (url: string) => window.open(url, "_blank", "noopener,noreferrer");
   return (
     <div class="settings-column">
       <section class="settings-section stack about">
@@ -51,15 +51,15 @@ export default function About() {
         </dl>
         <p class="muted">{t("about.licence")}</p>
         <div class="cells about-links">
-          <button type="button" class="cell" onClick={() => open(RELEASES)}>
+          <button type="button" class="cell" onClick={() => openNow(RELEASES)}>
             <Icon name="external" size={16} />
             {t("about.whats_new")}
           </button>
-          <button type="button" class="cell" onClick={() => open(REPO)}>
+          <button type="button" class="cell" onClick={() => openNow(REPO)}>
             <Icon name="external" size={16} />
             {t("about.source")}
           </button>
-          <button type="button" class="cell" onClick={() => open(NEW_ISSUE)}>
+          <button type="button" class="cell" onClick={() => openNow(NEW_ISSUE)}>
             <Icon name="external" size={16} />
             {t("about.report")}
           </button>
@@ -67,7 +67,7 @@ export default function About() {
             type="button"
             class="cell"
             onClick={() =>
-              void copyText(
+              void copyLink(
                 diagnostics({
                   web: __APP_VERSION__,
                   server: server(),

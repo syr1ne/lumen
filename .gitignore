@@ -76,6 +76,25 @@ desktop.ini
 *.swo
 *~
 .direnv/
+.venv/
+__pycache__/
+
+# ── AI assistants and agent tooling (personal, per machine) ───────────────────
 .claude/
+CLAUDE.local.md
+.cursor/
+.codex/
+.agents/
+.aider*
+# Gas Town / beads workspaces put their state next to the checkout.
+.beads/
+.beads-wisp/
+.runtime/
+.logs/
+/state.json
+
+# ── Desktop app bundles built outside target/ ─────────────────────────────────
+*.dmg
+*.app/
 
 ToDo.md

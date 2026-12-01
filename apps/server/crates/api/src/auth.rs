@@ -92,11 +92,16 @@ impl<S: Send + Sync> FromRequestParts<S> for Admin {
 
 // ── Secrets ─────────────────────────────────────────────────────────────────
 
+/// `bytes` random bytes from the OS, URL-safe base64 without padding.
+pub(crate) fn random_secret(bytes: usize) -> String {
+    let mut b = vec![0u8; bytes];
+    getrandom::fill(&mut b).expect("the OS random number generator works");
+    URL_SAFE_NO_PAD.encode(b)
+}
+
 /// A new random token (256 bits, URL-safe, prefixed `lmn_`) and its hash.
 pub fn new_token() -> (String, Vec<u8>) {
-    let mut bytes = [0u8; 32];
-    getrandom::fill(&mut bytes).expect("the OS random number generator works");
-    let token = format!("lmn_{}", URL_SAFE_NO_PAD.encode(bytes));
+    let token = format!("lmn_{}", random_secret(32));
     let hash = token_hash(&token);
     (token, hash)
 }

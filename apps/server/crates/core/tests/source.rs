@@ -252,3 +252,34 @@ async fn opml_download() {
             .is_err()
     );
 }
+
+/// RSSHub's error page says why: an account that doesn't exist is reported
+/// as such (not as missing credentials), with RSSHub's words.
+#[tokio::test]
+async fn rsshub_explains_what_was_not_found() {
+    let server = MockServer::start().await;
+    let page = "<html><body><p class=\"message\">Error Message:<br/><code class=\"mt-2\">\
+                NotFoundError: Instagram user @nobody_zz not foundThe route does not exist or has been deleted.\
+                </code></p></body></html>";
+    Mock::given(path("/instagram/user/nobody_zz"))
+        .respond_with(
+            ResponseTemplate::new(404)
+                .insert_header("content-type", "text/html; charset=UTF-8")
+                .set_body_string(page),
+        )
+        .mount(&server)
+        .await;
+    let hub = RsshubSettings {
+        url: server.uri(),
+        ..Default::default()
+    };
+    let err = fetch_feed(&fetcher(), "rsshub://instagram/user/nobody_zz", &hub)
+        .await
+        .unwrap_err();
+    let SourceError::Rsshub(f) = err else {
+        panic!("{err:?}");
+    };
+    assert_eq!(f.kind, lumen_core::sites::RsshubFailureKind::NotFound);
+    assert_eq!(f.detail, "Instagram user @nobody_zz not found");
+    assert!(!f.message.contains("credentials"), "{f}");
+}

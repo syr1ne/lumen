@@ -295,6 +295,23 @@ export function thumbSrc(url: string, cssWidth: number): string {
 }
 
 /**
+ * The width of the low-resolution copy grid tiles show first, while their
+ * sharp one loads (lumen-api `thumbnail::LOW_WIDTH`; the server makes both
+ * from one fetch of the original).
+ */
+const LOW_THUMB_WIDTH = 160;
+
+/**
+ * The low-resolution copy of a picture for a grid tile: a few kilobytes,
+ * shown at once and replaced by `thumbSrc`'s sharp one when that has
+ * loaded. Without server thumbnails, the same address as `thumbSrc`.
+ */
+export function lowThumbSrc(url: string): string {
+  if (!thumbsViaServer() || !/^https?:/i.test(url)) return imageSrc(url);
+  return proxiedSrc(url, LOW_THUMB_WIDTH);
+}
+
+/**
  * For a picture's `error` event: when a thumbnail failed (the server
  * couldn't fetch it, or it isn't a raster image), tries the picture the
  * usual way once, and returns true. False: it failed for good. With the
@@ -311,6 +328,44 @@ export function retryWithoutThumb(img: HTMLImageElement, url: string): boolean {
   return true;
 }
 
+/** How many times a thumbnail still being made is asked for again before the picture is loaded the usual way. */
+export const PENDING_TRIES = 40;
+/**
+ * How long to wait before asking again for a thumbnail still being made
+ * (the server already held the request up to 1.5 s).
+ */
+export const PENDING_RETRY_MS = 400;
+
+/**
+ * Is this loaded picture the server's "not ready yet" answer to a thumbnail
+ * request (lumen-api `thumbnail::PENDING_PNG`: a 1×1 picture, while a copy
+ * of a large original is still being made)?
+ */
+export function isPendingThumb(img: HTMLImageElement): boolean {
+  if (img.naturalWidth !== 1 || img.naturalHeight !== 1) return false;
+  const src = img.currentSrc || img.src;
+  if (!isProxied(src)) return false;
+  try {
+    return new URL(src, document.baseURI).searchParams.has("w");
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * A thumbnail's address for the `n`th ask: a new address, which the browser
+ * fetches again (the server ignores `try`).
+ */
+export function nthTry(src: string, n: number): string {
+  try {
+    const url = new URL(src, document.baseURI);
+    url.searchParams.set("try", String(n));
+    return url.href;
+  } catch {
+    return src;
+  }
+}
+
 /**
  * Pictures from other sites that fail to load are tried once more through
  * the server. Some hosts refuse to be shown on other sites (PortSwigger
@@ -320,8 +375,32 @@ export function retryWithoutThumb(img: HTMLImageElement, url: string): boolean {
  * event is still on its way to the picture, so a component that hides
  * broken pictures only hears about the second failure. The desktop app
  * retries through its `lumen-image:` scheme.
+ *
+ * A thumbnail the server is still making answers "not ready yet"
+ * (`isPendingThumb`): the picture keeps its place, nothing else hears of
+ * it, and it is asked for again shortly, until the copy is ready (or, after
+ * `PENDING_TRIES`, it fails like any other thumbnail and falls back).
  */
 export function installImageFallback(doc: Document = document): void {
+  doc.addEventListener(
+    "load",
+    (e) => {
+      const img = e.target;
+      if (!(img instanceof HTMLImageElement) || !isPendingThumb(img)) return;
+      e.stopPropagation();
+      const tries = Number(img.dataset.pendingTries ?? 0) + 1;
+      img.dataset.pendingTries = String(tries);
+      if (tries > PENDING_TRIES) {
+        img.dispatchEvent(new Event("error"));
+        return;
+      }
+      const src = img.getAttribute("src") ?? "";
+      setTimeout(() => {
+        if (img.isConnected && img.getAttribute("src") === src) img.src = nthTry(src, tries);
+      }, PENDING_RETRY_MS);
+    },
+    true,
+  );
   doc.addEventListener(
     "error",
     (e) => {

@@ -21,7 +21,7 @@ use crate::{
     auth::CurrentUser,
     error::{ApiError, ApiResult, ErrorBody},
     hidden::ensure_entry_visible,
-    thumbnail::{LoadError, image_type},
+    thumbnail::{ANSWER_WITHIN, LoadError, PENDING_PNG, Ready, image_type},
 };
 
 /// Longest image address the proxy takes (signed CDN addresses can run to
@@ -196,6 +196,18 @@ pub struct ImageQuery {
     pub w: Option<u32>,
 }
 
+/// The answer to a thumbnail request still being made: a transparent 1×1
+/// PNG that no cache keeps, marked so clients ask again shortly.
+fn pending_image() -> Response {
+    let mut resp = Body::from(PENDING_PNG).into_response();
+    let h = resp.headers_mut();
+    h.insert(header::CONTENT_TYPE, HeaderValue::from_static("image/png"));
+    h.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+    h.insert(header::RETRY_AFTER, HeaderValue::from_static("2"));
+    h.insert("x-lumen-pending", HeaderValue::from_static("1"));
+    resp
+}
+
 /// A safe file name for a downloaded image: the address's last path
 /// segment, ASCII letters, digits, `.`, `-` and `_` only.
 pub fn download_name(url: &url::Url) -> String {
@@ -248,8 +260,10 @@ fn percent_decode(s: &str) -> String {
 /// Load an image through the server: for `http:` images on an `https:`
 /// page, and for people who don't want image hosts to see their address.
 /// Signed-in only; raster images only; at most 12 MB. With `w`, a resized
-/// copy for grid tiles and cards, kept in the disk cache and cacheable for a
-/// year. With `download`, the image comes as a file to save (the lightbox's
+/// copy for grid tiles and cards (of originals up to 256 MB), kept in the
+/// disk cache and cacheable for a year; one not made within 1.5 s is
+/// answered with a transparent 1×1 PNG marked `X-Lumen-Pending` and
+/// `no-store` while it goes on being made (ask again shortly). With `download`, the image comes as a file to save (the lightbox's
 /// download button).
 #[utoipa::path(get, path = "/api/v1/proxy/image", tag = "entries", params(ImageQuery),
     responses(
@@ -273,7 +287,14 @@ pub async fn image(
     }
     let width = q.w.filter(|&w| w > 0 && !q.download);
     let loaded = match width {
-        Some(w) => s.images.thumbnail(parsed.as_str(), w).await,
+        Some(w) => match s
+            .images
+            .thumbnail_within(parsed.as_str(), w, ANSWER_WITHIN)
+            .await
+        {
+            Ready::Done(loaded) => loaded,
+            Ready::Pending => return Ok(pending_image()),
+        },
         None => s.images.original(parsed.as_str()).await,
     };
     let not_an_image = || {
@@ -286,6 +307,11 @@ pub async fn image(
     let (content_type, body) = loaded.map_err(|e| match e {
         LoadError::Fetch(e) => fetch_error(&e),
         LoadError::NotAnImage => not_an_image(),
+        LoadError::TooLarge => ApiError::new(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "too_large",
+            "that image is too large to make a thumbnail of",
+        ),
     })?;
     // Checked again here: a cache file written by an older version may
     // carry the host's own spelling.

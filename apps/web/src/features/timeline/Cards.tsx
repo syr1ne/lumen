@@ -29,7 +29,12 @@ import {
   audioOf,
   clock,
   imagesOf,
+  isPendingThumb,
   isShort,
+  lowThumbSrc,
+  nthTry,
+  PENDING_RETRY_MS,
+  PENDING_TRIES,
   retryWithoutThumb,
   thumbnailOf,
   thumbSrc,
@@ -476,6 +481,46 @@ function PictureTile(props: CardProps) {
     const first = media()[0];
     return first?.width && first.height ? `${first.width} / ${first.height}` : (loaded() ?? "1 / 1");
   };
+  // Low resolution first (a few kilobytes, so the grid fills at once), then
+  // the sharp copy for the column once it has loaded in the background. A
+  // sharp copy that fails leaves the low one; a low one that fails is
+  // retried the usual way (retryWithoutThumb).
+  const lowSrc = () => {
+    const url = thumb();
+    return url ? lowThumbSrc(url) : undefined;
+  };
+  const sharpSrc = () => {
+    const url = thumb();
+    return url ? thumbSrc(url, columnWidth()) : undefined;
+  };
+  const [lowLoaded, setLowLoaded] = createSignal(false);
+  const [sharpShown, setSharpShown] = createSignal<string>();
+  createEffect(() => {
+    const want = sharpSrc();
+    if (!want || !lowLoaded() || want === sharpShown()) return;
+    if (want === lowSrc()) {
+      setSharpShown(want);
+      return;
+    }
+    const sharp = new Image();
+    sharp.decoding = "async";
+    sharp.referrerPolicy = "no-referrer";
+    let tries = 0;
+    let retry: ReturnType<typeof setTimeout> | undefined;
+    sharp.onload = () => {
+      // Still being made (media.ts isPendingThumb): ask again shortly; the
+      // low copy stays meanwhile.
+      if (!isPendingThumb(sharp)) setSharpShown(want);
+      else if (++tries <= PENDING_TRIES)
+        retry = setTimeout(() => (sharp.src = nthTry(want, tries)), PENDING_RETRY_MS);
+    };
+    sharp.src = want;
+    onCleanup(() => {
+      clearTimeout(retry);
+      sharp.onload = null;
+      sharp.removeAttribute("src");
+    });
+  });
   // Every picture of the list, from this entry's first; each marks its entry read.
   const open = () => {
     if (!openStream(props.entry, "pictures")) props.onOpen();
@@ -494,7 +539,7 @@ function PictureTile(props: CardProps) {
           <Show when={thumb()} fallback={<span class="tile-empty">{t("entry.no_media")}</span>}>
             {(src) => (
               <img
-                src={thumbSrc(src(), columnWidth())}
+                src={sharpShown() ?? lowSrc()}
                 alt=""
                 loading={props.priority ? "eager" : "lazy"}
                 fetchpriority={props.priority ? "high" : "auto"}
@@ -505,6 +550,9 @@ function PictureTile(props: CardProps) {
                   const img = e.currentTarget;
                   if (img.naturalWidth && img.naturalHeight)
                     setLoaded(`${img.naturalWidth} / ${img.naturalHeight}`);
+                  // The low copy (asked again while it was being made, or
+                  // the original it fell back to): now the sharp one.
+                  if (!sharpShown()) setLowLoaded(true);
                 }}
               />
             )}

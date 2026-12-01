@@ -1,4 +1,4 @@
-import { type InfiniteData, QueryClient } from "@tanstack/solid-query";
+import { type InfiniteData, QueryClient, QueryObserver } from "@tanstack/solid-query";
 import { describe, expect, it, vi } from "vitest";
 import { errorText } from "../lib/errors";
 import { ApiError, type EntryPage, type EntrySummary, type Library, setTransport } from "./client";
@@ -165,6 +165,28 @@ describe("fetchEntries", () => {
   });
 });
 
+describe("local changes and lists not on screen", () => {
+  it("marks lists not on screen stale; the one on screen keeps its rows", async () => {
+    setTransport(async () => new Response(JSON.stringify({ ids: [5] }), { status: 200 }));
+    const qc = new QueryClient();
+    const page = { pages: [{ entries: [entry(5, 10)] }], pageParams: [undefined] };
+    const onScreen = keys.entries({ feedId: 10 });
+    const elsewhere = keys.entries({ starred: true });
+    qc.setQueryData(onScreen, page);
+    qc.setQueryData(elsewhere, page);
+    const observer = new QueryObserver(qc, {
+      queryKey: onScreen,
+      queryFn: async () => page,
+      staleTime: Infinity,
+    });
+    const stop = observer.subscribe(() => {});
+    await setEntryState(qc, [5], { starred: true });
+    expect(qc.getQueryState(elsewhere)?.isInvalidated).toBe(true);
+    expect(qc.getQueryState(onScreen)?.isInvalidated).toBe(false);
+    stop();
+  });
+});
+
 describe("live events", () => {
   it("refetches counts but only marks lists stale", () => {
     expect(targetsFor({ type: "entries_added", feed_id: 1, count: 2 })).toEqual(["lists", "library"]);
@@ -301,6 +323,15 @@ describe("errorText", () => {
     expect(errorText(new ApiError(401, "bad_credentials", "wrong"))).toMatch(/password/i);
     expect(errorText(new ApiError(422, "invalid", "name too long"))).toContain("name too long");
     expect(errorText(new Error("boom"))).toMatch(/went wrong/);
+  });
+  it("explains RSSHub failures with RSSHub's own words", () => {
+    const notFound = errorText(new ApiError(422, "rsshub_not_found", "Instagram user @nobody not found"));
+    expect(notFound).toContain("Instagram user @nobody not found");
+    expect(notFound).toMatch(/check the username or link/i);
+    expect(errorText(new ApiError(422, "rsshub_needs_setup", "HTTP 403 Forbidden"))).toMatch(/isn't set up/);
+    expect(errorText(new ApiError(422, "rsshub_failed", "Failed to fetch thread data"))).toMatch(
+      /try again later/,
+    );
   });
 });
 

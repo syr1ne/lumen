@@ -171,6 +171,42 @@ pub fn route_url(instance: &str, route: &str) -> String {
     route_url_with_key(instance, route, None)
 }
 
+/// RSSHub's own explanation on its error page: the text after "Error
+/// Message:" (`NotFoundError: Instagram user @x not found`, `FetchError:
+/// [GET] "https://api.github.com": 404`), on one line, at most 300
+/// characters. `None` for any other page.
+pub fn error_message(body: &[u8]) -> Option<String> {
+    let page = String::from_utf8_lossy(body);
+    let rest = &page[page.find("Error Message:")? + "Error Message:".len()..];
+    // The message is the first <code> after the label.
+    let code = &rest[rest.find("<code")?..];
+    let text = &code[code.find('>')? + 1..];
+    let text = &text[..text.find("</code>")?];
+    let text = text
+        .replace("&quot;", "\"")
+        .replace("&#39;", "'")
+        .replace("&#x27;", "'")
+        .replace("&lt;", "<")
+        .replace("&gt;", ">")
+        .replace("&amp;", "&");
+    // RSSHub appends its stock sentence without a space ("…not foundThe route…").
+    let stock = "The route does not exist or has been deleted.";
+    let text = match text.find(stock) {
+        Some(i) if i > 0 && !text[..i].ends_with([' ', ':']) => {
+            format!("{}. {}", text[..i].trim_end_matches('.'), &text[i..])
+        }
+        _ => text,
+    };
+    let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    if text.is_empty() {
+        return None;
+    }
+    Some(match text.char_indices().nth(300) {
+        Some((i, _)) => format!("{}…", &text[..i]),
+        None => text,
+    })
+}
+
 /// Every URL to try for a route: the primary instance, then the fallbacks.
 pub fn candidate_urls(s: &RsshubSettings, route: &str) -> Vec<String> {
     std::iter::once(route_url_with_key(&s.url, route, s.key.as_deref()))
@@ -430,6 +466,38 @@ fn encode_component(s: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn reads_rsshubs_error_page() {
+        let page = |msg: &str| {
+            format!(
+                "<html><body><p class=\"message\">Error Message:<br/><code class=\"mt-2 block\">{msg}</code></p>\
+                 <p class=\"message\">Route: <code class=\"ml-2\">/instagram/:category/:key</code></p></body></html>"
+            )
+        };
+        assert_eq!(
+            error_message(page("NotFoundError: Instagram user @nobody not foundThe route does not exist or has been deleted.").as_bytes()).as_deref(),
+            Some("NotFoundError: Instagram user @nobody not found. The route does not exist or has been deleted.")
+        );
+        assert_eq!(
+            error_message(
+                page("NotFoundError: The route does not exist or has been deleted.").as_bytes()
+            )
+            .as_deref(),
+            Some("NotFoundError: The route does not exist or has been deleted.")
+        );
+        assert_eq!(
+            error_message(
+                page("FetchError: [GET] &quot;https://api.github.com&quot;: 404").as_bytes()
+            )
+            .as_deref(),
+            Some("FetchError: [GET] \"https://api.github.com\": 404")
+        );
+        assert_eq!(error_message(b"<html><body>Not Found</body></html>"), None);
+        assert_eq!(error_message(page("").as_bytes()), None);
+        let long = error_message(page(&"x".repeat(1000)).as_bytes()).unwrap();
+        assert_eq!(long.chars().count(), 301);
+    }
 
     #[test]
     fn shorthand_and_urls() {

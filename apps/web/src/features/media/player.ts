@@ -22,6 +22,7 @@ import {
   skipBack,
   skipForward,
 } from "../../lib/prefs";
+import { openNow } from "../reader/links";
 import { audioOf, imageSrc, thumbnailOf } from "./media";
 import { fetchPlayback, isNearEnd, playbackOf, resumeAt, SaveThrottle, savePlayback } from "./playback";
 
@@ -156,7 +157,7 @@ function element(): HTMLAudioElement {
     toast({
       title: t("player.error"),
       body: t("player.error_hint"),
-      action: src ? () => window.open(src, "_blank", "noopener,noreferrer") : undefined,
+      action: src ? () => openNow(src) : undefined,
     });
   });
   a.addEventListener("volumechange", () => setMuted(a.muted));

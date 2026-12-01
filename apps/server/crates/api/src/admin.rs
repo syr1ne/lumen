@@ -5,7 +5,6 @@ use axum::{
     extract::{Path, Query, State},
     http::StatusCode,
 };
-use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
 use chrono::{Duration, Utc};
 use lumen_store::{AdminUser, Invite, StoreError, User, UserCounts};
 use serde::{Deserialize, Serialize};
@@ -63,12 +62,6 @@ pub struct CreatedInvite {
     pub invite: Invite,
     /// The code to hand out, shown once.
     pub code: String,
-}
-
-fn random_secret(bytes: usize) -> String {
-    let mut b = vec![0u8; bytes];
-    getrandom::fill(&mut b).expect("the OS random number generator works");
-    URL_SAFE_NO_PAD.encode(b)
 }
 
 /// Admin actions on accounts are logged with ids only: never an email, a
@@ -173,7 +166,7 @@ pub async fn reset_password(
     Path(id): Path<i64>,
 ) -> ApiResult<Json<PasswordReset>> {
     s.store.user(id).await?;
-    let password = random_secret(12);
+    let password = crate::auth::random_secret(12);
     let hash = hash_password(password.clone()).await?;
     s.store.set_password_hash(id, &hash).await?;
     // Your own reset keeps this session; anyone else is signed out.
@@ -209,7 +202,7 @@ pub async fn create_invite(
     Admin(me): Admin,
     Json(body): Json<NewInvite>,
 ) -> ApiResult<(StatusCode, Json<CreatedInvite>)> {
-    let code = random_secret(16);
+    let code = crate::auth::random_secret(16);
     let expires_at = body
         .expires_in_days
         .map(|d| Utc::now() + Duration::days(i64::from(d.min(3650))));

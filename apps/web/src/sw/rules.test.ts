@@ -71,6 +71,10 @@ describe("what the service worker caches", () => {
     const url = (path: string) => new URL(path, "https://lumen.example");
     expect(mayKeep(url("/api/v1/library"), new Headers())).toBe(true);
     expect(mayKeep(url("/api/v1/library"), new Headers({ "x-lumen-hidden": "unlocked" }))).toBe(false);
+    // A thumbnail's "not ready yet" answer is never kept.
+    expect(mayKeep(url("/api/v1/proxy/image?url=x&w=160"), new Headers({ "x-lumen-pending": "1" }))).toBe(
+      false,
+    );
     expect(mayKeep(url("/api/v1/library?include_hidden=true"), new Headers())).toBe(false);
     expect(mayKeep(url("/api/v1/entries?hidden_feeds=true&view=2"), new Headers())).toBe(false);
   });

@@ -20,7 +20,7 @@ export const MAX_BLOCKS = 4500;
 /** Each block's own trip takes this share of the whole animation. */
 export const LIFE = 0.55;
 /** How much of a block's start is random rather than set by the wave. */
-export const JITTER = 0.22;
+const JITTER = 0.22;
 /** Sizes a block snaps through on its way out (shares of a full block). */
 export const SIZE_STEPS = [1, 0.75, 0.5, 0.25] as const;
 /** Opacity snaps to this many levels: stepped like the sizes, and fewer canvas state changes. */
@@ -57,7 +57,7 @@ export function gridFor(
   return { block: b, cols: Math.ceil(w / b), rows: Math.ceil(h / b) };
 }
 
-export type Wave =
+type Wave =
   /** A straight front crossing at `angle` (radians; 0 moves right, π/2 down). */
   | { kind: "sweep"; angle: number }
   /** A ring growing from (`x`, `y`), in shares of the grid's width and height. */
@@ -199,7 +199,7 @@ export function blockLook(q: number): { scale: number; alpha: number; travel: nu
 }
 
 /** Perceived brightness, 0 to 255. */
-export function luma(r: number, g: number, b: number): number {
+function luma(r: number, g: number, b: number): number {
   return 0.2126 * r + 0.7152 * g + 0.0722 * b;
 }
 
@@ -250,12 +250,6 @@ export function ashColor(
     out[i] = clamp255(base + tint(((rgb[i] ?? 0) - own * 255) * keep));
   }
   return out;
-}
-
-/** Ease for an element's whole run, so the wave front doesn't start or stop abruptly. */
-export function easeInOut(t: number): number {
-  const x = Math.min(1, Math.max(0, t));
-  return x < 0.5 ? 2 * x * x : 1 - (-2 * x + 2) ** 2 / 2;
 }
 
 /**

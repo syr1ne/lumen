@@ -13,7 +13,11 @@ import {
   imageSrc,
   installImageFallback,
   isDirectVideo,
+  isPendingThumb,
   isShort,
+  lowThumbSrc,
+  PENDING_RETRY_MS,
+  PENDING_TRIES,
   proxiedSrc,
   proxyBase,
   readerGallery,
@@ -117,6 +121,18 @@ describe("thumbnails through the server", () => {
       setThumbsViaServer(true);
       setProxyImages(false);
       Object.defineProperty(globalThis, "devicePixelRatio", { value: dpr, configurable: true });
+    }
+  });
+
+  it("asks for a low-resolution copy first, whatever the column", () => {
+    const url = "https://cdn.example/a.jpg";
+    expect(lowThumbSrc(url)).toBe(`/api/v1/proxy/image?url=${encodeURIComponent(url)}&w=160`);
+    expect(lowThumbSrc("data:image/png;base64,AAAA")).toBe("data:image/png;base64,AAAA");
+    try {
+      setThumbsViaServer(false);
+      expect(lowThumbSrc(url)).toBe(thumbSrc(url, 200));
+    } finally {
+      setThumbsViaServer(true);
     }
   });
 
@@ -344,6 +360,62 @@ describe("installImageFallback", () => {
     expect(heard).toBe(1);
     expect(img.getAttribute("src")).toContain("/api/v1/proxy/image");
     img.remove();
+  });
+
+  it("asks again for a thumbnail still being made, unheard by the picture's own handlers", () => {
+    vi.useFakeTimers();
+    try {
+      const url = "https://images.example/huge.png";
+      const img = document.createElement("img");
+      img.src = thumbSrc(url, 200);
+      document.body.append(img);
+      let loads = 0;
+      let errors = 0;
+      img.addEventListener("load", () => loads++);
+      img.addEventListener("error", () => errors++);
+      const pending = () => {
+        Object.defineProperty(img, "naturalWidth", { value: 1, configurable: true });
+        Object.defineProperty(img, "naturalHeight", { value: 1, configurable: true });
+        img.dispatchEvent(new Event("load"));
+      };
+      pending();
+      expect(loads).toBe(0);
+      vi.advanceTimersByTime(PENDING_RETRY_MS);
+      expect(new URL(img.src).searchParams.get("try")).toBe("1");
+      expect(new URL(img.src).searchParams.get("w")).toBe(
+        new URL(thumbSrc(url, 200), location.href).searchParams.get("w"),
+      );
+      // The real copy arrives: heard as usual.
+      Object.defineProperty(img, "naturalWidth", { value: 320, configurable: true });
+      Object.defineProperty(img, "naturalHeight", { value: 200, configurable: true });
+      img.dispatchEvent(new Event("load"));
+      expect(loads).toBe(1);
+      // Never ready: after PENDING_TRIES it fails like any thumbnail.
+      img.dataset.pendingTries = String(PENDING_TRIES);
+      pending();
+      expect(errors).toBe(1);
+      img.remove();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("takes only the server's 1×1 thumbnail answer as pending", () => {
+    const sized = (img: HTMLImageElement, w: number, h: number) => {
+      Object.defineProperty(img, "naturalWidth", { value: w, configurable: true });
+      Object.defineProperty(img, "naturalHeight", { value: h, configurable: true });
+    };
+    const img = document.createElement("img");
+    img.src = thumbSrc("https://images.example/a.png", 200);
+    sized(img, 1, 1);
+    expect(isPendingThumb(img)).toBe(true);
+    sized(img, 320, 200);
+    expect(isPendingThumb(img)).toBe(false);
+    img.src = "https://images.example/pixel.gif";
+    sized(img, 1, 1);
+    expect(isPendingThumb(img)).toBe(false);
+    img.src = proxiedSrc("https://images.example/pixel.gif");
+    expect(isPendingThumb(img)).toBe(false);
   });
 
   it("leaves the server's own pictures alone", () => {

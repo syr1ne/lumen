@@ -43,6 +43,11 @@ pub async fn run(state: AppState, mut shutdown: watch::Receiver<bool>) {
                 if let Err(e) = state.load_settings().await {
                     tracing::warn!(error = ?e, "reloading server settings failed");
                 }
+                // Accounts made through another process (several replicas)
+                // close private networks here too within a minute.
+                if let Err(e) = state.refresh_network_policy().await {
+                    tracing::warn!(error = ?e, "recounting accounts failed");
+                }
             }
             _ = retention.tick() => {
                 match run_retention(&state).await {

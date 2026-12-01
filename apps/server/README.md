@@ -37,12 +37,12 @@ Environment variables win.
 | `LUMEN_WEB_DIR` | `web_dir` | none | Serve the built web client from this folder |
 | `BLOCK_PRIVATE_NETWORKS` | `private_networks` (`auto`/`block`/`allow`) | auto | Loopback and private ranges: refused once the server has two accounts (`auto`), always (`true`), never (`false`) |
 | `ALLOWED_PRIVATE_HOSTS` | `allowed_private_hosts` | none | Host names that may resolve to private addresses |
-| `RSSHUB_URL` | `rsshub_url` | none | RSSHub instance for `rsshub://` feeds; none disables them |
+| `RSSHUB_URL` | `rsshub_url` | none | RSSHub instance for `rsshub://` feeds; none disables them. Every user can reach it, so leave RSSHub's `ALLOW_USER_SUPPLY_UNSAFE_DOMAIN` off |
 | `RSSHUB_KEY` | `rsshub_key` | none | Its access key |
 | `RSSHUB_FALLBACKS` | `rsshub_fallbacks` | none | More instances, comma-separated, tried in order (no keys; add keys in Settings) |
 | `FETCH_TIMEOUT_SECS` | `fetch_timeout_secs` | 30 | Outbound request timeout |
 | `FETCH_USER_AGENT` | `fetch_user_agent` | `Lumen/<version> …` | Outbound `User-Agent` |
-| `FETCH_PROXY` | `fetch_proxy` | none | Outbound proxy (resolves names itself, so only IP-literal SSRF checks apply through it) |
+| `FETCH_PROXY` | `fetch_proxy` | none | Outbound proxy (resolves names itself, so only IP-literal SSRF checks apply through it). The usual `HTTP_PROXY`/`HTTPS_PROXY`/`ALL_PROXY` variables are ignored for feeds and pictures |
 | `FETCH_WORKERS` | `fetch_workers` | 16 | Feeds fetched at once |
 | `FETCH_PER_HOST` | `fetch_per_host` | 2 | Feeds fetched at once from one host |
 | `REFRESH_MIN_SECS` / `_DEFAULT_` / `_MAX_` | `refresh_min_secs` … | 600 / 1800 / 86400 | Refresh interval bounds |
@@ -94,12 +94,24 @@ it answers a thumbnail for grid tiles and cards: the width is rounded up
 to 160, 320, 480, 640, 960 or 1280 pixels, larger pictures are downscaled
 (JPEG, or lossless WebP when transparent; EXIF rotation applied, colour
 profile kept) and smaller ones, GIFs, animations and formats the server
-doesn't decode (AVIF, BMP, icons) come as they are. Pictures over 16384
-pixels a side or 40 megapixels aren't decoded. Thumbnails are kept in the
-image cache and sent as `private, max-age=31536000, immutable`. After a
-refresh, the newest new entries of feeds someone shows in Social, Pictures
-or Videos get their first picture's 480-pixel thumbnail made in the
-background (only while the cache is on).
+doesn't decode (AVIF, BMP, icons) come as they are. Thumbnails are kept in
+the image cache and sent as `private, max-age=31536000, immutable`.
+
+- **Large originals:** a thumbnail may be made from an original of up to
+  256 MB (downloaded within 120 s, at most three such downloads at once).
+  Big JPEGs and PNGs are scaled down while decoding, up to 200 megapixels;
+  other formats over 16384 pixels a side or 40 megapixels aren't decoded.
+  A picture refused for its size answers 422 `too_large`.
+- **One download, every width:** the original is fetched once; the 160,
+  320, 480 and 640 pixel copies are all made from it (the asked-for one is
+  sent first), and a narrower copy is made from a wider one already cached.
+- **Pending:** while a large original is still downloading after 1.5 s, the
+  answer is a 1×1 PNG with `Cache-Control: no-store`, `Retry-After: 2` and
+  `x-lumen-pending: 1`, so slow pictures don't hold the browser's
+  connections; the web client asks again until the copy is ready.
+- **Warming:** after a refresh, the newest new entries of feeds someone
+  shows in Social, Pictures or Videos get their first picture's 480-pixel
+  thumbnail made in the background (only while the cache is on).
 
 ## YouTube in the desktop app
 

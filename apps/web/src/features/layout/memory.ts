@@ -13,7 +13,7 @@ import { hiddenLibrary, visibleLibrary } from "../library/tree";
 import { type Collection, type Tab, tabPath } from "./categories";
 
 /** A feed (by its feed id, as in `/feed/:id`) or a folder chosen in a tab. */
-export interface Spot {
+interface Spot {
   kind: "feed" | "folder";
   id: number;
 }

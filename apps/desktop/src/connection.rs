@@ -106,9 +106,14 @@ fn without_url(e: &reqwest::Error) -> String {
     e.split(" for url").next().unwrap_or(&e).to_owned()
 }
 
-/// Is this a path the page may call?
+/// Is this a path the page may call? No route takes text in its path, so a
+/// percent-escape before the query is refused: a proxy that decodes paths
+/// could otherwise turn `%2f`/`%2e` into another route, and an encoded
+/// `logi%6E` would slip past the sign-in and sign-out handling.
 pub fn allowed_path(path: &str) -> bool {
+    let route = path.split_once('?').map_or(path, |(route, _)| route);
     path.starts_with("/api/v1/")
+        && !route.contains('%')
         && !path.contains("..")
         && !path.contains("//")
         && !path.contains('\\')
@@ -468,6 +473,7 @@ mod tests {
     #[test]
     fn path_guard() {
         assert!(allowed_path("/api/v1/entries?unread=true"));
+        assert!(allowed_path("/api/v1/entries?q=caf%C3%A9%20au%20lait"));
         for bad in [
             "/api/v2/x",
             "/api/v1/../admin",
@@ -476,6 +482,8 @@ mod tests {
             "/api/v1/x\\y",
             "/api/v1/x y",
             "/other",
+            "/api/v1/%2e%2e%2f%2e%2e%2fadmin",
+            "/api/v1/auth/logi%6E",
         ] {
             assert!(!allowed_path(bad), "{bad}");
         }
@@ -490,7 +498,7 @@ mod tests {
             "/api/v1/.%2e/x",
             "/api/v1/%2e%2E/",
         ] {
-            assert!(allowed_path(bad), "the raw guard lets {bad} through");
+            assert!(!allowed_path(bad), "{bad}");
             assert!(api_url(&base, bad).is_err(), "{bad}");
         }
         assert_eq!(

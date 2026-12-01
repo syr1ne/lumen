@@ -17,6 +17,13 @@ services:
       additional_contexts:
         web: apps/web
     restart: unless-stopped
+    # Distroless, non-root, writes only to its data volume.
+    read_only: true
+    tmpfs:
+      - /tmp:size=64m
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
     depends_on:
       db:
         condition: service_healthy
@@ -29,6 +36,7 @@ services:
       # Set to http://rsshub:1200 when running the rsshub profile below.
       RSSHUB_URL: ${RSSHUB_URL:-}
       RUST_LOG: ${RUST_LOG:-info,sqlx=warn}
+    networks: [default, rsshub]
     volumes:
       # The data directory: the image cache (thumbnails and proxied images,
       # 1 GB at most; IMAGE_CACHE_MB changes that, 0 turns it off). Losing
@@ -57,12 +65,20 @@ services:
     profiles: ["rsshub"]
     image: diygod/rsshub:chromium-bundled
     restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
+    # Its own network with Lumen only: it never sees the database.
+    networks: [rsshub]
     environment:
       NODE_ENV: production
       CACHE_TYPE: memory
       # Instagram rate-limits logged-out requests per IP (login redirect with
       # is_from_rle). Put a logged-in session's cookie string in .env.
       INSTAGRAM_COOKIE: ${INSTAGRAM_COOKIE:-}
+
+networks:
+  default:
+  rsshub:
 
 volumes:
   lumen-db:
