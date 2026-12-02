@@ -146,6 +146,9 @@ reclaimed after ten minutes.
     most 5 MB) and run their CSS selectors on a blocking thread instead of
     the feed parser; everything after that is the same.
 - **Housekeeping** (hourly): removes expired sessions and feeds nobody follows.
+  A feed stored (or looked up again while unfollowed) in the last 10 minutes
+  stays: storing a feed and subscribing to it are separate steps, and a
+  sweep in between would break the subscription.
 - **Upkeep** (`lumen-server::upkeep`): reloads the admin's fetch settings
   every minute and, when retention is on, runs it hourly
   (`lumen-store::retention`): an entry goes only when it is older than the

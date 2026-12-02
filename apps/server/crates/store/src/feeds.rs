@@ -26,6 +26,8 @@ pub struct Feed {
     pub error_count: i32,
     pub error_since: Option<DateTime<Utc>>,
     pub last_error: Option<String>,
+    /// When the feed was stored, or last looked up to be followed while
+    /// nobody followed it (the orphan sweep's grace period counts from it).
     pub created_at: DateTime<Utc>,
 }
 
@@ -56,13 +58,25 @@ const FEED_COLUMNS: &str = "id, url, site_url, title, description, image, langua
      last_modified, ttl_minutes, next_check_at, last_checked_at, last_success_at, error_count, \
      error_since, last_error, created_at";
 
+/// `ON CONFLICT (url)` of the feed upserts: a feed nobody follows that is
+/// looked up again (to be followed next) counts as new for the orphan sweep,
+/// which spares feeds younger than [`ORPHAN_GRACE_MINUTES`].
+const ON_CONFLICT_RECLAIM: &str = "ON CONFLICT (url) DO UPDATE SET url = EXCLUDED.url,
+         created_at = CASE WHEN EXISTS (SELECT 1 FROM subscriptions s WHERE s.feed_id = feeds.id)
+                           THEN feeds.created_at ELSE now() END";
+
+/// Feeds stored (or reclaimed, see above) this recently are never deleted
+/// as orphans: storing a feed and subscribing to it are separate steps, and
+/// a sweep in between would delete the feed under the subscription.
+pub const ORPHAN_GRACE_MINUTES: i32 = 10;
+
 impl Store {
     /// Returns the feed for `url`, creating it when no one follows it yet.
     /// A new feed is due for its first check immediately.
     pub async fn upsert_feed(&self, url: &str) -> StoreResult<Feed> {
         Ok(sqlx::query_as(sql!(
             "INSERT INTO feeds (url) VALUES ($1)
-             ON CONFLICT (url) DO UPDATE SET url = EXCLUDED.url
+             {ON_CONFLICT_RECLAIM}
              RETURNING {FEED_COLUMNS}"
         ))
         .bind(url)
@@ -94,7 +108,7 @@ impl Store {
         let mut tx = self.pool.begin().await?;
         let feed: Feed = sqlx::query_as(sql!(
             "INSERT INTO feeds (url, site_url, title) VALUES ($1, $2, $3)
-             ON CONFLICT (url) DO UPDATE SET url = EXCLUDED.url
+             {ON_CONFLICT_RECLAIM}
              RETURNING {FEED_COLUMNS}"
         ))
         .bind(url)
@@ -240,12 +254,14 @@ impl Store {
     }
 
     /// Deletes feeds nobody follows, unless someone starred, saved for
-    /// later or highlighted one of their entries.
+    /// later or highlighted one of their entries, or the feed was stored in
+    /// the last [`ORPHAN_GRACE_MINUTES`] (about to be followed).
     /// Returns how many were deleted.
     pub async fn delete_orphan_feeds(&self) -> StoreResult<u64> {
         let done = sqlx::query(
             "DELETE FROM feeds f
-             WHERE NOT EXISTS (SELECT 1 FROM subscriptions s WHERE s.feed_id = f.id)
+             WHERE f.created_at < now() - make_interval(mins => $1)
+               AND NOT EXISTS (SELECT 1 FROM subscriptions s WHERE s.feed_id = f.id)
                AND NOT EXISTS (
                    SELECT 1 FROM entries e JOIN entry_states st ON st.entry_id = e.id
                    WHERE e.feed_id = f.id
@@ -254,6 +270,7 @@ impl Store {
                    SELECT 1 FROM entries e JOIN highlights h ON h.entry_id = e.id
                    WHERE e.feed_id = f.id)",
         )
+        .bind(ORPHAN_GRACE_MINUTES)
         .execute(&self.pool)
         .await?;
         Ok(done.rows_affected())
@@ -265,7 +282,10 @@ mod tests {
     use chrono::Duration;
 
     use super::*;
-    use crate::{NewSubscription, test_support::user};
+    use crate::{
+        NewSubscription,
+        test_support::{age_feeds, user},
+    };
 
     #[sqlx::test(migrator = "crate::MIGRATOR")]
     async fn one_row_per_url(pool: sqlx::PgPool) {
@@ -340,6 +360,7 @@ mod tests {
         let plain = store.upsert_feed("https://a.example/feed").await.unwrap();
         assert!(store.feed_scrape(plain.id).await.unwrap().is_none());
         // Deleting the feed deletes its configuration.
+        age_feeds(&store).await;
         assert_eq!(store.delete_orphan_feeds().await.unwrap(), 2);
         assert!(store.feed_scrape(a.id).await.unwrap().is_none());
     }
@@ -348,6 +369,50 @@ mod tests {
     async fn orphans_are_deleted_unless_starred(pool: sqlx::PgPool) {
         let store = Store::from_pool(pool);
         store.upsert_feed("https://a.example/feed").await.unwrap();
+        age_feeds(&store).await;
         assert_eq!(store.delete_orphan_feeds().await.unwrap(), 1);
+    }
+
+    #[sqlx::test(migrator = "crate::MIGRATOR")]
+    async fn the_sweep_spares_feeds_about_to_be_followed(pool: sqlx::PgPool) {
+        let store = Store::from_pool(pool);
+        let u = user(&store, "alpha").await;
+        // Stored a moment ago, not followed yet (subscribing comes next):
+        // the hourly sweep in between leaves it.
+        let new = store.upsert_feed("https://new.example/feed").await.unwrap();
+        assert_eq!(store.delete_orphan_feeds().await.unwrap(), 0);
+        store
+            .subscribe(u.id, new.id, &NewSubscription::default())
+            .await
+            .unwrap();
+        // A feed nobody has followed for a while, looked up again to follow
+        // (an undone unsubscribe): spared too.
+        let old = store.upsert_feed("https://old.example/feed").await.unwrap();
+        age_feeds(&store).await;
+        let again = store.upsert_feed("https://old.example/feed").await.unwrap();
+        assert_eq!(again.id, old.id);
+        assert_eq!(store.delete_orphan_feeds().await.unwrap(), 0);
+        store
+            .subscribe(u.id, old.id, &NewSubscription::default())
+            .await
+            .unwrap();
+        // Once the grace is over, an unfollowed feed goes; a followed one's
+        // lookups don't touch it.
+        store
+            .upsert_feed("https://gone.example/feed")
+            .await
+            .unwrap();
+        age_feeds(&store).await;
+        store.upsert_feed("https://new.example/feed").await.unwrap();
+        assert_eq!(store.delete_orphan_feeds().await.unwrap(), 1);
+        assert!(
+            store
+                .feed_by_url("https://gone.example/feed")
+                .await
+                .unwrap()
+                .is_none()
+        );
+        let followed = store.feed(new.id).await.unwrap();
+        assert!(followed.created_at < Utc::now() - Duration::hours(1));
     }
 }

@@ -260,4 +260,12 @@ pub(crate) mod test_support {
             .await
             .unwrap()
     }
+
+    /// Makes every feed older than the orphan sweep's grace period.
+    pub async fn age_feeds(store: &Store) {
+        sqlx::query("UPDATE feeds SET created_at = created_at - interval '1 day'")
+            .execute(store.pool())
+            .await
+            .unwrap();
+    }
 }

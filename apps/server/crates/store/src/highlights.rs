@@ -618,6 +618,7 @@ mod tests {
                 .unwrap();
         store.unsubscribe(a, sub).await.unwrap();
         // Nobody follows the feed, but a highlight keeps it and the entry.
+        crate::test_support::age_feeds(&store).await;
         assert_eq!(store.delete_orphan_feeds().await.unwrap(), 0);
         let entry = store.entry(a, ids[0]).await.unwrap();
         assert_eq!(entry.summary.subscription_id, None);

@@ -1390,6 +1390,7 @@ mod tests {
             .unwrap();
         assert_eq!(starred.len(), 1);
         // The feed has a starred entry, so the orphan sweep keeps it.
+        crate::test_support::age_feeds(&store).await;
         assert_eq!(store.delete_orphan_feeds().await.unwrap(), 0);
     }
 
