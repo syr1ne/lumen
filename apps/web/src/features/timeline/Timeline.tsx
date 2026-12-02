@@ -61,7 +61,7 @@ import {
   scopeTitle,
   scopeView,
 } from "../layout/state";
-import { arrivals, searchOpen, setDrawerOpen, setSearchOpen } from "../layout/ui";
+import { arrivals, drawerOpen, searchOpen, setDrawerOpen, setSearchOpen } from "../layout/ui";
 import { refreshScope } from "../library/actions";
 import { hiddenLibrary } from "../library/tree";
 import { hasVideoOrGif, isShort } from "../media/media";
@@ -574,6 +574,7 @@ export function Timeline(props: {
         type="button"
         class="icon-button phone-feeds"
         aria-label={t("nav.open_menu")}
+        aria-expanded={drawerOpen()}
         onClick={() => setDrawerOpen(true)}
       >
         <Icon name="menu" />

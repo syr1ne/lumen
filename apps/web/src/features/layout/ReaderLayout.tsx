@@ -30,6 +30,7 @@ import { setQuickLook } from "../reader/peek";
 import { Reader } from "../reader/Reader";
 import { Timeline } from "../timeline/Timeline";
 import { BottomBar, BrandCell, TabStrip } from "./Chrome";
+import { drawerModal } from "./drawer";
 import { FirstRun } from "./FirstRun";
 import { installIntentPrefetch } from "./prefetch";
 import { Reconnecting } from "./Reconnecting";
@@ -154,6 +155,10 @@ export function ReaderLayout() {
   const qc = useQueryClient();
   onMount(() => {
     if (root) onCleanup(installIntentPrefetch(root, { qc, library: () => library.data }));
+  });
+  // The phone's drawer keeps Tab and screen readers in it while open.
+  onMount(() => {
+    if (root) drawerModal(root, () => isPhone() && drawerOpen());
   });
   const reading = createMemo(() => state.selectedId() !== undefined);
   const paneOf = (name: "timeline" | "reader") =>

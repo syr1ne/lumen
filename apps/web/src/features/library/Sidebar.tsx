@@ -24,6 +24,7 @@ import {
 } from "../layout/categories";
 import { currentTab, type ReaderState } from "../layout/state";
 import {
+  drawerOpen,
   setAddFeedOpen,
   setDrawerOpen,
   setEditing,
@@ -801,6 +802,10 @@ export function Sidebar(props: { state: ReaderState }) {
         if (e.key === "Escape" && selection().size > 0) {
           clearSelection();
           e.stopPropagation();
+        } else if (e.key === "Escape" && isPhone() && drawerOpen() && !composing(e)) {
+          // The phone's drawer closes (and the open entry stays open).
+          e.preventDefault();
+          setDrawerOpen(false);
         }
       }}
       onDragStart={(e) => {
