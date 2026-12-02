@@ -398,13 +398,40 @@ pub async fn fetch_opml(fetcher: &Fetcher, url: &str) -> Result<String, OpmlErro
         .get(u.as_str(), MAX_OPML_BYTES, Some(Duration::from_secs(30)))
         .await
         .map_err(|e| OpmlError::Download(format!("couldn't download it: {e}")))?;
-    let text = String::from_utf8_lossy(&page.body).into_owned();
+    let text = decode(&page.body, page.content_type.as_deref());
     if !text.contains("<opml") {
         return Err(OpmlError::Download(
             "that address doesn't serve an OPML file".into(),
         ));
     }
     Ok(text)
+}
+
+/// A downloaded OPML file as text: by its byte order mark, else the
+/// encoding its XML declaration names (as feeds are read), else the
+/// `Content-Type` charset, else UTF-8. A declaration readable as ASCII
+/// that says UTF-16 is wrong about it, and is read as UTF-8.
+fn decode(body: &[u8], content_type: Option<&str>) -> String {
+    let declared = || {
+        let head = String::from_utf8_lossy(&body[..body.len().min(1024)]);
+        let decl = head.trim_start().strip_prefix("<?xml")?;
+        let decl = &decl[..decl.find("?>")?];
+        let rest = decl[decl.find("encoding")? + "encoding".len()..]
+            .trim_start()
+            .strip_prefix('=')?
+            .trim_start();
+        let quote = rest.chars().next().filter(|c| matches!(c, '"' | '\''))?;
+        let label = &rest[1..];
+        let label = &label[..label.find(quote)?];
+        encoding_rs::Encoding::for_label(label.trim().as_bytes()).map(|e| e.output_encoding())
+    };
+    // `decode` lets a byte order mark win over the encoding given.
+    declared()
+        .or_else(|| crate::scrape::header_charset(content_type))
+        .unwrap_or(encoding_rs::UTF_8)
+        .decode(body)
+        .0
+        .into_owned()
 }
 
 /// Keep only feeds for which `keep(url)` is true; drop folders left empty by
@@ -560,6 +587,55 @@ mod tests {
         };
         assert_eq!(name, "News");
         assert!(matches!(&children[0], OpmlNode::Feed(f) if f.title.as_deref() == Some("Daily")));
+    }
+
+    #[test]
+    fn downloads_are_read_in_their_encoding() {
+        let doc = |decl: &str| {
+            format!(
+                r#"{decl}<opml version="2.0"><body><outline text="Café"><outline text="Ñu" xmlUrl="https://a.example/rss"/></outline></body></opml>"#
+            )
+        };
+        let names = |text: &str| -> Vec<String> {
+            let d = parse(text).unwrap();
+            let OpmlNode::Folder { name, children } = &d.root[0] else {
+                panic!("a folder")
+            };
+            let OpmlNode::Feed(f) = &children[0] else {
+                panic!("a feed")
+            };
+            vec![name.clone(), f.title.clone().unwrap()]
+        };
+        let want = vec!["Café".to_string(), "Ñu".to_string()];
+        // Declared in the XML declaration (and the header saying otherwise).
+        let latin1 = encoding_rs::WINDOWS_1252
+            .encode(&doc(r#"<?xml version="1.0" encoding="ISO-8859-1"?>"#))
+            .0
+            .into_owned();
+        assert_eq!(
+            names(&decode(&latin1, Some("text/xml; charset=utf-8"))),
+            want
+        );
+        // Only in the header.
+        let latin1 = encoding_rs::WINDOWS_1252.encode(&doc("")).0.into_owned();
+        assert_eq!(
+            names(&decode(&latin1, Some("text/x-opml; charset=windows-1252"))),
+            want
+        );
+        // UTF-16 with a byte order mark, as Windows tools save it.
+        let mut utf16 = vec![0xff, 0xfe];
+        for u in doc(r#"<?xml version="1.0" encoding="UTF-16"?>"#).encode_utf16() {
+            utf16.extend(u.to_le_bytes());
+        }
+        assert_eq!(names(&decode(&utf16, None)), want);
+        // UTF-8, declared or not; a UTF-16 declaration on UTF-8 bytes.
+        for decl in [
+            "",
+            r#"<?xml version='1.0' encoding='utf-8'?>"#,
+            r#"<?xml version="1.0" encoding="UTF-16"?>"#,
+        ] {
+            assert_eq!(names(&decode(doc(decl).as_bytes(), None)), want, "{decl}");
+        }
     }
 
     #[test]

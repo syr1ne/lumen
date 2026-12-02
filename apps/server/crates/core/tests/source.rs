@@ -310,6 +310,16 @@ async fn opml_download() {
         ))
         .mount(&server)
         .await;
+    Mock::given(path("/latin1.opml"))
+        .respond_with(ResponseTemplate::new(200).set_body_raw(
+            encoding_rs::WINDOWS_1252
+                .encode(r#"<opml version="2.0"><body><outline text="Café" xmlUrl="https://a.example/rss"/></body></opml>"#)
+                .0
+                .into_owned(),
+            "text/x-opml; charset=iso-8859-1",
+        ))
+        .mount(&server)
+        .await;
     Mock::given(path("/page"))
         .respond_with(ResponseTemplate::new(200).set_body_string("<html></html>"))
         .mount(&server)
@@ -319,6 +329,13 @@ async fn opml_download() {
         .await
         .unwrap();
     assert_eq!(opml::parse(&text).unwrap().feed_count(), 1);
+    let text = opml::fetch_opml(&f, &format!("{}/latin1.opml", server.uri()))
+        .await
+        .unwrap();
+    assert_eq!(
+        opml::parse(&text).unwrap().feeds()[0].title.as_deref(),
+        Some("Café")
+    );
     let err = opml::fetch_opml(&f, &format!("{}/page", server.uri()))
         .await
         .unwrap_err();
