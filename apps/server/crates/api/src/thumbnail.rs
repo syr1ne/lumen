@@ -24,7 +24,11 @@
 //! held to that account's limits ([`ImageLimits`]): fetches from images'
 //! hosts come out of a per-minute budget, and only a few large originals
 //! download at once. The refresher's warming is the server's own work and
-//! isn't counted.
+//! isn't counted. Work shared by requests belongs to no account: each
+//! request pays before it starts the work (a fetch from its budget, a
+//! large-download slot), joining work under way is free, and an account
+//! that can't pay can't start any, so it never refuses another account's
+//! request for the same picture ([`ImageLoader::thumbnail`]).
 
 use std::{
     collections::HashMap,
@@ -53,7 +57,7 @@ use tokio::sync::Semaphore;
 
 use crate::{
     image_cache::{ImageCache, variant_key},
-    limits::{ImageLimits, Slot},
+    limits::{FetchCharge, ImageLimits, Slot},
 };
 
 /// The widths thumbnails are made at, in pixels; others are rounded up to
@@ -685,6 +689,11 @@ impl Flights {
         }
     }
 
+    /// The work under way under `key`, if any, to join ([`Self::wait`]).
+    fn under_way(&self, key: &str) -> Option<Shared<Work>> {
+        self.lock().get(key).and_then(WeakShared::upgrade)
+    }
+
     /// The result of the work under `key`: joins the one under way, or
     /// starts `start`'s.
     async fn run(&self, key: String, start: impl FnOnce() -> Work) -> Loaded {
@@ -701,12 +710,45 @@ impl Flights {
                 }
             }
         };
+        self.wait(key, flight).await
+    }
+
+    /// The result of `flight`, the work under `key`.
+    async fn wait(&self, key: String, flight: Shared<Work>) -> Loaded {
         let mut waiter = Waiter {
             flights: self,
             key,
             flight: Some(flight),
         };
         waiter.flight.as_mut().expect("set above").await
+    }
+}
+
+/// Which download of the original a copy is made from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Source {
+    /// The kept original, or a download of up to [`MAX_IMAGE_BYTES`].
+    Usual,
+    /// A download of up to [`MAX_THUMB_SOURCE_BYTES`], for an original
+    /// found to be larger: a few at a time.
+    Large,
+}
+
+impl Source {
+    /// The key of the work making the copy under `key` from this source.
+    fn copy_key(self, key: &str) -> String {
+        match self {
+            Self::Usual => key.to_owned(),
+            Self::Large => format!("large\n{key}"),
+        }
+    }
+
+    /// The key of the work downloading `url`'s original this way.
+    fn original_key(self, url: &str) -> String {
+        match self {
+            Self::Usual => format!("original\n{url}"),
+            Self::Large => format!("large original\n{url}"),
+        }
     }
 }
 
@@ -827,19 +869,21 @@ impl ImageLoader {
     }
 
     /// A large original download for the account, unless it has as many
-    /// under way as it may ([`LoadError::Busy`]); the fetch counted for
-    /// finding out it is large is taken back then, so asking again while
-    /// the others download costs nothing.
+    /// under way as it may ([`LoadError::Busy`]).
     fn begin_big(&self) -> Result<Option<Slot>, LoadError> {
-        let Some(id) = self.account else {
-            return Ok(None);
-        };
-        match self.limits.begin_big(id) {
-            Some(slot) => Ok(Some(slot)),
-            None => {
-                self.limits.give_back_fetch(id);
-                Err(LoadError::Busy)
-            }
+        match self.account {
+            Some(id) => self.limits.begin_big(id).map(Some).ok_or(LoadError::Busy),
+            None => Ok(None),
+        }
+    }
+
+    /// This loader for work shared by requests: it belongs to no account,
+    /// so no account's limits refuse it (each request has paid for its
+    /// share before: [`Self::copy`]).
+    fn for_work(&self) -> Self {
+        Self {
+            account: None,
+            ..self.clone()
         }
     }
 
@@ -874,7 +918,13 @@ impl ImageLoader {
     pub async fn download(&self, url: &str) -> Result<(String, Bytes), LoadError> {
         match self.original(url).await {
             Err(LoadError::Fetch(FetchError::TooLarge { .. })) => {
-                let _mine = self.begin_big()?;
+                let _mine = self.begin_big().inspect_err(|_| {
+                    // Finding out it is large is free then, so asking
+                    // again while the others download costs nothing.
+                    if let Some(id) = self.account {
+                        self.limits.give_back_fetch(id);
+                    }
+                })?;
                 let _big = self.big.acquire().await;
                 self.fetch(url, MAX_DOWNLOAD_BYTES, BIG_FETCH_TIMEOUT).await
             }
@@ -884,20 +934,142 @@ impl ImageLoader {
 
     /// The image at most `width` pixels wide (snapped to [`WIDTHS`]), or
     /// the original when it isn't resized.
-    /// Identical requests at once share one load.
+    /// Identical requests at once share one load; each pays its own way
+    /// into it ([`Self::copy`]).
     pub async fn thumbnail(&self, url: &str, width: u32) -> Result<(String, Bytes), LoadError> {
         // Before joining a copy under way too: it may be one from the cache.
         self.check_guard(url).await?;
         let width = snap_width(width);
         let key = variant_key(url, width);
-        let me = self.clone();
+        // A large original already downloading: no need to find out again.
+        let large = Source::Large;
+        let first = if self.flights.under_way(&large.copy_key(&key)).is_some()
+            || self.flights.under_way(&large.original_key(url)).is_some()
+        {
+            large
+        } else {
+            Source::Usual
+        };
+        let (made, paid) = self.copy(url, width, &key, first, None).await;
+        match made {
+            Err(LoadError::Fetch(FetchError::TooLarge { .. })) if first == Source::Usual => {
+                self.copy(url, width, &key, large, paid).await.0
+            }
+            made => made,
+        }
+    }
+
+    /// The copy under `key`, made from `source`: joins the work making it,
+    /// or starts it. That work is shared and belongs to no account, so it
+    /// never answers one account's refusal to another; what it costs is
+    /// settled here first, for this request's account:
+    /// - Joining work under way (another request's, or a copy being made
+    ///   together with one) is free, whatever is left of the budget: it
+    ///   fetches nothing more from the host.
+    /// - Starting it counts a fetch first ([`FetchCharge`]), given back if
+    ///   the work needs nothing from the host after all (the copy was kept
+    ///   meanwhile, it joined an original already downloading). An account
+    ///   whose budget is spent may start only work that needs nothing from
+    ///   the host ([`Self::costs_nothing`]): otherwise [`LoadError::Limited`].
+    /// - Starting a large download also takes one of the account's slots
+    ///   ([`LoadError::Busy`] when all are in use; the fetch that found the
+    ///   original large is given back then), and counts no second fetch
+    ///   for a request that paid for finding out (`paid`).
+    ///
+    /// Returns what this request paid for, if anything.
+    async fn copy(
+        &self,
+        url: &str,
+        width: u32,
+        key: &str,
+        source: Source,
+        paid: Option<Arc<FetchCharge>>,
+    ) -> (Loaded, Option<Arc<FetchCharge>>) {
+        let copy_key = source.copy_key(key);
+        if let Some(flight) = self.flights.under_way(&copy_key) {
+            return (self.flights.wait(copy_key, flight).await, paid);
+        }
+        let charge = match self.charge_to_start(url, width, source, paid).await {
+            Ok(charge) => charge,
+            Err(e) => return (Err(e), None),
+        };
+        let downloading = || {
+            self.flights
+                .under_way(&Source::Large.original_key(url))
+                .is_some()
+        };
+        let slot = match source {
+            Source::Large if !downloading() => match self.begin_big() {
+                Ok(slot) => slot,
+                Err(e) => {
+                    charge.refund();
+                    return (Err(e), None);
+                }
+            },
+            _ => None,
+        };
+        let work = self.for_work();
+        let spent = charge.clone();
         let url = url.to_owned();
-        let work_key = key.clone();
-        self.flights
-            .run(key, move || {
-                async move { me.make_thumbnail(&url, width, &work_key).await }.boxed()
+        let work_key = key.to_owned();
+        // Should another request have started the same work meanwhile,
+        // this one joins it: the charge is given back, the slot let go.
+        let made = self
+            .flights
+            .run(copy_key, move || {
+                async move {
+                    let _slot = slot;
+                    work.make_thumbnail(&url, width, &work_key, source, &spent)
+                        .await
+                }
+                .boxed()
             })
-            .await
+            .await;
+        (made, Some(charge))
+    }
+
+    /// What starting the work making a copy costs this request
+    /// ([`Self::copy`]).
+    async fn charge_to_start(
+        &self,
+        url: &str,
+        width: u32,
+        source: Source,
+        paid: Option<Arc<FetchCharge>>,
+    ) -> Result<Arc<FetchCharge>, LoadError> {
+        // Finding out the original is large and downloading it is one
+        // picture.
+        if let Some(paid) = paid.filter(|p| source == Source::Large && p.is_spent()) {
+            return Ok(paid);
+        }
+        let Some(id) = self.account else {
+            return Ok(Arc::new(FetchCharge::free()));
+        };
+        match self.limits.charge_fetch(id) {
+            Ok(charge) => Ok(Arc::new(charge)),
+            Err(_) if self.costs_nothing(url, width, source).await => {
+                Ok(Arc::new(FetchCharge::free()))
+            }
+            Err(wait) => Err(LoadError::Limited(wait)),
+        }
+    }
+
+    /// Whether the copy `width` wide can be made from `source` without
+    /// anything from the host: the original is downloading already, or
+    /// that copy, a wider one or (usually) the original is kept. Asked only
+    /// for an account whose budget is spent (it reads the cache). Should
+    /// what was kept go in between, the work fetches it uncounted: rare,
+    /// and never more than once per kept picture.
+    async fn costs_nothing(&self, url: &str, width: u32, source: Source) -> bool {
+        if self.flights.under_way(&source.original_key(url)).is_some() {
+            return true;
+        }
+        for w in WIDTHS.iter().copied().filter(|&w| w >= width) {
+            if self.cache.get(&variant_key(url, w)).await.is_some() {
+                return true;
+            }
+        }
+        source == Source::Usual && self.cache.get(url).await.is_some()
     }
 
     /// [`Self::thumbnail`], except that one whose original is a large
@@ -954,7 +1126,16 @@ impl ImageLoader {
     /// sharp ones they switch to) are made from the same decode afterwards
     /// and kept too. Requests for those meanwhile wait for them rather than
     /// fetch the original again.
-    async fn make_thumbnail(&self, url: &str, width: u32, key: &str) -> Loaded {
+    /// What a download from the host costs is `charge`'s: spent if this
+    /// work downloads the original (not if it joins a download under way).
+    async fn make_thumbnail(
+        &self,
+        url: &str,
+        width: u32,
+        key: &str,
+        source: Source,
+        charge: &Arc<FetchCharge>,
+    ) -> Loaded {
         if let Some(hit) = self.cache.get(key).await {
             return Ok(hit);
         }
@@ -970,11 +1151,12 @@ impl ImageLoader {
         // One download of the original for every width asked for at once
         // (a tile's copy and the refresher's warming, say).
         let me = self.clone();
-        let source = url.to_owned();
+        let source_url = url.to_owned();
+        let charge = charge.clone();
         let original = self
             .flights
-            .run(format!("original\n{url}"), move || {
-                async move { me.original_for_copies(&source).await }.boxed()
+            .run(source.original_key(url), move || {
+                async move { me.original_for_copies(&source_url, source, &charge).await }.boxed()
             })
             .await?;
         let others: Vec<u32> = MADE_TOGETHER
@@ -999,21 +1181,25 @@ impl ImageLoader {
 
     /// The original, for copies: from the cache when it is there (one
     /// fetched for copies isn't kept: the copies are what is asked for
-    /// again); larger than [`MAX_IMAGE_BYTES`], a few at a time.
-    async fn original_for_copies(&self, url: &str) -> Loaded {
-        if let Some(hit) = self.cache.get(url).await {
-            return Ok(hit);
-        }
-        self.charge()?;
-        match self.fetch(url, MAX_IMAGE_BYTES, FETCH_TIMEOUT).await {
-            Err(LoadError::Fetch(FetchError::TooLarge { .. })) => {
-                let _mine = self.begin_big()?;
+    /// again), else downloaded (spending `charge`). One larger than
+    /// [`MAX_IMAGE_BYTES`] is [`FetchError::TooLarge`] from
+    /// [`Source::Usual`], and comes from [`Source::Large`], a few at a time.
+    async fn original_for_copies(&self, url: &str, source: Source, charge: &FetchCharge) -> Loaded {
+        match source {
+            Source::Usual => {
+                if let Some(hit) = self.cache.get(url).await {
+                    return Ok(hit);
+                }
+                charge.spend();
+                self.fetch(url, MAX_IMAGE_BYTES, FETCH_TIMEOUT).await
+            }
+            Source::Large => {
+                charge.spend();
                 let _downloading = BigDownload::start(&self.big_downloads, url);
                 let _big = self.big.acquire().await;
                 self.fetch(url, MAX_THUMB_SOURCE_BYTES, BIG_FETCH_TIMEOUT)
                     .await
             }
-            other => other,
         }
     }
 
@@ -1093,11 +1279,9 @@ impl ImageLoader {
         let mut works = Vec::new();
         for (i, w) in widths.into_iter().enumerate() {
             let key = variant_key(url, w);
-            // Work no one asked for yet: not the account's.
-            let me = Self {
-                account: None,
-                ..self.clone()
-            };
+            // Work no one asked for yet: nothing to pay for (the loader
+            // making copies belongs to no account).
+            let me = self.for_work();
             let rest = rest.clone();
             let url = url.to_owned();
             let work_key = key.clone();
@@ -1108,7 +1292,11 @@ impl ImageLoader {
                         me.cache.put(&work_key, &made.0, &made.1).await;
                         Ok(made)
                     }
-                    _ => me.make_thumbnail(&url, w, &work_key).await,
+                    _ => {
+                        let free = Arc::new(FetchCharge::free());
+                        me.make_thumbnail(&url, w, &work_key, Source::Usual, &free)
+                            .await
+                    }
                 }
             }
             .boxed();
@@ -1921,6 +2109,146 @@ mod tests {
         }
         let (_, body) = made.expect("made in time").unwrap();
         assert_eq!(image::load_from_memory(&body).unwrap().width(), 320);
+    }
+
+    /// The work a request starts is shared, but what it costs isn't: an
+    /// account whose budget is spent, or whose large downloads are all in
+    /// use, is refused before it starts anything, and another account
+    /// asking for the same picture at that moment gets it rather than the
+    /// first one's refusal.
+    #[tokio::test]
+    async fn one_accounts_limits_dont_refuse_another_asking_at_once() {
+        use lumen_core::{FetchSettings, Guard, PrivateNetworks};
+        use wiremock::{Mock, MockServer, ResponseTemplate, matchers::path};
+
+        use crate::limits::{BIG_IMAGES_PER_ACCOUNT, IMAGE_FETCHES};
+
+        let origin = MockServer::start().await;
+        let big = [photo(800, 600), vec![0u8; MAX_IMAGE_BYTES + 1024]].concat();
+        for (p, body) in [("/p.jpg", photo(800, 600)), ("/big.jpg", big)] {
+            Mock::given(path(p))
+                .respond_with(
+                    ResponseTemplate::new(200)
+                        .insert_header("content-type", "image/jpeg")
+                        .set_body_bytes(body),
+                )
+                .mount(&origin)
+                .await;
+        }
+        let guard = Guard::new(PrivateNetworks::Block, ["127.0.0.1"]);
+        let fetcher = Fetcher::new(&FetchSettings::default(), guard).unwrap();
+        let loader = ImageLoader::new(ImageCache::new(None), fetcher);
+        // Account 1's budget is spent; account 3 downloads as many large
+        // originals as it may.
+        for _ in 0..IMAGE_FETCHES {
+            loader.limits.take_fetch(1).unwrap();
+        }
+        let _downloading: Vec<Slot> = (0..BIG_IMAGES_PER_ACCOUNT)
+            .map(|_| loader.limits.begin_big(3).unwrap())
+            .collect();
+
+        for (refused, other, name) in [(1, 2, "p.jpg"), (3, 4, "big.jpg")] {
+            let url = format!("{}/{name}", origin.uri());
+            // The refused account asks first, the other a moment later,
+            // while the work is held up behind other originals.
+            let held = loader
+                .originals
+                .clone()
+                .acquire_many_owned(ORIGINALS_AT_ONCE as u32)
+                .await
+                .unwrap();
+            let (refused_loader, other_loader) =
+                (loader.for_account(refused), loader.for_account(other));
+            let (mine, theirs, ()) = futures::join!(
+                refused_loader.thumbnail(&url, 320),
+                other_loader.thumbnail(&url, 320),
+                async {
+                    tokio::time::sleep(Duration::from_millis(200)).await;
+                    drop(held);
+                }
+            );
+            let (_, body) = theirs.unwrap_or_else(|e| panic!("{name}: {e:?}"));
+            assert_eq!(image::load_from_memory(&body).unwrap().width(), 320);
+            assert!(
+                matches!(mine, Err(LoadError::Limited(_) | LoadError::Busy)),
+                "{name}: {:?}",
+                mine.map(|(kind, _)| kind)
+            );
+            // The one who made it paid for it.
+            assert_eq!(loader.limits.fetches_taken(other), 1, "{name}");
+        }
+        assert_eq!(loader.limits.fetches_taken(1), IMAGE_FETCHES);
+        // Finding out the picture was large is given back with the refusal.
+        assert_eq!(loader.limits.fetches_taken(3), 0);
+    }
+
+    /// Joining a copy already being made is free, even for an account
+    /// whose budget is spent (it adds nothing upstream); starting one isn't:
+    /// such an account is refused one no one is making, without anything
+    /// fetched. Kept copies are free for everyone, and a fetch counted for
+    /// work that turned out to need nothing from the host is given back.
+    #[tokio::test]
+    async fn joining_a_copy_is_free_and_starting_one_costs_a_fetch() {
+        use lumen_core::{FetchSettings, Guard, PrivateNetworks};
+        use wiremock::{Mock, MockServer, ResponseTemplate, matchers::path};
+
+        use crate::limits::IMAGE_FETCHES;
+
+        let origin = MockServer::start().await;
+        for p in ["/slow.jpg", "/other.jpg"] {
+            Mock::given(path(p))
+                .respond_with(
+                    ResponseTemplate::new(200)
+                        .insert_header("content-type", "image/jpeg")
+                        .set_body_bytes(photo(800, 600))
+                        .set_delay(Duration::from_millis(300)),
+                )
+                .mount(&origin)
+                .await;
+        }
+        let dir = std::env::temp_dir().join(format!("lumen-thumb-charge-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let cache = ImageCache::new(Some(dir.clone()));
+        cache.set_max_bytes(64 * 1024 * 1024);
+        let guard = Guard::new(PrivateNetworks::Block, ["127.0.0.1"]);
+        let fetcher = Fetcher::new(&FetchSettings::default(), guard).unwrap();
+        let loader = ImageLoader::new(cache, fetcher);
+        let (spent, paying) = (loader.for_account(1), loader.for_account(2));
+        for _ in 0..IMAGE_FETCHES {
+            loader.limits.take_fetch(1).unwrap();
+        }
+        let slow = format!("{}/slow.jpg", origin.uri());
+
+        let started = {
+            let paying = paying.clone();
+            let slow = slow.clone();
+            tokio::spawn(async move { paying.thumbnail(&slow, 320).await })
+        };
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        let (_, joined) = spent.thumbnail(&slow, 320).await.unwrap();
+        assert_eq!(image::load_from_memory(&joined).unwrap().width(), 320);
+        started.await.unwrap().unwrap();
+        assert_eq!(loader.limits.fetches_taken(2), 1);
+
+        let other = format!("{}/other.jpg", origin.uri());
+        assert!(matches!(
+            spent.thumbnail(&other, 320).await,
+            Err(LoadError::Limited(_))
+        ));
+        let asked = origin.received_requests().await.unwrap();
+        assert!(
+            asked.iter().all(|r| r.url.path() != "/other.jpg"),
+            "nothing fetched for a refused account"
+        );
+
+        // Kept: free whoever asks, over budget or not.
+        for account in [&spent, &paying] {
+            account.thumbnail(&slow, 320).await.unwrap();
+            account.thumbnail(&slow, LOW_WIDTH).await.unwrap();
+        }
+        assert_eq!(loader.limits.fetches_taken(1), IMAGE_FETCHES);
+        assert_eq!(loader.limits.fetches_taken(2), 1);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

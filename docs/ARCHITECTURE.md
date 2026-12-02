@@ -131,7 +131,11 @@ One Cargo workspace, five crates, layered so each knows only the ones below:
   hosts, 600 a minute (cache hits, copies already being made and copies
   made from kept ones are free, so a Pictures page of 50 new pictures costs
   50); and two originals over 12 MB downloading at once (three
-  server-wide); event streams, 16 open at once (see Live updates). A
+  server-wide). Image work shared by requests belongs to no account: the
+  request that starts it pays first (a fetch, and a slot for a large
+  original), one joining it pays nothing even past its limits (it fetches
+  nothing more), and an account past its limits can't start any, so it
+  never passes its refusal to another account asking for the same picture; event streams, 16 open at once (see Live updates). A
   refusal is a 429 `rate_limited` with `Retry-After`.
 - **Admin** (`/api/v1/admin/…`, `Admin` extractor): the user list (search,
   counts), make/remove admin, disable (ends the sessions), reset password

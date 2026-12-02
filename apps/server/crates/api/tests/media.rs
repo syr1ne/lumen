@@ -565,6 +565,58 @@ async fn image_proxy_fetches_are_limited_per_account(pool: sqlx::PgPool) {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// Joining a picture another account's request is making at the moment is
+/// free, even for an account whose budget is spent (it fetches nothing
+/// more); starting one isn't, and nothing is fetched for a refused account.
+#[sqlx::test(migrator = "lumen_store::MIGRATOR")]
+async fn image_proxy_joining_a_picture_being_made_is_free(pool: sqlx::PgPool) {
+    use std::time::Duration;
+
+    use lumen_api::limits::IMAGE_FETCHES;
+
+    let (e, dir) = env_cached(pool, "image-join").await;
+    let origin = MockServer::start().await;
+    Mock::given(path_regex(r"^/slow[0-9]*\.jpg$"))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .set_body_raw(jpeg(400, 300), "image/jpeg")
+                .set_delay(Duration::from_millis(800)),
+        )
+        .mount(&origin)
+        .await;
+    Mock::given(path_regex(r"^/p[0-9]+\.png$"))
+        .respond_with(
+            ResponseTemplate::new(200).set_body_raw(b"\x89PNG\r\n\x1a\nfake".to_vec(), "image/png"),
+        )
+        .mount(&origin)
+        .await;
+    let thumb = |name: &str| format!("/api/v1/proxy/image?url={}/{name}&w=320", origin.uri());
+    for i in 0..IMAGE_FETCHES {
+        let original = format!("/api/v1/proxy/image?url={}/p{i}.png", origin.uri());
+        let (status, _, _) = e.send("GET", &original).await;
+        assert_eq!(status, StatusCode::OK, "picture {i}");
+    }
+    let other = e.another_account().await;
+
+    let slow = thumb("slow.jpg");
+    let (theirs, mine) = tokio::join!(e.send_as(&other, "GET", &slow), async {
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        e.send("GET", &slow).await
+    });
+    for (who, (status, headers, body)) in [("the payer", theirs), ("the joiner", mine)] {
+        assert_eq!(status, StatusCode::OK, "{who}");
+        assert!(headers.get("x-lumen-pending").is_none(), "{who}");
+        assert_eq!(image::load_from_memory(&body).unwrap().width(), 320);
+    }
+    let (status, headers, body) = e.send("GET", &thumb("slow2.jpg")).await;
+    assert_limited(status, &headers, &body, 60);
+    let asked = origin.received_requests().await.unwrap();
+    let fetched = |p: &str| asked.iter().filter(|r| r.url.path() == p).count();
+    assert_eq!(fetched("/slow.jpg"), 1, "made once for both");
+    assert_eq!(fetched("/slow2.jpg"), 0, "nothing fetched when refused");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// Full texts and transcripts the server fetches share a per-account
 /// limit; a full text already stored is served without counting.
 #[sqlx::test(migrator = "lumen_store::MIGRATOR")]

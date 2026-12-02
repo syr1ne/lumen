@@ -9,7 +9,10 @@
 
 use std::{
     collections::HashMap,
-    sync::{Arc, Mutex, PoisonError},
+    sync::{
+        Arc, Mutex, PoisonError,
+        atomic::{AtomicBool, Ordering},
+    },
     time::{Duration, Instant},
 };
 
@@ -55,9 +58,12 @@ const PUSH_TEST_WINDOW: Duration = Duration::from_secs(60);
 pub const READER_FETCHES: u32 = 60;
 const READER_FETCH_WINDOW: Duration = Duration::from_secs(60);
 /// Pictures the image proxy fetches from their hosts per account in the
-/// window. Pictures in the cache, copies already under way (another tile's,
-/// a pending one asked again) and copies made from kept ones cost nothing,
-/// and one download makes a grid tile's low-resolution and sharp copies: a
+/// window. Pictures in the cache, copies already under way (another tile's
+/// or another account's, a pending one asked again: joining fetches nothing
+/// more, so it is free even past the limit) and copies made from kept ones
+/// cost nothing; the fetch is counted to the request that starts the work,
+/// before it starts, so past the limit none can be started. One download
+/// makes a grid tile's low-resolution and sharp copies: a
 /// page of 50 new pictures costs about 50, one seen before nothing. Ten new
 /// pictures a second for a minute is more than scrolling the Pictures view
 /// asks; a script using the server to crawl images stops here.
@@ -152,6 +158,15 @@ impl Counter {
         if let Some(entry) = counts.get_mut(key) {
             entry.0 = entry.0.saturating_sub(1);
         }
+    }
+
+    #[cfg(test)]
+    fn count(&self, key: &str) -> u32 {
+        let counts = self.counts.lock().expect("not poisoned");
+        counts
+            .get(key)
+            .filter(|(_, at)| at.elapsed() < self.window)
+            .map_or(0, |(n, _)| *n)
     }
 }
 
@@ -269,6 +284,71 @@ impl ImageLimits {
     /// [`BIG_IMAGES_PER_ACCOUNT`] under way already.
     pub fn begin_big(&self, user_id: i64) -> Option<Slot> {
         self.big.begin(user_id, BIG_IMAGES_PER_ACCOUNT)
+    }
+
+    /// Counts a fetch for `user_id` before work that may fetch starts
+    /// ([`FetchCharge`]); when their budget is spent, how long until it is
+    /// renewed.
+    pub fn charge_fetch(self: &Arc<Self>, user_id: i64) -> Result<FetchCharge, Duration> {
+        self.take_fetch(user_id)?;
+        Ok(FetchCharge {
+            counted: Some((self.clone(), user_id)),
+            spent: AtomicBool::new(false),
+        })
+    }
+
+    /// Fetches counted for `user_id` in the current window (tests).
+    #[cfg(test)]
+    pub fn fetches_taken(&self, user_id: i64) -> u32 {
+        self.fetches.count(&Self::fetch_key(user_id))
+    }
+}
+
+/// A fetch counted against an account's image budget before the work that
+/// may make it starts, so an account whose budget is spent can't start any.
+/// Given back when dropped unless the work spent it ([`Self::spend`]):
+/// work that needed nothing from the host (the copy was kept meanwhile),
+/// or that the account didn't start after all (it joined the same work
+/// under way), costs nothing.
+#[derive(Debug)]
+pub struct FetchCharge {
+    counted: Option<(Arc<ImageLimits>, i64)>,
+    spent: AtomicBool,
+}
+
+impl FetchCharge {
+    /// Nothing counted: the server's own work, or work that needs nothing
+    /// from the host.
+    pub fn free() -> Self {
+        Self {
+            counted: None,
+            spent: AtomicBool::new(false),
+        }
+    }
+
+    /// The work fetched from the host: the fetch stays counted.
+    pub fn spend(&self) {
+        self.spent.store(true, Ordering::Relaxed);
+    }
+
+    /// Whether the work fetched from the host.
+    pub fn is_spent(&self) -> bool {
+        self.spent.load(Ordering::Relaxed)
+    }
+
+    /// Gives the fetch back once dropped, even if the work spent it.
+    pub fn refund(&self) {
+        self.spent.store(false, Ordering::Relaxed);
+    }
+}
+
+impl Drop for FetchCharge {
+    fn drop(&mut self) {
+        if let Some((limits, user_id)) = &self.counted
+            && !self.is_spent()
+        {
+            limits.give_back_fetch(*user_id);
+        }
     }
 }
 
@@ -708,6 +788,32 @@ mod tests {
         limits.give_back_fetch(1);
         assert!(limits.take_fetch(1).is_ok());
         assert!(limits.take_fetch(1).is_err());
+    }
+
+    /// A fetch counted before work starts stays counted only if the work
+    /// fetched; one refunded or never spent is given back.
+    #[test]
+    fn image_fetch_charges_are_given_back_unless_spent() {
+        let limits = Arc::new(ImageLimits::default());
+        let spent = limits.charge_fetch(1).unwrap();
+        spent.spend();
+        drop(spent);
+        assert_eq!(limits.fetches_taken(1), 1);
+        drop(limits.charge_fetch(1).unwrap());
+        assert_eq!(limits.fetches_taken(1), 1, "unspent: given back");
+        let refunded = limits.charge_fetch(1).unwrap();
+        refunded.spend();
+        refunded.refund();
+        drop(refunded);
+        assert_eq!(limits.fetches_taken(1), 1, "refunded: given back");
+        // Over budget: nothing to charge.
+        for _ in 1..IMAGE_FETCHES {
+            limits.take_fetch(1).unwrap();
+        }
+        assert!(limits.charge_fetch(1).is_err());
+        assert_eq!(limits.fetches_taken(1), IMAGE_FETCHES);
+        drop(FetchCharge::free());
+        assert_eq!(limits.fetches_taken(1), IMAGE_FETCHES);
     }
 
     #[test]
