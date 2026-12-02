@@ -6,12 +6,15 @@
 // screen, and toward the middle of the window when the sidebar is on the
 // right (the layout mirrors). It comes and goes with the pixel dissolve
 // (lib/boxyWave); choosing an item acts at once, the ash is only a picture.
+// A modal opening over it (the command palette, a dialog) closes it: the
+// menu would be left open, unusable, behind it.
 
-import { createEffect, createSignal, For, Match, onCleanup, Show, Switch } from "solid-js";
+import { createEffect, createSignal, For, Match, on, onCleanup, Show, Switch } from "solid-js";
 import { boxyWave, WAVES, waveTrigger } from "../lib/boxyWave";
 import { isPhone } from "../lib/prefs";
 import { uiZoom } from "../lib/uiZoom";
 import { Icon, type IconName } from "./Icon";
+import { modalHost } from "./modal";
 
 export type MenuEntry =
   | {
@@ -180,6 +183,7 @@ export function MenuHost() {
     if (all.length === 0) return;
     all[(i + all.length) % all.length]?.focus();
   };
+  createEffect(on(modalHost, (host) => host && closeMenu(false), { defer: true }));
   createEffect(() => {
     const current = open();
     setPos(undefined);

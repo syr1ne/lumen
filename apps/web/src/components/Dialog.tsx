@@ -2,6 +2,7 @@ import { createEffect, createMemo, createSignal, type JSX, on, onCleanup, untrac
 import { t } from "../i18n";
 import { boxyWave, WAVES, waveTrigger } from "../lib/boxyWave";
 import { Icon } from "./Icon";
+import { modalOpened } from "./modal";
 
 /**
  * A modal built on <dialog>: focus is trapped and Escape closes it, by the
@@ -20,6 +21,9 @@ export function Dialog(props: {
   children: JSX.Element;
 }) {
   let ref: HTMLDialogElement | undefined;
+  /** Where toasts go while this is the topmost modal. */
+  let toastHost: HTMLDivElement | undefined;
+  let closed: (() => void) | undefined;
   const isOpen = createMemo(() => !!props.open);
   const wave = () => props.wave !== false;
   const area = () => props.area ?? "dialog";
@@ -75,16 +79,22 @@ export function Dialog(props: {
         // Its own rise would move it under the blocks.
         ref.classList.toggle("waving", !!run?.animate);
         if (!ref.open) ref.showModal();
+        if (toastHost) closed ??= modalOpened(toastHost);
         if (run?.animate) void boxyWave(ref, "appear", { ...waveIn(), signal: run.signal });
       } else {
         closeNow();
+        closed?.();
+        closed = undefined;
         setReleased((n) => n + 1);
       }
     }),
   );
   let pressedBackdrop = false;
   // Removed while open (dialogs mounted only while shown): the page is still intact here.
-  onCleanup(closeNow);
+  onCleanup(() => {
+    closeNow();
+    closed?.();
+  });
   return (
     // biome-ignore lint/a11y/useKeyWithClickEvents: backdrop clicks only; the browser closes <dialog> on Escape.
     <dialog
@@ -112,6 +122,7 @@ export function Dialog(props: {
       }}
     >
       {content()}
+      <div ref={toastHost} class="toast-host" />
     </dialog>
   );
 }

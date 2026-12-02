@@ -6,6 +6,7 @@ import { createQuery } from "@tanstack/solid-query";
 import { lazy, onCleanup, onMount, Show } from "solid-js";
 import { fetchEntry, keys } from "../../api/queries";
 import { Icon } from "../../components/Icon";
+import { modalOpened } from "../../components/modal";
 import { t } from "../../i18n";
 import { boxyWave, WAVES, waveTrigger } from "../../lib/boxyWave";
 import { hasTranscript } from "./media";
@@ -16,6 +17,7 @@ const TranscriptView = lazy(() => import("./Transcript"));
 
 export default function ExpandedPlayer(props: { onOpenEntry: (id: number) => void }) {
   let dialog: HTMLDialogElement | undefined;
+  let toastHost: HTMLDivElement | undefined;
   // It comes and goes with the pixel dissolve (lib/boxyWave): captured as it
   // closes, then the dialog goes at once and the ash carries on alone.
   onMount(() => {
@@ -23,6 +25,7 @@ export default function ExpandedPlayer(props: { onOpenEntry: (id: number) => voi
     const run = waveTrigger("player-full");
     dialog.classList.toggle("waving", run.animate);
     dialog.showModal();
+    if (toastHost) onCleanup(modalOpened(toastHost));
     if (run.animate) void boxyWave(dialog, "appear", { ...WAVES.large, signal: run.signal });
   });
   const close = () => {
@@ -96,6 +99,7 @@ export default function ExpandedPlayer(props: { onOpenEntry: (id: number) => voi
           </>
         )}
       </Show>
+      <div ref={toastHost} class="toast-host" />
     </dialog>
   );
 }

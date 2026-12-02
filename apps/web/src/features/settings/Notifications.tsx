@@ -41,10 +41,13 @@ const PUSH_KEY = ["push"] as const;
 /** The browser didn't allow notifications. */
 class Denied extends Error {}
 
-/** "Chrome on macOS": how this browser is listed. */
+/** "Chrome on macOS": how this browser is listed (in the language in use). */
 export function browserName(ua: string): string {
   const info = parseUserAgent(ua);
-  return `${info.browser ?? "Browser"} on ${info.os ?? "this device"}`;
+  return t("devices.browser_on", {
+    browser: info.browser ?? t("settings.browser"),
+    os: info.os ?? t("settings.this_device"),
+  });
 }
 
 /** The server key as `applicationServerKey` wants it. */

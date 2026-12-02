@@ -7,6 +7,7 @@
 import { createEffect, createSignal, Match, on, onCleanup, onMount, Show, Switch } from "solid-js";
 import { isDesktop } from "../../api/transport";
 import { Icon } from "../../components/Icon";
+import { modalOpened } from "../../components/modal";
 import { t } from "../../i18n";
 import { boxyWave, WAVES, waveTrigger } from "../../lib/boxyWave";
 import { safeUrl } from "../../lib/html";
@@ -50,6 +51,7 @@ function downloadUrl(original: string): string {
 
 export default function Lightbox(props: { onOpenEntry: (id: number) => void; onSeen: (id: number) => void }) {
   let dialog: HTMLDialogElement | undefined;
+  let toastHost: HTMLDivElement | undefined;
   let frame: HTMLDivElement | undefined;
   const [zoom, setZoom] = createSignal<Zoom>(FIT);
   const slide = (): Slide | undefined => {
@@ -69,6 +71,7 @@ export default function Lightbox(props: { onOpenEntry: (id: number) => void; onS
     const run = waveTrigger("viewer");
     dialog.classList.toggle("waving", run.animate);
     dialog.showModal();
+    if (toastHost) onCleanup(modalOpened(toastHost));
     if (run.animate) void boxyWave(dialog, "appear", { ...WAVES.viewerIn, signal: run.signal });
   });
   // Closed from elsewhere (or unmounted): close the dialog so focus goes
@@ -443,6 +446,8 @@ export default function Lightbox(props: { onOpenEntry: (id: number) => void; onS
       }}
       onKeyDown={onKey}
     >
+      {/* Toasts, while this is the topmost modal (before the slide: the dock stays last). */}
+      <div ref={toastHost} class="toast-host" />
       <Show when={slide()}>
         {(s) => (
           <>

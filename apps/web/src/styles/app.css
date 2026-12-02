@@ -1946,6 +1946,11 @@ kbd {
   max-width: 720px;
 }
 /* Toasts sit on the side away from the sidebar, above the phone's bar. */
+/* Inside an open modal dialog (components/modal.ts), out of its layout. */
+.toast-host,
+.toast-host > div {
+  display: contents;
+}
 .toasts {
   position: fixed;
   right: 16px;

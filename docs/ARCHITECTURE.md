@@ -597,6 +597,9 @@ offline, with Save-Data, on 2G or for hidden feeds.
   - **Undo:** `lib/undo.ts` keeps one stack (20 deep) for toast Undo
     buttons and ⌘Z; each undo runs once. Mark-read undo uses the ids
     `POST /entries/mark-read` returns, so it unmarks exactly what changed.
+    While a modal `<dialog>` is open (top layer, the page inert), toasts
+    show inside the topmost one and an open menu closes
+    (`components/modal.ts`).
   - **UI state** (dialogs, drawer, preferences) is in Solid signals.
   - **Preferences** are read from localStorage (instant first paint, works
     offline) and synced to the account: everything written through
