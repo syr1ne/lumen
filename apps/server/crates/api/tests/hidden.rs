@@ -1223,3 +1223,52 @@ async fn locked_sessions_dont_see_rules_on_hidden_feeds(pool: sqlx::PgPool) {
         .await;
     assert_eq!(r.status, StatusCode::OK);
 }
+
+#[sqlx::test(migrator = "lumen_store::MIGRATOR")]
+async fn locked_opml_imports_reuse_their_own_folder(pool: sqlx::PgPool) {
+    let c = Client::new(pool);
+    let me = c.signup("me@example.com").await;
+    let news = c
+        .send(
+            "POST",
+            "/api/v1/folders",
+            &me,
+            Some(json!({"name": "News"})),
+        )
+        .await
+        .body["id"]
+        .as_i64()
+        .unwrap();
+    c.send(
+        "PATCH",
+        &format!("/api/v1/folders/{news}"),
+        &me,
+        Some(json!({"hidden": true})),
+    )
+    .await;
+    let opml = r#"<?xml version="1.0"?><opml version="2.0"><body>
+        <outline text="News"><outline type="rss" text="A" xmlUrl="https://a.example/feed"/></outline>
+        </body></opml>"#;
+
+    // Locked: a folder of its own, made once however often the file is
+    // imported.
+    for _ in 0..3 {
+        let r = c
+            .send(
+                "POST",
+                "/api/v1/opml/import",
+                &me,
+                Some(json!({"opml": opml})),
+            )
+            .await;
+        assert_eq!(r.status, StatusCode::OK, "{:?}", r.body);
+    }
+    let lib = c.get("/api/v1/library", &me).await.body;
+    let folders = lib["folders"].as_array().unwrap();
+    assert_eq!(folders.len(), 1, "{lib:?}");
+    assert_ne!(folders[0]["id"], news);
+    assert_eq!(lib["subscriptions"][0]["folder_id"], folders[0]["id"]);
+    assert_eq!(c.unlock(&me, PASSWORD).await.status, StatusCode::OK);
+    let lib = c.get("/api/v1/library?include_hidden=true", &me).await.body;
+    assert_eq!(lib["folders"].as_array().unwrap().len(), 2, "{lib:?}");
+}

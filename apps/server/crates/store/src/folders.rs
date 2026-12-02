@@ -163,25 +163,29 @@ impl Store {
 
     /// Returns the folder called `name` in `category` under `parent_id`,
     /// creating it if needed (OPML import uses this so re-imports don't
-    /// duplicate folders).
+    /// duplicate folders). Without `include_hidden`, hidden folders are
+    /// never reused.
     pub async fn ensure_folder(
         &self,
         user_id: i64,
         parent_id: Option<i64>,
         name: &str,
         category: i16,
+        include_hidden: bool,
     ) -> StoreResult<Folder> {
         let name = folder_name(name)?;
         let existing: Option<Folder> = sqlx::query_as(sql!(
             "SELECT {FOLDER_COLUMNS} FROM folders
              WHERE user_id = $1 AND parent_id IS NOT DISTINCT FROM $2 AND name = $3
                AND category = $4
+               AND ($5 OR id NOT IN (SELECT id FROM hidden_folders($1)))
              ORDER BY id LIMIT 1"
         ))
         .bind(user_id)
         .bind(parent_id)
         .bind(&name)
         .bind(category)
+        .bind(include_hidden)
         .fetch_optional(&self.pool)
         .await?;
         match existing {
@@ -652,7 +656,7 @@ mod tests {
             .unwrap();
         assert_eq!(renamed.name, "TechNews");
         let again = store
-            .ensure_folder(u.id, None, "Tech\u{0}News", 0)
+            .ensure_folder(u.id, None, "Tech\u{0}News", 0, false)
             .await
             .unwrap();
         assert_eq!(again.id, f.id);
@@ -693,7 +697,7 @@ mod tests {
 
         assert_eq!(
             store
-                .ensure_folder(u.id, Some(top.id), "Mid", 0)
+                .ensure_folder(u.id, Some(top.id), "Mid", 0, false)
                 .await
                 .unwrap()
                 .id,

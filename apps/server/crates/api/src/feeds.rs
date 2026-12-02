@@ -209,11 +209,6 @@ pub async fn import_opml_selected(
 async fn import_doc(s: &AppState, me: &CurrentUser, doc: OpmlDoc) -> ApiResult<ImportReport> {
     let user_id = me.id;
     let mut report = ImportReport::default();
-    let hidden = if me.hidden_unlocked {
-        HashSet::new()
-    } else {
-        s.store.hidden_folder_ids(user_id).await?
-    };
     let mut made: HashMap<(Vec<String>, i16), i64> = HashMap::new();
     // The feed cap, read once rather than twice per feed.
     let mut cap = FeedCap {
@@ -233,7 +228,7 @@ async fn import_doc(s: &AppState, me: &CurrentUser, doc: OpmlDoc) -> ApiResult<I
                     let view = feed
                         .view
                         .map_or(0, |v| i16::try_from(v.as_i64()).unwrap_or(0));
-                    let folder = import_folder(s, user_id, &path, view, &hidden, &mut made).await?;
+                    let folder = import_folder(s, me, &path, view, &mut made).await?;
                     match import_feed(s, user_id, folder, &feed, view, &mut cap).await {
                         Ok(true) => report.added += 1,
                         // A hidden feed counts here even while locked,
@@ -253,13 +248,13 @@ async fn import_doc(s: &AppState, me: &CurrentUser, doc: OpmlDoc) -> ApiResult<I
 }
 
 /// The folder at `path` (names from the top) in `category`, made where
-/// missing. A folder this session can't see is never reused.
+/// missing. A folder this session can't see is never reused (one of its
+/// own is made, and found again by the next import).
 async fn import_folder(
     s: &AppState,
-    user_id: i64,
+    me: &CurrentUser,
     path: &[String],
     category: i16,
-    hidden: &HashSet<i64>,
     made: &mut HashMap<(Vec<String>, i16), i64>,
 ) -> ApiResult<Option<i64>> {
     let mut parent = None;
@@ -270,16 +265,10 @@ async fn import_folder(
             continue;
         }
         let name = &path[depth - 1];
-        let mut folder = s
+        let folder = s
             .store
-            .ensure_folder(user_id, parent, name, category)
+            .ensure_folder(me.id, parent, name, category, me.hidden_unlocked)
             .await?;
-        if hidden.contains(&folder.id) {
-            folder = s
-                .store
-                .create_folder(user_id, parent, name, Some(category))
-                .await?;
-        }
         made.insert(key, folder.id);
         parent = Some(folder.id);
     }
