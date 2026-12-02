@@ -284,8 +284,9 @@ pub(crate) fn like_pattern(term: &str) -> String {
 /// * Substrings, when the text contains CJK (or has no letters or digits, so
 ///   the parser would find no words): every term (split on whitespace,
 ///   quotes dropped, `or` ignored) must appear in the title or summary,
-///   case-insensitively, and `-term`s must not. An entry matches if either
-///   way matches. Substring matching is limited to title and summary: those
+///   case-insensitively. An entry matches if either way matches, and then
+///   only if no `-term` appears in its title or summary (so `苹果 -手机`
+///   leaves out a word match whose text holds 手机 inside a longer run). Substring matching is limited to title and summary: those
 ///   have trigram indexes, while indexing whole articles would cost several
 ///   times their size (see migration 0003).
 #[derive(Debug, PartialEq, Eq)]
@@ -322,7 +323,9 @@ impl SearchPlan {
         plan
     }
 
-    /// `AND (…)` restricting `e` to matches.
+    /// `AND (…)` restricting `e` to matches. The `-term`s apply to either
+    /// way of matching: a word match whose title or summary contains an
+    /// excluded term (inside a longer CJK token) doesn't count either.
     fn push(&self, qb: &mut QueryBuilder<Postgres>) {
         qb.push(" AND (");
         let mut any = false;
@@ -344,13 +347,6 @@ impl SearchPlan {
                     .push_bind(pattern.clone())
                     .push(")");
             }
-            for pattern in &self.exclude {
-                qb.push(" AND NOT COALESCE(e.title ILIKE ")
-                    .push_bind(pattern.clone())
-                    .push(" OR e.summary ILIKE ")
-                    .push_bind(pattern.clone())
-                    .push(", FALSE)");
-            }
             qb.push(")");
             any = true;
         }
@@ -358,6 +354,13 @@ impl SearchPlan {
             qb.push("FALSE");
         }
         qb.push(")");
+        for pattern in &self.exclude {
+            qb.push(" AND NOT COALESCE(e.title ILIKE ")
+                .push_bind(pattern.clone())
+                .push(" OR e.summary ILIKE ")
+                .push_bind(pattern.clone())
+                .push(", FALSE)");
+        }
     }
 }
 
@@ -1955,6 +1958,26 @@ mod tests {
             titles(&store, u, "机器学习的最新进展", all()).await,
             ["News"]
         );
+    }
+
+    #[sqlx::test(migrator = "crate::MIGRATOR")]
+    async fn cjk_exclusions_apply_to_word_matches_too(pool: sqlx::PgPool) {
+        let store = Store::from_pool(pool);
+        let (u, feed, _) = setup(&store).await;
+        // "苹果" is a word of both titles; "手机" only a substring of the
+        // first summary (one token "新款手机发布" to the word parser).
+        let items = [
+            text_item(1, 1, "苹果 新闻", Some("新款手机发布"), None),
+            text_item(2, 2, "苹果 价格", Some("水果市场"), None),
+        ];
+        store.insert_entries(feed, &items).await.unwrap();
+        let all = EntryQuery::default;
+        assert_eq!(
+            titles(&store, u, "苹果", all()).await,
+            ["苹果 新闻", "苹果 价格"]
+        );
+        assert_eq!(titles(&store, u, "苹果 -手机", all()).await, ["苹果 价格"]);
+        assert!(titles(&store, u, "苹果 -苹果", all()).await.is_empty());
     }
 
     #[sqlx::test(migrator = "crate::MIGRATOR")]

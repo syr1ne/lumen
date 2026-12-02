@@ -270,7 +270,8 @@ never decides.
   author and summary B, content text C) with a GIN index, queried with
   `websearch_to_tsquery`. Chinese, Japanese and Korean have no spaces, so
   queries with those characters also match substrings of title and summary
-  (`pg_trgm` GIN indexes). A search narrows the list on screen (ADR 0013)
+  (`pg_trgm` GIN indexes); a `-term` leaves out entries whose title or
+  summary contains it, whichever way they matched. A search narrows the list on screen (ADR 0013)
   and keeps its order, so keyset paging still works.
 - **Rules** belong to a user and run when a refresh stores new entries
   (`refresh.rs`): one pass per subscriber that has rules, with compiled
