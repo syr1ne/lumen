@@ -725,11 +725,19 @@ impl Refresher {
 }
 
 /// A hash of the URL and title, used to skip items whose guid changed.
-/// Items with neither fall back to their guid, so untitled link-less items
-/// don't all collapse into one.
+/// Items without a link fall back to their guid (lu-i8c): a title alone
+/// doesn't tell posts apart ("Status update", "Daily note"), and two
+/// link-less posts with the same title are different posts. So a link-less
+/// item whose feed rewrites its guid is stored again, as any item would be
+/// without the hash. Items the parser gave no guid get one from their
+/// title (feed-rs) or text (`parse.rs`), so those still match as before.
+///
+/// Entries stored with the older hash keep it until their text changes:
+/// they are still found by guid, and a new link-less item never matches
+/// an old title-only hash.
 pub fn dedupe_hash(e: &ParsedEntry) -> String {
     let mut h = Sha256::new();
-    if e.url.is_none() && e.title.is_none() {
+    if e.url.is_none() {
         h.update(b"guid\0");
         h.update(e.guid.as_bytes());
     } else {
@@ -867,5 +875,20 @@ mod tests {
             dedupe_hash(&entry("b", None, None))
         );
         assert_eq!(dedupe_hash(&entry("a", None, None)).len(), 64);
+        // Link-less posts with the same title are different posts (lu-i8c).
+        assert_ne!(
+            dedupe_hash(&entry("a", None, Some("Status update"))),
+            dedupe_hash(&entry("b", None, Some("Status update")))
+        );
+        assert_eq!(
+            dedupe_hash(&entry("a", None, Some("Status update"))),
+            dedupe_hash(&entry("a", None, Some("Renamed"))),
+            "the same post keeps its hash"
+        );
+        // With a link, a new guid on the same link and title is still caught.
+        assert_ne!(
+            dedupe_hash(&entry("a", Some("https://x/1"), None)),
+            dedupe_hash(&entry("a", None, None))
+        );
     }
 }

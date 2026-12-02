@@ -216,6 +216,54 @@ async fn items_without_guid_link_or_title_are_stored_once(pool: sqlx::PgPool) {
     assert_eq!(entries.len(), 2);
 }
 
+/// lu-i8c: two posts with their own guids, no link and the same title are
+/// two entries, not one; each is still stored once.
+#[sqlx::test(migrator = "lumen_store::MIGRATOR")]
+async fn link_less_posts_with_the_same_title_are_kept_apart(pool: sqlx::PgPool) {
+    let s = setup(pool).await;
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/feed.xml"))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .insert_header("content-type", "application/rss+xml")
+                .set_body_string(
+                    r#"<rss version="2.0"><channel><title>Status</title>
+<item><guid isPermaLink="false">s-2</guid><title>Status update</title>
+  <description>Power is back on.</description></item>
+<item><guid isPermaLink="false">s-1</guid><title>Status update</title>
+  <description>Power is out.</description></item>
+</channel></rss>"#,
+                ),
+        )
+        .mount(&server)
+        .await;
+    let feed = s
+        .store
+        .upsert_feed(&format!("{}/feed.xml", server.uri()))
+        .await
+        .unwrap();
+    s.store
+        .subscribe(s.user, feed.id, &NewSubscription::default())
+        .await
+        .unwrap();
+    assert_eq!(
+        s.refresher.refresh(feed.id).await.unwrap(),
+        Outcome::Updated { new_entries: 2 }
+    );
+    assert_eq!(
+        s.refresher.refresh(feed.id).await.unwrap(),
+        Outcome::Updated { new_entries: 0 }
+    );
+    let mut summaries: Vec<String> = listed(&s)
+        .await
+        .into_iter()
+        .filter_map(|e| e.summary)
+        .collect();
+    summaries.sort();
+    assert_eq!(summaries, ["Power is back on.", "Power is out."]);
+}
+
 #[sqlx::test(migrator = "lumen_store::MIGRATOR")]
 async fn failures_back_off_and_private_addresses_are_refused(pool: sqlx::PgPool) {
     let s = setup(pool).await;

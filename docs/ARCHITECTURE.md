@@ -171,9 +171,10 @@ and hands them back to the queue (unlocked, the attempt not counted).
   goes back to the queue for 2–5 s without using an attempt, so one slow
   host (an RSSHub instance, say) can't take every worker slot. Then
   lumen-core parses and sanitises the feed, and new entries are stored,
-  deduplicated by guid and by a hash of URL and title. One query first
-  finds the items stored before and unchanged; only new and changed items
-  are written.
+  deduplicated by guid and by a hash of URL and title (an item without a
+  link by its guid only: the same title doesn't make two posts one,
+  lu-i8c). One query first finds the items stored before and unchanged;
+  only new and changed items are written.
   - **New entries** commit in one transaction with subscribers' rule
     actions (read, star, read later, hide) and their full-text jobs, so a
     refresh that fails or stops before the commit stores nothing and the

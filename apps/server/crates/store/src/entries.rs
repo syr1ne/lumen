@@ -17,7 +17,8 @@ use crate::{HiddenFeeds, Store, StoreResult};
 #[derive(Debug, Clone, Default)]
 pub struct NewEntry {
     pub guid: String,
-    /// A hash of the URL and title, used to skip items whose guid changed.
+    /// A hash of the URL and title (of the guid for an item without a
+    /// link), used to skip items whose guid changed.
     pub dedupe_hash: String,
     pub url: Option<String>,
     pub title: Option<String>,
