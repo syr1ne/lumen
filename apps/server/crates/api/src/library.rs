@@ -462,6 +462,10 @@ pub(crate) async fn follow_feed(
     hidden: bool,
 ) -> ApiResult<Subscription> {
     // One statement, so a locked session never sees a feed followed as hidden.
+    // A hidden feed still answers 409 while locked (ADR 0018): refusing it
+    // any other way would let a duplicate in or claim a subscription the
+    // library then doesn't show. Only the feed preview, which changes
+    // nothing, says it isn't followed.
     let subscription = s
         .store
         .subscribe_hidden(user_id, feed.id, new, hidden)

@@ -1060,3 +1060,166 @@ async fn deleting_a_folder_keeps_the_hidden_feeds_inside_hidden(pool: sqlx::PgPo
         "{lib:?}"
     );
 }
+
+#[sqlx::test(migrator = "lumen_store::MIGRATOR")]
+async fn locked_sessions_dont_see_rules_on_hidden_feeds(pool: sqlx::PgPool) {
+    let c = Client::new(pool);
+    let me = c.signup("me@example.com").await;
+    let shown = c
+        .follow(&me, json!({"url": "https://shown.example/feed"}))
+        .await;
+    let secret = c
+        .follow(
+            &me,
+            json!({"url": "https://secret.example/feed", "hidden": true}),
+        )
+        .await;
+    let private = c
+        .send(
+            "POST",
+            "/api/v1/folders",
+            &me,
+            Some(json!({"name": "Private"})),
+        )
+        .await
+        .body["id"]
+        .as_i64()
+        .unwrap();
+    c.send(
+        "PATCH",
+        &format!("/api/v1/folders/{private}"),
+        &me,
+        Some(json!({"hidden": true})),
+    )
+    .await;
+    let rule = |name: &str, scope: Value| json!({"name": name, "scope": scope, "actions": [{"type": "star"}]});
+    let shown_scope = json!({"kind": "feed", "id": shown["feed_id"]});
+    let secret_scope = json!({"kind": "feed", "id": secret["feed_id"]});
+    let private_scope = json!({"kind": "folder", "id": private});
+
+    // Unlocked, rules can name hidden feeds and folders.
+    assert_eq!(c.unlock(&me, PASSWORD).await.status, StatusCode::OK);
+    let mut hidden_rules = Vec::new();
+    for (name, scope) in [
+        ("Shown rule", &shown_scope),
+        ("Secret rule", &secret_scope),
+        ("Private rule", &private_scope),
+    ] {
+        let r = c
+            .send(
+                "POST",
+                "/api/v1/rules",
+                &me,
+                Some(rule(name, scope.clone())),
+            )
+            .await;
+        assert_eq!(r.status, StatusCode::CREATED, "{:?}", r.body);
+        if name != "Shown rule" {
+            hidden_rules.push(r.body["id"].as_i64().unwrap());
+        }
+    }
+    c.send("POST", "/api/v1/account/hidden/lock", &me, None)
+        .await;
+
+    // Locked: left out of the list and both exports.
+    let r = c.get("/api/v1/rules", &me).await;
+    assert_eq!(r.body.as_array().unwrap().len(), 1, "{:?}", r.body);
+    assert_eq!(r.body[0]["name"], "Shown rule");
+    for path in ["/api/v1/rules/export", "/api/v1/account/export"] {
+        let r = c.get(path, &me).await;
+        assert_eq!(r.status, StatusCode::OK, "{path}");
+        assert!(r.text.contains("Shown rule"), "{path}");
+        assert!(
+            !r.text.contains("Secret rule") && !r.text.contains("Private rule"),
+            "{path}: {}",
+            r.text
+        );
+    }
+    // By id: not found, and left as they were.
+    for id in &hidden_rules {
+        for (method, path, body) in [
+            ("GET", format!("/api/v1/rules/{id}"), None),
+            (
+                "PUT",
+                format!("/api/v1/rules/{id}"),
+                Some(rule("Changed", json!({"kind": "all"}))),
+            ),
+            ("POST", format!("/api/v1/rules/{id}/run"), None),
+            ("DELETE", format!("/api/v1/rules/{id}"), None),
+        ] {
+            let r = c.send(method, &path, &me, body).await;
+            assert_eq!(r.status, StatusCode::NOT_FOUND, "{method} {path}");
+        }
+    }
+    // As a scope: the same answer as a feed or folder you don't have.
+    for (scope, unknown) in [
+        (&secret_scope, json!({"kind": "feed", "id": 999_999})),
+        (&private_scope, json!({"kind": "folder", "id": 999_999})),
+    ] {
+        let r = c
+            .send("POST", "/api/v1/rules", &me, Some(rule("x", scope.clone())))
+            .await;
+        let foreign = c
+            .send(
+                "POST",
+                "/api/v1/rules",
+                &me,
+                Some(rule("x", unknown.clone())),
+            )
+            .await;
+        assert_eq!(r.status, StatusCode::UNPROCESSABLE_ENTITY, "{:?}", r.body);
+        assert_eq!(r.body, foreign.body);
+        let r = c
+            .send(
+                "POST",
+                "/api/v1/rules/import",
+                &me,
+                Some(json!({"rules": [rule("x", scope.clone())]})),
+            )
+            .await;
+        let foreign = c
+            .send(
+                "POST",
+                "/api/v1/rules/import",
+                &me,
+                Some(json!({"rules": [rule("x", unknown)]})),
+            )
+            .await;
+        assert_eq!(
+            r.body["errors"].as_array().unwrap().len(),
+            1,
+            "{:?}",
+            r.body
+        );
+        assert_eq!(r.body, foreign.body);
+    }
+    let shown_rule = c.get("/api/v1/rules", &me).await.body[0]["id"].clone();
+    let r = c
+        .send(
+            "PUT",
+            &format!("/api/v1/rules/{shown_rule}"),
+            &me,
+            Some(rule("Shown rule", secret_scope.clone())),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::UNPROCESSABLE_ENTITY, "{:?}", r.body);
+
+    // Unlocked, all three are there as they were.
+    assert_eq!(c.unlock(&me, PASSWORD).await.status, StatusCode::OK);
+    let r = c.get("/api/v1/rules", &me).await;
+    let mut names: Vec<&str> = r
+        .body
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|r| r["name"].as_str().unwrap())
+        .collect();
+    names.sort_unstable();
+    assert_eq!(names, ["Private rule", "Secret rule", "Shown rule"]);
+    let r = c.get("/api/v1/rules/export", &me).await;
+    assert!(r.text.contains("Secret rule") && r.text.contains("Private rule"));
+    let r = c
+        .get(&format!("/api/v1/rules/{}", hidden_rules[0]), &me)
+        .await;
+    assert_eq!(r.status, StatusCode::OK);
+}

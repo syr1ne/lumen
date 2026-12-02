@@ -1164,7 +1164,11 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Your rules, in the order they run. */
+        /**
+         * Your rules, in the order they run.
+         * @description While hidden feeds are locked, rules scoped to a hidden feed or folder
+         *     are left out (they still run).
+         */
         get: operations["list_rules"];
         put?: never;
         /**
@@ -1187,7 +1191,8 @@ export interface paths {
         };
         /**
          * Your rules as a file to keep or share (`lumen-rules.json`): what
-         *     `POST /api/v1/rules/import` takes.
+         *     `POST /api/v1/rules/import` takes. Without the ones scoped to hidden
+         *     feeds or folders while they are locked.
          */
         get: operations["export_rules"];
         put?: never;

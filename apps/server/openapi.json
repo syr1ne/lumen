@@ -2970,6 +2970,7 @@
           "rules"
         ],
         "summary": "Your rules, in the order they run.",
+        "description": "While hidden feeds are locked, rules scoped to a hidden feed or folder\nare left out (they still run).",
         "operationId": "list_rules",
         "responses": {
           "200": {
@@ -3029,7 +3030,7 @@
         "tags": [
           "rules"
         ],
-        "summary": "Your rules as a file to keep or share (`lumen-rules.json`): what\n`POST /api/v1/rules/import` takes.",
+        "summary": "Your rules as a file to keep or share (`lumen-rules.json`): what\n`POST /api/v1/rules/import` takes. Without the ones scoped to hidden\nfeeds or folders while they are locked.",
         "operationId": "export_rules",
         "responses": {
           "200": {

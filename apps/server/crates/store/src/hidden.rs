@@ -58,6 +58,15 @@ impl Store {
         Ok(ids.into_iter().collect())
     }
 
+    /// Feed ids of the user's hidden subscriptions.
+    pub async fn hidden_feed_ids(&self, user_id: i64) -> StoreResult<HashSet<i64>> {
+        let ids: Vec<i64> = sqlx::query_scalar("SELECT feed_id FROM hidden_feeds($1)")
+            .bind(user_id)
+            .fetch_all(&self.pool)
+            .await?;
+        Ok(ids.into_iter().collect())
+    }
+
     /// Ids of the user's hidden folders (marked hidden, or inside one).
     pub async fn hidden_folder_ids(&self, user_id: i64) -> StoreResult<HashSet<i64>> {
         let ids: Vec<i64> = sqlx::query_scalar("SELECT id FROM hidden_folders($1)")

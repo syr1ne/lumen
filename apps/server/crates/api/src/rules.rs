@@ -17,7 +17,7 @@
 //!   [`RUN_LIMIT`] visible entries in the rule's scope.
 
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     sync::{
         Arc, Mutex,
         atomic::{AtomicU64, Ordering},
@@ -714,15 +714,100 @@ pub struct RuleRun {
     pub matched: usize,
 }
 
+// ── Hidden feeds ────────────────────────────────────────────────────────────
+
+/// The hidden feeds and folders a session with them locked doesn't see: a
+/// rule scoped to one is left out of its answers (404 by id), and naming
+/// one as a scope fails as for a feed or folder that isn't yours. The rules
+/// themselves keep running either way.
+struct HiddenScopes {
+    feeds: HashSet<i64>,
+    folders: HashSet<i64>,
+}
+
+impl HiddenScopes {
+    /// `None` when `include_hidden` (the session sees them).
+    async fn load(s: &AppState, user_id: i64, include_hidden: bool) -> ApiResult<Option<Self>> {
+        if include_hidden {
+            return Ok(None);
+        }
+        Ok(Some(HiddenScopes {
+            feeds: s.store.hidden_feed_ids(user_id).await?,
+            folders: s.store.hidden_folder_ids(user_id).await?,
+        }))
+    }
+
+    fn hides(&self, r: &lumen_store::Rule) -> bool {
+        r.scope_feed_id.is_some_and(|id| self.feeds.contains(&id))
+            || r.scope_folder_id
+                .is_some_and(|id| self.folders.contains(&id))
+    }
+
+    /// The store's answer for a scope that isn't the user's.
+    fn check(&self, input: &RuleInput) -> StoreResult<()> {
+        if input
+            .scope_folder_id
+            .is_some_and(|id| self.folders.contains(&id))
+        {
+            return Err(StoreError::Invalid("unknown folder".into()));
+        }
+        if input
+            .scope_feed_id
+            .is_some_and(|id| self.feeds.contains(&id))
+        {
+            return Err(StoreError::Invalid("unknown feed".into()));
+        }
+        Ok(())
+    }
+}
+
+/// The user's rules, without those scoped to a hidden feed or folder unless
+/// `include_hidden`.
+pub(crate) async fn visible_rules(
+    s: &AppState,
+    user_id: i64,
+    include_hidden: bool,
+) -> ApiResult<Vec<lumen_store::Rule>> {
+    let mut rules = s.store.rules(user_id).await?;
+    if let Some(hidden) = HiddenScopes::load(s, user_id, include_hidden).await? {
+        rules.retain(|r| !hidden.hides(r));
+    }
+    Ok(rules)
+}
+
+/// One rule; 404 when it is scoped to a hidden feed or folder and the
+/// session has them locked.
+async fn visible_rule(s: &AppState, me: &CurrentUser, id: i64) -> ApiResult<lumen_store::Rule> {
+    let rule = s.store.rule(me.id, id).await?;
+    if HiddenScopes::load(s, me.id, me.hidden_unlocked)
+        .await?
+        .is_some_and(|hidden| hidden.hides(&rule))
+    {
+        return Err(ApiError::not_found());
+    }
+    Ok(rule)
+}
+
+/// Fails as for a scope that isn't yours when the session has hidden feeds
+/// locked and the scope is one of them.
+async fn check_scope_visible(s: &AppState, me: &CurrentUser, input: &RuleInput) -> ApiResult<()> {
+    if let Some(hidden) = HiddenScopes::load(s, me.id, me.hidden_unlocked).await? {
+        hidden.check(input)?;
+    }
+    Ok(())
+}
+
 // ── Handlers ────────────────────────────────────────────────────────────────
 
 /// Your rules, in the order they run.
+///
+/// While hidden feeds are locked, rules scoped to a hidden feed or folder
+/// are left out (they still run).
 #[utoipa::path(get, path = "/api/v1/rules", tag = "rules",
     responses((status = 200, body = Vec<Rule>)))]
 pub async fn list_rules(State(s): State<AppState>, me: CurrentUser) -> ApiResult<Json<Vec<Rule>>> {
     Ok(Json(
-        s.store
-            .rules(me.id)
+        visible_rules(&s, me.id, me.hidden_unlocked)
             .await?
             .into_iter()
             .map(Rule::from)
@@ -737,7 +822,7 @@ pub async fn get_rule(
     me: CurrentUser,
     Path(id): Path<i64>,
 ) -> ApiResult<Json<Rule>> {
-    Ok(Json(s.store.rule(me.id, id).await?.into()))
+    Ok(Json(visible_rule(&s, &me, id).await?.into()))
 }
 
 /// Create a rule. It runs on entries that arrive from now on; use
@@ -750,6 +835,7 @@ pub async fn create_rule(
     Json(body): Json<RuleBody>,
 ) -> ApiResult<(StatusCode, Json<Rule>)> {
     let input = body.into_input()?;
+    check_scope_visible(&s, &me, &input).await?;
     let rule = s.store.create_rule(me.id, &input).await?;
     s.rules.invalidate(me.id);
     Ok((StatusCode::CREATED, Json(rule.into())))
@@ -768,6 +854,8 @@ pub async fn update_rule(
     Json(body): Json<RuleBody>,
 ) -> ApiResult<Json<Rule>> {
     let input = body.into_input()?;
+    visible_rule(&s, &me, id).await?;
+    check_scope_visible(&s, &me, &input).await?;
     let rule = s.store.update_rule(me.id, id, &input).await?;
     s.rules.invalidate(me.id);
     Ok(Json(rule.into()))
@@ -780,6 +868,7 @@ pub async fn delete_rule(
     me: CurrentUser,
     Path(id): Path<i64>,
 ) -> ApiResult<StatusCode> {
+    visible_rule(&s, &me, id).await?;
     s.store.delete_rule(me.id, id).await?;
     s.rules.invalidate(me.id);
     Ok(StatusCode::NO_CONTENT)
@@ -928,13 +1017,12 @@ pub async fn preview_rule(
 }
 
 /// Your rules as a file to keep or share (`lumen-rules.json`): what
-/// `POST /api/v1/rules/import` takes.
+/// `POST /api/v1/rules/import` takes. Without the ones scoped to hidden
+/// feeds or folders while they are locked.
 #[utoipa::path(get, path = "/api/v1/rules/export", tag = "rules",
     responses((status = 200, body = Vec<PortableRule>)))]
 pub async fn export_rules(State(s): State<AppState>, me: CurrentUser) -> ApiResult<Response> {
-    let rules: Vec<PortableRule> = s
-        .store
-        .rules(me.id)
+    let rules: Vec<PortableRule> = visible_rules(&s, me.id, me.hidden_unlocked)
         .await?
         .into_iter()
         .map(|r| Rule::from(r).into())
@@ -947,10 +1035,12 @@ pub async fn export_rules(State(s): State<AppState>, me: CurrentUser) -> ApiResu
     Ok(resp)
 }
 
-/// One imported rule, checked: parsed, valid, its scope one of yours.
+/// One imported rule, checked: parsed, valid, its scope one of yours (and
+/// not `hidden`).
 async fn check_import(
     s: &AppState,
     user_id: i64,
+    hidden: Option<&HiddenScopes>,
     value: serde_json::Value,
 ) -> Result<RuleInput, String> {
     let rule: PortableRule =
@@ -970,7 +1060,8 @@ async fn check_import(
         (Some(folder), _) => s.store.check_folder(user_id, Some(folder)).await,
         (None, Some(feed)) => s.store.check_feed(user_id, Some(feed)).await,
         (None, None) => Ok(()),
-    };
+    }
+    .and_then(|()| hidden.map_or(Ok(()), |h| h.check(&input)));
     match scope {
         Ok(()) => Ok(input),
         Err(StoreError::Invalid(_)) => {
@@ -1004,6 +1095,7 @@ pub async fn import_rules(
     let room = usize::try_from(MAX_RULES)
         .unwrap_or(0)
         .saturating_sub(s.store.rules(me.id).await?.len());
+    let hidden = HiddenScopes::load(&s, me.id, me.hidden_unlocked).await?;
     let mut valid = Vec::new();
     let mut errors = Vec::new();
     for (index, value) in body.rules.into_iter().enumerate() {
@@ -1011,7 +1103,7 @@ pub async fn import_rules(
             .get("name")
             .and_then(serde_json::Value::as_str)
             .map(|n| n.chars().take(200).collect::<String>());
-        match check_import(&s, me.id, value).await {
+        match check_import(&s, me.id, hidden.as_ref(), value).await {
             Ok(_) if valid.len() >= room => errors.push(RuleImportError {
                 index,
                 name,
@@ -1059,7 +1151,7 @@ pub async fn run_rule(
     me: CurrentUser,
     Path(id): Path<i64>,
 ) -> ApiResult<Json<RuleRun>> {
-    let stored = s.store.rule(me.id, id).await?;
+    let stored = visible_rule(&s, &me, id).await?;
     let rule = compile_stored(&stored).map_err(|e| ApiError::invalid(e.0))?;
     if !rule.actions.iter().any(Action::is_state) {
         return Err(ApiError::invalid(

@@ -26,7 +26,7 @@ use crate::{
     hidden::require_unlocked,
     library::load_library,
     preferences::Preferences,
-    rules::Rule,
+    rules::{Rule, visible_rules},
 };
 
 /// Most saved entries in one export.
@@ -127,9 +127,7 @@ pub async fn export(
             .store
             .saved_entries(me.id, MAX_SAVED_ENTRIES, q.include_hidden)
             .await?,
-        rules: s
-            .store
-            .rules(me.id)
+        rules: visible_rules(&s, me.id, q.include_hidden)
             .await?
             .into_iter()
             .map(Rule::from)

@@ -240,7 +240,8 @@ never decides.
   single entries and their highlights (also changing or deleting one by its
   id), playback, full text, transcript and the rule editor's test on one
   entry (404), hiding entries, mark-read, stats, refresh, playback and
-  highlight listings, the
+  highlight listings, rules scoped to them (the list, its export; by id
+  404; naming one as a scope fails as an unknown one; they still run), the
   OPML and data exports, the OPML and feed previews, and changes to hidden
   feeds or folders (404) all leave them out. `CurrentUser::hidden_unlocked`
   carries the state; `lumen-api::hidden` has the checks and

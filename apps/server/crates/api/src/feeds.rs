@@ -236,6 +236,8 @@ async fn import_doc(s: &AppState, me: &CurrentUser, doc: OpmlDoc) -> ApiResult<I
                     let folder = import_folder(s, user_id, &path, view, &hidden, &mut made).await?;
                     match import_feed(s, user_id, folder, &feed, view, &mut cap).await {
                         Ok(true) => report.added += 1,
+                        // A hidden feed counts here even while locked,
+                        // as `POST /subscriptions` answers 409 (ADR 0018).
                         Ok(false) => report.existing += 1,
                         Err(e) => report.failed.push(ImportFailure {
                             url: feed.xml_url.clone(),
