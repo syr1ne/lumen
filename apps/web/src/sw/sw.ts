@@ -27,6 +27,7 @@ import {
   API_CACHE,
   API_LIMITS,
   ASSET_LIMITS,
+  isBuildFile,
   isServerDown,
   mayKeep,
   notificationPath,
@@ -72,7 +73,7 @@ self.addEventListener("install", (event) => {
       await Promise.all(
         [INDEX, ...__SW_SHELL__].map((u) =>
           fetch(u, { credentials: "same-origin" })
-            .then((r) => (r.ok ? cache.put(u, r) : undefined))
+            .then((r) => ((u === INDEX ? r.ok : isBuildFile(u, r)) ? cache.put(u, r) : undefined))
             .catch(() => undefined),
         ),
       );
@@ -226,13 +227,16 @@ async function navigate(event: FetchEvent): Promise<Response> {
   );
 }
 
-/** Build files have hashed names: the cached copy is always right. */
+/**
+ * Build files have hashed names: the cached copy is always right. Only the
+ * file itself is kept, never another answer in its place (isBuildFile).
+ */
 async function asset(event: FetchEvent): Promise<Response> {
   const cache = await caches.open(SHELL);
   const hit = await cache.match(event.request);
   if (hit) return hit;
   const response = await fetch(event.request);
-  if (response.ok && response.status === 200) {
+  if (isBuildFile(new URL(event.request.url).pathname, response)) {
     event.waitUntil(putSized(cache, SHELL, event.request, response.clone(), ASSET_LIMITS));
   }
   return response;

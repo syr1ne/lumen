@@ -6,6 +6,7 @@ import { applyAppearance } from "./lib/appearance";
 import { seedFromDevice } from "./lib/offline/seed";
 import { registerWorker } from "./lib/offline/worker";
 import { applyTheme } from "./lib/prefs";
+import { reloadOnStaleBuild } from "./lib/staleBuild";
 // Self-hosted fonts (no third-party requests); each loads only the scripts a page uses.
 import "@fontsource-variable/inter/wght.css";
 import "@fontsource/geist-mono/500.css";
@@ -28,6 +29,8 @@ import "./styles/offline.css";
 import "./styles/categories.css";
 import "./styles/settings-phone.css";
 
+// After an upgrade, a lazy chunk of the build this page started with is gone: reload once.
+reloadOnStaleBuild();
 const root = document.getElementById("root");
 if (!root) throw new Error("missing #root");
 document.documentElement.lang = locale();

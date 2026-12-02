@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   evictions,
+  isBuildFile,
   isCacheableApi,
   isServerDown,
   isThumbnail,
@@ -42,6 +43,29 @@ describe("what the service worker caches", () => {
     // The server's YouTube page is no app shell: opened directly, it must
     // not become what every offline navigation answers.
     expect(routeFor("GET", "/embed/youtube/dQw4w9WgXcQ", "navigate")).toBe("pass");
+  });
+
+  it("keeps a build file only when it is one, not the page answered in its place", () => {
+    const answer = (status: number, type: string) =>
+      new Response(status === 304 ? null : "x", { status, headers: { "content-type": type } });
+    expect(isBuildFile("/assets/index-abc.js", answer(200, "text/javascript"))).toBe(true);
+    expect(isBuildFile("/assets/Settings-abc.js", answer(200, "application/javascript; charset=utf-8"))).toBe(
+      true,
+    );
+    expect(isBuildFile("/assets/index-abc.css", answer(200, "text/css"))).toBe(true);
+    expect(isBuildFile("/assets/inter-latin-abc.woff2", answer(200, "font/woff2"))).toBe(true);
+    expect(isBuildFile("/assets/logo-abc.svg", answer(200, "image/svg+xml"))).toBe(true);
+    expect(isBuildFile("/assets/logo-abc.png", answer(200, "image/png"))).toBe(true);
+    // An older server answers a chunk that is gone with the app shell.
+    expect(isBuildFile("/assets/Settings-old.js", answer(200, "text/html; charset=utf-8"))).toBe(false);
+    expect(isBuildFile("/assets/index-old.css", answer(200, "text/html"))).toBe(false);
+    expect(isBuildFile("/assets/inter-old.woff2", answer(200, "text/html"))).toBe(false);
+    // The wrong kind for its name, no type, an error, an unknown kind.
+    expect(isBuildFile("/assets/index-abc.js", answer(200, "text/css"))).toBe(false);
+    expect(isBuildFile("/assets/index-abc.js", new Response("x", { status: 200 }))).toBe(false);
+    expect(isBuildFile("/assets/index-abc.js", answer(404, "text/javascript"))).toBe(false);
+    expect(isBuildFile("/assets/index-abc.js", answer(206, "text/javascript"))).toBe(false);
+    expect(isBuildFile("/assets/data-abc.bin", answer(200, "application/octet-stream"))).toBe(false);
   });
 
   it("keeps thumbnails, not full-size images or downloads", () => {

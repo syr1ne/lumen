@@ -418,7 +418,16 @@ turned push on, a Web Push (`lumen-api::push`, `lumen-core::webpush`):
   server).
 - **Response headers:** API responses are `no-store`. All responses carry
   `nosniff`, `no-referrer` and `X-Frame-Options: DENY`. The web client is
-  served with a strict CSP (`serve.rs`, `WEB_CSP`). The one exception is
+  served with a strict CSP (`serve.rs`, `WEB_CSP`). Its build files
+  (`/assets/`, named by their hash) are `public, max-age=31536000,
+  immutable`; everything else it serves (index.html and the client's
+  routes, `sw.js`, the favicon) is `no-cache`, so an upgrade's shell is used
+  at once. A missing file is a 404, never the shell (which `nosniff` would
+  refuse as a script): always under `/assets/` (an older build's lazy
+  chunk), and elsewhere for a path with an extension unless the browser is
+  navigating to it (`Sec-Fetch-Mode: navigate`, or without that header an
+  `Accept` asking for HTML), since routes may hold dots (`/search/node.js`,
+  legacy bookmarks). The one exception is
   `/embed/youtube/<id>` (`lumen_api::embed`), the page through which the
   desktop app plays YouTube (its `tauri://` page sends no referrer, which
   YouTube's player needs): no scripts, `frame-ancestors` limited to the
@@ -437,6 +446,9 @@ SolidJS + TypeScript (strict), built by Vite; about 150 KB of initial
 JavaScript gzipped (budget 200 KB, `pnpm check:size`), with secondary
 screens and the other languages in lazy chunks. It is the only UI: browsers
 load it from the server (`LUMEN_WEB_DIR`), the desktop shell bundles it.
+After an upgrade, a lazy chunk of the build an open page started with is
+gone (404): Vite's `vite:preloadError` makes the page reload to get the new
+build (`lib/staleBuild.ts`), at most once a minute per tab so it can't loop.
 Lists and entries are fetched ahead on intent (`features/layout/prefetch.ts`:
 a pointer resting on a link or a list row, keyboard focus, a press), never
 offline, with Save-Data, on 2G or for hidden feeds.
@@ -446,7 +458,7 @@ offline, with Save-Data, on 2G or for hidden feeds.
 | `src/api` | `schema.d.ts` (generated from `openapi.json`: `pnpm gen:api`; `scripts/check.sh` checks it), the openapi-fetch client, the transport, query keys, shared queries and mutations (`queries.ts`), live events, the desktop shell's commands and state (`desktop.ts`) |
 | `src/features` | `auth` (sign-in, setup, the desktop connect page), `layout` (the three panes and URL state, resizers, legacy-address redirects, the first-run hints, the reconnecting note), `library` (sidebar with context menus and multi-select, feed, folder and move dialogs, the lazy-loaded feed manager, undo actions), `timeline`, `reader` (the article view shared by the reader and the lazy quick look; contents, find, selection toolbar, copy / share / print, the external-link question, the lazy code highlighter), `media` (the podcast player with Media Session and synced playback, the lazy full-screen player, lightbox and transcript, video embeds, feed HTML preparation), `rules` (rules and their conditions), `highlights` (marks in the reader, the lazy highlight layer with its editor and notes panel, the lazy Highlights view, Markdown export), `settings` (one file per tab; `search.ts` lists every section with the settings in it for the search above the tabs, and a test fails when a section heading is missing from it), `commands` (shortcuts, palette, help) |
 | `src/components` | Shared UI: dialog, confirmation, the crash screen (`CrashScreen.tsx`, in an ErrorBoundary around the app), context menu (`Menu.tsx`: right-click, long-press, menu key; roving focus; mirror-safe placement), form status, toasts, icons, spinner |
-| `src/lib` | Preferences (`prefs.ts`) and their storage and account sync (`storage.ts`, `prefsync.ts`), appearance (`appearance.ts`), the pixel dissolve (`boxyWave/`: the pure wave, motion and colour maths in `wave.ts`, the one-colour-per-block sampler in `capture.ts`, the canvas animation and the timing presets in `index.ts`, the rapid-switch rule in `calm.ts`, Solid helpers for in-flow elements, overlays and swaps in `solid.ts`; ADRs 0019, 0020), Spotlight, reorderable cell rows (`cells.ts`), shortcut matching and rebinding rules (conflicts, swap, replace), error text, HTML escaping and safe links, system notifications and push (`notify.ts`), offline reading (`offline/`: the state-change queue, the worker's page side, reachability, first-paint seeding) |
+| `src/lib` | Preferences (`prefs.ts`) and their storage and account sync (`storage.ts`, `prefsync.ts`), appearance (`appearance.ts`), the pixel dissolve (`boxyWave/`: the pure wave, motion and colour maths in `wave.ts`, the one-colour-per-block sampler in `capture.ts`, the canvas animation and the timing presets in `index.ts`, the rapid-switch rule in `calm.ts`, Solid helpers for in-flow elements, overlays and swaps in `solid.ts`; ADRs 0019, 0020), Spotlight, reorderable cell rows (`cells.ts`), shortcut matching and rebinding rules (conflicts, swap, replace), error text, HTML escaping and safe links, system notifications and push (`notify.ts`), the reload after an upgrade (`staleBuild.ts`), offline reading (`offline/`: the state-change queue, the worker's page side, reachability, first-paint seeding) |
 | `src/sw` | The service worker (`sw.ts`, built on its own into `dist/sw.js` by `vite.config.ts`, typed by `tsconfig.sw.json`) and its plain rules (`rules.ts`: what is cached, eviction) |
 | `src/i18n`, `locales/` | `t()` and the English, Simplified Chinese and Japanese strings (`pnpm check:locales` checks the keys match) |
 
@@ -465,7 +477,8 @@ offline, with Save-Data, on 2G or for hidden feeds.
     until the same account signs in again; only 404, 409 and 422 drop one.
   - **Offline reading** (browsers only; the desktop app goes through the
     shell and never registers the worker): the service worker keeps this
-    build's files and recent read-only answers (session, library, entry
+    build's files (only a 200 of the type the file's extension names:
+    `sw/rules.ts`, `isBuildFile`) and recent read-only answers (session, library, entry
     lists, entries, preferences, playback), network first, and serves
     them whenever the network fails, marked `x-lumen-offline` so the brand
     cell says Offline. Caches are capped by count and size (least recently
