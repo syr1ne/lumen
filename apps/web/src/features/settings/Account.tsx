@@ -7,11 +7,12 @@ import { useQueryClient } from "@tanstack/solid-query";
 import { createSignal, Show } from "solid-js";
 import { ApiError, api, unwrap } from "../../api/client";
 import { keys } from "../../api/queries";
+import { isDesktop } from "../../api/transport";
 import { confirmAction } from "../../components/Confirm";
 import { FormStatus, useFormStatus } from "../../components/FormStatus";
 import { Icon } from "../../components/Icon";
 import { t } from "../../i18n";
-import { saveBlob } from "../../lib/save";
+import { saveAccountExport, saveBlob } from "../../lib/save";
 import { useUser } from "../auth/AuthGate";
 import { leaveDeletedAccount, signOut } from "../auth/signOut";
 import { hiddenUnlocked } from "../hidden/lock";
@@ -179,6 +180,8 @@ function YourData() {
     setBusy(true);
     await status.run(async () => {
       const includeHidden = hiddenUnlocked() && withHidden();
+      // The shell saves it itself: an export can outgrow what the page gets.
+      if (isDesktop()) return saveAccountExport(includeHidden);
       const { data, error, response } = await api.GET("/api/v1/account/export", {
         params: { query: includeHidden ? { include_hidden: true } : {} },
         parseAs: "blob",

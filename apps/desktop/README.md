@@ -51,10 +51,13 @@ mode.
   window closed) and quit, in the app's language (the page sends the
   labels). Closing the window keeps Lumen in the tray; this can be turned
   off in Settings › Desktop app.
-- **Saving files:** OPML exports (`export_opml`) and files the page makes
-  (the account's data, rules, quote cards: `save_export`, raw bytes) go to
-  Downloads under a cleaned-up name, never over an existing file or
-  through a symlink, and only as json, opml, xml, png, txt, csv or md.
+- **Saving files:** OPML exports (`export_opml`), the account's data
+  (`export_data`: streamed from `GET /api/v1/account/export` straight to
+  the file, at most 1 GB, since it can outgrow what `api_request` passes
+  to the page) and files the page makes (rules, quote cards:
+  `save_export`, raw bytes) go to Downloads under a cleaned-up name, never
+  over an existing file or through a symlink, and only as json, opml, xml,
+  png, txt, csv or md.
 - **Deep links:** `feed:` and `lumen://subscribe?url=…` open the add-feed
   dialog, and `lumen://entry/<id>` opens an entry. One instance runs at a
   time.

@@ -19,6 +19,7 @@ fn main() {
             "set_menu_labels",
             "save_export",
             "save_image",
+            "export_data",
         ]),
     ))
     .expect("tauri build configuration");

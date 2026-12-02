@@ -124,6 +124,13 @@ export const desktop = {
       headers: { "x-lumen-file-name": exportName(name) },
     }),
   /**
+   * "Download your data": the shell fetches the account's export and
+   * streams it to Downloads (it can be larger than what `api_request`
+   * passes on). Returns the file's path; rejects with the server's
+   * `{ status, error, message }` when it refuses.
+   */
+  exportData: (includeHidden: boolean) => invoke<string>("export_data", { includeHidden }),
+  /**
    * Saves a picture's original (the lightbox's Download button) to
    * Downloads: the shell fetches it through the server's image proxy and
    * checks it is a picture. Returns the file's path.

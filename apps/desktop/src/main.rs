@@ -787,6 +787,30 @@ async fn save_export(app: AppHandle, request: tauri::ipc::Request<'_>) -> Result
     Ok(path.display().to_string())
 }
 
+/// "Download your data": the shell fetches the account's export itself and
+/// streams it to a new file in the Downloads folder (`files.rs`); it can be
+/// larger than any answer `api_request` passes to the page. Returns the
+/// file's path; a refusal from the server comes back with its error code.
+#[tauri::command]
+async fn export_data(
+    app: AppHandle,
+    include_hidden: Option<bool>,
+) -> Result<String, files::ExportError> {
+    let conn = shell(&app)
+        .conn
+        .read()
+        .await
+        .clone()
+        .ok_or("connect to a Lumen server first")?;
+    let saved =
+        files::save_account_export(&conn, &downloads(&app)?, include_hidden.unwrap_or(false)).await;
+    if saved.is_err() && !conn.signed_in().await {
+        stop_events(&app);
+        signed_out(&app);
+    }
+    Ok(saved?.display().to_string())
+}
+
 /// Saves a picture's original (the lightbox's Download button) to the
 /// Downloads folder and returns its path. The page hands over only the
 /// picture's address; the shell fetches it through the server's image proxy
@@ -1218,6 +1242,7 @@ fn main() {
             set_menu_labels,
             save_export,
             save_image,
+            export_data,
         ])
         .build(tauri::generate_context!())
         .expect("the Lumen desktop app starts");
@@ -1493,6 +1518,7 @@ mod tests {
                 "allow-set-menu-labels",
                 "allow-save-export",
                 "allow-save-image",
+                "allow-export-data",
             ]
         );
     }

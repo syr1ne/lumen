@@ -22,7 +22,8 @@ const MAX_BODY: usize = 32 * 1024 * 1024;
 
 /// How long the shell's own calls (unread count, OPML export) may take.
 const GET_TIMEOUT: Duration = Duration::from_secs(30);
-/// For files the shell saves (a picture's original, up to 64 MB).
+/// For files the shell saves (a picture's original, up to 64 MB), and for
+/// the account's data export to start arriving.
 const FILE_TIMEOUT: Duration = Duration::from_secs(300);
 
 const LOGIN: &str = "/api/v1/auth/login";
@@ -332,6 +333,17 @@ impl Connection {
         let url = api_url(&self.base, path)?;
         self.send_authed(self.http.get(url).timeout(FILE_TIMEOUT))
             .await
+    }
+
+    /// `GET` a large file to stream to disk (the account's data): the server
+    /// has up to [`FILE_TIMEOUT`] to start answering, and the body has no
+    /// overall limit (the caller reads it with a stall timeout). A 401 that
+    /// rejects the token signs out.
+    pub async fn get_download(&self, path: &str) -> Result<reqwest::Response, String> {
+        let url = api_url(&self.base, path)?;
+        tokio::time::timeout(FILE_TIMEOUT, self.send_authed(self.http.get(url)))
+            .await
+            .map_err(|_| "the server took too long to answer".to_string())?
     }
 
     /// `POST` JSON to an API path with the token (the tray's "Refresh all").
