@@ -8,6 +8,7 @@ import { createSignal, For, Show } from "solid-js";
 import { api, type Schemas, unwrap } from "../../api/client";
 import { keys } from "../../api/queries";
 import { confirmAction } from "../../components/Confirm";
+import { focusAfterRemoval } from "../../components/focus";
 import { Icon } from "../../components/Icon";
 import { type MenuEntry, openMenu } from "../../components/Menu";
 import { toast, toastError } from "../../components/Toasts";
@@ -111,6 +112,10 @@ export default function Users() {
         disabled: self,
         run: () =>
           void (async () => {
+            // The menu has given the focus back to the row's button: once
+            // the row is gone, on to the next one's.
+            const from = document.activeElement;
+            if (from instanceof HTMLElement) focusAfterRemoval(from, "li");
             if (!(await confirmAction(t("users.delete_confirm", { who: who(u) }), t("users.delete")))) return;
             try {
               await unwrap(api.DELETE("/api/v1/admin/users/{id}", { params: { path: { id: u.id } } }));
