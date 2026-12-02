@@ -1268,3 +1268,84 @@ async fn opml_import_honours_the_cap_and_export_leaves_out_pages(pool: sqlx::PgP
             .any(|x| x["url"] == "scrape://page")
     );
 }
+
+/// An OPML import makes a folder only for a feed it adds, and stores no feed
+/// it then refuses: at the cap, a big file leaves no empty folders and no
+/// unfollowed feeds behind.
+#[sqlx::test(migrator = "lumen_store::MIGRATOR")]
+async fn opml_import_makes_nothing_for_feeds_it_refuses(pool: sqlx::PgPool) {
+    let c = Client::new(pool);
+    let me = c.signup("myself", json!({})).await.cookie.unwrap();
+    c.send(
+        "PUT",
+        "/api/v1/admin/settings",
+        Some(&me),
+        Some(json!({"max_feeds_per_user": 1})),
+    )
+    .await;
+    let r = c
+        .send(
+            "POST",
+            "/api/v1/subscriptions",
+            Some(&me),
+            Some(json!({"url": "https://a.example/feed"})),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::CREATED);
+    let opml = r#"<?xml version="1.0"?><opml version="2.0"><head/><body>
+  <outline text="Followed"><outline type="rss" text="A" xmlUrl="https://a.example/feed"/></outline>
+  <outline text="Over the cap">
+    <outline text="Inner"><outline type="rss" text="B" xmlUrl="https://b.example/feed"/></outline>
+    <outline type="rss" text="C" xmlUrl="https://c.example/feed"/>
+  </outline>
+  <outline text="Unusable"><outline type="rss" text="Bad" xmlUrl="ftp://bad.example/feed"/></outline>
+</body></opml>"#;
+    let import = || async {
+        c.send(
+            "POST",
+            "/api/v1/opml/import",
+            Some(&me),
+            Some(json!({ "opml": opml })),
+        )
+        .await
+    };
+    let r = import().await;
+    assert_eq!(r.status, StatusCode::OK, "{:?}", r.body);
+    assert_eq!(r.body["added"], 0, "{:?}", r.body);
+    assert_eq!(r.body["existing"], 1, "{:?}", r.body);
+    assert_eq!(
+        r.body["failed"].as_array().unwrap().len(),
+        3,
+        "{:?}",
+        r.body
+    );
+    let library = c.send("GET", "/api/v1/library", Some(&me), None).await;
+    assert!(
+        library.body["folders"].as_array().unwrap().is_empty(),
+        "{:?}",
+        library.body["folders"]
+    );
+    for url in ["https://b.example/feed", "https://c.example/feed"] {
+        assert!(c.store.feed_by_url(url).await.unwrap().is_none(), "{url}");
+    }
+
+    // Under the cap, the folders a feed is added to are made, no others.
+    c.send(
+        "PUT",
+        "/api/v1/admin/settings",
+        Some(&me),
+        Some(json!({"max_feeds_per_user": 2})),
+    )
+    .await;
+    let r = import().await;
+    assert_eq!(r.body["added"], 1, "{:?}", r.body);
+    let library = c.send("GET", "/api/v1/library", Some(&me), None).await;
+    let mut names: Vec<&str> = library.body["folders"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|f| f["name"].as_str().unwrap())
+        .collect();
+    names.sort_unstable();
+    assert_eq!(names, ["Over the cap"], "{:?}", library.body["folders"]);
+}

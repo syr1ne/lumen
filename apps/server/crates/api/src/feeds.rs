@@ -228,8 +228,17 @@ async fn import_doc(s: &AppState, me: &CurrentUser, doc: OpmlDoc) -> ApiResult<I
                     let view = feed
                         .view
                         .map_or(0, |v| i16::try_from(v.as_i64()).unwrap_or(0));
-                    let folder = import_folder(s, me, &path, view, &mut made).await?;
-                    match import_feed(s, user_id, folder, &feed, view, &mut cap).await {
+                    // Checked before anything is stored, so a refused feed
+                    // leaves no folder and no unfollowed feed row behind.
+                    let result = match check_import(s, user_id, &feed, &cap).await {
+                        Ok(Some(url)) => {
+                            let folder = import_folder(s, me, &path, view, &mut made).await?;
+                            import_feed(s, user_id, folder, &url, view, &mut cap).await
+                        }
+                        Ok(None) => Ok(false),
+                        Err(e) => Err(e),
+                    };
+                    match result {
                         Ok(true) => report.added += 1,
                         // A hidden feed counts here even while locked,
                         // as `POST /subscriptions` answers 409 (ADR 0018).
@@ -435,33 +444,51 @@ struct FeedCap {
     count: i64,
 }
 
-/// Subscribes to one OPML feed. `Ok(false)` when already subscribed;
-/// `Err` carries the reason shown in the report.
-async fn import_feed(
+/// Whether one OPML feed can be added, without storing anything: its
+/// address (`Ok(Some)`), `Ok(None)` when already subscribed, or `Err` with
+/// the reason shown in the report (an unusable address, the feed cap).
+async fn check_import(
     s: &AppState,
     user_id: i64,
-    folder_id: Option<i64>,
     feed: &OpmlFeed,
-    view: i16,
-    cap: &mut FeedCap,
-) -> Result<bool, String> {
+    cap: &FeedCap,
+) -> Result<Option<String>, String> {
     let url = feed_address(s, &feed.xml_url).map_err(|e| message(&e))?;
-    let row = s
+    if let Some(row) = s
         .store
-        .upsert_feed(&url)
-        .await
-        .map_err(|e| message(&e.into()))?;
-    if s.store
-        .subscription_for_feed(user_id, row.id)
+        .feed_by_url(&url)
         .await
         .map_err(|e| message(&e.into()))?
-        .is_some()
+        && s.store
+            .subscription_for_feed(user_id, row.id)
+            .await
+            .map_err(|e| message(&e.into()))?
+            .is_some()
     {
-        return Ok(false);
+        return Ok(None);
     }
     if cap.max > 0 && cap.count >= i64::from(cap.max) {
         return Err(message(&feed_limit_error(cap.max)));
     }
+    Ok(Some(url))
+}
+
+/// Subscribes to one OPML feed that [`check_import`] accepted (`url` is its
+/// address). `Ok(false)` when already subscribed after all; `Err` carries
+/// the reason shown in the report.
+async fn import_feed(
+    s: &AppState,
+    user_id: i64,
+    folder_id: Option<i64>,
+    url: &str,
+    view: i16,
+    cap: &mut FeedCap,
+) -> Result<bool, String> {
+    let row = s
+        .store
+        .upsert_feed(url)
+        .await
+        .map_err(|e| message(&e.into()))?;
     match s
         .store
         .subscribe(

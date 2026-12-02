@@ -214,7 +214,9 @@ reclaimed after ten minutes.
   deleted folder tree, parents first, and moves its subscriptions back.
   `DELETE /folders/{id}?unsubscribe=true` also unsubscribes the feeds inside.
 - OPML import makes the file's folders per category, as the feeds inside
-  need them (a folder of articles and videos becomes two folders).
+  need them (a folder of articles and videos becomes two folders). A feed
+  is checked (address, already followed, the subscription cap) before
+  anything is stored, so one it doesn't add makes no folder and no feed row.
 
 ### Discovery
 
