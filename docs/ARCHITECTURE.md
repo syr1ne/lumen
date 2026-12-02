@@ -133,10 +133,14 @@ reclaimed after ten minutes.
   that has a subscriber who hasn't paused it. A dedupe key keeps one queued
   refresh per feed.
 - **Refresh**: a conditional GET (ETag / Last-Modified) through the SSRF guard,
-  at most `FETCH_PER_HOST` at a time per host. Then lumen-core parses and
-  sanitises the feed, and new entries are stored, deduplicated by guid and by a
-  hash of URL and title. One query first finds the items stored before and
-  unchanged; only new and changed items are written.
+  at most `FETCH_PER_HOST` at a time per host. As many more jobs for a host
+  may wait for a turn; past that, a job for the host (refresh or full text)
+  goes back to the queue for 2–5 s without using an attempt, so one slow
+  host (an RSSHub instance, say) can't take every worker slot. Then
+  lumen-core parses and sanitises the feed, and new entries are stored,
+  deduplicated by guid and by a hash of URL and title. One query first
+  finds the items stored before and unchanged; only new and changed items
+  are written.
   - **New entries** commit in one transaction with subscribers' rule
     actions (read, star, read later, hide) and their full-text jobs, so a
     refresh that fails or stops before the commit stores nothing and the

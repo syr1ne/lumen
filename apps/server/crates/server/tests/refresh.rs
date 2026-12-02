@@ -1383,3 +1383,112 @@ async fn entries_are_stored_with_their_rule_actions_or_not_at_all(pool: sqlx::Pg
     ));
     assert_eq!(next_event(&mut events).await, None);
 }
+
+/// Polls `check` every 50 ms until it holds (at most `secs` seconds).
+async fn eventually<F, Fut>(secs: u64, mut check: F) -> bool
+where
+    F: FnMut() -> Fut,
+    Fut: std::future::Future<Output = bool>,
+{
+    let until = tokio::time::Instant::now() + std::time::Duration::from_secs(secs);
+    while tokio::time::Instant::now() < until {
+        if check().await {
+            return true;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
+    false
+}
+
+/// `(feed_id, attempts, locked)` of every queued job.
+async fn jobs(store: &Store) -> Vec<(i64, i32, bool)> {
+    sqlx::query_as(
+        "SELECT (payload->>'feed_id')::BIGINT, attempts, locked_by IS NOT NULL
+         FROM jobs ORDER BY id",
+    )
+    .fetch_all(store.pool())
+    .await
+    .unwrap()
+}
+
+#[sqlx::test(migrator = "lumen_store::MIGRATOR")]
+async fn a_slow_host_leaves_worker_slots_to_other_hosts(pool: sqlx::PgPool) {
+    let s = setup(pool).await;
+    let server = MockServer::start().await;
+    // The mock server's host answers after 20 s (2 fetches at once from it).
+    Mock::given(method("GET"))
+        .and(path("/slow.xml"))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .insert_header("content-type", "application/rss+xml")
+                .set_body_string(RSS)
+                .set_delay(std::time::Duration::from_secs(20)),
+        )
+        .mount(&server)
+        .await;
+    let mut slow = Vec::new();
+    for n in 0..6 {
+        let feed = s
+            .store
+            .upsert_feed(&format!("{}/slow.xml?n={n}", server.uri()))
+            .await
+            .unwrap();
+        s.store
+            .subscribe(s.user, feed.id, &NewSubscription::default())
+            .await
+            .unwrap();
+        lumen_api::jobs::enqueue_refresh_job(&s.store, feed.id)
+            .await
+            .unwrap();
+        slow.push(feed.id);
+    }
+    // Another host's feed, queued last (it fails at once: no such host).
+    let other = s
+        .store
+        .upsert_feed("http://other.invalid/feed.xml")
+        .await
+        .unwrap();
+    s.store
+        .subscribe(s.user, other.id, &NewSubscription::default())
+        .await
+        .unwrap();
+    lumen_api::jobs::enqueue_refresh_job(&s.store, other.id)
+        .await
+        .unwrap();
+
+    // Five slots: the slow host gets four (two fetching, two waiting); the
+    // fifth job for it goes back to the queue and the other host's runs.
+    let worker = Arc::new(Worker {
+        store: s.store.clone(),
+        refresher: s.refresher.clone(),
+        wakeup: Arc::new(Notify::new()),
+        concurrency: 5,
+        id: "test".into(),
+    });
+    let (stop, stopped) = tokio::sync::watch::channel(false);
+    let running = tokio::spawn(worker.run(stopped));
+    let store = s.store.clone();
+    assert!(
+        eventually(15, || async {
+            // Fetched, and its job done.
+            store.feed(other.id).await.unwrap().last_error.is_some()
+                && !jobs(&store).await.iter().any(|j| j.0 == other.id)
+        })
+        .await,
+        "the other host's feed was never fetched"
+    );
+    let queued = jobs(&s.store).await;
+    // The slow host's jobs: at most four held; the turned-away ones wait
+    // without using an attempt.
+    assert_eq!(queued.len(), 6, "{queued:?}");
+    assert!(queued.iter().filter(|j| j.2).count() <= 4, "{queued:?}");
+    assert!(
+        queued.iter().filter(|j| !j.2).all(|j| j.1 == 0),
+        "{queued:?}"
+    );
+    for id in slow {
+        assert_eq!(s.store.feed(id).await.unwrap().error_count, 0);
+    }
+    let _ = stop.send(true);
+    running.abort();
+}

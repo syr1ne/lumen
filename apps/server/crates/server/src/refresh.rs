@@ -47,14 +47,35 @@ pub enum Outcome {
     },
     /// The feed no longer exists.
     Gone,
+    /// Its host already has its share of jobs fetching and waiting:
+    /// nothing was fetched; try again shortly.
+    HostBusy,
 }
 
 /// Limits concurrent fetches per host, so one site with many feeds isn't
-/// hammered.
+/// hammered, and how many jobs wait for one host, so a slow host can't
+/// take every worker slot: past `per_host` waiting, a job is turned away
+/// at once and goes back to the queue.
 #[derive(Debug)]
 pub struct HostLimits {
     per_host: usize,
-    hosts: Mutex<HashMap<String, Arc<Semaphore>>>,
+    hosts: Mutex<HashMap<String, Host>>,
+}
+
+#[derive(Debug, Clone)]
+struct Host {
+    /// Fetches at once.
+    fetching: Arc<Semaphore>,
+    /// Jobs fetching or waiting to (twice the fetches: the next ones are
+    /// ready the moment a fetch ends).
+    admitted: Arc<Semaphore>,
+}
+
+/// A fetch's turn at its host; dropping it ends the turn.
+#[derive(Debug)]
+pub struct HostPermit {
+    _fetching: OwnedSemaphorePermit,
+    _admitted: OwnedSemaphorePermit,
 }
 
 impl HostLimits {
@@ -65,23 +86,33 @@ impl HostLimits {
         }
     }
 
-    pub async fn acquire(&self, url: &str) -> OwnedSemaphorePermit {
+    /// Waits for a turn to fetch from `url`'s host, unless as many jobs as
+    /// may fetch from it are already waiting: then `None` at once.
+    pub async fn acquire(&self, url: &str) -> Option<HostPermit> {
         let host = url::Url::parse(url)
             .ok()
             .and_then(|u| u.host_str().map(str::to_ascii_lowercase))
             .unwrap_or_default();
-        let semaphore = {
+        let host = {
             let mut hosts = self.hosts.lock().expect("not poisoned");
             // Forget idle hosts now and then so the map stays small.
             if hosts.len() > 10_000 {
-                hosts.retain(|_, s| Arc::strong_count(s) > 1);
+                hosts.retain(|_, h| Arc::strong_count(&h.admitted) > 1);
             }
             hosts
                 .entry(host)
-                .or_insert_with(|| Arc::new(Semaphore::new(self.per_host)))
+                .or_insert_with(|| Host {
+                    fetching: Arc::new(Semaphore::new(self.per_host)),
+                    admitted: Arc::new(Semaphore::new(self.per_host * 2)),
+                })
                 .clone()
         };
-        semaphore.acquire_owned().await.expect("never closed")
+        let admitted = host.admitted.try_acquire_owned().ok()?;
+        let fetching = host.fetching.acquire_owned().await.expect("never closed");
+        Some(HostPermit {
+            _fetching: fetching,
+            _admitted: admitted,
+        })
     }
 }
 
@@ -183,6 +214,7 @@ impl Refresher {
     pub async fn refetch_for(&self, feed_id: i64, user: i64) -> Result<Outcome, StoreError> {
         let outcome = self.refresh_with(feed_id, true).await?;
         let (new_entries, error) = match &outcome {
+            Outcome::HostBusy => return Ok(outcome),
             Outcome::Updated { new_entries } => (Some(*new_entries), None),
             Outcome::NotModified => (Some(0), None),
             Outcome::Failed { .. } => (
@@ -254,7 +286,9 @@ impl Refresher {
                 last_modified: feed.last_modified.clone(),
             }
         };
-        let _permit = self.hosts.acquire(&urls[0]).await;
+        let Some(_permit) = self.hosts.acquire(&urls[0]).await else {
+            return Ok(Outcome::HostBusy);
+        };
 
         let mut last_failure = None;
         for (n, url) in urls.iter().enumerate() {
@@ -607,17 +641,21 @@ impl Refresher {
     /// Fetches an entry's article from its website (through the SSRF guard
     /// and the per-host limit) and stores it. A page that can't be fetched
     /// or has no article is logged and left: the reader can still try.
-    pub async fn full_text(&self, entry_id: i64) -> Result<(), StoreError> {
+    /// `Ok(false)`: the site's host is busy ([`Outcome::HostBusy`]); try
+    /// again shortly.
+    pub async fn full_text(&self, entry_id: i64) -> Result<bool, StoreError> {
         let Some((Some(url), false)) = self.store.entry_link(entry_id).await? else {
-            return Ok(());
+            return Ok(true);
         };
-        let _permit = self.hosts.acquire(&url).await;
+        let Some(_permit) = self.hosts.acquire(&url).await else {
+            return Ok(false);
+        };
         match fulltext::fetch_article(&self.fetcher, &url, MAX_PAGE_BYTES, PAGE_TIMEOUT).await {
             Ok(Some(article)) => self.store.set_full_content(entry_id, &article).await?,
             Ok(None) => tracing::debug!(entry_id, "no article found for full text"),
             Err(e) => tracing::debug!(entry_id, error = %e, "fetching full text failed"),
         }
-        Ok(())
+        Ok(true)
     }
 
     async fn fail(
@@ -773,6 +811,26 @@ mod tests {
             title: title.map(Into::into),
             ..Default::default()
         }
+    }
+
+    #[tokio::test]
+    async fn a_host_admits_twice_its_fetches_then_turns_jobs_away() {
+        let hosts = Arc::new(HostLimits::new(1));
+        let url = "https://Example.com/feed";
+        let first = hosts.acquire(url).await.expect("a free host");
+        // The next job waits for the fetch to end...
+        let waiter = tokio::spawn({
+            let hosts = hosts.clone();
+            async move { hosts.acquire(url).await.is_some() }
+        });
+        tokio::task::yield_now().await;
+        tokio::time::sleep(Duration::from_millis(20)).await;
+        // ...the one after is turned away at once (hosts compare by name).
+        assert!(hosts.acquire("https://example.com/other").await.is_none());
+        assert!(hosts.acquire("https://elsewhere.com/").await.is_some());
+        drop(first);
+        assert!(waiter.await.unwrap());
+        assert!(hosts.acquire(url).await.is_some());
     }
 
     #[test]

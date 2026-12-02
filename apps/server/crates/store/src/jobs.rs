@@ -111,6 +111,28 @@ impl Store {
         Ok(true)
     }
 
+    /// Hands a job `worker` claimed back to the queue without counting the
+    /// attempt (it didn't run), to be claimed again from `run_at`. A no-op
+    /// when the job is gone or someone else holds it.
+    pub async fn release_job(
+        &self,
+        id: i64,
+        worker: &str,
+        run_at: DateTime<Utc>,
+    ) -> StoreResult<()> {
+        sqlx::query(
+            "UPDATE jobs SET locked_at = NULL, locked_by = NULL,
+                attempts = GREATEST(attempts - 1, 0), run_at = $3
+             WHERE id = $1 AND locked_by = $2",
+        )
+        .bind(id)
+        .bind(worker)
+        .bind(run_at)
+        .execute(&self.pool)
+        .await?;
+        Ok(())
+    }
+
     /// Jobs waiting or running (health and admin views).
     pub async fn job_count(&self) -> StoreResult<i64> {
         Ok(sqlx::query_scalar("SELECT count(*) FROM jobs")
@@ -192,6 +214,38 @@ mod tests {
         assert_eq!(job.attempts, 2);
         assert!(!store.fail_job(job.id, "e2", now).await.unwrap());
         assert_eq!(store.job_count().await.unwrap(), 0);
+    }
+
+    #[sqlx::test(migrator = "crate::MIGRATOR")]
+    async fn released_jobs_wait_without_using_an_attempt(pool: sqlx::PgPool) {
+        let store = Store::from_pool(pool);
+        store
+            .enqueue_job("refresh", &json!({}), Some("refresh:1"), None)
+            .await
+            .unwrap();
+        let job = store.claim_jobs("w1", 1, STALE).await.unwrap().remove(0);
+        // Only the worker holding it can hand it back.
+        store.release_job(job.id, "w2", Utc::now()).await.unwrap();
+        assert!(store.claim_jobs("w2", 1, STALE).await.unwrap().is_empty());
+        store
+            .release_job(job.id, "w1", Utc::now() + ChronoDuration::seconds(30))
+            .await
+            .unwrap();
+        // Waiting, still queued under its key, and its attempt given back.
+        assert!(store.claim_jobs("w2", 1, STALE).await.unwrap().is_empty());
+        assert!(
+            store
+                .enqueue_job("refresh", &json!({}), Some("refresh:1"), None)
+                .await
+                .unwrap()
+                .is_none()
+        );
+        sqlx::query("UPDATE jobs SET run_at = now()")
+            .execute(store.pool())
+            .await
+            .unwrap();
+        let again = store.claim_jobs("w2", 1, STALE).await.unwrap().remove(0);
+        assert_eq!((again.id, again.attempts), (job.id, 1));
     }
 
     #[sqlx::test(migrator = "crate::MIGRATOR")]
