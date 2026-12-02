@@ -342,7 +342,10 @@ never decides.
   highlight listings, rules scoped to them (the list, its export; by id
   404; naming one as a scope fails as an unknown one; they still run), the
   OPML and data exports, the OPML and feed previews, and changes to hidden
-  feeds or folders (404) all leave them out. `CurrentUser::hidden_unlocked`
+  feeds or folders (404) all leave them out. A hidden folder or
+  subscription answers exactly as another account's does, before the rest
+  of the request is checked: 404 by id, and 422 `unknown folder` named as
+  a parent or destination. `CurrentUser::hidden_unlocked`
   carries the state; `lumen-api::hidden` has the checks and
   `lumen_store::HiddenFeeds` (`Exclude`, `Only`, `Include`) the SQL.
 - **Unlocked:** `GET /library?include_hidden=true` adds them (with

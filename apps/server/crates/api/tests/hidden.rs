@@ -1600,3 +1600,162 @@ async fn locked_event_streams_leave_out_hidden_feeds(pool: sqlx::PgPool) {
     assert_eq!(locked_stream.until(7).await, ["library_changed"]);
     assert_eq!(open_stream.until(7).await, ["library_changed"]);
 }
+
+/// A locked session can't tell its hidden folders and subscriptions from
+/// someone else's: naming one answers exactly as naming another account's
+/// does. Before, a hidden folder as a parent or destination was a
+/// 404 and someone else's a 422, and a hidden id in the path was refused
+/// before the body was checked while someone else's was not.
+#[sqlx::test(migrator = "lumen_store::MIGRATOR")]
+async fn locked_sessions_cant_tell_hidden_from_someone_elses(pool: sqlx::PgPool) {
+    let c = Client::new(pool);
+    let me = c.signup("myself").await;
+    let r = c
+        .send(
+            "PUT",
+            "/api/v1/admin/settings",
+            &me,
+            Some(json!({"registration": "open"})),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::OK, "{:?}", r.body);
+    let other = c.signup("someone").await;
+
+    let shown = c
+        .follow(&me, json!({"url": "https://shown.example/feed"}))
+        .await["id"]
+        .as_i64()
+        .unwrap();
+    let hidden_sub = c
+        .follow(
+            &me,
+            json!({"url": "https://secret.example/feed", "hidden": true}),
+        )
+        .await["id"]
+        .as_i64()
+        .unwrap();
+    let theirs_sub = c
+        .follow(&other, json!({"url": "https://theirs.example/feed"}))
+        .await["id"]
+        .as_i64()
+        .unwrap();
+    let folder = |who: String, name: &'static str| {
+        let c = &c;
+        async move {
+            let r = c
+                .send("POST", "/api/v1/folders", &who, Some(json!({"name": name})))
+                .await;
+            assert_eq!(r.status, StatusCode::CREATED, "{:?}", r.body);
+            r.body["id"].as_i64().unwrap()
+        }
+    };
+    let visible = folder(me.clone(), "Shown").await;
+    let hidden = folder(me.clone(), "Private").await;
+    let theirs = folder(other.clone(), "Theirs").await;
+    let r = c
+        .send(
+            "PATCH",
+            &format!("/api/v1/folders/{hidden}"),
+            &me,
+            Some(json!({"hidden": true})),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::OK, "{:?}", r.body);
+
+    // Each request once with the hidden id, once with the other account's:
+    // the same answer, status and body.
+    let same = |method: &'static str, hidden_req: (String, Value), theirs_req: (String, Value)| {
+        let (c, me) = (&c, &me);
+        async move {
+            let a = c.send(method, &hidden_req.0, me, Some(hidden_req.1)).await;
+            let b = c.send(method, &theirs_req.0, me, Some(theirs_req.1)).await;
+            assert_eq!(
+                (a.status, &a.body),
+                (b.status, &b.body),
+                "{method} {}",
+                hidden_req.0
+            );
+            a.status
+        }
+    };
+    // A hidden folder named as a parent or destination.
+    for (method, path, key) in [
+        ("POST", "/api/v1/folders".to_owned(), "parent_id"),
+        ("PATCH", format!("/api/v1/folders/{visible}"), "parent_id"),
+        (
+            "PATCH",
+            format!("/api/v1/subscriptions/{shown}"),
+            "folder_id",
+        ),
+    ] {
+        let body = |id: i64| json!({"name": "Inside", key: id});
+        let status = same(method, (path.clone(), body(hidden)), (path, body(theirs))).await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+    }
+    let follow = |id: i64| json!({"url": "https://new.example/feed", "folder_id": id});
+    let path = "/api/v1/subscriptions".to_owned();
+    let status = same(
+        "POST",
+        (path.clone(), follow(hidden)),
+        (path, follow(theirs)),
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+    let mv = |id: i64| json!({"ids": [shown], "action": {"op": "move", "folder_id": id}});
+    let path = "/api/v1/subscriptions/bulk".to_owned();
+    let status = same("POST", (path.clone(), mv(hidden)), (path, mv(theirs))).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+
+    // A hidden folder or subscription changed by id, with a body that is
+    // wrong anyway: not found, as someone else's.
+    let bad_color = json!({"color": "not a colour"});
+    let status = same(
+        "PATCH",
+        (format!("/api/v1/folders/{hidden}"), bad_color.clone()),
+        (format!("/api/v1/folders/{theirs}"), bad_color),
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    let bad_interval = json!({"refresh_interval_secs": 1});
+    let status = same(
+        "PATCH",
+        (
+            format!("/api/v1/subscriptions/{hidden_sub}"),
+            bad_interval.clone(),
+        ),
+        (format!("/api/v1/subscriptions/{theirs_sub}"), bad_interval),
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    let interval = |id: i64| json!({"ids": [id], "action": {"op": "set_interval", "refresh_interval_secs": 1}});
+    let path = "/api/v1/subscriptions/bulk".to_owned();
+    let status = same(
+        "POST",
+        (path.clone(), interval(hidden_sub)),
+        (path, interval(theirs_sub)),
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+
+    // Unlocked, the hidden ones are the session's own again.
+    assert_eq!(c.unlock(&me, PASSWORD).await.status, StatusCode::OK);
+    let r = c
+        .send(
+            "PATCH",
+            &format!("/api/v1/subscriptions/{shown}"),
+            &me,
+            Some(json!({"folder_id": hidden})),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::OK, "{:?}", r.body);
+    // Someone else's stay out of reach.
+    let r = c
+        .send(
+            "PATCH",
+            &format!("/api/v1/folders/{theirs}"),
+            &me,
+            Some(json!({"name": "Mine now"})),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::NOT_FOUND);
+}

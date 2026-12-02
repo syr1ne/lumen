@@ -18,7 +18,10 @@ use crate::{
     error::{ApiError, ApiResult, ErrorBody},
     events::Event,
     feeds::feed_address,
-    hidden::{ensure_folder_visible, ensure_subscriptions_visible, require_unlocked},
+    hidden::{
+        ensure_folder_ref_visible, ensure_folder_visible, ensure_subscriptions_visible,
+        require_unlocked,
+    },
     jobs,
     settings::ServerSettings,
 };
@@ -214,7 +217,7 @@ pub(crate) async fn new_subscription_view(
     folder_id: Option<i64>,
     view_type: Option<i16>,
 ) -> ApiResult<i16> {
-    ensure_folder_visible(s, me, folder_id).await?;
+    ensure_folder_ref_visible(s, me, folder_id).await?;
     let view_type = match view_type {
         Some(view) => view,
         None => s
@@ -332,7 +335,7 @@ pub async fn create_folder(
     me: CurrentUser,
     Json(body): Json<NewFolder>,
 ) -> ApiResult<(StatusCode, Json<Folder>)> {
-    ensure_folder_visible(&s, &me, body.parent_id).await?;
+    ensure_folder_ref_visible(&s, &me, body.parent_id).await?;
     let folder = s
         .store
         .create_folder(me.id, body.parent_id, &body.name, body.category)
@@ -351,7 +354,7 @@ pub async fn update_folder(
     Json(body): Json<FolderPatch>,
 ) -> ApiResult<Json<Folder>> {
     ensure_folder_visible(&s, &me, Some(id)).await?;
-    ensure_folder_visible(&s, &me, body.parent_id.flatten()).await?;
+    ensure_folder_ref_visible(&s, &me, body.parent_id.flatten()).await?;
     // All of it or nothing; a move and a category together go into another
     // category (ADR 0021).
     let folder = s
@@ -478,7 +481,7 @@ pub async fn update_subscription(
         check_view(view)?;
     }
     ensure_subscriptions_visible(&s, &me, &[id]).await?;
-    ensure_folder_visible(&s, &me, body.folder_id.flatten()).await?;
+    ensure_folder_ref_visible(&s, &me, body.folder_id.flatten()).await?;
     let patch = body.to_patch();
     let subscription = s.store.update_subscription(me.id, id, &patch).await?;
     s.events.send(me.id, Event::LibraryChanged);

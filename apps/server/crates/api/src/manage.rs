@@ -19,7 +19,7 @@ use crate::{
     discovery::restorable_address,
     error::{ApiError, ApiResult, ErrorBody},
     events::Event,
-    hidden::{ensure_folder_visible, ensure_subscriptions_visible},
+    hidden::{ensure_folder_ref_visible, ensure_folder_visible, ensure_subscriptions_visible},
     jobs,
     library::{check_feed_cap, check_view, custom_title},
 };
@@ -192,7 +192,7 @@ pub async fn bulk(
     ensure_subscriptions_visible(&s, &me, &body.ids).await?;
     let count = match body.action {
         BulkAction::Move { folder_id } => {
-            ensure_folder_visible(&s, &me, folder_id).await?;
+            ensure_folder_ref_visible(&s, &me, folder_id).await?;
             update(
                 &s,
                 &me,
