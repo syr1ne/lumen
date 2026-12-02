@@ -83,7 +83,14 @@ One Cargo workspace, five crates, layered so each knows only the ones below:
 ### Requests
 
 - **Browsers** sign in and get an HttpOnly, `SameSite=Strict` session cookie,
-  which expires after 30 days unused. Cookie-authenticated writes, and the
+  which expires after 30 days unused. When the server knows it is served
+  over https (an https `PUBLIC_URL`, or a trusted proxy's
+  `X-Forwarded-Proto: https`) the cookie is `__Host-lumen_session`
+  (`Secure`, `Path=/`, no `Domain`), so a site on a sibling subdomain can't
+  plant one (login CSRF). A `lumen_session` cookie from before is still
+  accepted, loses to a `__Host-` one sent with it, and moves to the new
+  name on its next request; over plain http (LAN use) the cookie stays
+  `lumen_session`. Cookie-authenticated writes, and the
   public sign-in and sign-up forms, must come from Lumen's own origin
   (`Sec-Fetch-Site`, else `Origin` against `Host`).
 - **Apps** (desktop, later mobile) sign in with a `device_name` and get a
@@ -100,6 +107,10 @@ One Cargo workspace, five crates, layered so each knows only the ones below:
   address and per username, and sign-ups per address; browsers and apps
   that signed in before (`known_devices`) skip the per-username lock, so
   strangers can't lock the owner out ([ADR 0023](ADR/0023-usernames-and-known-devices.md)).
+  The known-device cookie (`lumen_device_{id}`, path `/api/v1/auth`) keeps
+  its name over https (`__Host-` needs `Path=/`; `__Secure-` doesn't stop
+  a sibling subdomain); instead every key sent under that name is tried
+  (up to four), so a planted cookie can't hide the browser's own.
 - Accounts: the first one is the admin. After that, registration is open,
   invite-only (the default) or closed, as the admin sets. The last enabled
   admin can't be removed, demoted, disabled or delete their own account.

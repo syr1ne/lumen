@@ -27,8 +27,14 @@ use crate::{
     error::{ApiError, ApiResult},
 };
 
-/// The session cookie's name.
+/// The session cookie's name over plain http, and the name sessions from
+/// before lu-xpb still carry.
 pub const COOKIE: &str = "lumen_session";
+/// The session cookie's name when the server knows it is served over https
+/// ([`is_https`]). The `__Host-` prefix makes browsers accept it only with
+/// `Secure`, `Path=/` and no `Domain`, so another site on a sibling
+/// subdomain can't set (plant) it.
+pub const HOST_COOKIE: &str = "__Host-lumen_session";
 /// Set on every answer to a session that unlocked hidden feeds: the web
 /// client's service worker never keeps such answers offline. Those answers
 /// also say `Cache-Control: no-store`, so no browser or web view cache keeps
@@ -215,16 +221,31 @@ fn bearer(headers: &HeaderMap) -> Option<&str> {
         .map(str::trim)
 }
 
-fn cookie(headers: &HeaderMap) -> Option<&str> {
+/// The values of every cookie called `name` the request carries, in the
+/// order sent.
+fn cookie_values<'h, 'n>(
+    headers: &'h HeaderMap,
+    name: &'n str,
+) -> impl Iterator<Item = &'h str> + use<'h, 'n> {
     headers
         .get_all(header::COOKIE)
         .iter()
         .filter_map(|v| v.to_str().ok())
         .flat_map(|v| v.split(';'))
-        .find_map(|c| {
+        .filter_map(move |c| {
             let (k, v) = c.trim().split_once('=')?;
-            (k == COOKIE).then_some(v)
+            (k == name).then_some(v)
         })
+}
+
+/// The session cookie's token, and whether it came under the old name
+/// ([`COOKIE`]). `__Host-lumen_session` wins when both are sent: a cookie
+/// under the old name may have been planted by a sibling subdomain.
+fn cookie(headers: &HeaderMap) -> Option<(&str, bool)> {
+    cookie_values(headers, HOST_COOKIE)
+        .next()
+        .map(|v| (v, false))
+        .or_else(|| cookie_values(headers, COOKIE).next().map(|v| (v, true)))
 }
 
 /// Whether a browser request came from another site. Uses `Sec-Fetch-Site`
@@ -332,21 +353,52 @@ fn is_https(s: &AppState, headers: &HeaderMap) -> bool {
                 .is_some_and(|p| p.eq_ignore_ascii_case("https")))
 }
 
-pub fn session_cookie(s: &AppState, headers: &HeaderMap, token: &str) -> HeaderValue {
-    let secure = if is_https(s, headers) { "; Secure" } else { "" };
+/// The `Set-Cookie` values that give a browser its session cookie. Over
+/// https it is [`HOST_COOKIE`], and the old name is cleared with it (a
+/// session from before lu-xpb moves over); over plain http, [`COOKIE`].
+pub fn session_cookies(s: &AppState, headers: &HeaderMap, token: &str) -> Vec<HeaderValue> {
     let max_age = BROWSER_IDLE.as_secs();
-    HeaderValue::from_str(&format!(
-        "{COOKIE}={token}; Path=/; HttpOnly; SameSite=Strict; Max-Age={max_age}{secure}"
-    ))
-    .expect("the token is URL-safe")
+    if is_https(s, headers) {
+        vec![
+            HeaderValue::from_str(&format!(
+                "{HOST_COOKIE}={token}; Path=/; HttpOnly; SameSite=Strict; Max-Age={max_age}; Secure"
+            ))
+            .expect("the token is URL-safe"),
+            clear(COOKIE, true),
+        ]
+    } else {
+        vec![
+            HeaderValue::from_str(&format!(
+                "{COOKIE}={token}; Path=/; HttpOnly; SameSite=Strict; Max-Age={max_age}"
+            ))
+            .expect("the token is URL-safe"),
+        ]
+    }
 }
 
-pub fn clear_cookie(s: &AppState, headers: &HeaderMap) -> HeaderValue {
-    let secure = if is_https(s, headers) { "; Secure" } else { "" };
+/// The `Set-Cookie` values that end the browser's session cookie, under
+/// either name.
+pub fn clear_cookies(s: &AppState, headers: &HeaderMap) -> Vec<HeaderValue> {
+    if is_https(s, headers) {
+        vec![clear(HOST_COOKIE, true), clear(COOKIE, true)]
+    } else {
+        vec![clear(COOKIE, false)]
+    }
+}
+
+fn clear(name: &str, secure: bool) -> HeaderValue {
+    let secure = if secure { "; Secure" } else { "" };
     HeaderValue::from_str(&format!(
-        "{COOKIE}=; Path=/; HttpOnly; SameSite=Strict; Max-Age=0{secure}"
+        "{name}=; Path=/; HttpOnly; SameSite=Strict; Max-Age=0{secure}"
     ))
     .expect("static text")
+}
+
+/// Adds `Set-Cookie` values to an answer.
+pub fn set_cookies(resp: &mut Response, cookies: Vec<HeaderValue>) {
+    for cookie in cookies {
+        resp.headers_mut().append(header::SET_COOKIE, cookie);
+    }
 }
 
 /// How long a browser keeps its known-device key (browsers cap cookies at
@@ -356,23 +408,34 @@ pub const KNOWN_DEVICE_AGE: Duration = Duration::from_secs(400 * 24 * 60 * 60);
 /// The known-device cookie for one account. One per account, so a browser
 /// that signs in to two accounts stays known to both. It is only sent to
 /// the sign-in paths.
+///
+/// It keeps its name over https: `__Host-` needs `Path=/`, which would send
+/// the key with every request, and `__Secure-` doesn't stop a sibling
+/// subdomain (also https) from adding a cookie of the same name. Such a
+/// cookie can't vouch for anyone (only keys the account knows count), and
+/// can't hide the real one either: every key sent is tried
+/// ([`device_cookie_keys`]).
 fn device_cookie_name(user_id: i64) -> String {
     format!("lumen_device_{user_id}")
 }
 
-/// The known-device key a browser holds for this account, if any.
-pub fn device_cookie_key(headers: &HeaderMap, user_id: i64) -> Option<&str> {
+/// Most known-device keys tried for one sign-in.
+const MAX_DEVICE_KEYS: usize = 4;
+
+/// The known-device keys a browser sends for this account, in the order
+/// sent (at most a few: more can only be planted).
+pub fn device_cookie_keys(headers: &HeaderMap, user_id: i64) -> Vec<&str> {
     let name = device_cookie_name(user_id);
-    headers
-        .get_all(header::COOKIE)
-        .iter()
-        .filter_map(|v| v.to_str().ok())
-        .flat_map(|v| v.split(';'))
-        .find_map(|c| {
-            let (k, v) = c.trim().split_once('=')?;
-            (k == name).then_some(v)
-        })
-        .filter(|v| !v.is_empty())
+    let mut keys: Vec<&str> = Vec::new();
+    for v in cookie_values(headers, &name).filter(|v| !v.is_empty() && v.len() <= 128) {
+        if !keys.contains(&v) {
+            keys.push(v);
+        }
+        if keys.len() == MAX_DEVICE_KEYS {
+            break;
+        }
+    }
+    keys
 }
 
 pub fn device_cookie(s: &AppState, headers: &HeaderMap, user_id: i64, key: &str) -> HeaderValue {
@@ -388,11 +451,13 @@ pub fn device_cookie(s: &AppState, headers: &HeaderMap, user_id: i64, key: &str)
 /// Resolves the request's token to its account. The bearer token wins over
 /// the cookie. Returns whether the cookie was used.
 pub async fn resolve(s: &AppState, headers: &HeaderMap) -> ApiResult<Option<Resolved>> {
-    let (token, via_cookie) = match (bearer(headers), cookie(headers)) {
-        (Some(t), _) => (t, false),
-        (None, Some(t)) => (t, true),
+    let (token, via_cookie, old_name) = match (bearer(headers), cookie(headers)) {
+        (Some(t), _) => (t, false, false),
+        (None, Some((t, old_name))) => (t, true, old_name),
         (None, None) => return Ok(None),
     };
+    // Over https, a session cookie under the old name moves to the new one.
+    let rename = old_name && is_https(s, headers);
     Ok(s.store
         .session_user(&token_hash(token))
         .await?
@@ -403,7 +468,7 @@ pub async fn resolve(s: &AppState, headers: &HeaderMap) -> ApiResult<Option<Reso
                 session_id: auth.session.id,
                 hidden_unlocked: auth.hidden_unlocked,
             },
-            renew_cookie: (via_cookie && auth.renewed).then(|| token.to_owned()),
+            renew_cookie: (via_cookie && (auth.renewed || rename)).then(|| token.to_owned()),
             user: auth.user,
             via_cookie,
         }))
@@ -415,8 +480,9 @@ pub struct Resolved {
     pub user: User,
     /// Authenticated by the session cookie (not a bearer token).
     pub via_cookie: bool,
-    /// Set when this request extended a browser session: the cookie's token,
-    /// to send again with a fresh `Max-Age`.
+    /// Set when this request extended a browser session, or its cookie
+    /// should move to [`HOST_COOKIE`]: the cookie's token, to send again
+    /// with a fresh `Max-Age`.
     pub renew_cookie: Option<String>,
 }
 
@@ -464,7 +530,7 @@ pub async fn require_auth(State(s): State<AppState>, mut req: Request, next: Nex
             let renewal = found
                 .renew_cookie
                 .as_deref()
-                .map(|token| session_cookie(&s, req.headers(), token));
+                .map(|token| session_cookies(&s, req.headers(), token));
             let unlocked = found.current.hidden_unlocked;
             req.extensions_mut().insert(found.current);
             let mut resp = next.run(req).await;
@@ -473,10 +539,10 @@ pub async fn require_auth(State(s): State<AppState>, mut req: Request, next: Nex
                 headers.insert(HIDDEN_HEADER, HeaderValue::from_static("unlocked"));
                 headers.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
             }
-            if let Some(cookie) = renewal
+            if let Some(cookies) = renewal
                 && !resp.headers().contains_key(header::SET_COOKIE)
             {
-                resp.headers_mut().insert(header::SET_COOKIE, cookie);
+                set_cookies(&mut resp, cookies);
             }
             resp
         }
@@ -530,6 +596,29 @@ mod tests {
             &headers(&[("origin", "https://evil.example")]),
             false
         ));
+    }
+
+    #[test]
+    fn host_prefixed_session_cookie_wins() {
+        let h = headers(&[("cookie", "lumen_session=planted; __Host-lumen_session=mine")]);
+        assert_eq!(cookie(&h), Some(("mine", false)));
+        let h = headers(&[("cookie", "other=1; lumen_session=old; lumen_session=two")]);
+        assert_eq!(cookie(&h), Some(("old", true)));
+        // A name that merely ends the same isn't it.
+        let h = headers(&[("cookie", "x__Host-lumen_session=no; xlumen_session=no")]);
+        assert_eq!(cookie(&h), None);
+    }
+
+    #[test]
+    fn every_device_key_sent_is_a_candidate() {
+        let h = headers(&[(
+            "cookie",
+            "lumen_device_7=a; lumen_device_7=; lumen_device_7=b; lumen_device_7=a; \
+             lumen_device_8=c; lumen_device_7=d; lumen_device_7=e; lumen_device_7=f",
+        )]);
+        assert_eq!(device_cookie_keys(&h, 7), ["a", "b", "d", "e"]);
+        assert_eq!(device_cookie_keys(&h, 8), ["c"]);
+        assert!(device_cookie_keys(&h, 9).is_empty());
     }
 
     #[test]

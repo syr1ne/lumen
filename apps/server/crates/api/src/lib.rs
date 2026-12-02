@@ -420,7 +420,11 @@ impl Modify for Security {
         let components = openapi.components.get_or_insert_with(Default::default);
         components.add_security_scheme(
             "session",
-            SecurityScheme::ApiKey(ApiKey::Cookie(ApiKeyValue::new(auth::COOKIE))),
+            SecurityScheme::ApiKey(ApiKey::Cookie(ApiKeyValue::with_description(
+                auth::COOKIE,
+                "The browser session. Served over https it is called \
+                 `__Host-lumen_session` (`lumen_session` from before is still accepted).",
+            ))),
         );
         components.add_security_scheme(
             "bearer",

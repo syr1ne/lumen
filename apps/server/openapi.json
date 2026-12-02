@@ -8610,7 +8610,8 @@
       "session": {
         "type": "apiKey",
         "in": "cookie",
-        "name": "lumen_session"
+        "name": "lumen_session",
+        "description": "The browser session. Served over https it is called `__Host-lumen_session` (`lumen_session` from before is still accepted)."
       }
     }
   },

@@ -14,9 +14,9 @@ use utoipa::ToSchema;
 use crate::{
     AppState,
     auth::{
-        BROWSER_IDLE, CurrentUser, check_password, check_username, clear_cookie, device_cookie,
-        device_cookie_key, dummy_hash, hash_password, new_token, random_secret, resolve,
-        session_cookie, token_hash, user_agent, verify_password,
+        BROWSER_IDLE, CurrentUser, check_password, check_username, clear_cookies, device_cookie,
+        device_cookie_keys, dummy_hash, hash_password, new_token, random_secret, resolve,
+        session_cookies, set_cookies, token_hash, user_agent, verify_password,
     },
     error::{ApiError, ApiResult, ErrorBody},
     limits::{ClientAddr, Vouch},
@@ -129,17 +129,21 @@ fn new_device_key() -> String {
     format!("lmd_{}", random_secret(32))
 }
 
-/// The known-device key this sign-in presents for `user_id`: the app's
-/// `device_key`, else the browser's cookie for that account.
-fn presented_device_key<'a>(
+/// The known-device keys this sign-in presents for `user_id`: the app's
+/// `device_key`, else the browser's cookies for that account (each is
+/// tried, so a cookie planted beside the real one can't hide it).
+fn presented_device_keys<'a>(
     headers: &'a HeaderMap,
     user_id: i64,
     from_body: Option<&'a str>,
-) -> Option<&'a str> {
-    from_body
+) -> Vec<&'a str> {
+    match from_body
         .map(str::trim)
         .filter(|k| !k.is_empty() && k.len() <= 128)
-        .or_else(|| device_cookie_key(headers, user_id))
+    {
+        Some(key) => vec![key],
+        None => device_cookie_keys(headers, user_id),
+    }
 }
 
 /// Starts a browser session (cookie) or issues a device token, and makes
@@ -207,8 +211,7 @@ async fn sign_in(
                 device_key: None,
             })
             .into_response();
-            resp.headers_mut()
-                .insert(header::SET_COOKIE, session_cookie(s, headers, &token));
+            set_cookies(&mut resp, session_cookies(s, headers, &token));
             // Sent again when already known, so the cookie's age restarts.
             resp.headers_mut().append(
                 header::SET_COOKIE,
@@ -319,12 +322,13 @@ pub async fn login(
     let found = s.store.user_by_username(&body.username).await?;
     // A known device of this account? Only a key the store knows counts.
     let mut known: Option<(&str, Vec<u8>)> = None;
-    if let Some((user, _)) = &found
-        && let Some(key) = presented_device_key(&headers, user.id, body.device_key.as_deref())
-    {
-        let hash = token_hash(key);
-        if s.store.is_known_device(user.id, &hash).await? {
-            known = Some((key, hash));
+    if let Some((user, _)) = &found {
+        for key in presented_device_keys(&headers, user.id, body.device_key.as_deref()) {
+            let hash = token_hash(key);
+            if s.store.is_known_device(user.id, &hash).await? {
+                known = Some((key, hash));
+                break;
+            }
         }
     }
     let vouch = match &known {
@@ -360,8 +364,7 @@ pub async fn logout(State(s): State<AppState>, headers: HeaderMap) -> ApiResult<
             .await?;
     }
     let mut resp = StatusCode::NO_CONTENT.into_response();
-    resp.headers_mut()
-        .insert(header::SET_COOKIE, clear_cookie(&s, &headers));
+    set_cookies(&mut resp, clear_cookies(&s, &headers));
     Ok(resp)
 }
 
@@ -409,8 +412,16 @@ pub async fn change_password(
     s.store.set_password_hash(me.id, &new_hash).await?;
     s.store.delete_sessions(me.id, Some(me.session_id)).await?;
     // Devices that signed in with the old password aren't vouched for any
-    // more; this browser keeps its cookie's standing.
-    let keep = device_cookie_key(&headers, me.id).map(token_hash);
+    // more; this browser keeps its cookie's standing (the key it sent that
+    // the account knows, should another be planted beside it).
+    let mut keep = None;
+    for key in device_cookie_keys(&headers, me.id) {
+        let hash = token_hash(key);
+        if s.store.is_known_device(me.id, &hash).await? {
+            keep = Some(hash);
+            break;
+        }
+    }
     s.store.forget_devices(me.id, keep.as_deref()).await?;
     Ok(StatusCode::NO_CONTENT)
 }
@@ -507,8 +518,7 @@ pub async fn delete_account(
     s.refresh_network_policy().await?;
     tracing::info!(user = me.id, "account deleted by its owner");
     let mut resp = StatusCode::NO_CONTENT.into_response();
-    resp.headers_mut()
-        .insert(header::SET_COOKIE, clear_cookie(&s, &headers));
+    set_cookies(&mut resp, clear_cookies(&s, &headers));
     Ok(resp)
 }
 
