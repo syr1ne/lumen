@@ -157,7 +157,12 @@ reclaimed after ten minutes.
   `/var/lib/lumen` in the image) or `IMAGE_CACHE_DIR`. Proxied images and
   thumbnails are kept on disk for a week, one file per SHA-256 of the
   address (plus the width, for a thumbnail), written atomically; past its
-  size the oldest go until it is at 80%.
+  size the oldest go until it is at 80%. A kept image is served only while
+  the SSRF guard would still let its address be fetched (the policy can
+  tighten: a second account, other allowed hosts); while private ranges are
+  refused, its host's addresses are looked up again, at most once a minute
+  per host (not through `FETCH_PROXY`, which resolves names itself: then
+  only the address's IP literal is checked, as for a fetch).
 - **Thumbnails** (`lumen-api::thumbnail`): `/proxy/image?w=` downscales
   JPEG, PNG and WebP pictures (pure Rust, the `image` crate) to one of six
   widths on the blocking pool, at most four at a time, with decoding limits
@@ -392,6 +397,8 @@ turned push on, a Web Push (`lumen-api::push`, `lumen-core::webpush`):
     unless the operator chooses otherwise. Hosts in `ALLOWED_PRIVATE_HOSTS`
     stay reachable on any port; an admin's RSSHub instances only on their own
     port (`crates/core/tests/hardening.rs` holds the hostile cases).
+  - **Kept images** (the image cache) are checked against the guard as it is
+    now before they are served (`Guard::check_kept`).
 - **Feed HTML** is sanitised with ammonia before storage. Links resolve to
   `http(s)` only, and so do every other address a feed gives (Media RSS,
   enclosures, JSON Feed authors) and each `srcset` candidate, which ammonia

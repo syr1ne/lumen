@@ -7,7 +7,10 @@
 //! handed out, because a raw client would skip the IP-literal check.
 
 use std::{
-    sync::{Arc, PoisonError, RwLock},
+    sync::{
+        Arc, PoisonError, RwLock,
+        atomic::{AtomicBool, Ordering},
+    },
     time::{Duration, Instant},
 };
 
@@ -166,6 +169,9 @@ pub struct Fetched {
 pub struct Fetcher {
     /// The client and its whole-request timeout.
     client: Arc<RwLock<(Client, Duration)>>,
+    /// Requests go through the admin's proxy (`FETCH_PROXY`), which
+    /// resolves names itself: only IP literals are checked then.
+    proxied: Arc<AtomicBool>,
     guard: Guard,
 }
 
@@ -191,6 +197,7 @@ impl Fetcher {
                 build_client(settings, &guard)?,
                 request_timeout(settings),
             ))),
+            proxied: Arc::new(AtomicBool::new(proxied(settings))),
             guard,
         })
     }
@@ -201,6 +208,7 @@ impl Fetcher {
         let client = build_client(settings, &self.guard)?;
         *self.client.write().unwrap_or_else(PoisonError::into_inner) =
             (client, request_timeout(settings));
+        self.proxied.store(proxied(settings), Ordering::Relaxed);
         Ok(())
     }
 
@@ -210,6 +218,11 @@ impl Fetcher {
             .unwrap_or_else(PoisonError::into_inner)
             .clone()
     }
+}
+
+/// Whether the settings send requests through a proxy.
+fn proxied(settings: &FetchSettings) -> bool {
+    settings.proxy.as_deref().is_some_and(|p| !p.is_empty())
 }
 
 fn request_timeout(settings: &FetchSettings) -> Duration {
@@ -235,7 +248,7 @@ fn build_client(settings: &FetchSettings, guard: &Guard) -> Result<Client, Fetch
         // ALL_PROXY): it would resolve names itself, out of the guard's
         // sight. Only the one the admin set in FETCH_PROXY is used.
         .no_proxy();
-    if let Some(p) = settings.proxy.as_deref().filter(|p| !p.is_empty()) {
+    if let Some(p) = settings.proxy.as_deref().filter(|_| proxied(settings)) {
         b = b.proxy(reqwest::Proxy::all(p)?);
     }
     Ok(b.build()?)
@@ -245,6 +258,16 @@ impl Fetcher {
     /// The guard every request goes through.
     pub fn guard(&self) -> &Guard {
         &self.guard
+    }
+
+    /// May something this fetcher fetched from `u` earlier (the image cache)
+    /// still be served? [`Guard::check_kept`], as a request now would be
+    /// checked: through a proxy, names aren't resolved here, so they aren't
+    /// looked up for this either (only the URL is checked); otherwise a
+    /// proxy-only server would refuse everything it keeps.
+    pub async fn check_kept(&self, u: &url::Url) -> Result<(), String> {
+        let resolves_names = !self.proxied.load(Ordering::Relaxed);
+        self.guard.check_kept(u, resolves_names).await
     }
 
     /// Fetch a feed or page (at most [`MAX_BODY_BYTES`]), sending the
@@ -569,6 +592,35 @@ mod tests {
         let secs = parse_retry_after(&future).unwrap();
         assert!((3590..=3600).contains(&secs));
         assert_eq!(parse_retry_after("soon"), None);
+    }
+
+    /// Through a proxy, names are resolved by the proxy, never here: kept
+    /// content is checked the same way (the URL only), so a server whose
+    /// only way out is its proxy still serves what it keeps.
+    #[tokio::test]
+    async fn kept_content_is_checked_as_a_request_through_the_proxy_would_be() {
+        use crate::net::PrivateNetworks;
+
+        let guard = Guard::new(PrivateNetworks::Auto, [""; 0]);
+        guard.set_multi_user(true);
+        let proxy = FetchSettings {
+            proxy: Some("http://127.0.0.1:3128".into()),
+            ..FetchSettings::default()
+        };
+        let fetcher = Fetcher::new(&proxy, guard).unwrap();
+        let url = |s: &str| url::Url::parse(s).unwrap();
+        // Not resolvable here: a local lookup would refuse it.
+        let name = url("http://pictures.invalid/a.jpg");
+        assert!(fetcher.check_kept(&name).await.is_ok());
+        // IP literals are still checked.
+        for u in ["http://192.168.1.10/a.jpg", "http://169.254.169.254/a.jpg"] {
+            assert!(fetcher.check_kept(&url(u)).await.is_err(), "{u}");
+        }
+        // Without the proxy, names are looked up again.
+        fetcher.reconfigure(&FetchSettings::default()).unwrap();
+        assert!(fetcher.check_kept(&name).await.is_err());
+        fetcher.reconfigure(&proxy).unwrap();
+        assert!(fetcher.check_kept(&name).await.is_ok());
     }
 
     #[test]

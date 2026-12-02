@@ -787,8 +787,19 @@ impl ImageLoader {
         }
     }
 
+    /// Refuses an address the guard refuses now, before anything is served
+    /// from the cache: a picture kept while the guard allowed its host (a
+    /// LAN host on a one-account server) isn't served once it doesn't.
+    /// Fetches check the guard themselves.
+    async fn check_guard(&self, url: &str) -> Result<(), LoadError> {
+        let refused = |e: String| LoadError::Fetch(FetchError::Request(e));
+        let parsed = url::Url::parse(url).map_err(|e| refused(e.to_string()))?;
+        self.fetcher.check_kept(&parsed).await.map_err(refused)
+    }
+
     /// The image as its host serves it: its content type and bytes.
     pub async fn original(&self, url: &str) -> Result<(String, Bytes), LoadError> {
+        self.check_guard(url).await?;
         if let Some(hit) = self.cache.get(url).await {
             return Ok(hit);
         }
@@ -817,6 +828,8 @@ impl ImageLoader {
     /// the original when it isn't resized.
     /// Identical requests at once share one load.
     pub async fn thumbnail(&self, url: &str, width: u32) -> Result<(String, Bytes), LoadError> {
+        // Before joining a copy under way too: it may be one from the cache.
+        self.check_guard(url).await?;
         let width = snap_width(width);
         let key = variant_key(url, width);
         let me = self.clone();
@@ -1459,6 +1472,67 @@ mod tests {
         ));
         // `expect(1)`: not fetched again as a large original.
         origin.verify().await;
+    }
+
+    /// Pictures kept while the guard allowed their address (a LAN host on a
+    /// one-account server) aren't served from the cache once it doesn't (a
+    /// second account), by IP address or by name.
+    #[tokio::test]
+    async fn kept_pictures_follow_the_guard_as_it_is_now() {
+        use lumen_core::{FetchSettings, Guard, PrivateNetworks};
+        use wiremock::{Mock, MockServer, ResponseTemplate, matchers::path};
+
+        let origin = MockServer::start().await;
+        Mock::given(path("/p.jpg"))
+            .respond_with(
+                ResponseTemplate::new(200)
+                    .insert_header("content-type", "image/jpeg")
+                    .set_body_bytes(photo(1600, 1200)),
+            )
+            .mount(&origin)
+            .await;
+        let dir = std::env::temp_dir().join(format!("lumen-thumb-guard-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let cache = ImageCache::new(Some(dir.clone()));
+        cache.set_max_bytes(64 * 1024 * 1024);
+        let guard = Guard::new(PrivateNetworks::Auto, [""; 0]);
+        guard.set_multi_user(false);
+        let fetcher = Fetcher::new(&FetchSettings::default(), guard.clone()).unwrap();
+        let loader = ImageLoader::new(cache.clone(), fetcher);
+        let port = origin.address().port();
+        let urls = [
+            format!("http://127.0.0.1:{port}/p.jpg"),
+            format!("http://localhost:{port}/p.jpg"),
+        ];
+        for url in &urls {
+            loader.original(url).await.unwrap();
+            loader.thumbnail(url, 320).await.unwrap();
+            assert!(cache.get(url).await.is_some());
+            assert!(cache.get(&variant_key(url, 320)).await.is_some());
+        }
+        guard.set_multi_user(true);
+        for url in &urls {
+            for loaded in [
+                loader.original(url).await,
+                loader.download(url).await,
+                loader.thumbnail(url, 320).await,
+                // From the kept 320 copy, before.
+                loader.thumbnail(url, LOW_WIDTH).await,
+            ] {
+                assert!(
+                    matches!(loaded, Err(LoadError::Fetch(FetchError::Request(_)))),
+                    "{url}: {:?}",
+                    loaded.map(|(kind, body)| (kind, body.len()))
+                );
+            }
+        }
+        // Allowed again: served from the cache as before.
+        guard.set_multi_user(false);
+        drop(origin);
+        for url in &urls {
+            loader.thumbnail(url, 320).await.unwrap();
+        }
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// The low-resolution copy a tile asks for first brings the sharp
