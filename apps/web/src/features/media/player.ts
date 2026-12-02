@@ -327,11 +327,16 @@ export function toggleMute(): void {
   a.muted = !a.muted;
 }
 
-/** Closes the player (the position is saved). */
-export function stop(): void {
+/**
+ * Closes the player. The position is saved, unless `save` is false: the
+ * signed-in account changed (here or in another tab), so a save would go
+ * to the wrong account, or nowhere.
+ */
+export function stop(options: { save?: boolean } = {}): void {
   if (!episode()) return;
   const a = element();
-  save();
+  if (options.save === false) clearTimeout(seekSave);
+  else save();
   setEpisode(undefined);
   setExpanded(false);
   setPlaying(false);

@@ -12,6 +12,7 @@ import {
   resumeAt,
   SaveThrottle,
   savePlayback,
+  setPlaybackAccount,
 } from "./playback";
 
 const state = (s: Partial<PlaybackState>): PlaybackState => ({
@@ -87,14 +88,19 @@ describe("save throttling", () => {
 describe("sync", () => {
   const sent: { method: string; url: string; body: unknown; keepalive: boolean }[] = [];
   let online = true;
+  /** Holds the answers back until called (a slow server). */
+  let answer: Promise<void> | undefined;
   beforeEach(() => {
     localStorage.clear();
     resetPlaybackForTests();
+    setPlaybackAccount(1);
     sent.length = 0;
     online = true;
+    answer = undefined;
     setTransport(async (req) => {
       const body = req.method === "GET" ? undefined : await req.json();
       sent.push({ method: req.method, url: new URL(req.url).pathname, body, keepalive: req.keepalive });
+      await answer;
       if (!online) throw new TypeError("offline");
       const url = new URL(req.url).pathname;
       const json = (data: unknown) =>
@@ -136,7 +142,7 @@ describe("sync", () => {
     ]);
     expect(playbackOf(5)).toMatchObject({ position: 42, updatedAt: Date.parse("2026-11-27T11:00:00Z") });
     expect(playbackOf(5)?.dirty).toBeFalsy();
-    expect(readPref("device.playback")).toHaveProperty("5");
+    expect(readPref("device.playback.1")).toHaveProperty("5");
   });
 
   it("keeps offline saves and sends them later", async () => {
@@ -163,5 +169,51 @@ describe("sync", () => {
       body: { items: [{ entry_id: 3, position_secs: 61 }] },
     });
     expect(readPref("positions")).toBeUndefined();
+  });
+
+  it("keeps each account's positions apart on this device", async () => {
+    online = false;
+    await savePlayback(5, { position: 90, completed: false });
+    online = true;
+    // Another account signs in here: account 1's unsent save isn't shown or sent.
+    setPlaybackAccount(2);
+    expect(playbackOf(5)).toBeUndefined();
+    sent.length = 0;
+    await ensurePlayback();
+    expect(sent.map((s) => `${s.method} ${s.url}`)).toEqual(["GET /api/v1/playback"]);
+    expect(readPref("device.playback.2")).not.toHaveProperty("5");
+    // Account 1 again: its save goes out now.
+    setPlaybackAccount(1);
+    expect(playbackOf(5)).toMatchObject({ position: 90, dirty: true });
+    sent.length = 0;
+    await ensurePlayback();
+    expect(sent[0]).toMatchObject({ method: "PUT", url: "/api/v1/entries/5/playback" });
+  });
+
+  it("doesn't put an answer that came after the account changed into the new account's copy", async () => {
+    let release = () => {};
+    answer = new Promise((resolve) => {
+      release = resolve;
+    });
+    const saving = savePlayback(5, { position: 42, completed: false });
+    setPlaybackAccount(2);
+    release();
+    await saving;
+    expect(playbackOf(5)).toBeUndefined();
+    expect(readPref("device.playback.2")).toBeUndefined();
+  });
+
+  it("keeps and sends nothing while signed out, and drops the copy no account owns", async () => {
+    setPlaybackAccount(undefined);
+    await savePlayback(5, { position: 42, completed: false });
+    await ensurePlayback();
+    expect(sent).toEqual([]);
+    // From before positions were kept per account: unsent, and nobody knows whose.
+    writePref("device.playback", { "8": { position: 30, completed: false, updatedAt: 1, dirty: true } });
+    setPlaybackAccount(3);
+    await ensurePlayback();
+    expect(sent.map((s) => `${s.method} ${s.url}`)).toEqual(["GET /api/v1/playback"]);
+    expect(playbackOf(8)).toBeUndefined();
+    expect(readPref("device.playback")).toBeUndefined();
   });
 });

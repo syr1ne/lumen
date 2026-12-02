@@ -7,6 +7,7 @@ import { FormStatus } from "../../components/FormStatus";
 import { t } from "../../i18n";
 import { errorText } from "../../lib/errors";
 import { clearCachedAccountData } from "../../lib/offline/worker";
+import { announceAccount } from "./account";
 import { ServerLine } from "./ConnectPage";
 
 function AuthCard(props: { title: string; children: JSX.Element }) {
@@ -24,9 +25,11 @@ function AuthCard(props: { title: string; children: JSX.Element }) {
 function useSignedIn() {
   const qc = useQueryClient();
   const navigate = useNavigate();
-  return (data: { user: unknown }) => {
+  return (data: { user: { id: number } }) => {
     qc.clear();
     qc.setQueryData(keys.session, data);
+    // Other tabs of the old account stop what is still theirs.
+    announceAccount(data.user.id);
     navigate("/", { replace: true });
   };
 }

@@ -53,4 +53,19 @@ describe("player saves", () => {
     vi.advanceTimersByTime(1000);
     expect(saves).toEqual([{ id: 8, position: 42 }]);
   });
+
+  it("stops without saving when the signed-in account changed", () => {
+    vi.useFakeTimers();
+    play({ entryId: 9, title: "Episode", feedTitle: "Feed", src: "https://cdn.example/ep3.mp3" });
+    const a = audio as HTMLMediaElement;
+    a.dispatchEvent(new Event("loadedmetadata"));
+    a.currentTime = 30;
+    a.dispatchEvent(new Event("seeked"));
+    stop({ save: false });
+    // Nor later: the pending seek save, the pause or the page going away.
+    a.dispatchEvent(new Event("pause"));
+    document.dispatchEvent(new Event("visibilitychange"));
+    vi.advanceTimersByTime(1000);
+    expect(saves).toEqual([]);
+  });
 });

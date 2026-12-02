@@ -213,7 +213,7 @@ function MiniBar(props: {
           </span>
         </span>
       </button>
-      <button type="button" class="icon-button" aria-label={t("player.close")} onClick={stop}>
+      <button type="button" class="icon-button" aria-label={t("player.close")} onClick={() => stop()}>
         <Icon name="x" size={18} />
       </button>
       <button
@@ -283,7 +283,7 @@ export function PlayerBar(props: { onOpenEntry: (id: number) => void }) {
                   class="icon-button small"
                   aria-label={t("player.close")}
                   title={t("player.close")}
-                  onClick={stop}
+                  onClick={() => stop()}
                 >
                   <Icon name="x" size={16} />
                 </button>

@@ -25,8 +25,9 @@ import { pullPrefs, startPrefSync } from "../../lib/prefsync";
 import { hiddenUnlocked } from "../hidden/lock";
 import { refreshHiddenStatus, startHidden } from "../hidden/state";
 import { noteArrival } from "../layout/ui";
-import { onPlaybackChanged } from "../media/playback";
-import { episode } from "../media/player";
+import { onPlaybackChanged, setPlaybackAccount } from "../media/playback";
+import { episode, stop } from "../media/player";
+import { watchAccount } from "./account";
 
 const UserContext = createContext<() => User>();
 
@@ -80,6 +81,22 @@ export function AuthGate(props: { children: JSX.Element }) {
 function Live(props: { user: number }) {
   const qc = useQueryClient();
   const navigate = useNavigate();
+  // Podcast positions are this account's; the episode playing is too. When
+  // the account changes (signed out, or another one in, here or in another
+  // tab) it stops without saving: a save would reach the wrong account.
+  setPlaybackAccount(props.user);
+  onCleanup(() => {
+    stop({ save: false });
+    setPlaybackAccount(undefined);
+  });
+  onMount(() =>
+    onCleanup(
+      watchAccount(props.user, () => {
+        stop({ save: false });
+        void qc.invalidateQueries({ queryKey: keys.session });
+      }),
+    ),
+  );
   onMount(() => onCleanup(startPrefSync(props.user)));
   // Hidden feeds: locked when the app starts (unless this tab unlocked
   // them), locked again after ten idle minutes.
