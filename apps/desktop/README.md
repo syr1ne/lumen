@@ -9,7 +9,11 @@ mode.
 - **The UI is bundled** (`apps/web/dist`). The window never loads a remote
   page: any other address opens in the system browser. Only iframes from
   the embed hosts in the CSP's `frame-src` (video players and the like)
-  load inside it.
+  load inside it. On Windows the navigation handler sees only the window's
+  own page, so an embed host can't replace it there; on macOS and Linux it
+  also sees the frames' loads without saying which is which (`main.rs`,
+  `FRAMES_REACH_NAVIGATION`), so embed hosts pass and the iframe sandbox
+  keeps frames from navigating the window.
 - **Rust owns the connection.**
   - **Server address:** the person picks it on first run. It's saved in
     `shell.json` in the app's config folder.

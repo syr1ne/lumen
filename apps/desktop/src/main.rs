@@ -1033,6 +1033,38 @@ fn is_server_embed(u: &url::Url, origin: Option<&str>) -> bool {
         && u.path().starts_with("/embed/youtube/")
 }
 
+/// Does the navigation handler see the page's frames' loads as well as its
+/// own (lu-i7h, lu-0jt)? Tauri 2.12's `on_navigation` gets only the
+/// address, and wry 0.57 hands over no more on any platform:
+///
+/// - **Windows:** wry listens to WebView2's `NavigationStarting`, which is
+///   the top-level page's only (frames raise `FrameNavigationStarting`,
+///   which wry doesn't hook). Frames load what the CSP's `frame-src` allows
+///   without asking the handler, so it lets the window load the bundled
+///   page only, and an embed host can never replace it.
+/// - **macOS:** wry's `decidePolicyForNavigationAction:` runs for every
+///   frame; `WKNavigationAction.targetFrame.isMainFrame` would tell them
+///   apart, but wry drops it, and the delegate is wry's own object (taking
+///   it over would drop wry's page-load and download handling).
+/// - **Linux:** wry's `decide-policy` handler runs for every frame and stops
+///   the signal, so a handler of ours would never run; WebKitGTK's
+///   navigation actions don't say which frame they load in anyway.
+///
+/// So on macOS and Linux the handler must let the embed hosts (and the
+/// server's YouTube page) through for the frames' sake, and can't refuse
+/// them to the top-level page. What keeps them out of it there: frames are
+/// sandboxed without `allow-top-navigation` (the web client's
+/// `IFRAME_SANDBOX`), the CSP has `form-action 'none'`, and the page opens
+/// feeds' links as new windows, which go to the system browser.
+const FRAMES_REACH_NAVIGATION: bool = !cfg!(target_os = "windows");
+
+/// May the window load `u`? The bundled page, and, where the navigation
+/// handler also sees frames' loads (`frames_reach`), the embeds the page
+/// frames and the server's YouTube page.
+fn may_navigate(u: &url::Url, server_origin: Option<&str>, frames_reach: bool) -> bool {
+    is_app_url(u) || (frames_reach && (is_embed_url(u) || is_server_embed(u, server_origin)))
+}
+
 fn open_external(app: &AppHandle, u: &url::Url) {
     if !matches!(u.scheme(), "http" | "https" | "mailto") {
         return;
@@ -1100,10 +1132,11 @@ fn build_window(app: &AppHandle, visible: bool) -> tauri::Result<WebviewWindow> 
             }
         })
         .on_navigation(move |u| {
-            if is_app_url(u)
-                || is_embed_url(u)
-                || is_server_embed(u, current_server_origin(&nav).as_deref())
-            {
+            if may_navigate(
+                u,
+                current_server_origin(&nav).as_deref(),
+                FRAMES_REACH_NAVIGATION,
+            ) {
                 return true;
             }
             open_external(&nav, u);
@@ -1384,6 +1417,36 @@ mod tests {
         assert!(!ok("https://www.youtube.com:8443/embed/abc"));
         assert!(!ok("https://youtube.com.evil.example/embed/abc"));
         assert!(!ok("https://evil.example/"));
+    }
+
+    /// Where the navigation handler sees only the top-level page (Windows),
+    /// an embed host or the server's page can't replace the app there; where
+    /// it sees frames too, they must pass for the frames (lu-i7h, lu-0jt).
+    #[test]
+    fn embeds_replace_the_page_nowhere_the_shell_can_tell() {
+        let origin = Some("https://reader.example.com");
+        let may = |s: &str, frames_reach: bool| {
+            may_navigate(&url::Url::parse(s).unwrap(), origin, frames_reach)
+        };
+        for embed in [
+            "https://www.youtube-nocookie.com/embed/abc",
+            "https://codepen.io/x/embed/y",
+            "https://reader.example.com/embed/youtube/aqz-KE-bpKQ",
+        ] {
+            assert!(!may(embed, false), "{embed}");
+            assert!(may(embed, true), "{embed}");
+        }
+        let app = if cfg!(target_os = "windows") {
+            "http://tauri.localhost/"
+        } else {
+            "tauri://localhost/"
+        };
+        for frames_reach in [false, true] {
+            assert!(may(app, frames_reach));
+            assert!(!may("https://evil.example/", frames_reach));
+            assert!(!may("https://reader.example.com/", frames_reach));
+        }
+        assert_eq!(FRAMES_REACH_NAVIGATION, !cfg!(target_os = "windows"));
     }
 
     /// The server's origin joins `frame-src` exactly, for its YouTube page
