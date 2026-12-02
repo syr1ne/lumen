@@ -132,9 +132,8 @@ struct Shell {
     /// The tray menu's unread line (its text changes with the count).
     tray_unread: Mutex<Option<MenuItem<tauri::Wry>>>,
     always_on_top: AtomicBool,
-    /// Deep links that arrived before the page could take them.
-    pending_links: Mutex<Vec<DeepLink>>,
-    page_ready: AtomicBool,
+    /// Deep links on their way to the page (kept while it loads).
+    links: Mutex<links::Inbox>,
     update: Mutex<Option<tauri_plugin_updater::Update>>,
     announced: Mutex<updates::Announced>,
     notify_throttle: Mutex<notify::Throttle>,
@@ -490,11 +489,9 @@ fn start_events(app: &AppHandle, conn: Arc<Connection>) {
 
 fn deliver_link(app: &AppHandle, link: DeepLink) {
     show_main(app);
-    let s = shell(app);
-    if s.page_ready.load(Ordering::Relaxed) {
+    let now = shell(app).links.lock().unwrap().arrive(link);
+    if let Some(link) = now {
         let _ = app.emit_to(MAIN, "lumen://deeplink", &link);
-    } else {
-        s.pending_links.lock().unwrap().push(link);
     }
 }
 
@@ -717,9 +714,7 @@ fn set_menu_labels(app: AppHandle, labels: HashMap<String, String>) {
 /// The page is listening: hand over deep links that arrived before it was.
 #[tauri::command]
 fn take_deep_links(app: AppHandle) -> Vec<DeepLink> {
-    let s = shell(&app);
-    s.page_ready.store(true, Ordering::Relaxed);
-    std::mem::take(&mut *s.pending_links.lock().unwrap())
+    shell(&app).links.lock().unwrap().take()
 }
 
 /// `GET /api/v1/opml`'s options, as the page sends them.
@@ -1172,6 +1167,15 @@ fn build_window(app: &AppHandle, visible: bool) -> tauri::Result<WebviewWindow> 
             open_external(&nav, u);
             false
         })
+        // A new page (Reload, switching servers) listens for deep links
+        // only once it asks for the ones kept for it.
+        .on_page_load(|webview, payload| {
+            if payload.event() == tauri::webview::PageLoadEvent::Started
+                && let Some(s) = webview.try_state::<Shell>()
+            {
+                s.links.lock().unwrap().page_loading();
+            }
+        })
         .on_new_window(move |u, _| {
             open_external(&popup, &u);
             tauri::webview::NewWindowResponse::Deny
@@ -1249,8 +1253,7 @@ fn main() {
                 menu_labels: Mutex::new(menu::Labels::default()),
                 tray_unread: Mutex::new(None),
                 always_on_top: AtomicBool::new(false),
-                pending_links: Mutex::new(Vec::new()),
-                page_ready: AtomicBool::new(false),
+                links: Mutex::new(links::Inbox::default()),
                 update: Mutex::new(None),
                 announced: Mutex::new(updates::Announced::default()),
                 notify_throttle: Mutex::new(notify::Throttle::default()),

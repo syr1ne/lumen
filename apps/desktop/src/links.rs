@@ -12,6 +12,47 @@ pub enum DeepLink {
     Entry { id: i64 },
 }
 
+/// Most links kept while the page isn't listening (the oldest go first).
+const MAX_PENDING: usize = 32;
+
+/// Deep links on their way to the page. One lock covers both whether the
+/// page listens and the links kept for it, so a link that arrives while
+/// the page is taking the kept ones lands on one side or the other, never
+/// in between. A page that (re)loads stops listening until it asks again
+/// (`take_deep_links`): a link emitted to it while it loads would be lost.
+#[derive(Debug, Default)]
+pub struct Inbox {
+    listening: bool,
+    pending: Vec<DeepLink>,
+}
+
+impl Inbox {
+    /// A link arrived: returned to be sent now if the page listens, else
+    /// kept for [`Self::take`].
+    pub fn arrive(&mut self, link: DeepLink) -> Option<DeepLink> {
+        if self.listening {
+            return Some(link);
+        }
+        if self.pending.len() >= MAX_PENDING {
+            self.pending.remove(0);
+        }
+        self.pending.push(link);
+        None
+    }
+
+    /// The page listens: the links kept for it.
+    pub fn take(&mut self) -> Vec<DeepLink> {
+        self.listening = true;
+        std::mem::take(&mut self.pending)
+    }
+
+    /// The page started loading (a reload, switching servers): keep links
+    /// until it asks for them.
+    pub fn page_loading(&mut self) {
+        self.listening = false;
+    }
+}
+
 fn web_url(s: &str) -> Option<String> {
     let u = url::Url::parse(s).ok()?;
     matches!(u.scheme(), "http" | "https").then(|| u.to_string())
@@ -74,5 +115,35 @@ mod tests {
         assert_eq!(p("lumen://entry/abc"), None);
         assert_eq!(p("lumen://entry/-1"), None);
         assert_eq!(p("lumen://nope"), None);
+    }
+
+    fn entry(id: i64) -> DeepLink {
+        DeepLink::Entry { id }
+    }
+
+    /// Links are kept until the page asks, then sent straight on; after a
+    /// reload they are kept again until the new page asks.
+    #[test]
+    fn links_wait_for_the_page_again_after_a_reload() {
+        let mut inbox = Inbox::default();
+        assert_eq!(inbox.arrive(entry(1)), None);
+        assert_eq!(inbox.take(), [entry(1)]);
+        assert_eq!(inbox.arrive(entry(2)), Some(entry(2)));
+        inbox.page_loading();
+        assert_eq!(inbox.arrive(entry(3)), None);
+        assert_eq!(inbox.take(), [entry(3)]);
+        assert!(inbox.take().is_empty());
+    }
+
+    #[test]
+    fn a_page_that_never_asks_keeps_only_the_latest_links() {
+        let mut inbox = Inbox::default();
+        for id in 1..=100 {
+            assert_eq!(inbox.arrive(entry(id)), None);
+        }
+        let kept = inbox.take();
+        assert_eq!(kept.len(), MAX_PENDING);
+        assert_eq!(kept.first(), Some(&entry(100 - MAX_PENDING as i64 + 1)));
+        assert_eq!(kept.last(), Some(&entry(100)));
     }
 }
