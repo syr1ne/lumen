@@ -891,6 +891,57 @@ async fn locked_sessions_cant_reach_hidden_entries_by_id(pool: sqlx::PgPool) {
 }
 
 #[sqlx::test(migrator = "lumen_store::MIGRATOR")]
+async fn locked_state_changes_say_so_without_naming_hidden_entries(pool: sqlx::PgPool) {
+    let c = Client::new(pool);
+    let me = c.signup("myself").await;
+    let shown = c
+        .follow(&me, json!({"url": "https://shown.example/feed"}))
+        .await;
+    let hidden = c
+        .follow(
+            &me,
+            json!({"url": "https://secret.example/feed", "hidden": true}),
+        )
+        .await;
+    let shown_ids = c.entries(shown["feed_id"].as_i64().unwrap(), "shown").await;
+    let secret = c
+        .entries(hidden["feed_id"].as_i64().unwrap(), "secret")
+        .await[0];
+    let unknown = i64::from(i32::MAX);
+
+    // Locked: the answer says the session is locked, and a hidden entry is
+    // left out exactly as an unknown one is.
+    let mark = |ids: Value| {
+        let c = &c;
+        let me = &me;
+        async move {
+            c.send(
+                "POST",
+                "/api/v1/entries/state",
+                me,
+                Some(json!({"ids": ids, "read": true})),
+            )
+            .await
+        }
+    };
+    let with_hidden = mark(json!([secret, shown_ids[0]])).await;
+    let with_unknown = mark(json!([unknown, shown_ids[0]])).await;
+    assert_eq!(with_hidden.status, StatusCode::OK);
+    assert_eq!(with_hidden.body, with_unknown.body);
+    assert_eq!(
+        with_hidden.body,
+        json!({"ids": [shown_ids[0]], "hidden_locked": true})
+    );
+
+    // Unlocked: sent again, the hidden entry changes.
+    assert_eq!(c.unlock(&me, PASSWORD).await.status, StatusCode::OK);
+    let r = mark(json!([secret, unknown])).await;
+    assert_eq!(r.body, json!({"ids": [secret], "hidden_locked": false}));
+    let r = c.get(&format!("/api/v1/entries/{secret}"), &me).await;
+    assert!(r.body["read_at"].is_string(), "{:?}", r.body);
+}
+
+#[sqlx::test(migrator = "lumen_store::MIGRATOR")]
 async fn locked_folder_restore_leaves_hidden_feeds_where_they_are(pool: sqlx::PgPool) {
     let c = Client::new(pool);
     let me = c.signup("myself").await;

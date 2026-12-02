@@ -3150,6 +3150,13 @@ export interface components {
             starred?: boolean | null;
         };
         StateChanged: {
+            /**
+             * @description Hidden feeds are locked for this session, so their entries were left
+             *     out too (with the rest it can't see; which ones isn't said). A
+             *     client that made the change while they were unlocked keeps the ids
+             *     left out and sends them again once they are.
+             */
+            hidden_locked: boolean;
             /** @description The entries that changed; ids the user can't see are left out. */
             ids: number[];
         };

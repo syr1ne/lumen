@@ -19,9 +19,10 @@ import { Spinner } from "../../components/Spinner";
 import { toast } from "../../components/Toasts";
 import { t } from "../../i18n";
 import { showSystemNotification } from "../../lib/notify";
-import { flushStateQueue, startStateQueue } from "../../lib/offline/sync";
+import { flushStateQueue, releaseHeldStateChanges, startStateQueue } from "../../lib/offline/sync";
 import { claimCache, onWorkerNavigate } from "../../lib/offline/worker";
 import { pullPrefs, startPrefSync } from "../../lib/prefsync";
+import { hiddenUnlocked } from "../hidden/lock";
 import { refreshHiddenStatus, startHidden } from "../hidden/state";
 import { noteArrival } from "../layout/ui";
 import { onPlaybackChanged } from "../media/playback";
@@ -117,5 +118,7 @@ function Live(props: { user: number }) {
     onCleanup(startStateQueue(props.user, () => void refreshReading(qc)));
   });
   createEffect(on(liveConnected, (up) => up && flushStateQueue(), { defer: true }));
+  // Changes to hidden feeds' entries that went out after they locked.
+  createEffect(on(hiddenUnlocked, (unlocked) => unlocked && releaseHeldStateChanges()));
   return null;
 }

@@ -130,6 +130,11 @@ pub struct StateChange {
 pub struct StateChanged {
     /// The entries that changed; ids the user can't see are left out.
     pub ids: Vec<i64>,
+    /// Hidden feeds are locked for this session, so their entries were left
+    /// out too (with the rest it can't see; which ones isn't said). A
+    /// client that made the change while they were unlocked keeps the ids
+    /// left out and sends them again once they are.
+    pub hidden_locked: bool,
 }
 
 #[derive(Debug, Clone, Copy, Deserialize, ToSchema)]
@@ -310,7 +315,10 @@ pub async fn set_state(
         s.events
             .send_entries(me.id, Event::EntriesChanged { ids: ids.clone() }, hidden);
     }
-    Ok(Json(StateChanged { ids }))
+    Ok(Json(StateChanged {
+        ids,
+        hidden_locked: !me.hidden_unlocked,
+    }))
 }
 
 /// Mark everything in a scope as read, or everything above or below an entry.

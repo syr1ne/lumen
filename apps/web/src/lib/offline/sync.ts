@@ -56,7 +56,8 @@ export function startStateQueue(userId: number, onDropped: (batch: Batch) => voi
   const q = new OfflineQueue({
     storage: local(storageKey(userId)),
     send: async (ids, patch) => {
-      await unwrap(api.POST("/api/v1/entries/state", { body: { ids, ...patch } }));
+      const r = await unwrap(api.POST("/api/v1/entries/state", { body: { ids, ...patch } }));
+      return { ids: r.ids, hiddenLocked: r.hidden_locked };
     },
     onDropped,
     onWaiting: setWaiting,
@@ -95,6 +96,11 @@ export function flushStateQueue(): void {
   void queue?.flush();
 }
 
+/** Hidden feeds were unlocked: sends the changes held for them (see queue.ts). */
+export function releaseHeldStateChanges(): void {
+  queue?.release();
+}
+
 /** How long a list waits for this device's changes to go out (a slow send). */
 const READ_WAIT_MS = 1500;
 
@@ -115,8 +121,13 @@ export function stateChangesSent(): Promise<void> {
 
 /**
  * Queues a state change and sends it; `undefined` when no queue runs (not
- * signed in): the caller sends it directly.
+ * signed in): the caller sends it directly. `unlocked`: made while hidden
+ * feeds were unlocked.
  */
-export function queueStateChange(ids: readonly number[], patch: StatePatch): Promise<Outcome> | undefined {
-  return queue?.enqueue(ids, patch);
+export function queueStateChange(
+  ids: readonly number[],
+  patch: StatePatch,
+  options: { unlocked?: boolean } = {},
+): Promise<Outcome> | undefined {
+  return queue?.enqueue(ids, patch, options);
 }

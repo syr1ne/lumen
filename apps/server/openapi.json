@@ -8109,9 +8109,14 @@
       "StateChanged": {
         "type": "object",
         "required": [
-          "ids"
+          "ids",
+          "hidden_locked"
         ],
         "properties": {
+          "hidden_locked": {
+            "type": "boolean",
+            "description": "Hidden feeds are locked for this session, so their entries were left\nout too (with the rest it can't see; which ones isn't said). A\nclient that made the change while they were unlocked keeps the ids\nleft out and sends them again once they are."
+          },
           "ids": {
             "type": "array",
             "items": {

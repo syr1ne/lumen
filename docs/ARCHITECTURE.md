@@ -566,6 +566,12 @@ offline, with Save-Data, on 2G or for hidden feeds.
     page waits for the send running at that moment (at most 1.5 s, never
     for a retry), so starring an entry and opening Starred shows it. A 401 keeps them
     until the same account signs in again; only 404, 409 and 422 drop one.
+    A change made while hidden feeds were unlocked but sent after they
+    locked: the answer leaves their entries out (as it does unknown ones)
+    and says only `hidden_locked`, so the queue holds the ids left out (at
+    most 1,000 per account, not counted as waiting) and sends them when
+    hidden feeds are unlocked again; ids an unlocked session leaves out are
+    gone.
   - **Offline reading** (browsers only; the desktop app goes through the
     shell and never registers the worker): the service worker keeps this
     build's files (only a 200 of the type the file's extension names:

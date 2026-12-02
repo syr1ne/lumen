@@ -401,7 +401,8 @@ export async function setEntryState(
   try {
     // Saved on the device first, then sent (lib/offline/sync.ts): offline,
     // it waits and the change stays on screen.
-    const queued = queueStateChange(ids, patch);
+    // Made while hidden feeds are unlocked: kept if they lock before it is sent.
+    const queued = queueStateChange(ids, patch, { unlocked: hiddenUnlocked() });
     if (queued) await queued;
     else await unwrap(api.POST("/api/v1/entries/state", { body: { ids: [...ids], ...patch } }));
   } catch (e) {
