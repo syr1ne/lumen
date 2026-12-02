@@ -13,7 +13,7 @@ test("first run: create the admin account", async ({ page }) => {
   await page.goto("/");
   await expect(page).toHaveURL(/\/signup$/);
   await expect(page.getByRole("heading", { name: "Set up Lumen" })).toBeVisible();
-  await page.getByLabel("Name").fill("Admin");
+  await page.getByLabel("Name", { exact: true }).fill("Admin");
   await page.getByLabel("Username").fill(USERNAME);
   await page.getByLabel("Password", { exact: true }).fill(PASSWORD);
   await page.getByLabel("Password again").fill(PASSWORD);
