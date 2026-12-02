@@ -295,3 +295,68 @@ fn inline_videos_become_media() {
         ]
     );
 }
+
+/// Items with no guid, link or title (only a description or an enclosure).
+const DESCRIPTION_ONLY: &str = r#"<?xml version="1.0"?>
+<rss version="2.0"><channel><title>Status</title><link>https://status.example/</link>
+<item><description>Power is back on.</description></item>
+<item><description>Power is out.</description><pubDate>Mon, 25 Nov 2026 10:00:00 GMT</pubDate></item>
+<item><enclosure url="https://status.example/a.mp3" type="audio/mpeg" length="1"/></item>
+<item><enclosure url="https://status.example/b.mp3" type="audio/mpeg" length="1"/></item>
+</channel></rss>"#;
+
+#[test]
+fn entries_without_guid_link_or_title_get_stable_ids() {
+    let url = "https://status.example/feed.xml";
+    let ids = |body: &str| -> Vec<String> {
+        parse_feed(body.as_bytes(), url)
+            .unwrap()
+            .entries
+            .into_iter()
+            .map(|e| e.guid)
+            .collect()
+    };
+    let first = ids(DESCRIPTION_ONLY);
+    assert_eq!(first, ids(DESCRIPTION_ONLY));
+    assert!(first.iter().all(|g| !g.is_empty()), "{first:?}");
+    let mut distinct = first.clone();
+    distinct.sort();
+    distinct.dedup();
+    assert_eq!(distinct.len(), 4, "{first:?}");
+    // An item keeps its id when the items around it change, and when the
+    // feed stamps it with a new date.
+    let alone = r#"<rss version="2.0"><channel><title>Status</title>
+<item><description>Power is out.</description><pubDate>Tue, 26 Nov 2026 08:00:00 GMT</pubDate></item>
+</channel></rss>"#;
+    assert_eq!(ids(alone)[0], first[1]);
+}
+
+#[test]
+fn ids_of_entries_with_a_guid_link_or_title_are_unchanged() {
+    // The ids these items have always had: changing them would store every
+    // existing entry again.
+    let xml = r#"<?xml version="1.0"?>
+<rss version="2.0"><channel><title>T</title><link>https://site.example/</link>
+<item><guid>tag:site.example,2026:1</guid><title>Has guid</title><link>https://site.example/1</link></item>
+<item><title>Link and title</title><link>https://site.example/2</link></item>
+<item><link>https://site.example/3</link><description>Link only</description></item>
+<item><title>Title only</title><description>d</description></item>
+<item><guid>  </guid><title>Blank guid</title></item>
+</channel></rss>"#;
+    let ids: Vec<String> = parse_feed(xml.as_bytes(), "https://site.example/feed.xml")
+        .unwrap()
+        .entries
+        .into_iter()
+        .map(|e| e.guid)
+        .collect();
+    assert_eq!(
+        ids,
+        [
+            "tag:site.example,2026:1",
+            "84031a462d8c7ba4f201c60e5864dd3f",
+            "167c3d4305044f039f85b36fe712e10d",
+            "1d6369e98d60bdba437bb0056836a15",
+            "d9b34c24b5b0c65b8b6c288a78eefbf1",
+        ]
+    );
+}

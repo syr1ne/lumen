@@ -160,6 +160,56 @@ async fn fetch_store_notify_then_not_modified(pool: sqlx::PgPool) {
 }
 
 #[sqlx::test(migrator = "lumen_store::MIGRATOR")]
+async fn items_without_guid_link_or_title_are_stored_once(pool: sqlx::PgPool) {
+    let s = setup(pool).await;
+    let server = MockServer::start().await;
+    // No validators, so every refresh reads the whole document again.
+    Mock::given(method("GET"))
+        .and(path("/feed.xml"))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .insert_header("content-type", "application/rss+xml")
+                .set_body_string(
+                    r#"<rss version="2.0"><channel><title>Status</title>
+<item><description>Power is back on.</description></item>
+<item><description>Power is out.</description></item>
+</channel></rss>"#,
+                ),
+        )
+        .mount(&server)
+        .await;
+    let feed = s
+        .store
+        .upsert_feed(&format!("{}/feed.xml", server.uri()))
+        .await
+        .unwrap();
+    s.store
+        .subscribe(s.user, feed.id, &NewSubscription::default())
+        .await
+        .unwrap();
+    assert_eq!(
+        s.refresher.refresh(feed.id).await.unwrap(),
+        Outcome::Updated { new_entries: 2 }
+    );
+    assert_eq!(
+        s.refresher.refresh(feed.id).await.unwrap(),
+        Outcome::Updated { new_entries: 0 }
+    );
+    let entries = s
+        .store
+        .entries(
+            s.user,
+            &EntryQuery {
+                limit: 10,
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(entries.len(), 2);
+}
+
+#[sqlx::test(migrator = "lumen_store::MIGRATOR")]
 async fn failures_back_off_and_private_addresses_are_refused(pool: sqlx::PgPool) {
     let s = setup(pool).await;
     let server = MockServer::start().await;

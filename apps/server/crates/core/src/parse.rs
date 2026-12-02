@@ -7,6 +7,7 @@ use std::collections::HashMap;
 
 use feed_rs::model::{self, Text};
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 use url::Url;
 
 use crate::{
@@ -43,7 +44,8 @@ pub struct ParsedFeed {
 /// An entry as produced by the parser, ready to store.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct ParsedEntry {
-    /// The entry's id; falls back to its URL, then its title.
+    /// The entry's id; falls back to its URL, then its title, then a hash
+    /// of its content.
     pub guid: String,
     /// The entry's page.
     pub url: Option<String>,
@@ -220,6 +222,17 @@ pub fn parse_feed(body: &[u8], feed_url: &str) -> Result<ParsedFeed, ParseError>
         feed_rs::parser::Builder::new()
             .base_uri(Some(feed_url))
             .sanitize_content(false) // we sanitise ourselves with a stricter policy
+            // feed-rs's own ids for items without one (a hash of the link or
+            // the title), but no random UUID for items with neither: those
+            // get a hash of their content in `convert_entry`, so they keep
+            // their id from one fetch to the next.
+            .id_generator(|links, title, uri| {
+                if links.is_empty() && title.is_none() {
+                    String::new()
+                } else {
+                    feed_rs::parser::generate_id(links, title, uri)
+                }
+            })
             .build()
             .parse(bytes)
     };
@@ -400,7 +413,8 @@ fn convert_entry(e: &model::Entry, site_base: Option<&Url>, now: i64) -> ParsedE
     ParsedEntry {
         guid: if e.id.trim().is_empty() {
             url.clone()
-                .unwrap_or_else(|| title.clone().unwrap_or_default())
+                .or_else(|| title.clone())
+                .unwrap_or_else(|| content_id(e))
         } else {
             e.id.clone()
         },
@@ -418,6 +432,35 @@ fn convert_entry(e: &model::Entry, site_base: Option<&Url>, now: i64) -> ParsedE
         language: e.language.clone(),
         extra_links: vec![],
     }
+}
+
+/// The id of an entry with no id, link or title: a hash of what the feed
+/// says about it (text and media addresses, as given, before sanitising),
+/// the same on every fetch. Dates are left out: some feeds stamp every item
+/// with the time of the request.
+fn content_id(e: &model::Entry) -> String {
+    let mut h = Sha256::new();
+    let mut part = |s: &str| {
+        h.update(s.as_bytes());
+        h.update([0u8]);
+    };
+    part(e.summary.as_ref().map_or("", |t| t.content.as_str()));
+    part(
+        e.content
+            .as_ref()
+            .and_then(|c| c.body.as_deref())
+            .unwrap_or(""),
+    );
+    for obj in &e.media {
+        for c in &obj.content {
+            part(c.url.as_ref().map_or("", |u| u.as_str()));
+        }
+        for t in &obj.thumbnails {
+            part(&t.image.uri);
+        }
+    }
+    let digest = h.finalize();
+    digest.iter().map(|b| format!("{b:02x}")).collect()
 }
 
 /// Media RSS groups and `rel="enclosure"` links: images and videos become
