@@ -439,6 +439,10 @@ function SocialCard(props: CardProps) {
                     referrerpolicy="no-referrer"
                     onError={(e) => retryWithoutThumb(e.currentTarget, src) || hide(src)}
                   />
+                  {/* The picture has no words of its own: name the button. */}
+                  <span class="visually-hidden">
+                    {t("reader.picture_n", { n: i + 1, total: images().length })}
+                  </span>
                   <Show when={i === 3 && images().length > 4}>
                     <span class="more-images">
                       <span aria-hidden="true">+{images().length - 4}</span>
