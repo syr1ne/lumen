@@ -24,7 +24,7 @@ use crate::{
     auth::CurrentUser,
     error::{ApiError, ApiResult, ErrorBody},
     events::Event,
-    hidden::{ensure_entry_visible, require_unlocked},
+    hidden::{ensure_entry_visible, hidden_entries, require_unlocked},
 };
 
 const DEFAULT_PAGE: i64 = 50;
@@ -154,6 +154,14 @@ pub fn validate(body: &HighlightCreate) -> ApiResult<NewHighlight> {
     })
 }
 
+/// Tells the user's other clients that the entry's highlights changed
+/// (not those with hidden feeds locked, when it is in one).
+async fn changed(s: &AppState, me: &CurrentUser, entry_id: i64) {
+    let hidden = hidden_entries(s, me, &[entry_id]).await;
+    s.events
+        .send_entries(me.id, Event::HighlightsChanged { entry_id }, hidden);
+}
+
 /// Fails with 404 when the session is locked and the highlight is on an
 /// entry of a hidden feed: its quote and note are as hidden as the entry.
 async fn ensure_highlight_visible(s: &AppState, me: &CurrentUser, id: i64) -> ApiResult<()> {
@@ -201,8 +209,7 @@ pub async fn create_highlight(
     let new = validate(&body)?;
     ensure_entry_visible(&s, &me, id).await?;
     let created = s.store.create_highlight(me.id, id, &new).await?;
-    s.events
-        .send(me.id, Event::HighlightsChanged { entry_id: id });
+    changed(&s, &me, id).await;
     Ok((StatusCode::CREATED, Json(created)))
 }
 
@@ -223,12 +230,7 @@ pub async fn update_highlight(
     };
     ensure_highlight_visible(&s, &me, id).await?;
     let updated = s.store.update_highlight(me.id, id, &patch).await?;
-    s.events.send(
-        me.id,
-        Event::HighlightsChanged {
-            entry_id: updated.entry_id,
-        },
-    );
+    changed(&s, &me, updated.entry_id).await;
     Ok(Json(updated))
 }
 
@@ -243,7 +245,7 @@ pub async fn delete_highlight(
 ) -> ApiResult<StatusCode> {
     ensure_highlight_visible(&s, &me, id).await?;
     let entry_id = s.store.delete_highlight(me.id, id).await?;
-    s.events.send(me.id, Event::HighlightsChanged { entry_id });
+    changed(&s, &me, entry_id).await;
     Ok(StatusCode::NO_CONTENT)
 }
 

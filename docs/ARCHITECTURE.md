@@ -327,6 +327,12 @@ never decides.
   `hidden_locked`). Unlocked answers carry `x-lumen-hidden: unlocked`.
 - Rules' "notify me" (live and push) skips hidden feeds; the desktop
   badge counts `GET /library`, which leaves them out.
+- **Live events** are filtered per session: a locked session's stream gets
+  no `entries_added`, `feed_updated`, `feed_refreshed` or `notify` for a
+  hidden feed, and nothing of what an unlocked session of the account does
+  to hidden entries (`entries_changed` leaves their ids out;
+  `playback_changed` and `highlights_changed` about one aren't sent). See
+  Live updates.
 
 ### Search and rules (Phase 4)
 
@@ -402,8 +408,9 @@ markup stays intact.
 
 ### Live updates
 
-`GET /api/v1/events` is a per-user Server-Sent Events stream. Events name what
-changed, carry no data, and clients refetch:
+`GET /api/v1/events` is a per-session Server-Sent Events stream of the
+user's events. Events name what changed, carry no data, and clients
+refetch:
 
 - `entries_added`, `entries_changed`, `entries_bulk_changed`
 - `library_changed`, `feed_updated`
@@ -429,6 +436,20 @@ open (every tab and device holds one); one more is refused (429 with
 that ends at once, so closing the oldest would only move the problem from
 tab to tab, while a refused client backs off (the web client up to a
 minute, as the desktop shell) and gets in once a tab closes.
+
+While the session has hidden feeds locked, its stream leaves them out (ADR
+0018): events naming a hidden feed, and events about entries that the sender
+marked as being in hidden feeds (`Events::send_entries`; only an unlocked
+session's actions can touch those, so a locked one's cost nothing to mark).
+Each stream keeps its session's lock state and the user's hidden feeds
+(`hidden_feeds(uid)`) and reads them only when needed: the lock state again
+after `hidden_changed` (every unlock, lock and password change sends one)
+or a resync, and once the unlock window it last read has run out (requests
+move the window on without an event); the hidden feeds, only while locked,
+again after `library_changed` (hiding, showing, adding or removing feeds and
+folders sends one). An unlocked stream never queries per event; a database
+error leaves the event out. Events without ids (`library_changed`,
+`entries_bulk_changed`, `playback_bulk_changed`) still reach every stream.
 
 ### Web Push (Phase 6)
 

@@ -150,8 +150,9 @@ The other categories keep the three-pane layout.
 - A hidden feed's address still counts as followed when subscribing to it
   again while locked (409), and the feed preview says it isn't followed:
   the subscription itself can't be denied without letting a duplicate in.
-- Live events still name hidden feeds' ids (`entries_added`), never their
-  titles or entries.
+- Live events never carry hidden feeds' titles or entries; since lu-c7j a
+  session with them locked doesn't get events naming a hidden feed or its
+  entries at all (the stream is filtered per session).
 - Opening Lumen in a second tab while another holds hidden feeds unlocked
   shares that unlock (the cookie session is the same); a new run of the app
   after the last tab closed starts locked.

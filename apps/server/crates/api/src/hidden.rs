@@ -109,6 +109,23 @@ pub async fn ensure_entry_visible(s: &AppState, me: &CurrentUser, entry_id: i64)
     Ok(())
 }
 
+/// Of `ids`, the entries in the user's hidden feeds, for an event about them
+/// ([`crate::events::Events::send_entries`]): none when the session is
+/// locked, as it can't reach them. When that can't be read, all of them, so
+/// locked sessions hear nothing.
+pub async fn hidden_entries(s: &AppState, me: &CurrentUser, ids: &[i64]) -> Vec<i64> {
+    if !me.hidden_unlocked || ids.is_empty() {
+        return Vec::new();
+    }
+    match s.store.hidden_entry_ids(me.id, ids).await {
+        Ok(hidden) => hidden,
+        Err(e) => {
+            tracing::warn!(error = %e, "checking entries for hidden feeds failed");
+            ids.to_vec()
+        }
+    }
+}
+
 async fn status(s: &AppState, me: &CurrentUser) -> ApiResult<HiddenStatus> {
     let expires_at = s.store.hidden_unlocked_until(me.session_id).await?;
     Ok(HiddenStatus {

@@ -17,7 +17,7 @@ use crate::{
     auth::CurrentUser,
     error::{ApiError, ApiResult, ErrorBody},
     events::Event,
-    hidden::{ensure_entry_visible, require_unlocked},
+    hidden::{ensure_entry_visible, hidden_entries, require_unlocked},
     rules::{rewrite_entry, rewrite_summaries},
 };
 
@@ -306,8 +306,9 @@ pub async fn set_state(
         ids.dedup();
     }
     if !ids.is_empty() {
+        let hidden = hidden_entries(&s, &me, &ids).await;
         s.events
-            .send(me.id, Event::EntriesChanged { ids: ids.clone() });
+            .send_entries(me.id, Event::EntriesChanged { ids: ids.clone() }, hidden);
     }
     Ok(Json(StateChanged { ids }))
 }

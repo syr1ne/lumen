@@ -20,7 +20,7 @@ use crate::{
     auth::CurrentUser,
     error::{ApiError, ApiResult, ErrorBody},
     events::Event,
-    hidden::ensure_entry_visible,
+    hidden::{ensure_entry_visible, hidden_entries},
 };
 
 /// The longest position or length accepted: a week, in seconds.
@@ -163,8 +163,9 @@ pub async fn put_playback(
     let save = validate(&body)?;
     ensure_entry_visible(&s, &me, id).await?;
     let saved = s.store.save_playback(me.id, id, &save).await?;
+    let hidden = hidden_entries(&s, &me, &[id]).await;
     s.events
-        .send(me.id, Event::PlaybackChanged { entry_id: id });
+        .send_entries(me.id, Event::PlaybackChanged { entry_id: id }, hidden);
     Ok(Json(saved.into()))
 }
 
