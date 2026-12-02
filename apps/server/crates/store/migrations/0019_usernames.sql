@@ -5,7 +5,8 @@
 -- Existing accounts get the part of their email before '@', with anything
 -- outside that alphabet left out, cut to 32 characters ("ab" becomes
 -- "ab_user", nothing left becomes "user"). When two would collide, the newer account
--- gets the lowest free number appended: ana, ana2, ana3...
+-- gets the lowest number that is no account's name: ana, ana3 (when
+-- someone's own name is ana2)...
 --
 -- Known devices: a browser or app that has signed in to an account before
 -- holds a random key (cookie or app keychain); only its SHA-256 is kept
@@ -15,29 +16,43 @@
 DROP INDEX users_email_key;
 ALTER TABLE users RENAME COLUMN email TO username;
 
+-- Two passes: first every account's own name (the part before '@') is
+-- reserved, the oldest account keeping a shared one; then the others get
+-- the lowest number that is nobody's name, so a suffix never takes the
+-- name another account would have had (ana2 stays Ana2@...'s).
 DO $$
 DECLARE
     r       RECORD;
-    base    TEXT;
     pick    TEXT;
     n       INT;
 BEGIN
+    CREATE TEMP TABLE names ON COMMIT DROP AS
+        SELECT id, CASE
+                   WHEN c = '' THEN 'user'
+                   WHEN length(c) < 3 THEN c || '_user'
+                   ELSE left(c, 32)
+               END AS base
+        FROM (SELECT id,
+                     regexp_replace(split_part(username, '@', 1), '[^A-Za-z0-9._-]', '', 'g') AS c
+              FROM users) cleaned;
     CREATE TEMP TABLE taken (name TEXT PRIMARY KEY) ON COMMIT DROP;
-    FOR r IN SELECT id, username FROM users ORDER BY id LOOP
-        base := regexp_replace(split_part(r.username, '@', 1), '[^A-Za-z0-9._-]', '', 'g');
-        IF base = '' THEN
-            base := 'user';
-        ELSIF length(base) < 3 THEN
-            base := base || '_user';
+    INSERT INTO taken SELECT DISTINCT lower(base) FROM names;
+    FOR r IN
+        SELECT id, base,
+               id = min(id) OVER (PARTITION BY lower(base)) AS keeps
+        FROM names ORDER BY id
+    LOOP
+        IF r.keeps THEN
+            pick := r.base;
+        ELSE
+            n := 1;
+            LOOP
+                n := n + 1;
+                pick := left(r.base, 32 - length(n::TEXT)) || n::TEXT;
+                EXIT WHEN NOT EXISTS (SELECT 1 FROM taken WHERE name = lower(pick));
+            END LOOP;
+            INSERT INTO taken VALUES (lower(pick));
         END IF;
-        base := left(base, 32);
-        pick := base;
-        n := 1;
-        WHILE EXISTS (SELECT 1 FROM taken WHERE name = lower(pick)) LOOP
-            n := n + 1;
-            pick := left(base, 32 - length(n::TEXT)) || n::TEXT;
-        END LOOP;
-        INSERT INTO taken VALUES (lower(pick));
         UPDATE users SET username = pick WHERE id = r.id;
     END LOOP;
 END $$;

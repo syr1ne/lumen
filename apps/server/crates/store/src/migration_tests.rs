@@ -204,8 +204,7 @@ async fn usernames_0019(pool: PgPool) {
     assert_eq!(
         names,
         [
-            "Ana", "ana2", "Ana22", "ana3", "ab_user", "ab.c", &x32, &x31_2, "jos", "user",
-            "user2",
+            "Ana", "ana3", "Ana2", "ana4", "ab_user", "ab.c", &x32, &x31_2, "jos", "user", "user2",
         ]
     );
     // Sessions and everything else stay with their accounts.
