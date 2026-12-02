@@ -253,6 +253,43 @@ fn empty_extension_elements_dont_break_a_feed() {
 }
 
 #[test]
+fn empty_atom_text_elements_dont_break_a_feed() {
+    // Jekyll's feed (geohot.github.io/blog/feed) writes
+    // `<summary type="html"><![CDATA[]]></summary>` for posts without an
+    // excerpt; feed-rs refuses any empty Atom text element and with it the
+    // whole feed. The other posts, and what the empty ones do have, are kept.
+    let xml = br#"<?xml version="1.0" encoding="utf-8"?><feed xmlns="http://www.w3.org/2005/Atom"><title type="html">Blog</title><id>https://blog.example/feed.xml</id><updated>2026-12-01T12:06:40+03:00</updated><link href="https://blog.example/" rel="alternate" type="text/html"/>
+<entry><title type="html">With excerpt</title><link href="https://blog.example/a.html"/><id>https://blog.example/a</id><updated>2026-12-01T00:00:00Z</updated><content type="html" xml:base="https://blog.example/a.html"><![CDATA[<p>Body A</p>]]></content><author><name></name></author><summary type="html"><![CDATA[Excerpt A]]></summary></entry>
+<entry><title type="html">No excerpt</title><link href="https://blog.example/b.html"/><id>https://blog.example/b</id><updated>2026-11-01T00:00:00Z</updated><content type="html"><![CDATA[<p>Body B</p>]]></content><summary type="html"><![CDATA[]]></summary></entry>
+<entry><title type="html">Empty in other ways</title><link href="https://blog.example/c.html"/><id>https://blog.example/c</id><updated>2026-10-01T00:00:00Z</updated><summary type="html"> </summary><content type="html"/><rights></rights></entry>
+<entry><title></title><link href="https://blog.example/d.html"/><id>https://blog.example/d</id><updated>2026-09-01T00:00:00Z</updated><content type="html"><![CDATA[<p>Body D</p>]]></content></entry>
+<entry><title>Elsewhere</title><link href="https://blog.example/e.html"/><id>https://blog.example/e</id><updated>2026-08-01T00:00:00Z</updated><content type="text/html" src="https://blog.example/e.html"/></entry>
+</feed>"#;
+    let f = parse_feed(xml, "https://blog.example/feed").expect("parses");
+    assert_eq!(f.title.as_deref(), Some("Blog"));
+    let titles: Vec<_> = f.entries.iter().map(|e| e.title.as_deref()).collect();
+    assert_eq!(
+        titles,
+        [
+            Some("With excerpt"),
+            Some("No excerpt"),
+            Some("Empty in other ways"),
+            None,
+            Some("Elsewhere")
+        ]
+    );
+    let a = &f.entries[0];
+    assert!(a.content_html.as_deref().unwrap().contains("Body A"));
+    assert_eq!(a.description.as_deref(), Some("Excerpt A"));
+    let b = &f.entries[1];
+    assert!(b.content_html.as_deref().unwrap().contains("Body B"));
+    assert_eq!(
+        f.entries[3].url.as_deref(),
+        Some("https://blog.example/d.html")
+    );
+}
+
+#[test]
 fn inline_videos_become_media() {
     // RSSHub's Instagram reels: no `<img>`, only a `<video>` with a poster.
     let xml = br#"<?xml version="1.0" encoding="UTF-8"?>
