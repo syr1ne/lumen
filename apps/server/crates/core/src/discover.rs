@@ -145,7 +145,8 @@ fn links_in_html(html: &str, base: &Url) -> (Vec<Candidate>, Option<String>) {
         }
         out.push(Candidate {
             url: href,
-            title: v.attr("title").map(String::from),
+            // A blank `title=""` leaves the page's title to name it.
+            title: v.attr("title").map(collapse_ws).filter(|t| !t.is_empty()),
         });
     }
     (out, title)
@@ -205,6 +206,18 @@ mod tests {
         assert_eq!(c.len(), 2);
         assert_eq!(c[0].url, "https://site.test/feed.xml");
         assert_eq!(c[1].url, "https://site.test/blog/atom.xml");
+    }
+
+    #[test]
+    fn blank_link_titles_are_no_titles() {
+        let base = Url::parse("https://site.test/").unwrap();
+        let html = r#"<title>Blog</title>
+            <link rel="alternate" type="application/rss+xml" title="  " href="/rss">
+            <link rel="alternate" type="application/atom+xml" title=" Atom
+              feed " href="/atom">"#;
+        let (c, _) = links_in_html(html, &base);
+        assert_eq!(c[0].title, None, "the page's title names it");
+        assert_eq!(c[1].title.as_deref(), Some("Atom feed"));
     }
 
     #[test]
