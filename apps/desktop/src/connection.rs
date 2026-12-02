@@ -248,8 +248,15 @@ impl Connection {
         let sign_in = is_sign_in(&method, url.path());
         let sign_out = method == Method::POST && url.path() == LOGOUT;
         let mut body = req.body;
+        // The account signing in: the server knows devices per account, so
+        // the keychain keeps one key per server and username.
+        let key_entry = if sign_in {
+            sign_in_username(body.as_deref()).map(|u| device_key_entry(&self.base, &u))
+        } else {
+            None
+        };
         if sign_in {
-            let key = self.store.get(&device_key_entry(&self.base));
+            let key = key_entry.as_deref().and_then(|e| self.store.get(e));
             body = Some(with_device_name(
                 body.as_deref(),
                 device_name,
@@ -305,7 +312,8 @@ impl Connection {
             // after signing out) so a later sign-in isn't stopped by a lock
             // strangers' guesses put on the account. Never shown to the page.
             if let Some(key) = json.get("device_key").and_then(serde_json::Value::as_str)
-                && let Err(e) = self.store.set(&device_key_entry(&self.base), key)
+                && let Some(entry) = &key_entry
+                && let Err(e) = self.store.set(entry, key)
             {
                 tracing::warn!(error = %e, "couldn't save the device key");
             }
@@ -474,9 +482,21 @@ pub fn origin(base: &url::Url) -> String {
     base.origin().ascii_serialization()
 }
 
-/// The keychain entry holding this computer's known-device key for a server.
-fn device_key_entry(base: &url::Url) -> String {
-    format!("{} device-key", origin(base))
+/// The keychain entry holding this computer's known-device key for one
+/// account on a server (usernames compare case-insensitively).
+fn device_key_entry(base: &url::Url, username: &str) -> String {
+    format!(
+        "{} device-key {}",
+        origin(base),
+        username.trim().to_lowercase()
+    )
+}
+
+/// The username a sign-in or sign-up form names, if any.
+fn sign_in_username(body: Option<&str>) -> Option<String> {
+    let json: serde_json::Value = serde_json::from_str(body?).ok()?;
+    let name = json.get("username")?.as_str()?.trim();
+    (!name.is_empty()).then(|| name.to_owned())
 }
 
 /// The sign-in form as sent: with this computer's name and its known-device
@@ -784,7 +804,7 @@ mod tests {
             .await
             .unwrap();
         assert!(!resp.body.contains("lmd_key"));
-        let entry = device_key_entry(conn.base());
+        let entry = device_key_entry(conn.base(), "alpha");
         assert_eq!(store.get(&entry).as_deref(), Some("lmd_key"));
 
         // Signing out keeps the device key.
@@ -813,13 +833,48 @@ mod tests {
                 req(
                     "POST",
                     "/api/v1/auth/login",
-                    Some(json!({"username": "alpha", "password": "x"})),
+                    Some(json!({"username": "ALPHA", "password": "x"})),
                 ),
                 &device_name(),
             )
             .await
             .unwrap();
         assert_eq!(change, AuthChange::SignedIn);
+
+        // Another account on the same server gets none of alpha's key.
+        server.reset().await;
+        Mock::given(method("POST"))
+            .and(path("/api/v1/auth/login"))
+            .and(|r: &wiremock::Request| {
+                let b: serde_json::Value = serde_json::from_slice(&r.body).unwrap();
+                b.get("device_key").is_none() && b["username"] == "bravo"
+            })
+            .respond_with(ResponseTemplate::new(200).set_body_json(
+                json!({"user": {"id": 2}, "token": "lmn_b", "device_key": "lmd_bravo"}),
+            ))
+            .expect(1)
+            .mount(&server)
+            .await;
+        let (_, change) = conn
+            .request(
+                req(
+                    "POST",
+                    "/api/v1/auth/login",
+                    Some(json!({"username": "bravo", "password": "x"})),
+                ),
+                &device_name(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(change, AuthChange::SignedIn);
+        // Both keys are kept, each for its own account.
+        assert_eq!(store.get(&entry).as_deref(), Some("lmd_key"));
+        assert_eq!(
+            store
+                .get(&device_key_entry(conn.base(), "Bravo"))
+                .as_deref(),
+            Some("lmd_bravo")
+        );
     }
 
     #[tokio::test]
