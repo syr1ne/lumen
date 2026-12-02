@@ -350,6 +350,83 @@ async fn admin_manages_users(pool: sqlx::PgPool) {
     assert_eq!(r.status, StatusCode::NOT_FOUND);
 }
 
+/// One `PATCH /admin/users/{id}` is one change: when a part of it is
+/// refused, nothing of it stays. Before, disabling (which also signs the
+/// account out) was saved on its own, and a demotion refused after it left
+/// the account disabled but still an admin.
+#[sqlx::test(migrator = "lumen_store::MIGRATOR")]
+async fn a_user_patch_is_all_or_nothing(pool: sqlx::PgPool) {
+    let c = Client::new(pool);
+    let (admin, _) = c.admin().await;
+    let (deputy, deputy_id) = c.user("deputy").await;
+    let path = format!("/api/v1/admin/users/{deputy_id}");
+    let r = c
+        .send(
+            "PATCH",
+            &path,
+            Some(&admin),
+            Some(json!({"is_admin": true})),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::OK, "{:?}", r.body);
+
+    // Make the demotion fail in the database (as a concurrent change or a
+    // lost connection would), whatever else the request changes.
+    sqlx::raw_sql(
+        "CREATE FUNCTION refuse_demotion() RETURNS trigger LANGUAGE plpgsql AS $$
+         BEGIN
+             IF OLD.is_admin AND NOT NEW.is_admin THEN
+                 RAISE EXCEPTION 'demotion refused';
+             END IF;
+             RETURN NEW;
+         END $$;
+         CREATE TRIGGER refuse_demotion BEFORE UPDATE ON users
+             FOR EACH ROW EXECUTE FUNCTION refuse_demotion();",
+    )
+    .execute(c.store.pool())
+    .await
+    .unwrap();
+    let r = c
+        .send(
+            "PATCH",
+            &path,
+            Some(&admin),
+            Some(json!({"disabled": true, "is_admin": false})),
+        )
+        .await;
+    assert!(r.status.is_server_error(), "{:?}", r.body);
+    // Exactly as before: enabled, an admin, still signed in.
+    let user = c.store.user(deputy_id).await.unwrap();
+    assert!(!user.disabled && user.is_admin, "{user:?}");
+    let r = c
+        .send("GET", "/api/v1/auth/session", Some(&deputy), None)
+        .await;
+    assert_eq!(r.status, StatusCode::OK);
+
+    // Without the failure, both changes are made together.
+    sqlx::raw_sql("DROP TRIGGER refuse_demotion ON users")
+        .execute(c.store.pool())
+        .await
+        .unwrap();
+    let r = c
+        .send(
+            "PATCH",
+            &path,
+            Some(&admin),
+            Some(json!({"disabled": true, "is_admin": false})),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::OK, "{:?}", r.body);
+    assert_eq!(
+        (r.body["disabled"].clone(), r.body["is_admin"].clone()),
+        (json!(true), json!(false))
+    );
+    let r = c
+        .send("GET", "/api/v1/auth/session", Some(&deputy), None)
+        .await;
+    assert_eq!(r.status, StatusCode::UNAUTHORIZED);
+}
+
 #[sqlx::test(migrator = "lumen_store::MIGRATOR")]
 async fn change_username(pool: sqlx::PgPool) {
     let c = Client::new(pool);

@@ -104,24 +104,26 @@ pub async fn update_user(
     Path(id): Path<i64>,
     Json(patch): Json<UserPatch>,
 ) -> ApiResult<Json<User>> {
-    let mut user = s.store.user(id).await?;
+    let user = s.store.user(id).await?;
     if patch.disabled == Some(true) && id == me.id {
         return Err(ApiError::invalid("you can't disable your own account"));
     }
-    if let Some(disabled) = patch.disabled.filter(|d| *d != user.disabled) {
-        user = s
-            .store
-            .set_user_disabled(id, disabled)
-            .await
-            .map_err(last_admin)?;
+    // Only what changes, and all of it in one transaction: a refused part
+    // (the last admin) leaves the account exactly as it was.
+    let disabled = patch.disabled.filter(|d| *d != user.disabled);
+    let is_admin = patch.is_admin.filter(|a| *a != user.is_admin);
+    if disabled.is_none() && is_admin.is_none() {
+        return Ok(Json(user));
+    }
+    let user = s
+        .store
+        .update_user_flags(id, disabled, is_admin)
+        .await
+        .map_err(last_admin)?;
+    if let Some(disabled) = disabled {
         audit(me.id, id, if disabled { "disable" } else { "enable" });
     }
-    if let Some(is_admin) = patch.is_admin.filter(|a| *a != user.is_admin) {
-        user = s
-            .store
-            .set_user_admin(id, is_admin)
-            .await
-            .map_err(last_admin)?;
+    if let Some(is_admin) = is_admin {
         audit(
             me.id,
             id,

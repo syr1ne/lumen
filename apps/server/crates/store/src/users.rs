@@ -242,35 +242,40 @@ impl Store {
     /// Disables or enables an account. Disabling also ends its sessions. The
     /// last enabled admin cannot be disabled.
     pub async fn set_user_disabled(&self, id: i64, disabled: bool) -> StoreResult<User> {
+        self.update_user_flags(id, Some(disabled), None).await
+    }
+
+    /// Grants or removes admin. The last enabled admin cannot be demoted.
+    pub async fn set_user_admin(&self, id: i64, is_admin: bool) -> StoreResult<User> {
+        self.update_user_flags(id, None, Some(is_admin)).await
+    }
+
+    /// Changes an account's disabled and admin flags together, in one
+    /// transaction: all of it or nothing (`None` keeps a flag). Disabling
+    /// ends the account's sessions. Fails with [`StoreError::Invalid`],
+    /// changing nothing, when the change would leave no enabled admin.
+    pub async fn update_user_flags(
+        &self,
+        id: i64,
+        disabled: Option<bool>,
+        is_admin: Option<bool>,
+    ) -> StoreResult<User> {
         let mut tx = self.pool.begin().await?;
-        if disabled {
+        if disabled == Some(true) || is_admin == Some(false) {
             guard_last_admin(&mut tx, id).await?;
+        }
+        if disabled == Some(true) {
             sqlx::query("DELETE FROM sessions WHERE user_id = $1")
                 .bind(id)
                 .execute(&mut *tx)
                 .await?;
         }
         let user = sqlx::query_as(sql!(
-            "UPDATE users SET disabled = $2 WHERE id = $1 RETURNING {USER_COLUMNS}"
+            "UPDATE users SET disabled = COALESCE($2, disabled), is_admin = COALESCE($3, is_admin)
+             WHERE id = $1 RETURNING {USER_COLUMNS}"
         ))
         .bind(id)
         .bind(disabled)
-        .fetch_one(&mut *tx)
-        .await?;
-        tx.commit().await?;
-        Ok(user)
-    }
-
-    /// Grants or removes admin. The last enabled admin cannot be demoted.
-    pub async fn set_user_admin(&self, id: i64, is_admin: bool) -> StoreResult<User> {
-        let mut tx = self.pool.begin().await?;
-        if !is_admin {
-            guard_last_admin(&mut tx, id).await?;
-        }
-        let user = sqlx::query_as(sql!(
-            "UPDATE users SET is_admin = $2 WHERE id = $1 RETURNING {USER_COLUMNS}"
-        ))
-        .bind(id)
         .bind(is_admin)
         .fetch_one(&mut *tx)
         .await?;
