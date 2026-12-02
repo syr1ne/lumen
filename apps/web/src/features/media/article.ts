@@ -1,6 +1,7 @@
 // Feed HTML on its way into the page (the reader's article, social cards):
-// images are routed before the browser sees them, frames are sandboxed,
-// and clicks on links open outside Lumen.
+// images are routed before the browser sees them, frames are sandboxed and
+// load lazily, media fetch only their metadata, and clicks on links open
+// outside Lumen.
 
 import { safeUrl } from "../../lib/html";
 import { openExternal } from "../reader/links";
@@ -67,7 +68,16 @@ export function prepareHtml(
   if (opts.inlineStyles === false) {
     for (const el of root.querySelectorAll("[style]")) el.removeAttribute("style");
   }
+  // A feed's `preload="auto"` downloads whole files as the text shows. The
+  // metadata (length, a first frame) is enough until someone presses play,
+  // as for Lumen's own players; feed HTML never autoplays (the server drops
+  // `autoplay`). `none` is lighter still and stays.
+  for (const media of root.querySelectorAll("video, audio")) {
+    if (media.getAttribute("preload") !== "none") media.setAttribute("preload", "metadata");
+  }
   for (const frame of root.querySelectorAll("iframe")) {
+    // Players and maps further down load when scrolled to, not all at once.
+    frame.setAttribute("loading", "lazy");
     frame.setAttribute("sandbox", IFRAME_SANDBOX);
     frame.setAttribute("referrerpolicy", "strict-origin-when-cross-origin");
     // The desktop app plays YouTube through the server's page; the player

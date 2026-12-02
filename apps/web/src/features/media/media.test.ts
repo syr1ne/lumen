@@ -334,6 +334,25 @@ describe("prepareHtml", () => {
       setProxyImages(false);
     }
   });
+  it("loads frames when scrolled to, and only the metadata of videos and audio (lu-73u)", () => {
+    const out = prepareHtml(
+      '<iframe src="https://www.youtube.com/embed/x"></iframe><iframe src="https://maps.example/embed"></iframe>' +
+        '<video src="https://cdn.example/v.mp4" preload="auto"></video><video src="https://cdn.example/w.mp4"></video>' +
+        '<audio src="https://cdn.example/a.mp3" preload="auto"></audio><audio src="https://cdn.example/b.mp3" preload="none"></audio>',
+    );
+    const doc = new DOMParser().parseFromString(out, "text/html");
+    expect([...doc.querySelectorAll("iframe")].map((f) => f.getAttribute("loading"))).toEqual([
+      "lazy",
+      "lazy",
+    ]);
+    expect([...doc.querySelectorAll("video, audio")].map((m) => m.getAttribute("preload"))).toEqual([
+      "metadata",
+      "metadata",
+      "metadata",
+      // Already lighter: kept.
+      "none",
+    ]);
+  });
   it("leaves images alone without the proxy", () => {
     const out = prepareHtml('<img src="https://img.example/a.jpg">');
     expect(out).toContain('src="https://img.example/a.jpg"');
