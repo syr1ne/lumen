@@ -113,12 +113,7 @@ pub async fn discover(fetcher: &Fetcher, input: &str) -> Result<Vec<Candidate>, 
 /// Accept bare domains (`example.com`) and `feed:` addresses as well as full
 /// URLs; only http(s) is allowed.
 pub fn normalize_input(input: &str) -> Result<Url, DiscoverError> {
-    let s = input.trim();
-    let s = s
-        .strip_prefix("feed:")
-        .map(|r| r.trim_start_matches("//"))
-        .unwrap_or(s);
-    let with_scheme = assume_https(s);
+    let with_scheme = assume_https(without_feed_scheme(input));
     let u = Url::parse(&with_scheme)
         .map_err(|e| DiscoverError::InvalidInput(format!("that isn't a valid address ({e})")))?;
     if !matches!(u.scheme(), "http" | "https") {
@@ -127,6 +122,17 @@ pub fn normalize_input(input: &str) -> Result<Url, DiscoverError> {
         ));
     }
     Ok(u)
+}
+
+/// `input` (trimmed) without the `feed:` pseudo-scheme some sites and
+/// readers put before feed addresses: `feed://example.com/rss` and
+/// `feed:https://example.com/rss` are `example.com/rss` and
+/// `https://example.com/rss`.
+pub fn without_feed_scheme(input: &str) -> &str {
+    let s = input.trim();
+    s.strip_prefix("feed:")
+        .map(|r| r.trim_start_matches("//"))
+        .unwrap_or(s)
 }
 
 /// A feed link found in a page; `unsure` when its type doesn't say it is a

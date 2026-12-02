@@ -470,6 +470,48 @@ async fn opml_import_takes_folder_names_the_store_would_refuse(pool: sqlx::PgPoo
     assert_eq!(folders[0]["name"], "N".repeat(200));
 }
 
+/// `feed:` addresses, typed or pasted, are followed as the web address
+/// they wrap.
+#[sqlx::test(migrator = "lumen_store::MIGRATOR")]
+async fn feed_scheme_addresses_are_followed(pool: sqlx::PgPool) {
+    let c = Client::new(pool, None);
+    let me = c.signup("myself").await;
+    for (typed, stored) in [
+        ("feed://one.example/rss", "https://one.example/rss"),
+        ("feed:https://two.example/rss", "https://two.example/rss"),
+        (" feed:http://three.example/rss", "http://three.example/rss"),
+    ] {
+        let r = c
+            .send(
+                "POST",
+                "/api/v1/subscriptions",
+                &me,
+                Some(json!({ "url": typed })),
+            )
+            .await;
+        assert_eq!(r.status, StatusCode::CREATED, "{typed}: {:?}", r.body);
+        assert_eq!(r.body["url"], stored, "{typed}");
+    }
+    // In an OPML file too (exports of some readers).
+    let file = r#"<opml version="2.0"><body>
+          <outline text="Four" xmlUrl="feed://four.example/rss"/>
+        </body></opml>"#;
+    let r = c
+        .send(
+            "POST",
+            "/api/v1/opml/import",
+            &me,
+            Some(json!({ "opml": file })),
+        )
+        .await;
+    assert_eq!(r.body["added"], 1, "{:?}", r.body);
+    let urls: Vec<Value> = c.subs(&me).await.iter().map(|s| s["url"].clone()).collect();
+    assert!(
+        urls.contains(&json!("https://four.example/rss")),
+        "{urls:?}"
+    );
+}
+
 /// An imported feed is named after its outline until its first fetch
 /// names it (lu-12n), not listed by its address; a feed that already has a
 /// name keeps it.

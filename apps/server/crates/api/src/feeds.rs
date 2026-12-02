@@ -110,6 +110,9 @@ pub(crate) fn rsshub_settings(s: &AppState) -> ApiResult<RsshubSettings> {
 /// RSSHub instance) and so do addresses on an RSSHub instance (when it has
 /// one), anything else must be an `http(s)` URL.
 pub fn feed_address(s: &AppState, input: &str) -> ApiResult<String> {
+    // `feed://…` (OPML files from some readers, links on some sites) is
+    // the web address it wraps.
+    let input = lumen_core::discover::without_feed_scheme(input);
     let resolved = resolve_input(input, s.rsshub().as_ref()).map_err(source_error)?;
     if resolved.route.is_some() {
         rsshub_settings(s)?;
