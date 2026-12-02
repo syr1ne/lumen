@@ -327,6 +327,11 @@ pub fn map(input: &str) -> Option<SiteFeed> {
             _ => None,
         },
         "reddit.com" | "old.reddit.com" => {
+            // Already one of Reddit's feeds (a subreddit's top posts, a
+            // thread, a search, `/r/rust.rss`): followed as it is.
+            if segs.iter().any(|s| s.ends_with(".rss")) {
+                return None;
+            }
             let path = match (first?, segs.get(1)) {
                 ("r", Some(sub)) => format!("r/{}", handle(sub)?),
                 ("user" | "u", Some(user)) => format!("user/{}", handle(user)?),
@@ -431,6 +436,11 @@ mod tests {
             "https://www.threads.net/",
             "https://example.com/x.com/nasa",
             "https://www.reddit.com/",
+            // Reddit's own feeds other than a subreddit's or a user's.
+            "https://www.reddit.com/r/rust/top/.rss?t=week",
+            "https://www.reddit.com/r/rust.rss",
+            "https://www.reddit.com/r/rust/comments/abc123/a_thread/.rss",
+            "https://old.reddit.com/user/spez/submitted.rss",
             "rsshub://twitter/user/nasa",
             "https://x.com/na%2Fsa",
             "ftp://x.com/nasa",
