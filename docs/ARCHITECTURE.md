@@ -300,7 +300,10 @@ and hands them back to the queue (unlocked, the attempt not counted).
 that fetches goes through the SSRF guard, stores nothing, and counts against
 a per-account limit of 30 lookups, previews and downloads a minute.
 
-- `POST /discover` finds the feeds of a page; `POST /discover/preview`
+- `POST /discover` finds the feeds of a page (its `alternate` links of a
+  feed type; a link typed only JSON or XML, such as WordPress's REST API,
+  or a `rel="feed"` without a type, when its address serves a feed);
+  `POST /discover/preview`
   fetches one (RSSHub fallbacks included) and returns its title, site,
   entry count, posts per week, suggested view, latest entries and whether
   you follow it.

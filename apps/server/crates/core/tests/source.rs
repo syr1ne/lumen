@@ -44,6 +44,54 @@ async fn discovery_from_html_page() {
     assert_eq!(found[0].title.as_deref(), Some("Site"));
 }
 
+/// A WordPress page links its REST API and oEmbed as `alternate` too: only
+/// the feeds are offered. A link of a plain JSON or XML type is offered
+/// when its address serves a feed.
+#[tokio::test]
+async fn discovery_offers_only_links_that_are_feeds() {
+    let server = MockServer::start().await;
+    Mock::given(path("/post/"))
+        .respond_with(ResponseTemplate::new(200).insert_header("content-type", "text/html").set_body_string(
+            r#"<html><head><title>Blog</title>
+            <link rel="alternate" type="application/rss+xml" title="Blog Feed" href="/feed/">
+            <link rel="alternate" title="JSON" type="application/json" href="/wp-json/wp/v2/posts/2">
+            <link rel="alternate" title="oEmbed (JSON)" type="application/json+oembed" href="/wp-json/oembed/1.0/embed">
+            <link rel="alternate" title="oEmbed (XML)" type="text/xml+oembed" href="/wp-json/oembed/1.0/embed?format=xml">
+            <link rel="alternate" title="JSON Feed" type="application/json" href="/feed.json">
+            </head></html>"#,
+        ))
+        .mount(&server)
+        .await;
+    Mock::given(path("/wp-json/wp/v2/posts/2"))
+        .respond_with(ResponseTemplate::new(200).set_body_raw(
+            r#"{"id":2,"title":{"rendered":"Post"}}"#,
+            "application/json",
+        ))
+        .mount(&server)
+        .await;
+    Mock::given(path("/feed.json"))
+        .respond_with(ResponseTemplate::new(200).set_body_raw(
+            r#"{"version":"https://jsonfeed.org/version/1.1","title":"Blog","items":[]}"#,
+            "application/json",
+        ))
+        .mount(&server)
+        .await;
+    let found = discover(&fetcher(), &format!("{}/post/", server.uri()))
+        .await
+        .unwrap();
+    let got: Vec<(String, Option<String>)> = found.into_iter().map(|c| (c.url, c.title)).collect();
+    assert_eq!(
+        got,
+        vec![
+            (format!("{}/feed/", server.uri()), Some("Blog Feed".into())),
+            (
+                format!("{}/feed.json", server.uri()),
+                Some("JSON Feed".into())
+            ),
+        ]
+    );
+}
+
 /// A page in another charset than UTF-8 (a Japanese site in Shift_JIS)
 /// gives its feeds' titles readably, from the header or a `<meta>`.
 #[tokio::test]
