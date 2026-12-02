@@ -145,8 +145,11 @@ pub fn save_image(dir: &Path, url: &url::Url, body: &[u8]) -> Result<PathBuf, St
 }
 
 /// Creates `stem.ext`, or `stem-1.ext`, `stem-2.ext`… if taken. Never opens
-/// an existing file, so a planted symlink can't redirect the write.
+/// an existing file, so a planted symlink can't redirect the write. The
+/// folder is made if it isn't there (Linux names a Downloads folder in
+/// `user-dirs.dirs` that may never have been created), as browsers do.
 fn create_new_file(dir: &Path, stem: &str, ext: &str) -> std::io::Result<(File, PathBuf)> {
+    std::fs::create_dir_all(dir)?;
     for n in 0..1000 {
         let path = if n == 0 {
             dir.join(format!("{stem}.{ext}"))
@@ -394,6 +397,16 @@ mod tests {
         assert_eq!(second, dir.path().join("lumen-1.opml"));
         assert_eq!(std::fs::read(&first).unwrap(), b"a");
         assert_eq!(std::fs::read(&second).unwrap(), b"b");
+    }
+
+    /// A Downloads folder the system names but nobody made yet.
+    #[test]
+    fn a_missing_downloads_folder_is_made() {
+        let home = tempfile::tempdir().unwrap();
+        let downloads = home.path().join("Downloads");
+        let path = save_export(&downloads, "lumen-rules.json", b"{}").unwrap();
+        assert_eq!(path, downloads.join("lumen-rules.json"));
+        assert_eq!(std::fs::read(&path).unwrap(), b"{}");
     }
 
     #[cfg(unix)]
