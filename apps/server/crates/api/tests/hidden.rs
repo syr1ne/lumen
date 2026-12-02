@@ -886,3 +886,67 @@ async fn locked_sessions_cant_reach_hidden_entries_by_id(pool: sqlx::PgPool) {
         StatusCode::NO_CONTENT
     );
 }
+
+#[sqlx::test(migrator = "lumen_store::MIGRATOR")]
+async fn locked_folder_restore_leaves_hidden_feeds_where_they_are(pool: sqlx::PgPool) {
+    let c = Client::new(pool);
+    let me = c.signup("me@example.com").await;
+    // A feed hidden only through its folder.
+    let r = c
+        .send(
+            "POST",
+            "/api/v1/folders",
+            &me,
+            Some(json!({"name": "Private"})),
+        )
+        .await;
+    let private = r.body["id"].as_i64().unwrap();
+    let secret = c
+        .follow(
+            &me,
+            json!({"url": "https://secret.example/feed", "folder_id": private}),
+        )
+        .await;
+    let r = c
+        .send(
+            "PATCH",
+            &format!("/api/v1/folders/{private}"),
+            &me,
+            Some(json!({"hidden": true})),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::OK, "{:?}", r.body);
+    let restore = json!({
+        "folders": [{"id": 1, "name": "Out", "category": 0}],
+        "subscriptions": [{"subscription_id": secret["id"], "folder_id": 1}],
+    });
+
+    // Locked: the hidden feed is skipped like an unknown one; it stays in
+    // its hidden folder.
+    let r = c
+        .send(
+            "POST",
+            "/api/v1/folders/restore",
+            &me,
+            Some(restore.clone()),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::CREATED, "{:?}", r.body);
+    let lib = c.get("/api/v1/library", &me).await.body;
+    assert!(
+        lib["subscriptions"].as_array().unwrap().is_empty(),
+        "{lib:?}"
+    );
+    assert_eq!(c.unlock(&me, PASSWORD).await.status, StatusCode::OK);
+    let lib = c.get("/api/v1/library?include_hidden=true", &me).await.body;
+    assert_eq!(lib["subscriptions"][0]["folder_id"], private);
+
+    // Unlocked, it moves.
+    let r = c
+        .send("POST", "/api/v1/folders/restore", &me, Some(restore))
+        .await;
+    assert_eq!(r.status, StatusCode::CREATED, "{:?}", r.body);
+    let out = r.body["folders"][0]["new_id"].clone();
+    let lib = c.get("/api/v1/library?include_hidden=true", &me).await.body;
+    assert_eq!(lib["subscriptions"][0]["folder_id"], out);
+}

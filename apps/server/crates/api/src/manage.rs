@@ -540,12 +540,19 @@ pub async fn restore_folders(
         }
     }
     // Yours, of the folder's category (a feed whose category changed since
-    // stays where it is).
+    // stays where it is). While locked, a hidden one is skipped like one
+    // that is gone: moving it into a visible folder would show it.
+    let hidden = if me.hidden_unlocked {
+        Default::default()
+    } else {
+        s.store.hidden_subscription_ids(me.id).await?
+    };
     let mine: HashMap<i64, i16> = s
         .store
         .subscriptions(me.id)
         .await?
         .into_iter()
+        .filter(|sub| !hidden.contains(&sub.id))
         .map(|sub| (sub.id, sub.view_type))
         .collect();
     for (folder, ids) in by_folder {
