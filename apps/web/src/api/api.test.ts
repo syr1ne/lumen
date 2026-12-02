@@ -3,6 +3,7 @@ import { describe, expect, it, vi } from "vitest";
 import { hiddenUnlocked, noteHiddenLocked, noteHiddenUnlocked } from "../features/hidden/lock";
 import { t } from "../i18n";
 import { errorText } from "../lib/errors";
+import { noteResponse, takeMissed } from "../lib/offline/network";
 import { ApiError, type EntryPage, type EntrySummary, type Library, setTransport } from "./client";
 import { connectLiveEvents, detailIds, targetsFor } from "./events";
 import {
@@ -516,6 +517,45 @@ describe("live events", () => {
     stop();
     vi.unstubAllGlobals();
     vi.useRealTimers();
+  });
+  it("loads everything again when the stream first opens after the page had only the device's copies", () => {
+    vi.useFakeTimers();
+    const sources: { onopen?: () => void }[] = [];
+    vi.stubGlobal(
+      "EventSource",
+      class {
+        readyState = 1;
+        onopen?: () => void;
+        constructor() {
+          sources.push(this);
+        }
+        addEventListener() {}
+        close() {}
+      },
+    );
+    const qc = new QueryClient();
+    const invalidate = vi.spyOn(qc, "invalidateQueries").mockResolvedValue();
+    const refetched = () =>
+      invalidate.mock.calls.some(([f]) => JSON.stringify(f?.queryKey) === '["library"]');
+    try {
+      // Online from the start: the first connection reloads nothing.
+      takeMissed();
+      let stop = connectLiveEvents(qc);
+      sources[0]?.onopen?.();
+      vi.advanceTimersByTime(2_000);
+      expect(refetched()).toBe(false);
+      stop();
+      // Opened offline: the sidebar and lists came from the device.
+      noteResponse(new Response("{}", { headers: { "x-lumen-offline": "1" } }));
+      stop = connectLiveEvents(qc);
+      sources[1]?.onopen?.();
+      vi.advanceTimersByTime(2_000);
+      expect(refetched()).toBe(true);
+      stop();
+    } finally {
+      vi.unstubAllGlobals();
+      vi.useRealTimers();
+    }
   });
   it("refetches everything for events this client doesn't know", () => {
     expect(targetsFor({ type: "something_new" } as unknown as Parameters<typeof targetsFor>[0])).toEqual([

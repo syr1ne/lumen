@@ -6,6 +6,7 @@
 
 import type { QueryClient } from "@tanstack/solid-query";
 import { createSignal } from "solid-js";
+import { takeMissed } from "../lib/offline/network";
 import type { LiveEvent } from "./client";
 import { onShellEvent } from "./desktop";
 import { isOwnChange, keys } from "./queries";
@@ -198,9 +199,12 @@ export function connectLiveEvents(
   const open = () => {
     const es = new EventSource("/api/v1/events", { withCredentials: true });
     source = es;
-    // After a reconnect we may have missed events: resync.
+    // After a reconnect we may have missed events: resync. So too on the
+    // first connection when the page so far had only the device's copies
+    // (opened offline): they may be days old.
     es.onopen = () => {
-      if (opened) dispatch({ type: "resync" } as LiveEvent);
+      const missedAnswers = takeMissed();
+      if (opened || missedAnswers) dispatch({ type: "resync" } as LiveEvent);
       opened = true;
       delay = 1_000;
       setLiveConnected(true);

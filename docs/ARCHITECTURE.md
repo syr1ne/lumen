@@ -422,8 +422,8 @@ kept before sync without overwriting the account's. Each save sends
 `playback_changed` to the user's other clients. The web player saves on
 pause, seek, every 10 s while playing and on page hide (`fetch` keepalive;
 a paused episode only when it moved since its last save, so it never puts
-an old position back over another device's), and keeps a device copy per account (`device.playback.<user id>`) whose
-unsent saves go out when the network is back, only to that account, and
+an old position back over another device's), and keeps a device copy
+per account (`device.playback.<user id>`) whose unsent saves go out when the network is back, only to that account, and
 only when no other device saved that episode since (by the server's clock)
 (`features/media/playback.ts`). When the signed-in account changes (sign-out,
 or another account signing in, here or in another tab: `features/auth/account.ts`
@@ -643,7 +643,9 @@ offline, with Save-Data, on 2G or for hidden feeds.
     read" also stops at; it lives on page 1, so later pages and read or
     star patches don't move it, and patches keep a list's fetch time).
     Against a server without marks, both fall back to when the list
-    loaded.
+    loaded. A reconnect resyncs (everything is marked out of date, counts
+    and open entries refetch), and so does the first connection of a page
+    that so far had only the device's copies (opened offline).
   - **Refetching lists:** a list that isn't on screen asks for its first
     page only when it opens again or is fetched ahead (`pages: 1` on
     `entriesQuery`), not one request per page it once scrolled through.

@@ -10,14 +10,31 @@ const [offline, setOffline] = createSignal(startsOffline);
 
 export { offline };
 
+/** Something was answered from the device, or not at all, since `takeMissed` last asked. */
+let missed = startsOffline;
+
 /** Notes an answer: from the server, or from the device's cache. */
 export function noteResponse(response: Response): void {
-  setOffline(response.headers.get("x-lumen-offline") === "1");
+  const fromDevice = response.headers.get("x-lumen-offline") === "1";
+  if (fromDevice) missed = true;
+  setOffline(fromDevice);
 }
 
 /** Notes a request that couldn't reach the server. */
 export function noteNetworkError(): void {
+  missed = true;
   setOffline(true);
+}
+
+/**
+ * Whether anything was answered from the device's copy (or failed) since
+ * the last call: what the page shows may be old, and is worth loading
+ * again once the server answers. Resets it.
+ */
+export function takeMissed(): boolean {
+  const was = missed;
+  missed = false;
+  return was;
 }
 
 if (typeof window !== "undefined") {
