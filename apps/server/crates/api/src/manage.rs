@@ -2,13 +2,13 @@
 //! bulk changes, activity stats, refreshing a folder or everything, and
 //! putting back what an unsubscribe or a folder delete removed (undo).
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use axum::{Json, extract::State, http::StatusCode};
 use chrono::{DateTime, Utc};
 use lumen_store::{
-    FolderSettingsPatch, MAX_BULK, MarkReadBounds, MarkReadScope, NewSubscription, StoreError,
-    Subscription, SubscriptionPatch, SubscriptionStats,
+    FolderSettingsPatch, MAX_BULK, MarkReadBounds, MarkReadScope, RestoredFolder, RestoredParent,
+    RestoredSubscription, Subscription, SubscriptionPatch, SubscriptionStats,
 };
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
@@ -268,24 +268,23 @@ pub async fn bulk(
             .await?
         }
         BulkAction::MarkRead { until } => {
+            // Every feed in one statement (all or nothing: 404 above for an
+            // id that isn't yours).
             let feeds = s.store.subscription_feed_ids(me.id, &body.ids).await?;
-            let mut marked = 0;
-            for feed in feeds {
-                let bounds = MarkReadBounds {
-                    until,
-                    ..Default::default()
-                };
-                marked += s
-                    .store
-                    .mark_read(
-                        me.id,
-                        MarkReadScope::Feed(feed),
-                        bounds,
-                        me.hidden_listing(),
-                    )
-                    .await?
-                    .len() as u64;
-            }
+            let bounds = MarkReadBounds {
+                until,
+                ..Default::default()
+            };
+            let marked = s
+                .store
+                .mark_read(
+                    me.id,
+                    MarkReadScope::Feeds(feeds),
+                    bounds,
+                    me.hidden_listing(),
+                )
+                .await?
+                .len() as u64;
             if marked > 0 {
                 s.events.send(me.id, Event::EntriesBulkChanged);
             }
@@ -320,11 +319,10 @@ async fn update(
     Ok(n)
 }
 
-/// Queues a refresh of each feed and wakes the worker; returns how many.
+/// Queues a refresh of each feed and wakes the worker; returns how many
+/// (also those already queued).
 async fn queue(s: &AppState, feeds: &[i64]) -> ApiResult<u64> {
-    for &feed in feeds {
-        jobs::enqueue_refresh_job(&s.store, feed).await?;
-    }
+    jobs::enqueue_refresh_jobs(&s.store, feeds).await?;
     if !feeds.is_empty() {
         s.job_wakeup.notify_one();
     }
@@ -411,60 +409,32 @@ pub async fn restore_subscriptions(
         urls.push(restorable_address(&s, &snap.url).await?);
     }
     check_feed_cap(&s, me.id, body.subscriptions.len() as i64).await?;
-    let mut restored = Vec::new();
     let hidden_folders = if me.hidden_unlocked {
         Default::default()
     } else {
         s.store.hidden_folder_ids(me.id).await?
     };
-    for (snap, url) in body.subscriptions.iter().zip(urls) {
-        // A folder that is gone, hidden from this session or of another
-        // category: the top level.
-        let folder_id = match s.store.folder_category(me.id, snap.folder_id).await? {
-            Some(category)
-                if category == snap.view_type
-                    && !snap.folder_id.is_some_and(|f| hidden_folders.contains(&f)) =>
-            {
-                snap.folder_id
-            }
-            _ => None,
-        };
-        let feed = s.store.upsert_feed(&url).await?;
-        let sub = match s
-            .store
-            .subscribe(
-                me.id,
-                feed.id,
-                &NewSubscription {
-                    folder_id,
-                    custom_title: snap.title.as_deref().and_then(custom_title),
-                    view_type: snap.view_type,
-                },
-            )
-            .await
-        {
-            Ok(sub) => sub,
-            Err(StoreError::Conflict(_)) => continue,
-            Err(e) => return Err(e.into()),
-        };
-        let settings = SubscriptionPatch {
+    let restore: Vec<RestoredSubscription> = body
+        .subscriptions
+        .iter()
+        .zip(urls)
+        .map(|(snap, url)| RestoredSubscription {
+            url,
+            // A folder hidden from this session: the top level (as is one
+            // that is gone or of another category, which the store checks).
+            folder_id: snap.folder_id.filter(|f| !hidden_folders.contains(f)),
+            custom_title: snap.title.as_deref().and_then(custom_title),
+            view_type: snap.view_type,
             sort_order: snap.sort_order,
-            refresh_interval_secs: Some(snap.refresh_interval_secs),
-            paused: Some(snap.paused),
-            full_text: Some(snap.full_text),
-            hidden: Some(snap.hidden),
-            mute_notifications: Some(snap.mute_notifications),
-            ..Default::default()
-        };
-        restored.push(
-            s.store
-                .update_subscription(me.id, sub.id, &settings)
-                .await?,
-        );
-        if feed.last_checked_at.is_none() {
-            jobs::enqueue_refresh(&s, feed.id).await?;
-        }
-    }
+            refresh_interval_secs: snap.refresh_interval_secs,
+            paused: snap.paused,
+            full_text: snap.full_text,
+            hidden: snap.hidden,
+            mute_notifications: snap.mute_notifications,
+        })
+        .collect();
+    let (restored, unfetched) = s.store.restore_subscriptions(me.id, &restore).await?;
+    queue(&s, &unfetched).await?;
     s.events.send(me.id, Event::LibraryChanged);
     s.events.send(me.id, Event::EntriesBulkChanged);
     Ok((StatusCode::CREATED, Json(restored)))
@@ -487,93 +457,70 @@ pub async fn restore_folders(
         return Err(ApiError::invalid("too many folders or subscriptions"));
     }
     let order = parents_first(&body.folders)?;
-    let mut new_ids: HashMap<i64, i64> = HashMap::new();
+    // An existing folder outside the snapshot is a parent only if it is
+    // yours and this session sees it; otherwise the top level.
+    let yours: HashSet<i64> = s
+        .store
+        .folders(me.id)
+        .await?
+        .into_iter()
+        .map(|f| f.id)
+        .collect();
+    let (hidden_folders, hidden_subs) = if me.hidden_unlocked {
+        Default::default()
+    } else {
+        (
+            s.store.hidden_folder_ids(me.id).await?,
+            s.store.hidden_subscription_ids(me.id).await?,
+        )
+    };
+    // Old id -> index in `restore` (parents first).
+    let mut index: HashMap<i64, usize> = HashMap::new();
+    let mut restore = Vec::with_capacity(order.len());
     for i in order {
         let snap = &body.folders[i];
         let parent = match snap.parent_id {
-            None => None,
-            Some(old) => match new_ids.get(&old) {
-                Some(&new) => Some(new),
-                // Outside the snapshot: an existing folder of yours (that
-                // this session sees), else the top level.
-                None => match s.store.check_folder(me.id, Some(old)).await {
-                    Ok(()) if ensure_folder_visible(&s, &me, Some(old)).await.is_ok() => Some(old),
-                    Ok(()) | Err(StoreError::Invalid(_)) => None,
-                    Err(e) => return Err(e.into()),
-                },
+            None => RestoredParent::Top,
+            Some(old) => match index.get(&old) {
+                Some(&p) => RestoredParent::Restored(p),
+                None if yours.contains(&old) && !hidden_folders.contains(&old) => {
+                    RestoredParent::Existing(old)
+                }
+                None => RestoredParent::Top,
             },
         };
-        let category = match parent {
-            Some(_) => None,
-            None => Some(snap.category),
-        };
-        let folder = s
-            .store
-            .create_folder(me.id, parent, &snap.name, category)
-            .await?;
-        let settings = FolderSettingsPatch {
-            icon: Some(snap.icon.clone()),
-            color: Some(snap.color.clone()),
-            category: None,
-            refresh_interval_secs: Some(snap.refresh_interval_secs),
-            full_text: Some(snap.full_text),
-            hidden: Some(snap.hidden),
-            entry_order: Some(snap.entry_order.clone()),
-            pictures_layout: Some(snap.pictures_layout.clone()),
-        };
-        s.store
-            .update_folder_settings(me.id, folder.id, &settings)
-            .await?;
-        if snap.sort_order.is_some() {
-            s.store
-                .update_folder(me.id, folder.id, None, None, snap.sort_order)
-                .await?;
-        }
-        new_ids.insert(snap.id, folder.id);
+        index.insert(snap.id, restore.len());
+        restore.push(RestoredFolder {
+            parent,
+            name: snap.name.clone(),
+            sort_order: snap.sort_order,
+            category: snap.category,
+            settings: FolderSettingsPatch {
+                icon: Some(snap.icon.clone()),
+                color: Some(snap.color.clone()),
+                category: None,
+                refresh_interval_secs: Some(snap.refresh_interval_secs),
+                full_text: Some(snap.full_text),
+                hidden: Some(snap.hidden),
+                entry_order: Some(snap.entry_order.clone()),
+                pictures_layout: Some(snap.pictures_layout.clone()),
+            },
+        });
     }
-    // Move subscriptions back, grouped by folder; ones that are gone (or
-    // not yours) are skipped.
-    let mut by_folder: HashMap<i64, Vec<i64>> = HashMap::new();
-    for p in &body.subscriptions {
-        if let Some(&new) = new_ids.get(&p.folder_id) {
-            by_folder.entry(new).or_default().push(p.subscription_id);
-        }
-    }
-    // Yours, of the folder's category (a feed whose category changed since
-    // stays where it is). While locked, a hidden one is skipped like one
-    // that is gone: moving it into a visible folder would show it.
-    let hidden = if me.hidden_unlocked {
-        Default::default()
-    } else {
-        s.store.hidden_subscription_ids(me.id).await?
-    };
-    let mine: HashMap<i64, i16> = s
-        .store
-        .subscriptions(me.id)
-        .await?
-        .into_iter()
-        .filter(|sub| !hidden.contains(&sub.id))
-        .map(|sub| (sub.id, sub.view_type))
+    // Subscriptions to move back in. While locked, a hidden one is skipped
+    // like one that is gone: moving it into a visible folder would show it.
+    // The store skips ones that aren't yours or are of another category (a
+    // feed whose category changed since stays where it is).
+    let placements: Vec<(i64, usize)> = body
+        .subscriptions
+        .iter()
+        .filter(|p| !hidden_subs.contains(&p.subscription_id))
+        .filter_map(|p| Some((p.subscription_id, *index.get(&p.folder_id)?)))
         .collect();
-    for (folder, ids) in by_folder {
-        let category = s.store.folder_category(me.id, Some(folder)).await?;
-        let ids: Vec<i64> = ids
-            .into_iter()
-            .filter(|id| mine.get(id).is_some_and(|v| Some(*v) == category))
-            .collect();
-        for chunk in ids.chunks(MAX_BULK) {
-            s.store
-                .update_subscriptions(
-                    me.id,
-                    chunk,
-                    &SubscriptionPatch {
-                        folder_id: Some(Some(folder)),
-                        ..Default::default()
-                    },
-                )
-                .await?;
-        }
-    }
+    let new_ids = s
+        .store
+        .restore_folders(me.id, &restore, &placements)
+        .await?;
     s.events.send(me.id, Event::LibraryChanged);
     Ok((
         StatusCode::CREATED,
@@ -581,11 +528,9 @@ pub async fn restore_folders(
             folders: body
                 .folders
                 .iter()
-                .filter_map(|f| {
-                    new_ids.get(&f.id).map(|&new_id| IdChange {
-                        old_id: f.id,
-                        new_id,
-                    })
+                .map(|f| IdChange {
+                    old_id: f.id,
+                    new_id: new_ids[index[&f.id]],
                 })
                 .collect(),
         }),

@@ -46,7 +46,9 @@ One Cargo workspace, five crates, layered so each knows only the ones below:
   of a folder of another category, and changes a top folder's subtree and
   feeds together. `PATCH /folders/{id}` with `parent_id` and `category`
   moves a folder into another category (a sidebar drag, ADR 0021): the
-  folder, its subfolders and their feeds in one transaction.
+  folder, its subfolders and their feeds in one transaction. A folder
+  PATCH is saved whole or not at all: its settings, the move and the name
+  and place commit together (`Store::patch_folder`).
 - **Library settings** (migration 0006). A subscription has a refresh
   interval, a pause flag and "fetch full text on arrival"; a folder has an
   icon, a colour and the same two settings. NULL means "as the folder
@@ -244,7 +246,8 @@ and hands them back to the queue (unlocked, the attempt not counted).
 - `POST /subscriptions/bulk`: one action (move, category, interval, pause,
   full text, hide, mark read, refresh, unsubscribe) on up to 1000 of the
   user's subscriptions, all or nothing (one foreign id, or a hidden one
-  while locked, is a 404).
+  while locked, is a 404). Each action is a fixed number of set-based
+  queries (`= ANY($1)`, `unnest`), however many ids it names.
 - `GET /subscriptions/stats`: entries in the last 30 days and the newest
   entry's time, per subscription.
 - `POST /refresh`: queue a folder's feeds or all of them, skipping paused
@@ -258,6 +261,10 @@ and hands them back to the queue (unlocked, the attempt not counted).
   `POST /subscriptions/restore` subscribes again by URL with every setting
   (read state was never removed), and `POST /folders/restore` rebuilds a
   deleted folder tree, parents first, and moves its subscriptions back.
+  Each restore is one transaction of set-based queries: a refused folder
+  (a bad name or setting, the folder cap, the nesting limit) makes none.
+  Page-to-feed addresses (`scrape://`) are still looked up one by one
+  before it.
   `DELETE /folders/{id}?unsubscribe=true` also unsubscribes the feeds inside.
 - OPML import makes the file's folders per category, as the feeds inside
   need them (a folder of articles and videos becomes two folders). A feed

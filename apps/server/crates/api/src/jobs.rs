@@ -64,6 +64,24 @@ pub async fn enqueue_refresh_job(store: &Store, feed_id: i64) -> StoreResult<Opt
         .await
 }
 
+/// Queues a refresh of each feed now, in one statement (feeds already
+/// queued are left as they are).
+pub async fn enqueue_refresh_jobs(store: &Store, feed_ids: &[i64]) -> StoreResult<u64> {
+    let jobs: Vec<(serde_json::Value, String)> = feed_ids
+        .iter()
+        .map(|&feed_id| {
+            let payload = serde_json::to_value(RefreshFeed {
+                feed_id,
+                force: false,
+                report_to: None,
+            })
+            .expect("serialisable");
+            (payload, refresh_key(feed_id))
+        })
+        .collect();
+    store.enqueue_jobs(REFRESH_FEED, &jobs).await
+}
+
 /// Queues a re-fetch of `feed_id` that ignores HTTP caches and tells
 /// `user` the result, and wakes the worker. One per feed at a time (its own
 /// dedupe key, so a queued scheduled refresh doesn't swallow it).

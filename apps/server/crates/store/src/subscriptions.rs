@@ -1,5 +1,7 @@
 //! A user following a shared feed: their title, folder, view and order.
 
+use std::collections::{HashMap, HashSet};
+
 use chrono::{DateTime, Utc};
 use serde::Serialize;
 
@@ -52,6 +54,26 @@ pub struct NewSubscription {
     pub folder_id: Option<i64>,
     pub custom_title: Option<String>,
     pub view_type: i16,
+}
+
+/// A subscription to follow again, with every setting (undoing an
+/// unsubscribe, [`Store::restore_subscriptions`]).
+#[derive(Debug, Clone, Default)]
+pub struct RestoredSubscription {
+    /// The feed's address.
+    pub url: String,
+    /// Kept only when it is one of the user's folders of `view_type`'s
+    /// category; otherwise the top level.
+    pub folder_id: Option<i64>,
+    pub custom_title: Option<String>,
+    pub view_type: i16,
+    /// `None`: after everything before it.
+    pub sort_order: Option<f64>,
+    pub refresh_interval_secs: Option<i32>,
+    pub paused: bool,
+    pub full_text: Option<bool>,
+    pub hidden: bool,
+    pub mute_notifications: bool,
 }
 
 /// A partial update; `None` leaves a field as it is. The nested options set a
@@ -354,6 +376,153 @@ impl Store {
             self.pull_in_checks(user_id).await?;
         }
         Ok(done.rows_affected())
+    }
+
+    /// Follows feeds again with all their settings (undo), in order and in
+    /// one transaction. Feeds the user already follows, or that come twice,
+    /// are skipped. Returns the new subscriptions, in order, and the feeds
+    /// among them that were never fetched.
+    pub async fn restore_subscriptions(
+        &self,
+        user_id: i64,
+        restore: &[RestoredSubscription],
+    ) -> StoreResult<(Vec<Subscription>, Vec<i64>)> {
+        for r in restore {
+            crate::folders::check_category(r.view_type)?;
+            if r.refresh_interval_secs
+                .is_some_and(|secs| !REFRESH_INTERVAL_SECS.contains(&secs))
+            {
+                return Err(StoreError::Invalid(
+                    "the refresh interval must be 1 minute to 7 days".into(),
+                ));
+            }
+        }
+        if restore.is_empty() {
+            return Ok((Vec::new(), Vec::new()));
+        }
+        let urls: Vec<&str> = restore.iter().map(|r| r.url.as_str()).collect();
+        let mut tx = self.pool.begin().await?;
+        // Each distinct address once (an upsert can't touch a row twice),
+        // in a fixed order so concurrent restores lock feeds alike.
+        let feeds: Vec<(i64, String, Option<DateTime<Utc>>)> = sqlx::query_as(sql!(
+            "INSERT INTO feeds (url)
+             SELECT DISTINCT u FROM unnest($1::TEXT[]) AS u ORDER BY u
+             {ON_CONFLICT_RECLAIM}
+             RETURNING id, url, last_checked_at",
+            ON_CONFLICT_RECLAIM = crate::feeds::ON_CONFLICT_RECLAIM
+        ))
+        .bind(&urls)
+        .fetch_all(&mut *tx)
+        .await?;
+        let feeds: HashMap<String, (i64, bool)> = feeds
+            .into_iter()
+            .map(|(id, url, checked)| (url, (id, checked.is_none())))
+            .collect();
+        let feed_ids: Vec<i64> = feeds.values().map(|&(id, _)| id).collect();
+        let mut followed: HashSet<i64> = sqlx::query_scalar(
+            "SELECT feed_id FROM subscriptions WHERE user_id = $1 AND feed_id = ANY($2)",
+        )
+        .bind(user_id)
+        .bind(&feed_ids)
+        .fetch_all(&mut *tx)
+        .await?
+        .into_iter()
+        .collect();
+        // A subscription without a position goes after everything before
+        // it, as one subscribed after the other would.
+        let mut last: f64 = sqlx::query_scalar(
+            "SELECT COALESCE(max(sort_order), 0) FROM subscriptions WHERE user_id = $1",
+        )
+        .bind(user_id)
+        .fetch_one(&mut *tx)
+        .await?;
+        let mut rows = Vec::new();
+        for r in restore {
+            let (feed_id, _) = feeds[&r.url];
+            if !followed.insert(feed_id) {
+                continue;
+            }
+            let sort_order = match r.sort_order {
+                Some(order) => {
+                    last = last.max(order);
+                    order
+                }
+                None => {
+                    last += 1.0;
+                    last
+                }
+            };
+            rows.push((feed_id, r, sort_order));
+        }
+        let inserted: Vec<(i64, i64)> = sqlx::query_as(
+            "INSERT INTO subscriptions (user_id, feed_id, folder_id, custom_title, view_type,
+                                        sort_order, refresh_interval_secs, paused, full_text,
+                                        hidden, mute_notifications)
+             SELECT $1, t.feed_id,
+                    (SELECT f.id FROM folders f
+                     WHERE f.id = t.folder_id AND f.user_id = $1 AND f.category = t.view_type),
+                    NULLIF(t.custom_title, ''), t.view_type, t.sort_order, t.secs, t.paused,
+                    t.full_text, t.hidden, t.mute
+             FROM unnest($2::BIGINT[], $3::BIGINT[], $4::TEXT[], $5::SMALLINT[],
+                         $6::FLOAT8[], $7::INT[], $8::BOOL[], $9::BOOL[], $10::BOOL[],
+                         $11::BOOL[])
+                  WITH ORDINALITY AS t(feed_id, folder_id, custom_title, view_type, sort_order,
+                                       secs, paused, full_text, hidden, mute, n)
+             ORDER BY t.n
+             ON CONFLICT (user_id, feed_id) DO NOTHING
+             RETURNING id, feed_id",
+        )
+        .bind(user_id)
+        .bind(rows.iter().map(|(f, _, _)| *f).collect::<Vec<i64>>())
+        .bind(rows.iter().map(|(_, r, _)| r.folder_id).collect::<Vec<_>>())
+        .bind(
+            rows.iter()
+                .map(|(_, r, _)| r.custom_title.clone())
+                .collect::<Vec<_>>(),
+        )
+        .bind(rows.iter().map(|(_, r, _)| r.view_type).collect::<Vec<_>>())
+        .bind(rows.iter().map(|(_, _, o)| *o).collect::<Vec<f64>>())
+        .bind(
+            rows.iter()
+                .map(|(_, r, _)| r.refresh_interval_secs)
+                .collect::<Vec<_>>(),
+        )
+        .bind(rows.iter().map(|(_, r, _)| r.paused).collect::<Vec<_>>())
+        .bind(rows.iter().map(|(_, r, _)| r.full_text).collect::<Vec<_>>())
+        .bind(rows.iter().map(|(_, r, _)| r.hidden).collect::<Vec<_>>())
+        .bind(
+            rows.iter()
+                .map(|(_, r, _)| r.mute_notifications)
+                .collect::<Vec<_>>(),
+        )
+        .fetch_all(&mut *tx)
+        .await?;
+        let ids: Vec<i64> = inserted.iter().map(|&(id, _)| id).collect();
+        let mut subs: HashMap<i64, Subscription> = sqlx::query_as(sql!(
+            "{SUBSCRIPTION_SELECT} WHERE s.user_id = $1 AND s.id = ANY($2)"
+        ))
+        .bind(user_id)
+        .bind(&ids)
+        .fetch_all(&mut *tx)
+        .await?
+        .into_iter()
+        .map(|sub: Subscription| (sub.feed_id, sub))
+        .collect();
+        tx.commit().await?;
+        if !subs.is_empty() {
+            self.pull_in_checks(user_id).await?;
+        }
+        let mut restored = Vec::with_capacity(subs.len());
+        let mut unfetched = Vec::new();
+        for (feed_id, r, _) in rows {
+            if let Some(sub) = subs.remove(&feed_id) {
+                if feeds[&r.url].1 {
+                    unfetched.push(feed_id);
+                }
+                restored.push(sub);
+            }
+        }
+        Ok((restored, unfetched))
     }
 
     /// Unsubscribes from several feeds at once, all or nothing (`NotFound`

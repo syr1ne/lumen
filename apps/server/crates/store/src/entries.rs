@@ -195,10 +195,12 @@ pub struct RuleEffect {
 }
 
 /// What "mark all as read" covers.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone)]
 pub enum MarkReadScope {
     All,
     Feed(i64),
+    /// Several feeds at once (the feed manager's bulk "mark read").
+    Feeds(Vec<i64>),
     Folder(i64),
     View(i16),
 }
@@ -894,6 +896,11 @@ impl Store {
             MarkReadScope::All => {}
             MarkReadScope::Feed(feed_id) => {
                 qb.push(" AND e.feed_id = ").push_bind(feed_id);
+            }
+            MarkReadScope::Feeds(feed_ids) => {
+                qb.push(" AND e.feed_id = ANY(")
+                    .push_bind(feed_ids)
+                    .push(")");
             }
             MarkReadScope::Folder(folder_id) => push_folder_filter(&mut qb, user_id, folder_id),
             MarkReadScope::View(view) => {

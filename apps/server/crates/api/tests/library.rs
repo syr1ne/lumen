@@ -982,3 +982,484 @@ async fn folders_and_feeds_move_between_categories(pool: sqlx::PgPool) {
         (&json!(clips), &json!(3))
     );
 }
+
+/// A folder PATCH is all or nothing (lu-dnb): when one part is refused (the
+/// name, the place, the move into another category), the settings sent
+/// with it aren't saved either.
+#[sqlx::test(migrator = "lumen_store::MIGRATOR")]
+async fn folder_patch_is_all_or_nothing(pool: sqlx::PgPool) {
+    let c = Client::new(pool);
+    let me = c.signup("owner").await;
+    let news = c.folder_in(&me, "News", 0).await;
+    let tech = c.folder(&me, "Tech", Some(news)).await;
+    let clips = c.folder_in(&me, "Clips", 3).await;
+    let inside = c
+        .follow(&me, "https://t.example/feed", json!({"folder_id": tech}))
+        .await;
+    let before = c.library(&me).await;
+
+    for (folder, body) in [
+        // Settings, then a name that is refused.
+        (news, json!({"color": "red", "icon": "🦀", "name": "  \n "})),
+        // Settings, then a move into its own subfolder.
+        (
+            news,
+            json!({"color": "red", "hidden": true, "parent_id": tech}),
+        ),
+        // Settings and a category, then a refused name.
+        (
+            news,
+            json!({"refresh_interval_secs": 900, "category": 2, "name": ""}),
+        ),
+        // Settings, a move into another category, then a refused name.
+        (
+            tech,
+            json!({"color": "red", "parent_id": clips, "category": 3, "name": ""}),
+        ),
+        // Settings, then a move into a folder of another category.
+        (tech, json!({"color": "red", "parent_id": clips})),
+    ] {
+        let r = c
+            .send(
+                "PATCH",
+                &format!("/api/v1/folders/{folder}"),
+                &me,
+                Some(body.clone()),
+            )
+            .await;
+        assert_eq!(
+            r.status,
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "{body}: {:?}",
+            r.body
+        );
+        let after = c.library(&me).await;
+        assert_eq!(after["folders"], before["folders"], "{body}");
+        assert_eq!(after["subscriptions"], before["subscriptions"], "{body}");
+    }
+    let lib = c.library(&me).await;
+    let sub = subs(&lib).iter().find(|s| s["id"] == inside["id"]).unwrap();
+    assert_eq!(
+        (&sub["folder_id"], &sub["view_type"]),
+        (&json!(tech), &json!(0))
+    );
+
+    // All of it together, when every part is allowed.
+    let r = c
+        .send(
+            "PATCH",
+            &format!("/api/v1/folders/{tech}"),
+            &me,
+            Some(json!({"color": "red", "parent_id": clips, "category": 3, "name": "Clips 2"})),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::OK, "{:?}", r.body);
+    assert_eq!(
+        (
+            &r.body["color"],
+            &r.body["parent_id"],
+            &r.body["category"],
+            &r.body["name"]
+        ),
+        (&json!("red"), &json!(clips), &json!(3), &json!("Clips 2"))
+    );
+}
+
+/// Bulk "mark read" and "refresh", and undoing an unsubscribe, over several
+/// feeds at once (lu-dnb): what each counts, what it skips, and that one
+/// foreign or hidden id refuses the whole request.
+#[sqlx::test(migrator = "lumen_store::MIGRATOR")]
+async fn bulk_read_refresh_and_restore_cover_every_feed(pool: sqlx::PgPool) {
+    let c = Client::new(pool);
+    let (me, other) = c.two_users().await;
+    let mut ids = Vec::new();
+    let mut feeds = Vec::new();
+    let mut entries = Vec::new();
+    for (host, n) in [("a", 2), ("b", 1), ("c", 1)] {
+        let sub = c
+            .follow(&me, &format!("https://{host}.example/feed"), json!({}))
+            .await;
+        ids.push(sub["id"].as_i64().unwrap());
+        let feed = sub["feed_id"].as_i64().unwrap();
+        feeds.push(feed);
+        let new: Vec<NewEntry> = (0..n)
+            .map(|i| NewEntry {
+                guid: format!("{host}{i}"),
+                dedupe_hash: format!("{host}{i}"),
+                ..Default::default()
+            })
+            .collect();
+        entries.push(c.store.insert_entries(feed, &new).await.unwrap());
+    }
+    let theirs = c.follow(&other, "https://a.example/feed", json!({})).await["id"]
+        .as_i64()
+        .unwrap();
+    let unread = |lib: &Value| -> Vec<i64> {
+        ids.iter()
+            .map(|id| {
+                subs(lib).iter().find(|s| s["id"] == *id).unwrap()["unread_count"]
+                    .as_i64()
+                    .unwrap()
+            })
+            .collect()
+    };
+    let r = c
+        .send(
+            "POST",
+            "/api/v1/entries/state",
+            &me,
+            Some(json!({"ids": [entries[0][0]], "read": true})),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::OK, "{:?}", r.body);
+
+    // Mark read: refused whole for a foreign id; `until` in the past marks
+    // nothing; otherwise every unread entry of the feeds named.
+    let r = c
+        .bulk(&me, &[ids[0], theirs], json!({"op": "mark_read"}))
+        .await;
+    assert_eq!(r.status, StatusCode::NOT_FOUND);
+    let past = (chrono::Utc::now() - chrono::Duration::hours(1)).to_rfc3339();
+    let r = c
+        .bulk(&me, &ids[..2], json!({"op": "mark_read", "until": past}))
+        .await;
+    assert_eq!(r.body["count"], 0, "{:?}", r.body);
+    assert_eq!(unread(&c.library(&me).await), vec![1, 1, 1]);
+    let r = c
+        .bulk(&me, &[ids[1], ids[0], ids[0]], json!({"op": "mark_read"}))
+        .await;
+    assert_eq!(r.status, StatusCode::OK, "{:?}", r.body);
+    assert_eq!(r.body["count"], 2);
+    assert_eq!(unread(&c.library(&me).await), vec![0, 0, 1]);
+    // The other account's subscription to the same feed is untouched.
+    assert_eq!(subs(&c.library(&other).await)[0]["unread_count"], 2);
+
+    // Refresh: one job per feed named; paused feeds are skipped.
+    let drain = || async {
+        let jobs = c
+            .store
+            .claim_jobs("test", 100, std::time::Duration::from_secs(600))
+            .await
+            .unwrap();
+        for j in &jobs {
+            c.store.complete_job(j.id).await.unwrap();
+        }
+        jobs
+    };
+    drain().await;
+    let r = c
+        .bulk(&me, &[ids[2]], json!({"op": "set_paused", "paused": true}))
+        .await;
+    assert_eq!(r.status, StatusCode::OK, "{:?}", r.body);
+    let r = c.bulk(&me, &ids, json!({"op": "refresh"})).await;
+    assert_eq!(r.status, StatusCode::OK, "{:?}", r.body);
+    assert_eq!(r.body["count"], 2);
+    let jobs = c
+        .store
+        .claim_jobs("test", 100, std::time::Duration::from_secs(600))
+        .await
+        .unwrap();
+    let mut queued: Vec<i64> = jobs
+        .iter()
+        .map(|j| j.payload["feed_id"].as_i64().unwrap())
+        .collect();
+    queued.sort_unstable();
+    assert_eq!(queued, vec![feeds[0], feeds[1]]);
+    assert!(jobs.iter().all(|j| j.payload["force"] == false));
+    // Already queued (the jobs above are still held): counted again, not
+    // queued twice.
+    let r = c.bulk(&me, &ids, json!({"op": "refresh"})).await;
+    assert_eq!(r.body["count"], 2);
+    assert!(drain().await.is_empty());
+    for j in &jobs {
+        c.store.complete_job(j.id).await.unwrap();
+    }
+    let r = c
+        .bulk(&me, &[ids[0], theirs], json!({"op": "refresh"}))
+        .await;
+    assert_eq!(r.status, StatusCode::NOT_FOUND);
+
+    // A hidden one, while locked: as if it didn't exist.
+    let r = c
+        .bulk(&me, &[ids[2]], json!({"op": "set_hidden", "hidden": true}))
+        .await;
+    assert_eq!(r.status, StatusCode::OK, "{:?}", r.body);
+    for action in [json!({"op": "mark_read"}), json!({"op": "refresh"})] {
+        let r = c.bulk(&me, &ids, action.clone()).await;
+        assert_eq!(r.status, StatusCode::NOT_FOUND, "{action}");
+    }
+
+    // Undo an unsubscribe of several feeds: in the order sent, skipping
+    // ones already followed (also twice in one request); a folder of
+    // another category, or hidden from this session, puts a feed at the
+    // top level; positions left out follow the ones before.
+    let videos = c.folder_in(&me, "Videos", 3).await;
+    let secret = c.folder_in(&me, "Secret", 0).await;
+    let r = c
+        .send(
+            "PATCH",
+            &format!("/api/v1/folders/{secret}"),
+            &me,
+            Some(json!({"hidden": true})),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::OK, "{:?}", r.body);
+    let snap = |url: &str, extra: Value| {
+        let mut s = json!({"url": url, "view_type": 0});
+        s.as_object_mut()
+            .unwrap()
+            .extend(extra.as_object().unwrap().clone());
+        s
+    };
+    let body = json!({"subscriptions": [
+        snap("https://x.example/feed", json!({})),
+        snap("https://a.example/feed", json!({})),
+        snap("https://y.example/feed",
+             json!({"sort_order": 10.0, "hidden": true, "folder_id": videos,
+                    "refresh_interval_secs": 3600, "paused": true, "full_text": true,
+                    "mute_notifications": true, "title": "Why"})),
+        snap("https://x.example/feed", json!({"sort_order": 99.0})),
+        snap("https://z.example/feed", json!({"folder_id": videos, "view_type": 3})),
+        snap("https://w.example/feed", json!({"folder_id": secret})),
+    ]});
+    let r = c
+        .send("POST", "/api/v1/subscriptions/restore", &me, Some(body))
+        .await;
+    assert_eq!(r.status, StatusCode::CREATED, "{:?}", r.body);
+    let back = r.body.as_array().unwrap();
+    let urls: Vec<&str> = back.iter().map(|s| s["url"].as_str().unwrap()).collect();
+    assert_eq!(
+        urls,
+        [
+            "https://x.example/feed",
+            "https://y.example/feed",
+            "https://z.example/feed",
+            "https://w.example/feed"
+        ]
+    );
+    let field = |key: &str| back.iter().map(|s| s[key].clone()).collect::<Vec<_>>();
+    assert_eq!(
+        field("sort_order"),
+        [json!(4.0), json!(10.0), json!(11.0), json!(12.0)]
+    );
+    assert_eq!(
+        field("folder_id"),
+        [Value::Null, Value::Null, json!(videos), Value::Null]
+    );
+    assert_eq!(field("view_type"), [json!(0), json!(0), json!(3), json!(0)]);
+    assert_eq!(
+        field("hidden"),
+        [json!(false), json!(true), json!(false), json!(false)]
+    );
+    assert_eq!(back[1]["custom_title"], "Why");
+    assert_eq!(back[1]["refresh_interval_secs"], 3600);
+    assert_eq!(back[1]["paused"], true);
+    assert_eq!(back[1]["full_text"], true);
+    assert_eq!(back[1]["mute_notifications"], true);
+    // New feeds are fetched at once.
+    let jobs = drain().await;
+    let mut queued: Vec<i64> = jobs
+        .iter()
+        .map(|j| j.payload["feed_id"].as_i64().unwrap())
+        .collect();
+    queued.sort_unstable();
+    let mut new_feeds: Vec<i64> = back
+        .iter()
+        .map(|s| s["feed_id"].as_i64().unwrap())
+        .collect();
+    new_feeds.sort_unstable();
+    assert_eq!(queued, new_feeds);
+    // One bad address refuses the whole request before anything changes.
+    let r = c
+        .send(
+            "POST",
+            "/api/v1/subscriptions/restore",
+            &me,
+            Some(json!({"subscriptions": [
+                snap("https://v.example/feed", json!({})),
+                snap("file:///etc/passwd", json!({})),
+            ]})),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert!(
+        !subs(&c.library(&me).await)
+            .iter()
+            .any(|s| s["url"] == "https://v.example/feed")
+    );
+}
+
+/// Undoing a folder delete (lu-dnb): where each folder goes (its restored
+/// parent, an existing folder of yours, else the top level), its category
+/// and position, and which subscriptions move back in.
+#[sqlx::test(migrator = "lumen_store::MIGRATOR")]
+async fn folder_restore_places_every_folder(pool: sqlx::PgPool) {
+    let c = Client::new(pool);
+    let (me, other) = c.two_users().await;
+    let existing = c.folder_in(&me, "Existing", 0).await;
+    c.folder_in(&me, "Videos", 3).await;
+    let secret = c.folder_in(&me, "Secret", 0).await;
+    let theirs = c.folder(&other, "Theirs", None).await;
+    let article = c.follow(&me, "https://a.example/feed", json!({})).await["id"]
+        .as_i64()
+        .unwrap();
+    let video = c
+        .follow(&me, "https://v.example/feed", json!({"view_type": 3}))
+        .await["id"]
+        .as_i64()
+        .unwrap();
+    let hidden = c
+        .follow(&me, "https://h.example/feed", json!({"view_type": 3}))
+        .await["id"]
+        .as_i64()
+        .unwrap();
+    let their_sub = c
+        .follow(&other, "https://t.example/feed", json!({"view_type": 3}))
+        .await["id"]
+        .as_i64()
+        .unwrap();
+    for (path, body) in [
+        (format!("/api/v1/folders/{secret}"), json!({"hidden": true})),
+        (
+            format!("/api/v1/subscriptions/{hidden}"),
+            json!({"hidden": true}),
+        ),
+    ] {
+        let r = c.send("PATCH", &path, &me, Some(body)).await;
+        assert_eq!(r.status, StatusCode::OK, "{:?}", r.body);
+    }
+    let folder = |id: i64, parent: Value, sort: Value| {
+        json!({"id": id, "parent_id": parent, "name": format!("F{id}"), "sort_order": sort,
+               "category": 3, "icon": "🎬", "color": "teal", "refresh_interval_secs": 900,
+               "full_text": true, "entry_order": "oldest", "pictures_layout": "grid"})
+    };
+    let body = json!({
+        "folders": [
+            folder(100, Value::Null, Value::Null),
+            folder(101, json!(100), Value::Null),
+            folder(102, json!(100), json!(7.5)),
+            folder(103, json!(100), Value::Null),
+            folder(104, json!(existing), Value::Null),
+            folder(105, json!(theirs), Value::Null),
+            folder(106, json!(secret), Value::Null),
+            folder(107, json!(999_999), Value::Null),
+        ],
+        "subscriptions": [
+            {"subscription_id": video, "folder_id": 100},
+            {"subscription_id": article, "folder_id": 100},
+            {"subscription_id": hidden, "folder_id": 101},
+            {"subscription_id": their_sub, "folder_id": 101},
+            {"subscription_id": article, "folder_id": 104},
+        ],
+    });
+    let r = c
+        .send("POST", "/api/v1/folders/restore", &me, Some(body))
+        .await;
+    assert_eq!(r.status, StatusCode::CREATED, "{:?}", r.body);
+    let map: std::collections::HashMap<i64, i64> = r.body["folders"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|p| (p["old_id"].as_i64().unwrap(), p["new_id"].as_i64().unwrap()))
+        .collect();
+    assert_eq!(map.len(), 8);
+    let lib = c.library(&me).await;
+    let get = |old: i64| {
+        lib["folders"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|f| f["id"] == map[&old])
+            .unwrap()
+            .clone()
+    };
+    let placed: Vec<(Value, Value, Value)> = (100..=107)
+        .map(|old| {
+            let f = get(old);
+            (
+                f["parent_id"].clone(),
+                f["category"].clone(),
+                f["sort_order"].clone(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        placed,
+        [
+            (Value::Null, json!(3), json!(4.0)),
+            (json!(map[&100]), json!(3), json!(1.0)),
+            (json!(map[&100]), json!(3), json!(7.5)),
+            (json!(map[&100]), json!(3), json!(8.5)),
+            (json!(existing), json!(0), json!(1.0)),
+            (Value::Null, json!(3), json!(5.0)),
+            (Value::Null, json!(3), json!(6.0)),
+            (Value::Null, json!(3), json!(7.0)),
+        ]
+    );
+    let f = get(101);
+    assert_eq!(
+        (
+            &f["name"],
+            &f["icon"],
+            &f["color"],
+            &f["refresh_interval_secs"]
+        ),
+        (&json!("F101"), &json!("🎬"), &json!("teal"), &json!(900))
+    );
+    assert_eq!(
+        (
+            &f["full_text"],
+            &f["entry_order"],
+            &f["pictures_layout"],
+            &f["hidden"]
+        ),
+        (
+            &json!(true),
+            &json!("oldest"),
+            &json!("grid"),
+            &json!(false)
+        )
+    );
+    // Feeds move back into folders of their category (the article into the
+    // Articles subfolder, not the Videos one); the hidden one is hidden from
+    // this session, and the last isn't yours.
+    let lib = c.library(&me).await;
+    let folder_of =
+        |id: i64| subs(&lib).iter().find(|s| s["id"] == id).unwrap()["folder_id"].clone();
+    assert_eq!(folder_of(video), json!(map[&100]));
+    assert_eq!(folder_of(article), json!(map[&104]));
+    let r = c
+        .send(
+            "POST",
+            "/api/v1/account/hidden/unlock",
+            &me,
+            Some(json!({"password": "a long password"})),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::OK, "{:?}", r.body);
+    let lib = c
+        .send("GET", "/api/v1/library?include_hidden=true", &me, None)
+        .await
+        .body;
+    assert_eq!(
+        subs(&lib).iter().find(|s| s["id"] == hidden).unwrap()["folder_id"],
+        Value::Null
+    );
+    assert_eq!(subs(&c.library(&other).await)[0]["folder_id"], Value::Null);
+    // Malformed, or one folder refused: nothing is made.
+    let count = c.library(&me).await["folders"].as_array().unwrap().len();
+    for bad in [
+        json!({"folders": [{"id": 1, "name": "A", "parent_id": 2}, {"id": 2, "name": "B", "parent_id": 1}]}),
+        json!({"folders": [{"id": 1, "name": "A"}, {"id": 1, "name": "B"}]}),
+        json!({"folders": [{"id": 1, "name": "A"}, {"id": 2, "name": "B", "color": "plaid"}]}),
+        json!({"folders": [{"id": 1, "name": "A"}, {"id": 2, "name": " ", "parent_id": 1}]}),
+        json!({"folders": [{"id": 1, "name": "A"}, {"id": 2, "name": "B", "category": 9}]}),
+    ] {
+        let r = c
+            .send("POST", "/api/v1/folders/restore", &me, Some(bad.clone()))
+            .await;
+        assert_eq!(r.status, StatusCode::UNPROCESSABLE_ENTITY, "{:?}", r.body);
+        let now = c.library(&me).await["folders"].as_array().unwrap().len();
+        assert_eq!(now, count, "{bad}");
+    }
+}

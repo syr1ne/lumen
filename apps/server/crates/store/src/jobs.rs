@@ -35,6 +35,29 @@ impl Store {
         enqueue_job(&self.pool, kind, payload, dedupe_key, run_at).await
     }
 
+    /// Queues several jobs of one kind, due now, in one statement: each a
+    /// payload and its `dedupe_key`. A job whose key is already queued is
+    /// not added again. Returns how many were added.
+    pub async fn enqueue_jobs(
+        &self,
+        kind: &str,
+        jobs: &[(serde_json::Value, String)],
+    ) -> StoreResult<u64> {
+        let (payloads, keys): (Vec<_>, Vec<_>) = jobs.iter().cloned().unzip();
+        Ok(sqlx::query(
+            "INSERT INTO jobs (kind, payload, dedupe_key)
+             SELECT $1, t.payload, t.dedupe_key
+             FROM unnest($2::JSONB[], $3::TEXT[]) AS t(payload, dedupe_key)
+             ON CONFLICT (dedupe_key) DO NOTHING",
+        )
+        .bind(kind)
+        .bind(payloads)
+        .bind(keys)
+        .execute(&self.pool)
+        .await?
+        .rows_affected())
+    }
+
     /// Claims up to `limit` due jobs for `worker`. Jobs locked longer than
     /// `stale_after` are reclaimed, unless they used all their attempts (a
     /// worker that keeps dying on a job, e.g. out of memory, shouldn't get it

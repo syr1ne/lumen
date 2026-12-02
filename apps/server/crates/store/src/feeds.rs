@@ -61,7 +61,7 @@ const FEED_COLUMNS: &str = "id, url, site_url, title, description, image, langua
 /// `ON CONFLICT (url)` of the feed upserts: a feed nobody follows that is
 /// looked up again (to be followed next) counts as new for the orphan sweep,
 /// which spares feeds younger than [`ORPHAN_GRACE_MINUTES`].
-const ON_CONFLICT_RECLAIM: &str = "ON CONFLICT (url) DO UPDATE SET url = EXCLUDED.url,
+pub(crate) const ON_CONFLICT_RECLAIM: &str = "ON CONFLICT (url) DO UPDATE SET url = EXCLUDED.url,
          created_at = CASE WHEN EXISTS (SELECT 1 FROM subscriptions s WHERE s.feed_id = feeds.id)
                            THEN feeds.created_at ELSE now() END";
 

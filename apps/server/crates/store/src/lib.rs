@@ -47,7 +47,10 @@ pub use entries::{
 };
 pub use export::SavedEntry;
 pub use feeds::{Feed, FetchError, FetchSuccess};
-pub use folders::{CATEGORIES, FOLDER_COLORS, Folder, FolderSettingsPatch};
+pub use folders::{
+    CATEGORIES, FOLDER_COLORS, Folder, FolderSettingsPatch, FolderUpdate, RestoredFolder,
+    RestoredParent,
+};
 pub use hidden::{HIDDEN_IDLE_SECS, HiddenFeeds};
 pub use highlights::{
     HIGHLIGHT_COLORS, Highlight, HighlightBody, HighlightPatch, HighlightQuery, ListedHighlight,
@@ -61,8 +64,8 @@ pub use push::{NewPushSubscription, PushDevice, PushTarget};
 pub use rules::{Rule, RuleInput, RuleSource};
 pub use sessions::{Session, SessionAuth, SessionKind};
 pub use subscriptions::{
-    MAX_BULK, NewSubscription, REFRESH_INTERVAL_SECS, RefreshOverride, Subscription,
-    SubscriptionPatch, SubscriptionStats,
+    MAX_BULK, NewSubscription, REFRESH_INTERVAL_SECS, RefreshOverride, RestoredSubscription,
+    Subscription, SubscriptionPatch, SubscriptionStats,
 };
 pub use users::{AdminUser, NewUser, User, UserCounts};
 

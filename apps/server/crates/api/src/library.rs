@@ -6,7 +6,8 @@ use axum::{
     http::StatusCode,
 };
 use lumen_store::{
-    Folder, FolderSettingsPatch, NewSubscription, StoreError, Subscription, SubscriptionPatch,
+    Folder, FolderSettingsPatch, FolderUpdate, NewSubscription, StoreError, Subscription,
+    SubscriptionPatch,
 };
 use serde::{Deserialize, Deserializer, Serialize};
 use utoipa::{IntoParams, ToSchema};
@@ -351,42 +352,21 @@ pub async fn update_folder(
 ) -> ApiResult<Json<Folder>> {
     ensure_folder_visible(&s, &me, Some(id)).await?;
     ensure_folder_visible(&s, &me, body.parent_id.flatten()).await?;
-    // A move and a category together: into another category (ADR 0021).
-    let to_category = body.parent_id.zip(body.category);
-    let mut settings = body.settings();
-    if to_category.is_some() {
-        settings.category = None;
-    }
-    if !settings.is_empty() {
-        s.store.update_folder_settings(me.id, id, &settings).await?;
-    }
-    if let Some((parent, category)) = to_category {
-        s.store
-            .move_folder_to_category(me.id, id, parent, category, body.sort_order)
-            .await?;
-    }
+    // All of it or nothing; a move and a category together go into another
+    // category (ADR 0021).
     let folder = s
         .store
-        .update_folder(
+        .patch_folder(
             me.id,
             id,
-            body.name.as_deref(),
-            if to_category.is_some() {
-                None
-            } else {
-                body.parent_id
-            },
-            if to_category.is_some() {
-                None
-            } else {
-                body.sort_order
+            &FolderUpdate {
+                name: body.name.clone(),
+                parent_id: body.parent_id,
+                sort_order: body.sort_order,
+                settings: body.settings(),
             },
         )
         .await?;
-    if body.parent_id.is_some() {
-        // Moving changes what the feeds inside inherit.
-        s.store.pull_in_checks(me.id).await?;
-    }
     s.events.send(me.id, Event::LibraryChanged);
     Ok(Json(folder))
 }
