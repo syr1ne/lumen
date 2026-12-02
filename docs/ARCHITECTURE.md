@@ -123,7 +123,9 @@ One Cargo workspace, five crates, layered so each knows only the ones below:
   file with everything the account holds (OPML inside), 5 per hour. It is
   read from the database first, then written out as it is sent (64 KB at a
   time, each saved entry let go once written), so the data is held once and
-  the file never whole.
+  the file never whole. A client that keeps the connection but takes
+  nothing for two minutes is given up on (the writer's thread and the
+  export are let go; the answer ends with an error).
 - **Per-account limits** (`lumen-api::limits`, in memory) stop one account
   from monopolising what the server shares, well above what reading asks:
   full texts and transcripts the server fetches, 60 a minute (a full text

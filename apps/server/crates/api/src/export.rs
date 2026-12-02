@@ -8,9 +8,14 @@
 //! The file is read from the database first (so a failure is still an
 //! error answer), then written out as it is sent, a chunk at a time: each
 //! saved entry and highlight is let go once written, so the data is held
-//! once and the file itself never whole.
+//! once and the file itself never whole. A client that keeps the connection
+//! but takes nothing for two minutes is given up on: the writer's thread
+//! and the export are let go, and the answer ends with an error.
 
-use std::io::{self, Write};
+use std::{
+    io::{self, Write},
+    time::Duration,
+};
 
 use axum::{
     body::Body,
@@ -45,6 +50,9 @@ pub const MAX_SAVED_ENTRIES: i64 = 50_000;
 const CHUNK: usize = 64 * 1024;
 /// Chunks written ahead of the client.
 const CHUNKS_AHEAD: usize = 4;
+/// How long the client may go without taking a chunk before the export is
+/// given up.
+const STALL: Duration = Duration::from_secs(120);
 
 #[derive(Debug, Serialize, ToSchema)]
 pub struct ExportAccount {
@@ -167,24 +175,7 @@ pub async fn export(
         "attachment; filename=\"lumen-export-{}.json\"",
         Utc::now().format("%Y-%m-%d")
     );
-    let (tx, rx) = mpsc::channel(CHUNKS_AHEAD);
-    let user = me.id;
-    tokio::task::spawn_blocking(move || {
-        let mut out = Chunks {
-            buf: Vec::with_capacity(CHUNK),
-            tx,
-        };
-        match write_export(body, &mut out).and_then(|()| out.send()) {
-            Ok(()) => tracing::info!(user, "data exported"),
-            // The client went away; nothing to tell it.
-            Err(e) if e.kind() == io::ErrorKind::BrokenPipe => {}
-            Err(e) => {
-                tracing::error!(user, error = %e, "writing a data export failed");
-                // Ends the answer with an error, so the file is seen to be cut short.
-                let _ = out.tx.blocking_send(Err(e));
-            }
-        }
-    });
+    let rx = stream_export(body, me.id, STALL).await;
     let mut resp = Body::from_stream(ReceiverStream::new(rx)).into_response();
     let h = resp.headers_mut();
     h.insert(
@@ -198,22 +189,85 @@ pub async fn export(
     Ok(resp)
 }
 
+/// Writes `body` out on the blocking pool, a chunk at a time as the client
+/// takes them. A client that takes none for `stall` (it keeps the
+/// connection but stopped reading) is given up on: the writer ends and lets
+/// go of the export, and the answer ends with an error after the chunks
+/// already written.
+async fn stream_export(
+    body: DataExport,
+    user: i64,
+    stall: Duration,
+) -> mpsc::Receiver<io::Result<Bytes>> {
+    let (tx, rx) = mpsc::channel(CHUNKS_AHEAD + 1);
+    // A place kept for the error that ends a failed answer, so sending it
+    // never waits behind chunks the client doesn't take.
+    let last = tx.clone().reserve_owned().await.ok();
+    let runtime = tokio::runtime::Handle::current();
+    tokio::task::spawn_blocking(move || {
+        let mut out = Chunks {
+            buf: Vec::with_capacity(CHUNK),
+            tx,
+            runtime,
+            stall,
+        };
+        let failed = match write_export(body, &mut out).and_then(|()| out.send()) {
+            Ok(()) => {
+                tracing::info!(user, "data exported");
+                return;
+            }
+            // The client went away; nothing to tell it.
+            Err(e) if e.kind() == io::ErrorKind::BrokenPipe => return,
+            Err(e) if e.kind() == io::ErrorKind::TimedOut => {
+                tracing::info!(
+                    user,
+                    "a data export was given up: the client stopped reading"
+                );
+                e
+            }
+            Err(e) => {
+                tracing::error!(user, error = %e, "writing a data export failed");
+                e
+            }
+        };
+        // Ends the answer with an error, so the file is seen to be cut short.
+        if let Some(last) = last {
+            last.send(Err(failed));
+        }
+    });
+    rx
+}
+
 /// Collects the file and sends it on a chunk at a time.
 struct Chunks {
     buf: Vec<u8>,
     tx: mpsc::Sender<io::Result<Bytes>>,
+    /// To wait for the client from the blocking pool, with a deadline.
+    runtime: tokio::runtime::Handle,
+    /// How long the client may take to make room for a chunk.
+    stall: Duration,
 }
 
 impl Chunks {
-    /// Sends what is collected; `BrokenPipe` once the client is gone.
+    /// Sends what is collected: `BrokenPipe` once the client is gone,
+    /// `TimedOut` when it takes nothing for [`Self::stall`].
     fn send(&mut self) -> io::Result<()> {
         if self.buf.is_empty() {
             return Ok(());
         }
         let chunk = std::mem::replace(&mut self.buf, Vec::with_capacity(CHUNK));
-        self.tx
-            .blocking_send(Ok(chunk.into()))
-            .map_err(|_| io::ErrorKind::BrokenPipe.into())
+        let sent = self.runtime.block_on(tokio::time::timeout(
+            self.stall,
+            self.tx.send(Ok(chunk.into())),
+        ));
+        match sent {
+            Ok(Ok(())) => Ok(()),
+            Ok(Err(_)) => Err(io::ErrorKind::BrokenPipe.into()),
+            Err(_) => Err(io::Error::new(
+                io::ErrorKind::TimedOut,
+                "the client took nothing for too long",
+            )),
+        }
     }
 }
 
@@ -352,13 +406,16 @@ mod tests {
     }
 
     /// Sent in chunks of about [`CHUNK`]; stops once the client is gone.
-    #[tokio::test]
+    #[tokio::test(flavor = "multi_thread")]
     async fn sends_in_chunks_and_stops_when_the_client_goes() {
         let (tx, mut rx) = mpsc::channel(CHUNKS_AHEAD);
+        let runtime = tokio::runtime::Handle::current();
         let writer = tokio::task::spawn_blocking(move || {
             let mut out = Chunks {
                 buf: Vec::new(),
                 tx,
+                runtime,
+                stall: STALL,
             };
             write_export(sample(), &mut out).and_then(|()| out.send())
         });
@@ -377,10 +434,13 @@ mod tests {
         // Far more than the channel holds, so the writer is still writing
         // when the client goes, however the threads are scheduled.
         let (tx, mut rx) = mpsc::channel(1);
+        let runtime = tokio::runtime::Handle::current();
         let writer = tokio::task::spawn_blocking(move || {
             let mut out = Chunks {
                 buf: Vec::new(),
                 tx,
+                runtime,
+                stall: STALL,
             };
             write_export(sample_of(12), &mut out).and_then(|()| out.send())
         });
@@ -388,5 +448,35 @@ mod tests {
         drop(rx);
         let e = writer.await.unwrap().unwrap_err();
         assert_eq!(e.kind(), io::ErrorKind::BrokenPipe);
+    }
+
+    /// A client that keeps the connection but stops reading doesn't hold
+    /// the writer (a blocking thread) and the export in memory for ever:
+    /// past the stall deadline the writer gives up, and the answer ends with
+    /// an error after the chunks already written, so the file is seen to be
+    /// cut short.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn gives_up_on_a_client_that_stops_reading() {
+        let stall = Duration::from_millis(300);
+        let mut rx = stream_export(sample_of(12), 1, stall).await;
+        let mut file = rx.recv().await.unwrap().unwrap().to_vec();
+        // The client stops reading, well past the deadline.
+        tokio::time::sleep(stall * 4).await;
+        let ended = tokio::time::timeout(Duration::from_secs(10), async {
+            loop {
+                match rx.recv().await {
+                    Some(Ok(chunk)) => file.extend_from_slice(&chunk),
+                    Some(Err(e)) => break Some(e),
+                    None => break None,
+                }
+            }
+        })
+        .await
+        .expect("the answer ends");
+        let e = ended.expect("ends with an error");
+        assert_eq!(e.kind(), io::ErrorKind::TimedOut);
+        assert!(file.len() < serde_json::to_vec(&sample_of(12)).unwrap().len());
+        // The writer is done: nothing more comes.
+        assert!(rx.recv().await.is_none());
     }
 }
