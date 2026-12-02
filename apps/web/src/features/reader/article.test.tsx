@@ -52,6 +52,43 @@ describe("EntryMedia", () => {
     expect(grid()?.dataset.count).toBe("2");
   });
 
+  it("plays the next entry's video, not the last one's, when the reader moves on", () => {
+    const withVideo = (id: number, url: string, extra: Partial<Entry> = {}): Entry =>
+      ({
+        ...entry(id, [`https://p.example/${id}.jpg`]),
+        media: [
+          { kind: "video", url, mime: "video/mp4" },
+          { kind: "image", url: `https://p.example/${id}.jpg` },
+        ],
+        ...extra,
+      }) as unknown as Entry;
+    const [current, setCurrent] = createSignal(withVideo(1, "https://a.example/1.mp4"));
+    dispose = render(
+      () => (
+        <QueryClientProvider client={new QueryClient()}>
+          <EntryMedia entry={current()} bodyHtml="" pictures={false} />
+        </QueryClientProvider>
+      ),
+      document.body,
+    );
+    const player = () => document.querySelector<HTMLVideoElement>("video.video-file");
+    const first = player();
+    expect(first?.getAttribute("src")).toBe("https://a.example/1.mp4");
+    // The same entry again (refetched after a star): the same player, still playing.
+    setCurrent(
+      withVideo(1, "https://a.example/1.mp4", { starred_at: "2026-01-01T00:00:00Z" } as Partial<Entry>),
+    );
+    expect(player()).toBe(first);
+    // The next entry (already loaded, so the reader stays mounted).
+    setCurrent(withVideo(2, "https://b.example/2.mp4"));
+    expect(player()?.getAttribute("src")).toBe("https://b.example/2.mp4");
+    expect(player()?.getAttribute("poster")).toContain("p.example/2.jpg");
+    // Then one on YouTube: its player, not the file's.
+    setCurrent(withVideo(3, "https://www.youtube.com/watch?v=abcdefghijk"));
+    expect(player()).toBeNull();
+    expect(document.querySelector("iframe")?.getAttribute("src")).toContain("abcdefghijk");
+  });
+
   it("shows the grid's pictures as copies sized to its tiles (lu-x7j)", () => {
     const pics = ["https://a.example/1.jpg", "https://a.example/2.jpg", "https://a.example/3.jpg"];
     dispose = render(

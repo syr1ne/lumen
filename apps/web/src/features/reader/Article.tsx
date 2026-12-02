@@ -573,13 +573,20 @@ export function EntryMedia(props: {
   /** How wide each picture of the grid is: its copies are that wide, not originals. */
   const tileWidth = () =>
     galleryTileWidth(gallery().length, props.columnWidth?.() ?? readingColumnWidth(undefined, undefined));
-  const video = () => (bodyHasVideo(props.bodyHtml) ? undefined : videoOf(props.entry));
+  // The same video while the entry is refetched (a read or star change)
+  // keeps its player playing; another entry's video gets a new player.
+  const video = createMemo(
+    () => (bodyHasVideo(props.bodyHtml) ? undefined : videoOf(props.entry)),
+    undefined,
+    {
+      equals: (a, b) => JSON.stringify(a) === JSON.stringify(b),
+    },
+  );
   const audio = () => audioOf(props.entry);
   return (
     <>
-      <Show when={video()}>
-        {(v) => {
-          const current = v();
+      <Show when={video()} keyed>
+        {(current) => {
           // Without a poster, the player shows a frame (frame.ts) and
           // starts from the beginning when played.
           const still = "src" in current && !current.poster && !!frameOf(props.entry, undefined);
