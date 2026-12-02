@@ -298,6 +298,11 @@ mod tests {
     use super::*;
 
     fn sample() -> DataExport {
+        sample_of(3)
+    }
+
+    /// An export with `n` saved entries, entry i holding i * 40 KB of text.
+    fn sample_of(n: usize) -> DataExport {
         let at = "2026-11-30T08:00:00Z".parse().unwrap();
         DataExport {
             format: "lumen-export",
@@ -311,7 +316,7 @@ mod tests {
             subscriptions_opml: "<opml version=\"2.0\"/>".into(),
             folders: vec![],
             subscriptions: vec![],
-            saved_entries: (0..3)
+            saved_entries: (0..n)
                 .map(|i| SavedEntry {
                     feed_url: format!("https://feeds.example/{i}"),
                     feed_title: "Feed".into(),
@@ -369,13 +374,15 @@ mod tests {
         assert!(chunks > 1, "{chunks}");
         assert_eq!(file, serde_json::to_vec(&sample()).unwrap());
 
+        // Far more than the channel holds, so the writer is still writing
+        // when the client goes, however the threads are scheduled.
         let (tx, mut rx) = mpsc::channel(1);
         let writer = tokio::task::spawn_blocking(move || {
             let mut out = Chunks {
                 buf: Vec::new(),
                 tx,
             };
-            write_export(sample(), &mut out).and_then(|()| out.send())
+            write_export(sample_of(12), &mut out).and_then(|()| out.send())
         });
         rx.recv().await.unwrap().unwrap();
         drop(rx);
