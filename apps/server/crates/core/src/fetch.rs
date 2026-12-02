@@ -229,9 +229,23 @@ fn request_timeout(settings: &FetchSettings) -> Duration {
     Duration::from_secs(settings.request_timeout_secs.max(MIN_TIMEOUT_SECS))
 }
 
+/// The most response-header bytes taken over HTTP/2. hyper's default is
+/// 16 KB, and YouTube's pages now send about 18 KB (one report-only policy
+/// header is 13 KB), which hyper refuses as "stream error detected:
+/// unspecific protocol error". Still a bound, so a server can't make us
+/// hold megabytes of headers.
+const MAX_RESPONSE_HEADER_BYTES: u32 = 256 * 1024;
+
 /// The client behind a [`Fetcher`]: redirects off (the fetcher follows
 /// them itself, checking each hop), names resolved through the guard.
 fn build_client(settings: &FetchSettings, guard: &Guard) -> Result<Client, FetchError> {
+    Ok(client_builder(settings, guard)?.build()?)
+}
+
+fn client_builder(
+    settings: &FetchSettings,
+    guard: &Guard,
+) -> Result<reqwest::ClientBuilder, FetchError> {
     let mut b = Client::builder()
         .user_agent(
             settings
@@ -247,11 +261,12 @@ fn build_client(settings: &FetchSettings, guard: &Guard) -> Result<Client, Fetch
         // Never a proxy from the environment (HTTP_PROXY, HTTPS_PROXY,
         // ALL_PROXY): it would resolve names itself, out of the guard's
         // sight. Only the one the admin set in FETCH_PROXY is used.
-        .no_proxy();
+        .no_proxy()
+        .http2_max_header_list_size(MAX_RESPONSE_HEADER_BYTES);
     if let Some(p) = settings.proxy.as_deref().filter(|_| proxied(settings)) {
         b = b.proxy(reqwest::Proxy::all(p)?);
     }
-    Ok(b.build()?)
+    Ok(b)
 }
 
 impl Fetcher {
@@ -577,6 +592,42 @@ fn parse_max_age(cc: &str) -> Option<i64> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// YouTube's pages send ~18 KB of headers over HTTP/2; hyper's default
+    /// 16 KB limit refused them. The mock speaks HTTP/2 (prior knowledge,
+    /// as there's no TLS to negotiate it); the 16 KB client shows the test
+    /// does reach the limit.
+    #[tokio::test]
+    async fn large_response_headers_over_http2_are_taken() {
+        use crate::net::PrivateNetworks;
+        use wiremock::{Mock, MockServer, ResponseTemplate, matchers::any};
+        let server = MockServer::start().await;
+        Mock::given(any())
+            .respond_with(
+                ResponseTemplate::new(200)
+                    .insert_header("x-policy", "a".repeat(20 * 1024).as_str())
+                    .set_body_string("ok"),
+            )
+            .mount(&server)
+            .await;
+        let guard = Guard::new(PrivateNetworks::Block, ["127.0.0.1"]);
+        let builder = || {
+            client_builder(&FetchSettings::default(), &guard)
+                .unwrap()
+                .http2_prior_knowledge()
+        };
+
+        let ours = builder().build().unwrap();
+        let res = ours.get(server.uri()).send().await.expect("headers taken");
+        assert_eq!(res.version(), reqwest::Version::HTTP_2);
+        assert_eq!(res.headers()["x-policy"].len(), 20 * 1024);
+
+        let hypers_default = builder()
+            .http2_max_header_list_size(16 * 1024)
+            .build()
+            .unwrap();
+        assert!(hypers_default.get(server.uri()).send().await.is_err());
+    }
 
     #[test]
     fn max_age() {
