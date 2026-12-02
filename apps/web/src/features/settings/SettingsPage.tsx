@@ -379,7 +379,12 @@ export function SettingsPage() {
             <Show
               when={listing()}
               fallback={
-                <button type="button" class="cell" aria-label={t("settings.all")} onClick={backToList}>
+                <button
+                  type="button"
+                  class="cell"
+                  aria-label={t("settings.back_to_all")}
+                  onClick={backToList}
+                >
                   <Icon name="back" size={18} />
                   <span aria-hidden="true">{t("action.back")}</span>
                 </button>

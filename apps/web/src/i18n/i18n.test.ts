@@ -25,6 +25,16 @@ describe("tIn", () => {
     expect(tIn("ja", "feed.edit", { name: "Blog" })).toContain("Blog");
   });
 
+  it("names the phone's Back cells with the word they show, for voice control", async () => {
+    await loadLocale("zh-CN");
+    await loadLocale("ja");
+    for (const lang of ["en", "zh-CN", "ja"] as const) {
+      const shown = tIn(lang, "action.back").toLocaleLowerCase();
+      expect(tIn(lang, "settings.back_to_all").toLocaleLowerCase()).toContain(shown);
+      expect(tIn(lang, "settings.back").toLocaleLowerCase()).toContain(shown);
+    }
+  });
+
   it("leaves unknown placeholders alone", () => {
     expect(format("{a} and {b}", { a: 1 })).toBe("1 and {b}");
   });
