@@ -428,6 +428,12 @@ async fn rewrites_preview_run_and_hide(pool: sqlx::PgPool) {
         .await;
     assert_eq!(shown.body["ids"], json!([ids[0]]));
     assert_eq!(titles(&c.get("/api/v1/entries", &me).await.body).len(), 2);
+    // Run again: `matched` counts what the rule matches, here an entry
+    // that was read already (only hiding it again changes anything).
+    let again = c
+        .post(&format!("/api/v1/rules/{hide_id}/run"), &me, json!({}))
+        .await;
+    assert_eq!(again.body, json!({"checked": 2, "matched": 1}));
 
     // A rule with only rewrites has nothing to run.
     let r = c

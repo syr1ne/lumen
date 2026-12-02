@@ -7557,7 +7557,7 @@
           },
           "matched": {
             "type": "integer",
-            "description": "Entries the rule matched and changed.",
+            "description": "Of those, the entries the rule matched (its actions applied to each,\nincluding ones already read, starred or saved).",
             "minimum": 0
           }
         }

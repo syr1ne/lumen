@@ -2915,7 +2915,10 @@ export interface components {
         RuleRun: {
             /** @description Entries looked at (newest first, at most 5,000). */
             checked: number;
-            /** @description Entries the rule matched and changed. */
+            /**
+             * @description Of those, the entries the rule matched (its actions applied to each,
+             *     including ones already read, starred or saved).
+             */
             matched: number;
         };
         /** @description Which of the user's subscriptions a rule looks at. */

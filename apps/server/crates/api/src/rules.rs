@@ -748,7 +748,8 @@ pub struct RuleImportReport {
 pub struct RuleRun {
     /// Entries looked at (newest first, at most 5,000).
     pub checked: usize,
-    /// Entries the rule matched and changed.
+    /// Of those, the entries the rule matched (its actions applied to each,
+    /// including ones already read, starred or saved).
     pub matched: usize,
 }
 
