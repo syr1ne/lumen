@@ -364,6 +364,21 @@ describe("a list's mark (lu-82n)", () => {
     expect(qc.getQueryState(other)?.dataUpdatedAt).toBe(2_000);
     expect(qc.getQueryState(other)?.isInvalidated).toBe(true);
   });
+
+  it("patching a list that new entries made out of date leaves it out of date (lu-82n follow-up)", async () => {
+    const qc = new QueryClient();
+    const key = keys.entries({ feedId: 10 });
+    qc.setQueryData(key, { pages: [{ entries: [entry(1, 10)] }], pageParams: [undefined] });
+    // entries_added for a list not on screen.
+    await qc.invalidateQueries({ queryKey: key, refetchType: "none" });
+    patchEntriesInCache(qc, [1], { read: true });
+    expect(qc.getQueryData<InfiniteData<EntryPage>>(key)?.pages[0]?.entries[0]?.read_at).toBeTruthy();
+    expect(qc.getQueryState(key)?.isInvalidated).toBe(true);
+    // Reopened within staleTime: it is fetched again, with the new entries.
+    expect(qc.getQueryCache().find({ queryKey: key })?.isStaleByTime(Infinity)).toBe(true);
+    dropFeedsFromLists(qc, new Set([10]));
+    expect(qc.getQueryState(key)?.isInvalidated).toBe(true);
+  });
 });
 
 describe("fetchEntries", () => {

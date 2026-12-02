@@ -267,6 +267,19 @@ function applyPatch<T extends EntrySummary>(e: T, patch: StatePatch, now: string
 }
 
 /**
+ * Writes a list changed in place, nothing fetched: it keeps when it was
+ * fetched (`updatedAt`) and stays out of date if it was. setQueryData counts
+ * as a fetch and clears an invalidation even with the old time, so a list an
+ * `entries_added` marked out of date would open again within staleTime
+ * without its new entries.
+ */
+function writeList(qc: QueryClient, query: Query, data: InfiniteData<EntryPage>): void {
+  const invalidated = query.state.isInvalidated;
+  qc.setQueryData<InfiniteData<EntryPage>>(query.queryKey, data, { updatedAt: query.state.dataUpdatedAt });
+  if (invalidated) query.invalidate();
+}
+
+/**
  * Applies a state change to every cached copy of the entries (lists and
  * reader) and adjusts sidebar unread counts, before the server answers.
  */
@@ -301,9 +314,8 @@ export function patchEntriesInCache(qc: QueryClient, ids: readonly number[], pat
   }
   // Only pages holding a changed entry are copied: the rest (and lists
   // without any) keep their identity, so nothing downstream recomputes.
-  // Lists without one aren't written at all, and those written keep when
-  // they were fetched: a write would make them fresh again (and take back
-  // an invalidation), though nothing was fetched.
+  // Lists without one aren't written at all, and those written stay as old
+  // and as out of date as they were (writeList).
   for (const query of qc.getQueryCache().findAll({ queryKey: keys.allEntries })) {
     const old = query.state.data as InfiniteData<EntryPage> | undefined;
     if (!old?.pages) continue;
@@ -321,12 +333,7 @@ export function patchEntriesInCache(qc: QueryClient, ids: readonly number[], pat
         }),
       };
     });
-    if (changed)
-      qc.setQueryData<InfiniteData<EntryPage>>(
-        query.queryKey,
-        { ...old, pages },
-        { updatedAt: query.state.dataUpdatedAt },
-      );
+    if (changed) writeList(qc, query, { ...old, pages });
   }
   if (unreadDelta.size > 0) {
     qc.setQueryData<Library>(keys.library, (old) =>
@@ -375,12 +382,7 @@ export function dropFeedsFromLists(
       changed = true;
       return { ...page, entries: page.entries.filter((e) => !feedIds.has(e.feed_id)) };
     });
-    if (changed)
-      qc.setQueryData<InfiniteData<EntryPage>>(
-        query.queryKey,
-        { ...old, pages },
-        { updatedAt: query.state.dataUpdatedAt },
-      );
+    if (changed) writeList(qc, query, { ...old, pages });
   }
 }
 
