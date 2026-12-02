@@ -100,19 +100,35 @@ export function withProvisionalTitles(library: Library): Library {
 /**
  * The library; while hidden feeds are unlocked, with them (each says
  * `hidden`). The server leaves them out otherwise.
+ *
+ * An answer is for the lock state it was asked under. A page that starts
+ * on an unlocked session asks for the library before it knows (locked,
+ * so without hidden feeds), then learns it's unlocked and invalidates the
+ * library; but a query that has no data yet doesn't start over, it keeps
+ * the fetch under way. So when the state changed while it loaded, this
+ * asks again (lu-7tx: the Hidden tab, reloaded, said "Nothing is hidden").
  */
-async function fetchLibrary(): Promise<Library> {
+export async function fetchLibrary(): Promise<Library> {
+  let [library, asked] = await fetchLibraryOnce();
+  for (let again = 0; again < 3 && asked !== hiddenUnlocked(); again++) {
+    [library, asked] = await fetchLibraryOnce();
+  }
+  return withProvisionalTitles(library);
+}
+
+/** The library as hidden feeds are now (locked or not), and whether it has them. */
+async function fetchLibraryOnce(): Promise<[Library, boolean]> {
   const include = hiddenUnlocked();
   try {
     const library = await unwrap(
       api.GET("/api/v1/library", { params: { query: include ? { include_hidden: true } : {} } }),
     );
-    return withProvisionalTitles(library);
+    return [library, include];
   } catch (e) {
     // Locked on the server meanwhile (idle, another tab): load without them.
     if (include && isHiddenLocked(e)) {
       noteHiddenLocked();
-      return withProvisionalTitles(await unwrap(api.GET("/api/v1/library")));
+      return [await unwrap(api.GET("/api/v1/library")), false];
     }
     throw e;
   }

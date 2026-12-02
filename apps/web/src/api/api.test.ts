@@ -1,5 +1,6 @@
 import { type InfiniteData, InfiniteQueryObserver, QueryClient, QueryObserver } from "@tanstack/solid-query";
 import { describe, expect, it, vi } from "vitest";
+import { hiddenUnlocked, noteHiddenLocked, noteHiddenUnlocked } from "../features/hidden/lock";
 import { t } from "../i18n";
 import { errorText } from "../lib/errors";
 import { ApiError, type EntryPage, type EntrySummary, type Library, setTransport } from "./client";
@@ -7,6 +8,7 @@ import { connectLiveEvents, detailIds, targetsFor } from "./events";
 import {
   entriesQuery,
   fetchEntries,
+  fetchLibrary,
   keys,
   listMark,
   markBound,
@@ -507,5 +509,65 @@ describe("provisional feed titles (lu-chd)", () => {
     sub.title = sub.url;
     rememberFeedTitle(10, "  ");
     expect(withProvisionalTitles(lib).subscriptions[0]?.title).toBe(sub.url);
+  });
+});
+
+describe("the library and the hidden-feeds lock (lu-7tx)", () => {
+  /** The library as the server answers it: the hidden feed only when asked for. */
+  function answer(req: Request): Response {
+    const lib = library(0);
+    const hidden = new URL(req.url).searchParams.get("include_hidden") === "true";
+    const [sub] = lib.subscriptions;
+    if (hidden && sub) lib.subscriptions.push({ ...sub, id: 2, feed_id: 20, title: "Secret", hidden: true });
+    return Response.json(lib);
+  }
+
+  it("a page that learns it's unlocked while the first library loads ends up with the hidden feeds", async () => {
+    noteHiddenLocked();
+    expect(hiddenUnlocked()).toBe(false);
+    const asked: string[] = [];
+    let release: () => void = () => {};
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    setTransport(async (req) => {
+      asked.push(new URL(req.url).search);
+      if (asked.length === 1) await held;
+      return answer(req);
+    });
+    const qc = new QueryClient();
+    const observer = new QueryObserver(qc, { queryKey: keys.library, queryFn: fetchLibrary });
+    const settled = new Promise<Library | undefined>((resolve) => {
+      const stop = observer.subscribe((r) => {
+        if (r.isSuccess && r.fetchStatus === "idle") {
+          stop();
+          resolve(r.data);
+        }
+      });
+    });
+    await vi.waitFor(() => expect(asked).toHaveLength(1));
+    // What startHidden's adopt() does when the server says "unlocked": the
+    // invalidation joins the fetch under way (the query has no data yet).
+    noteHiddenUnlocked();
+    void qc.invalidateQueries({ queryKey: keys.library });
+    release();
+    const lib = await settled;
+    expect(lib?.subscriptions.map((s) => s.title)).toEqual(["F", "Secret"]);
+    expect(asked).toEqual(["", "?include_hidden=true"]);
+    noteHiddenLocked();
+  });
+
+  it("asks once when the lock doesn't change meanwhile", async () => {
+    noteHiddenLocked();
+    const asked: string[] = [];
+    setTransport(async (req) => {
+      asked.push(new URL(req.url).search);
+      return answer(req);
+    });
+    expect((await fetchLibrary()).subscriptions).toHaveLength(1);
+    noteHiddenUnlocked();
+    expect((await fetchLibrary()).subscriptions).toHaveLength(2);
+    expect(asked).toEqual(["", "?include_hidden=true"]);
+    noteHiddenLocked();
   });
 });
