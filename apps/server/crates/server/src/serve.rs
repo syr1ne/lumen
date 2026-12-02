@@ -200,6 +200,16 @@ pub async fn serve(
     config: Arc<Config>,
     shutdown: impl Future<Output = ()> + Send + 'static,
 ) -> Result<(), BoxError> {
+    if config.trust_proxy && config.trusted_proxies.is_empty() {
+        // Any client that reaches the port from a private network (the LAN,
+        // or Docker's own proxy for a published port) could set its own
+        // forwarded headers.
+        tracing::warn!(
+            "LUMEN_TRUST_PROXY is on without LUMEN_TRUSTED_PROXIES: forwarded headers \
+             are believed from any loopback or private address; set \
+             LUMEN_TRUSTED_PROXIES to your reverse proxy's address"
+        );
+    }
     let store = connect(&config).await?;
     let guard = guard(&config);
     guard.set_multi_user(store.user_count().await? > 1);

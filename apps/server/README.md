@@ -34,7 +34,7 @@ Environment variables win.
 | `LUMEN_LISTEN` | `listen` | `0.0.0.0:8080` | Listen address |
 | `LUMEN_PUBLIC_URL` | `public_url` | none | Public URL; `https` makes cookies `Secure` |
 | `LUMEN_TRUST_PROXY` | `trust_proxy` | false | Trust `X-Forwarded-For` / `-Proto` |
-| `LUMEN_TRUSTED_PROXIES` | `trusted_proxies` | loopback and private networks | Addresses or ranges (`10.0.0.0/8`, comma-separated) the reverse proxy connects from; with `LUMEN_TRUST_PROXY`, forwarded headers from anyone else are dropped |
+| `LUMEN_TRUSTED_PROXIES` | `trusted_proxies` | loopback and private networks | Addresses or ranges (`10.0.0.0/8`, comma-separated) the reverse proxy connects from; with `LUMEN_TRUST_PROXY`, forwarded headers from anyone else are dropped. Set it to the proxy's own address: with the default, any client on a private network (and, with a published port, Docker's own proxy) is believed, and the server warns at startup |
 | `LUMEN_WEB_DIR` | `web_dir` | none | Serve the built web client from this folder |
 | `BLOCK_PRIVATE_NETWORKS` | `private_networks` (`auto`/`block`/`allow`) | auto | Loopback and private ranges: refused once the server has two accounts (`auto`), always (`true`/`block`), never (`false`/`allow`); any other value stops the server from starting |
 | `ALLOWED_PRIVATE_HOSTS` | `allowed_private_hosts` | none | Host names that may resolve to private addresses |
