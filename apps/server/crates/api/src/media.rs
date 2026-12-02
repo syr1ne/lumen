@@ -66,16 +66,9 @@ pub async fn full_text(
             "this entry has no link",
         )
     })?;
-    let page = s
-        .fetcher
-        .get(&url, MAX_PAGE_BYTES, Some(FETCH_TIMEOUT))
+    let article = fulltext::fetch_article(&s.fetcher, &url, MAX_PAGE_BYTES, FETCH_TIMEOUT)
         .await
-        .map_err(|e| fetch_error(&e))?;
-    let html = String::from_utf8_lossy(&page.body).into_owned();
-    let base = page.final_url.clone();
-    let article = tokio::task::spawn_blocking(move || fulltext::extract(&html, &base))
-        .await
-        .map_err(ApiError::internal)?
+        .map_err(|e| fetch_error(&e))?
         .ok_or_else(|| {
             ApiError::new(
                 StatusCode::UNPROCESSABLE_ENTITY,
@@ -161,7 +154,7 @@ pub async fn transcript(
         )
         .await
         .map_err(|e| fetch_error(&e))?;
-    let body = String::from_utf8_lossy(&file.body).into_owned();
+    let body = transcript::decode(&file.body, file.content_type.as_deref());
     // The link's declared type is a better hint than a generic server header.
     let mime = link.mime.clone().or(file.content_type.clone()).map(|m| {
         m.split(';')

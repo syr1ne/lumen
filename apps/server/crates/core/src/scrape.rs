@@ -155,17 +155,13 @@ pub fn validate(cfg: &ScrapeConfig) -> Result<(), ScrapeError> {
 }
 
 /// The page as text: the configured encoding, else the `Content-Type`
-/// charset, else a `<meta charset>` near the top, else UTF-8.
-fn decode(body: &[u8], content_type: Option<&str>, label: &str) -> String {
-    let from_label = |l: &str| encoding_rs::Encoding::for_label(l.trim().as_bytes());
+/// charset, else a `<meta charset>` near the top, else UTF-8 (a byte order
+/// mark wins over all of them). Also used for full-text pages.
+pub(crate) fn decode(body: &[u8], content_type: Option<&str>, label: &str) -> String {
     let declared = (!label.trim().is_empty())
         .then(|| from_label(label))
         .flatten()
-        .or_else(|| {
-            content_type
-                .and_then(|ct| ct.split("charset=").nth(1))
-                .and_then(|c| from_label(c.split(';').next().unwrap_or(c).trim_matches('"')))
-        })
+        .or_else(|| header_charset(content_type))
         .or_else(|| {
             let head = String::from_utf8_lossy(&body[..body.len().min(4096)]).to_ascii_lowercase();
             let i = head.find("charset=")?;
@@ -177,6 +173,17 @@ fn decode(body: &[u8], content_type: Option<&str>, label: &str) -> String {
         })
         .unwrap_or(encoding_rs::UTF_8);
     declared.decode(body).0.into_owned()
+}
+
+fn from_label(label: &str) -> Option<&'static encoding_rs::Encoding> {
+    encoding_rs::Encoding::for_label(label.trim().as_bytes())
+}
+
+/// The encoding a `Content-Type` header names in its `charset`.
+pub(crate) fn header_charset(content_type: Option<&str>) -> Option<&'static encoding_rs::Encoding> {
+    let ct = content_type?.to_ascii_lowercase();
+    let c = ct.split("charset=").nth(1)?;
+    from_label(c.split(';').next().unwrap_or(c).trim_matches('"'))
 }
 
 /// The text of the first element matching `sel` inside `item` (or of

@@ -131,7 +131,9 @@ pub async fn fetch_article(
     timeout: Duration,
 ) -> Result<Option<String>, FetchError> {
     let page = fetcher.get(url, max_bytes, Some(timeout)).await?;
-    let html = String::from_utf8_lossy(&page.body).into_owned();
+    // In the page's own charset (header, then `<meta>`), not as UTF-8:
+    // the result is stored on the shared entry.
+    let html = crate::scrape::decode(&page.body, page.content_type.as_deref(), "");
     let base = page.final_url.clone();
     Ok(tokio::task::spawn_blocking(move || extract(&html, &base))
         .await

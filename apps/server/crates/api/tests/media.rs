@@ -198,6 +198,61 @@ async fn transcripts_are_parsed(pool: sqlx::PgPool) {
     assert_eq!(status, StatusCode::NOT_FOUND);
 }
 
+/// "Привет, мир." in windows-1251.
+const PRIVET_1251: &[u8] = b"\xcf\xf0\xe8\xe2\xe5\xf2, \xec\xe8\xf0.";
+
+#[sqlx::test(migrator = "lumen_store::MIGRATOR")]
+async fn full_text_and_transcripts_read_their_charset(pool: sqlx::PgPool) {
+    let e = env(pool).await;
+    let origin = MockServer::start().await;
+    // The page declares its charset in a <meta> only.
+    let mut page = b"<html><head><meta http-equiv=\"Content-Type\" content=\"text/html; charset=windows-1251\"></head><body><article>".to_vec();
+    for _ in 0..3 {
+        page.extend_from_slice(b"<p>");
+        for _ in 0..8 {
+            page.extend_from_slice(PRIVET_1251);
+            page.push(b' ');
+        }
+        page.extend_from_slice(b"</p>");
+    }
+    page.extend_from_slice(b"</article></body></html>");
+    Mock::given(path("/post"))
+        .respond_with(ResponseTemplate::new(200).set_body_raw(page, "text/html"))
+        .mount(&origin)
+        .await;
+    // The transcript in the Content-Type header only.
+    let mut srt = b"1\n00:00:01,000 --> 00:00:03,000\n".to_vec();
+    srt.extend_from_slice(PRIVET_1251);
+    srt.push(b'\n');
+    Mock::given(path("/t.srt"))
+        .respond_with(
+            ResponseTemplate::new(200).set_body_raw(srt, "application/srt; charset=windows-1251"),
+        )
+        .mount(&origin)
+        .await;
+    let id = e
+        .entry(
+            &format!("{}/post", origin.uri()),
+            json!([{"url": format!("{}/t.srt", origin.uri()), "rel": "transcript"}]),
+        )
+        .await;
+
+    let (status, _, body) = e
+        .send("POST", &format!("/api/v1/entries/{id}/fulltext"))
+        .await;
+    assert_eq!(status, StatusCode::OK, "{}", String::from_utf8_lossy(&body));
+    let entry: Value = serde_json::from_slice(&body).unwrap();
+    let full = entry["content_full"].as_str().unwrap();
+    assert!(full.contains("Привет, мир."), "{full}");
+
+    let (status, _, body) = e
+        .send("GET", &format!("/api/v1/entries/{id}/transcript"))
+        .await;
+    assert_eq!(status, StatusCode::OK, "{}", String::from_utf8_lossy(&body));
+    let t: Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(t["cues"][0]["text"], "Привет, мир.");
+}
+
 #[sqlx::test(migrator = "lumen_store::MIGRATOR")]
 async fn image_proxy_passes_raster_images_only(pool: sqlx::PgPool) {
     let e = env(pool).await;

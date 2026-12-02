@@ -6,6 +6,7 @@
 
 use lumen_core::{
     FetchError, FetchOutcome, FetchSettings, Fetcher, Guard, PrivateNetworks, Validators,
+    fulltext::fetch_article,
 };
 use wiremock::{
     Mock, MockServer, ResponseTemplate,
@@ -289,4 +290,48 @@ async fn reconfigure_reaches_every_clone() {
         .is_err()
     );
     assert_eq!(f.get(&url, 1024, None).await.unwrap().body, "custom");
+}
+
+/// A Shift_JIS article page; `meta` adds `<meta charset="Shift_JIS">`.
+fn shift_jis_page(meta: bool) -> Vec<u8> {
+    let para = "フィードを読めば、何をいつ追うかを自分で決められます。".repeat(4);
+    let head = if meta {
+        r#"<meta charset="Shift_JIS">"#
+    } else {
+        ""
+    };
+    let html = format!(
+        "<html><head>{head}<title>記事</title></head><body><article><h1>記事</h1>\
+         <p>{para}</p><p>{para}</p><p>{para}</p></article></body></html>"
+    );
+    encoding_rs::SHIFT_JIS.encode(&html).0.into_owned()
+}
+
+#[tokio::test]
+async fn full_text_reads_the_pages_charset() {
+    let server = MockServer::start().await;
+    Mock::given(path("/meta"))
+        .respond_with(ResponseTemplate::new(200).set_body_raw(shift_jis_page(true), "text/html"))
+        .mount(&server)
+        .await;
+    Mock::given(path("/header"))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .set_body_raw(shift_jis_page(false), "text/html; charset=Shift_JIS"),
+        )
+        .mount(&server)
+        .await;
+    for page in ["meta", "header"] {
+        let article = fetch_article(
+            &fetcher(),
+            &format!("{}/{page}", server.uri()),
+            1024 * 1024,
+            std::time::Duration::from_secs(5),
+        )
+        .await
+        .unwrap()
+        .unwrap_or_else(|| panic!("{page}: no article"));
+        assert!(article.contains("自分で決められます"), "{page}: {article}");
+        assert!(!article.contains('\u{fffd}'), "{page}: {article}");
+    }
 }
