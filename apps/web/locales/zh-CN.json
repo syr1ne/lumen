@@ -313,6 +313,8 @@
   "connect.change": "更改",
   "connect.failed": "无法连接：{detail}",
   "connect.hint": "桌面应用显示 Lumen 服务器上的资料库，请输入服务器地址。",
+  "connect.needs_https": "请使用 https:// 地址。明文 http:// 仅适用于本机上的服务器：在其他情况下，网络上的他人可能看到你的密码和登录凭据。若服务器在家庭网络中，请通过启用 TLS 的反向代理访问它。",
+  "connect.saved_needs_https": "Lumen 不再通过明文 http:// 连接 {server}，因为这会让你的登录凭据在网络上以未加密的方式传输。请输入它的 https:// 地址（家庭网络中的服务器可使用启用 TLS 的反向代理）。",
   "connect.server": "服务器：{server}",
   "connect.title": "连接到你的 Lumen 服务器",
   "crash.body": "Lumen 遇到了无法恢复的错误。重新加载通常就能解决；如果反复出现，请附上下面的详细信息报告问题。",

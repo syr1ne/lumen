@@ -1,6 +1,6 @@
 import { Navigate } from "@solidjs/router";
 import { createSignal, type JSX, Match, Show, Switch } from "solid-js";
-import { desktop, shellMessage, useDesktopState } from "../../api/desktop";
+import { connectError, desktop, useDesktopState } from "../../api/desktop";
 import { isDesktop } from "../../api/transport";
 import { FormStatus } from "../../components/FormStatus";
 import { t } from "../../i18n";
@@ -42,6 +42,17 @@ export function ConnectPage() {
   const state = useDesktopState();
   const [error, setError] = createSignal<string>();
   const [busy, setBusy] = createSignal(false);
+  // A server saved by an older version over plain http:// on the network.
+  const refused = () => {
+    const r = state.data?.refused_server;
+    if (!r) return undefined;
+    if (r.reason !== "needs_https") return connectError(r.reason);
+    let server = r.url;
+    try {
+      server = new URL(r.url).host;
+    } catch {}
+    return t("connect.saved_needs_https", { server });
+  };
   const submit = async (e: SubmitEvent) => {
     e.preventDefault();
     const url = String(new FormData(e.currentTarget as HTMLFormElement).get("url") ?? "");
@@ -57,8 +68,7 @@ export function ConnectPage() {
       // still signed in there, else sign-in (or setup on a new server).
       location.replace("/");
     } catch (err) {
-      // The shell explains in English (e.g. "use https:// for a server on the internet").
-      setError(t("connect.failed", { detail: shellMessage(err) }));
+      setError(connectError(err));
     } finally {
       setBusy(false);
     }
@@ -79,12 +89,12 @@ export function ConnectPage() {
                 inputmode="url"
                 autocomplete="url"
                 placeholder="https://reader.example.com"
-                value={state.data?.server_url ?? ""}
+                value={state.data?.server_url ?? state.data?.refused_server?.url ?? ""}
                 required
                 autofocus
               />
             </label>
-            <FormStatus error={error()} />
+            <FormStatus error={error() ?? refused()} />
             <button class="button primary" type="submit" disabled={busy()}>
               {t("connect.button")}
             </button>

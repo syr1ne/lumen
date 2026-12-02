@@ -11,6 +11,11 @@ interface DesktopState {
   version: string;
   os: string;
   server_url: string | null;
+  /**
+   * A saved server the shell won't use (plain `http://` to another
+   * computer, saved by an older version) and why (`needs_https`).
+   */
+  refused_server?: { url: string; reason: string } | null;
   signed_in: boolean;
   close_to_tray: boolean;
   start_at_login: boolean;
@@ -157,6 +162,16 @@ export function useDesktopState() {
     enabled: isDesktop(),
     staleTime: Number.POSITIVE_INFINITY,
   }));
+}
+
+/**
+ * Why the shell refused a server address, in the app's language: its own
+ * text for an `http://` address on another computer, else the shell's
+ * (English) reason inside a translated sentence.
+ */
+export function connectError(e: unknown): string {
+  const reason = shellMessage(e);
+  return reason === "needs_https" ? t("connect.needs_https") : t("connect.failed", { detail: reason });
 }
 
 /** The shell rejects with a plain (English) message; shown inside a translated sentence. */

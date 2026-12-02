@@ -530,6 +530,10 @@ struct DesktopState {
     version: &'static str,
     os: &'static str,
     server_url: Option<String>,
+    /// A saved server the app won't use (plain `http://` to another
+    /// computer, saved by an older version), with why: the page sends
+    /// people to the server-address screen with it.
+    refused_server: Option<RefusedServer>,
     signed_in: bool,
     close_to_tray: bool,
     start_at_login: bool,
@@ -538,6 +542,13 @@ struct DesktopState {
     can_update: bool,
     /// For the page's `lumen-image:` addresses (`images.rs`).
     image_key: String,
+}
+
+#[derive(Serialize)]
+struct RefusedServer {
+    url: String,
+    /// `config::NEEDS_HTTPS`, or the shell's reason in English.
+    reason: String,
 }
 
 #[tauri::command]
@@ -550,10 +561,18 @@ async fn desktop_state(app: AppHandle) -> DesktopState {
         None => false,
     };
     let config = s.config.lock().unwrap().clone();
+    let (server_url, refused_server) = match config.server() {
+        Ok(server) => (server.map(String::from), None),
+        Err(reason) => (
+            None,
+            config.server_url.map(|url| RefusedServer { url, reason }),
+        ),
+    };
     DesktopState {
         version: env!("CARGO_PKG_VERSION"),
         os: std::env::consts::OS,
-        server_url: config.server_url,
+        server_url,
+        refused_server,
         signed_in,
         close_to_tray: config.close_to_tray,
         start_at_login: app.autolaunch().is_enabled().unwrap_or(false),
@@ -1012,8 +1031,8 @@ fn server_origin(server_url: Option<&str>) -> Option<String> {
 /// The server's origin now; it changes with Switch Server…
 fn current_server_origin(app: &AppHandle) -> Option<String> {
     let s = app.try_state::<Shell>()?;
-    let url = s.config.lock().unwrap().server_url.clone();
-    server_origin(url.as_deref())
+    let url = s.config.lock().unwrap().server().ok().flatten()?;
+    server_origin(Some(url.as_str()))
 }
 
 /// The bundled page's CSP with the server's origin added to `frame-src`, so
@@ -1206,11 +1225,17 @@ fn main() {
             let config = Config::load(&config_dir);
             let http = connection::http_client();
             let store: Arc<dyn TokenStore> = Arc::new(OsKeychain);
-            let conn = config
-                .server_url
-                .as_deref()
-                .and_then(|u| config::normalize_server_url(u).ok())
-                .map(|base| Arc::new(Connection::new(base, http.clone(), store.clone())));
+            // A saved address the app no longer accepts (plain `http://`
+            // to another computer) gets no connection: the page asks for a
+            // new one, and the token for it stays unused in the keychain.
+            let conn = match config.server() {
+                Ok(server) => server,
+                Err(reason) => {
+                    tracing::warn!(%reason, "not using the saved server");
+                    None
+                }
+            }
+            .map(|base| Arc::new(Connection::new(base, http.clone(), store.clone())));
             app.manage(Shell {
                 config_dir,
                 config: Mutex::new(config),

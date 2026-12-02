@@ -313,6 +313,8 @@
   "connect.change": "Change",
   "connect.failed": "Couldn't connect: {detail}",
   "connect.hint": "The desktop app shows your library from a Lumen server. Enter its address.",
+  "connect.needs_https": "Use an https:// address. Plain http:// works only for a server on this computer: anywhere else, the network could see your password and sign-in. For a server on your home network, put it behind a reverse proxy with TLS.",
+  "connect.saved_needs_https": "Lumen no longer connects to {server} over plain http://, which would send your sign-in across the network unencrypted. Enter its https:// address (for a server on your home network, a reverse proxy with TLS).",
   "connect.server": "Server: {server}",
   "connect.title": "Connect to your Lumen server",
   "crash.body": "Lumen hit an error it couldn't recover from. Reloading usually fixes it; if it keeps happening, report it with the details below.",

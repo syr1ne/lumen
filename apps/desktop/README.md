@@ -16,7 +16,13 @@ mode.
   keeps frames from navigating the window.
 - **Rust owns the connection.**
   - **Server address:** the person picks it on first run. It's saved in
-    `shell.json` in the app's config folder.
+    `shell.json` in the app's config folder. It must be `https://`; plain
+    `http://` only reaches a server on this computer (`localhost`,
+    `127.0.0.0/8`, `::1`), since the token and the password travel with
+    the requests. A server on the LAN needs TLS too (a reverse proxy). An
+    `http://` address to another computer saved by an older version isn't
+    used: nothing is sent there, its keychain entries are left alone, and
+    the page asks for a new address (`refused_server` in `desktop_state`).
   - **Signing in:** sign-in and sign-up get a `device_name` added. The device
     token in the reply goes to the OS keychain (one entry per server) and is
     blanked before the page sees the reply.

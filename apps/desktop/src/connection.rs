@@ -8,6 +8,8 @@
 //!   moved to the keychain and blanked before the page sees the body.
 //! - Signing out, or a 401 `unauthorized` on a request that carried the
 //!   token (revoked elsewhere), forgets the token.
+//! - Nothing goes to a server over plain `http://` on another computer (an
+//!   address an older version saved): no token, no password (lu-2ly).
 
 use std::{collections::HashMap, sync::Arc, time::Duration};
 
@@ -15,7 +17,7 @@ use reqwest::{Client, Method, StatusCode, header};
 use serde::{Deserialize, Serialize};
 use tokio::sync::RwLock;
 
-use crate::keychain::TokenStore;
+use crate::{config, keychain::TokenStore};
 
 /// Largest response passed to the page.
 const MAX_BODY: usize = 32 * 1024 * 1024;
@@ -56,6 +58,9 @@ pub enum AuthChange {
 
 pub struct Connection {
     base: url::Url,
+    /// `https://`, or plain `http://` to this computer
+    /// ([`config::is_secure`]). Otherwise nothing is sent.
+    secure: bool,
     http: Client,
     store: Arc<dyn TokenStore>,
     token: RwLock<Option<String>>,
@@ -155,9 +160,16 @@ fn token_rejected(status: StatusCode, body: &str) -> bool {
 
 impl Connection {
     pub fn new(base: url::Url, http: Client, store: Arc<dyn TokenStore>) -> Self {
-        let token = store.get(&origin(&base));
+        let secure = config::is_secure(&base);
+        // The keychain entry stays where it is; it just isn't used.
+        let token = if secure {
+            store.get(&origin(&base))
+        } else {
+            None
+        };
         Self {
             base,
+            secure,
             http,
             store,
             token: RwLock::new(token),
@@ -175,7 +187,9 @@ impl Connection {
 
     pub async fn forget_token(&self) {
         *self.token.write().await = None;
-        self.store.delete(&origin(&self.base));
+        if self.secure {
+            self.store.delete(&origin(&self.base));
+        }
     }
 
     /// Forgets `rejected` if it is still the token in use. A request that
@@ -204,6 +218,9 @@ impl Connection {
     }
 
     async fn bearer(&self) -> Option<String> {
+        if !self.secure {
+            return None;
+        }
         self.token.read().await.clone()
     }
 
@@ -213,6 +230,9 @@ impl Connection {
         req: ShellRequest,
         device_name: &str,
     ) -> Result<(ShellResponse, AuthChange), String> {
+        if !self.secure {
+            return Err(config::NEEDS_HTTPS.into());
+        }
         if !allowed_path(&req.path) {
             return Err("the app only talks to /api/v1 on your server".into());
         }
@@ -917,6 +937,87 @@ mod tests {
                 .await
                 .is_err()
         );
+    }
+
+    /// A client that finds `host` at the mock server, whatever its name.
+    fn client_resolving(host: &str, server: &MockServer) -> Client {
+        Client::builder()
+            .resolve(host, *server.address())
+            .redirect(reqwest::redirect::Policy::none())
+            .build()
+            .unwrap()
+    }
+
+    /// An address an older version saved over plain `http://` on the LAN:
+    /// the token in the keychain is neither sent nor deleted, and neither
+    /// is a password (lu-2ly).
+    #[tokio::test]
+    async fn nothing_goes_to_a_plain_http_lan_server() {
+        let server = MockServer::start().await;
+        Mock::given(wiremock::matchers::any())
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({"subscriptions": []})))
+            .expect(0)
+            .mount(&server)
+            .await;
+        let base =
+            url::Url::parse(&format!("http://nas.lan:{}/", server.address().port())).unwrap();
+        let store = Arc::new(MemoryStore::default());
+        store.set(&origin(&base), "lmn_saved").unwrap();
+        let conn = Connection::new(
+            base.clone(),
+            client_resolving("nas.lan", &server),
+            store.clone(),
+        );
+        assert!(!conn.signed_in().await);
+        for request in [
+            req("GET", "/api/v1/library", None),
+            req(
+                "POST",
+                "/api/v1/auth/login",
+                Some(json!({"username": "alpha", "password": "x"})),
+            ),
+        ] {
+            assert_eq!(
+                conn.request(request, "d").await.unwrap_err(),
+                config::NEEDS_HTTPS
+            );
+        }
+        assert!(conn.unread_total().await.is_err());
+        assert!(conn.open_events().await.is_err());
+        assert!(conn.get("/api/v1/library").await.is_err());
+        assert!(conn.get_file("/api/v1/proxy/image?url=x").await.is_err());
+        assert!(conn.get_download("/api/v1/account/export").await.is_err());
+        assert!(conn.refresh_all().await.is_err());
+        conn.forget_token().await;
+        assert_eq!(store.get(&origin(&base)).as_deref(), Some("lmn_saved"));
+    }
+
+    /// A server on this computer may still use plain `http://`.
+    #[tokio::test]
+    async fn plain_http_on_this_computer_still_works() {
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path("/api/v1/library"))
+            .and(header("authorization", "Bearer lmn_kept"))
+            .respond_with(
+                ResponseTemplate::new(200)
+                    .set_body_json(json!({"subscriptions": [{"unread_count": 2}]})),
+            )
+            .expect(2)
+            .mount(&server)
+            .await;
+        let base =
+            url::Url::parse(&format!("http://localhost:{}/", server.address().port())).unwrap();
+        let store = Arc::new(MemoryStore::default());
+        store.set(&origin(&base), "lmn_kept").unwrap();
+        let conn = Connection::new(base, client_resolving("localhost", &server), store);
+        assert!(conn.signed_in().await);
+        let (resp, _) = conn
+            .request(req("GET", "/api/v1/library", None), "d")
+            .await
+            .unwrap();
+        assert_eq!(resp.status, 200);
+        assert_eq!(conn.unread_total().await.unwrap(), 2);
     }
 
     #[tokio::test]
