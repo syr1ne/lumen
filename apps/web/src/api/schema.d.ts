@@ -1256,7 +1256,8 @@ export interface paths {
          * @description For the rule editor's "matches N of the last M entries" while you edit:
          *     looks at your newest entries in the scope (500 by default, at most
          *     1,000), and returns the count and the newest few matches. Nothing is
-         *     saved. Limited to 60 previews a minute per account.
+         *     saved. Limited to 60 previews a minute per account, with the one-entry
+         *     tests (`POST /api/v1/rules/test`); one that doesn't compile counts too.
          */
         post: operations["preview_rule"];
         delete?: never;
@@ -1274,7 +1275,10 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Try conditions (and rewrites) on one entry without saving anything. */
+        /**
+         * Try conditions (and rewrites) on one entry without saving anything.
+         * @description Counts against the same per-account limit as previews (60 a minute).
+         */
         post: operations["test_rule"];
         delete?: never;
         options?: never;
@@ -5872,6 +5876,14 @@ export interface operations {
                 };
             };
             422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            429: {
                 headers: {
                     [name: string]: unknown;
                 };

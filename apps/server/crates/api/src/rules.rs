@@ -913,14 +913,18 @@ pub async fn delete_rule(
 }
 
 /// Try conditions (and rewrites) on one entry without saving anything.
+///
+/// Counts against the same per-account limit as previews (60 a minute).
 #[utoipa::path(post, path = "/api/v1/rules/test", tag = "rules", request_body = RuleTest,
     responses((status = 200, body = RuleTestResult), (status = 404, body = ErrorBody),
-              (status = 422, body = ErrorBody)))]
+              (status = 422, body = ErrorBody), (status = 429, body = ErrorBody)))]
 pub async fn test_rule(
     State(s): State<AppState>,
     me: CurrentUser,
     Json(body): Json<RuleTest>,
 ) -> ApiResult<Json<RuleTestResult>> {
+    // Compiling is the costly part: counted first, valid or not.
+    s.limits.take_rule_preview(me.id)?;
     let RuleTest {
         entry_id,
         scope,
@@ -1022,7 +1026,8 @@ async fn scan_scope(
 /// For the rule editor's "matches N of the last M entries" while you edit:
 /// looks at your newest entries in the scope (500 by default, at most
 /// 1,000), and returns the count and the newest few matches. Nothing is
-/// saved. Limited to 60 previews a minute per account.
+/// saved. Limited to 60 previews a minute per account, with the one-entry
+/// tests (`POST /api/v1/rules/test`); one that doesn't compile counts too.
 #[utoipa::path(post, path = "/api/v1/rules/preview", tag = "rules", request_body = RulePreview,
     responses((status = 200, body = RulePreviewResult), (status = 422, body = ErrorBody),
               (status = 429, body = ErrorBody)))]
@@ -1037,6 +1042,8 @@ pub async fn preview_rule(
             "limit must be 1 to {PREVIEW_MAX}"
         )));
     }
+    // Compiling is the costly part: counted first, valid or not.
+    s.limits.take_rule_preview(me.id)?;
     let RulePreview {
         scope, conditions, ..
     } = body;
@@ -1044,7 +1051,6 @@ pub async fn preview_rule(
         .await
         .map_err(ApiError::internal)?
         .map_err(|e| ApiError::invalid(e.0))?;
-    s.limits.take_rule_preview(me.id)?;
     let mut matched = 0;
     let mut samples = Vec::new();
     let checked = scan_scope(&s, me.id, me.hidden_listing(), &rule, limit, |e, hit| {

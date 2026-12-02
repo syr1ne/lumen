@@ -537,6 +537,44 @@ async fn preview_counts_recent_entries_within_bounds(pool: sqlx::PgPool) {
     assert_eq!(r.status, StatusCode::OK, "another account isn't");
 }
 
+/// Testing on one entry and previews that don't compile are counted too:
+/// compiling a rule's patterns is the costly part.
+#[sqlx::test(migrator = "lumen_store::MIGRATOR")]
+async fn rule_tests_and_bad_previews_are_rate_limited(pool: sqlx::PgPool) {
+    let c = Client::new(pool);
+    let me = c.signup("myself").await;
+    let other = c.signup("other").await;
+    let feed = c.subscribe(&me, "example.com/feed.xml", None).await;
+    let ids = c.entries(feed, &["One"]).await;
+    let test = json!({"entry_id": ids[0]});
+    let mut tested = 0;
+    loop {
+        let r = c.post("/api/v1/rules/test", &me, test.clone()).await;
+        if r.status == StatusCode::TOO_MANY_REQUESTS {
+            break;
+        }
+        assert_eq!(r.status, StatusCode::OK, "{:?}", r.body);
+        tested += 1;
+        assert!(tested <= 60, "one-entry tests are rate-limited");
+    }
+    // The same budget as previews.
+    let r = c.post("/api/v1/rules/preview", &me, json!({})).await;
+    assert_eq!(r.status, StatusCode::TOO_MANY_REQUESTS);
+
+    let bad =
+        json!({"conditions": {"any": [[{"field": "entry_title", "op": "regex", "value": "("}]]}});
+    let mut refused = 0;
+    loop {
+        let r = c.post("/api/v1/rules/preview", &other, bad.clone()).await;
+        if r.status == StatusCode::TOO_MANY_REQUESTS {
+            break;
+        }
+        assert_eq!(r.status, StatusCode::UNPROCESSABLE_ENTITY);
+        refused += 1;
+        assert!(refused <= 60, "previews that don't compile are counted");
+    }
+}
+
 #[sqlx::test(migrator = "lumen_store::MIGRATOR")]
 async fn import_and_export_rules(pool: sqlx::PgPool) {
     let c = Client::new(pool);

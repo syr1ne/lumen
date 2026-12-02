@@ -44,8 +44,9 @@ const FETCH_WINDOW: Duration = Duration::from_secs(60);
 /// the account holds).
 const EXPORTS: u32 = 5;
 const EXPORT_WINDOW: Duration = Duration::from_secs(60 * 60);
-/// Rule previews ("matches N of the last M") allowed per account in the
-/// window: each scans up to 1,000 entries; the editor asks as you type.
+/// Rule previews ("matches N of the last M") and one-entry tests allowed
+/// per account in the window: each compiles the rule's patterns, a preview
+/// scans up to 1,000 entries; the editor asks as you type.
 const RULE_PREVIEWS: u32 = 60;
 const RULE_PREVIEW_WINDOW: Duration = Duration::from_secs(60);
 /// Test notifications allowed per account in the window (each waits for

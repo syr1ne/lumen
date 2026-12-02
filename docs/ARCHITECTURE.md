@@ -386,8 +386,8 @@ never decides.
   "open the website" it sets the entry's `open_mode` when served to that
   user (the reader then opens full text, or offers the website first).
   The editor previews conditions on the user's newest entries in scope
-  (`POST /rules/preview`: at most 1,000 entries, 60 previews a minute per
-  account), and rules move between accounts as JSON (`GET /rules/export`,
+  (`POST /rules/preview`: at most 1,000 entries; previews and one-entry
+  tests share 60 a minute per account, counted before compiling), and rules move between accounts as JSON (`GET /rules/export`,
   `POST /rules/import`, every rule checked and reported on its own).
   See [ADR 0015](ADR/0015-rules-and-lists-on-shared-feeds.md) and
   [ADR 0017](ADR/0017-remove-lists-and-smart-folders.md).

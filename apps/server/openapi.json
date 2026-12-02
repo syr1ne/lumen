@@ -3154,7 +3154,7 @@
           "rules"
         ],
         "summary": "Count how many of your recent entries conditions match.",
-        "description": "For the rule editor's \"matches N of the last M entries\" while you edit:\nlooks at your newest entries in the scope (500 by default, at most\n1,000), and returns the count and the newest few matches. Nothing is\nsaved. Limited to 60 previews a minute per account.",
+        "description": "For the rule editor's \"matches N of the last M entries\" while you edit:\nlooks at your newest entries in the scope (500 by default, at most\n1,000), and returns the count and the newest few matches. Nothing is\nsaved. Limited to 60 previews a minute per account, with the one-entry\ntests (`POST /api/v1/rules/test`); one that doesn't compile counts too.",
         "operationId": "preview_rule",
         "requestBody": {
           "content": {
@@ -3203,6 +3203,7 @@
           "rules"
         ],
         "summary": "Try conditions (and rewrites) on one entry without saving anything.",
+        "description": "Counts against the same per-account limit as previews (60 a minute).",
         "operationId": "test_rule",
         "requestBody": {
           "content": {
@@ -3234,6 +3235,15 @@
             }
           },
           "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "429": {
             "content": {
               "application/json": {
                 "schema": {
