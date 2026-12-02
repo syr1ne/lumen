@@ -83,9 +83,16 @@ pub async fn enqueue_refresh_jobs(store: &Store, feed_ids: &[i64]) -> StoreResul
     store.enqueue_jobs(REFRESH_FEED, &jobs).await
 }
 
+/// The dedupe key of `user`'s re-fetch of a feed: its own, so a queued
+/// scheduled refresh doesn't swallow it, and one per user, so each person
+/// who asked hears how it went.
+pub fn refetch_key(feed_id: i64, user: i64) -> String {
+    format!("{}:force:{user}", refresh_key(feed_id))
+}
+
 /// Queues a re-fetch of `feed_id` that ignores HTTP caches and tells
-/// `user` the result, and wakes the worker. One per feed at a time (its own
-/// dedupe key, so a queued scheduled refresh doesn't swallow it).
+/// `user` the result, and wakes the worker. One per feed and user at a
+/// time ([`refetch_key`]).
 pub async fn enqueue_refetch(s: &AppState, feed_id: i64, user: i64) -> ApiResult<()> {
     let payload = serde_json::to_value(RefreshFeed {
         feed_id,
@@ -97,7 +104,7 @@ pub async fn enqueue_refetch(s: &AppState, feed_id: i64, user: i64) -> ApiResult
         .enqueue_job(
             REFRESH_FEED,
             &payload,
-            Some(&format!("{}:force", refresh_key(feed_id))),
+            Some(&refetch_key(feed_id, user)),
             None,
         )
         .await?;

@@ -1650,3 +1650,46 @@ async fn a_finished_job_frees_its_slot_at_once(pool: sqlx::PgPool) {
     running.await.unwrap();
     assert!(all_ran, "the slot waited for the next poll");
 }
+
+#[sqlx::test(migrator = "lumen_store::MIGRATOR")]
+async fn each_person_who_asks_for_a_refetch_hears_how_it_went(pool: sqlx::PgPool) {
+    let s = setup(pool).await;
+    let other = s
+        .store
+        .create_user(NewUser {
+            username: "someone".into(),
+            name: String::new(),
+            password_hash: "x".into(),
+            invite_code_hash: None,
+            first_only: false,
+        })
+        .await
+        .unwrap()
+        .id;
+    let feed = s
+        .store
+        .upsert_feed("https://example.com/feed")
+        .await
+        .unwrap();
+    let guard = Guard::new(PrivateNetworks::Block, [""; 0]);
+    let state = lumen_api::AppState::new(
+        s.store.clone(),
+        lumen_api::ApiConfig::default(),
+        Fetcher::new(&FetchSettings::default(), guard.clone()).unwrap(),
+        guard,
+        s.events.clone(),
+        Arc::new(Notify::new()),
+    );
+    // Two people ask before the first re-fetch runs: each is told.
+    for user in [s.user, other, s.user] {
+        lumen_api::jobs::enqueue_refetch(&state, feed.id, user)
+            .await
+            .unwrap();
+    }
+    let report_to: Vec<i64> =
+        sqlx::query_scalar("SELECT (payload->>'report_to')::BIGINT FROM jobs ORDER BY id")
+            .fetch_all(s.store.pool())
+            .await
+            .unwrap();
+    assert_eq!(report_to, [s.user, other]);
+}
