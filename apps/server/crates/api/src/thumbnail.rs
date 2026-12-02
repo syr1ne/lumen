@@ -950,10 +950,16 @@ impl ImageLoader {
             let Some((_, body)) = self.cache.get(&variant_key(url, wider)).await else {
                 continue;
             };
-            // A small picture: decoded at once, not queued behind originals.
-            let first = tokio::task::spawn_blocking(move || resize(&body, width))
-                .await
-                .unwrap_or(Resized::Original);
+            // Not queued behind originals, but within the resize limit like
+            // any decode: the "copy" kept may be the original itself (one no
+            // wider than `wider` is kept as it is), up to MAX_IMAGE_BYTES.
+            let permit = self.cpu.clone().acquire_owned().await.ok()?;
+            let first = tokio::task::spawn_blocking(move || {
+                let _permit = permit;
+                resize(&body, width)
+            })
+            .await
+            .unwrap_or(Resized::Original);
             let Resized::Thumb(t) = first else {
                 return None;
             };
@@ -1560,6 +1566,51 @@ mod tests {
             (160, 120)
         );
         drop(origin);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A copy made from a wider one kept waits its turn for the resize
+    /// limit like any other: the "wider copy" can be an untouched original
+    /// of up to 12 MB (one no wider than the width it was asked at).
+    #[tokio::test]
+    async fn copies_of_wider_copies_wait_for_the_resize_limit() {
+        use lumen_core::{FetchSettings, Guard, PrivateNetworks};
+
+        let dir = std::env::temp_dir().join(format!("lumen-thumb-turn-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let cache = ImageCache::new(Some(dir.clone()));
+        cache.set_max_bytes(64 * 1024 * 1024);
+        // Nothing listens there: the copy can only come from the kept one.
+        let url = "http://127.0.0.1:9/tall.jpg";
+        // The original kept as the 3840 copy: it is no wider than that.
+        let original = photo(200, 500);
+        assert!(matches!(resize(&original, 3_840), Resized::Original));
+        cache
+            .put(
+                &variant_key(url, 3_840),
+                "image/jpeg",
+                &Bytes::from(original),
+            )
+            .await;
+        let guard = Guard::new(PrivateNetworks::Block, ["127.0.0.1"]);
+        let fetcher = Fetcher::new(&FetchSettings::default(), guard).unwrap();
+        let loader = ImageLoader::new(cache, fetcher);
+        // Every resize slot taken.
+        let busy = loader
+            .cpu
+            .clone()
+            .acquire_many_owned(u32::try_from(loader.cpu.available_permits()).unwrap())
+            .await
+            .unwrap();
+        let waiting =
+            tokio::time::timeout(Duration::from_secs(1), loader.thumbnail(url, LOW_WIDTH)).await;
+        assert!(waiting.is_err(), "resized without a slot");
+        drop(busy);
+        let (_, body) = loader.thumbnail(url, LOW_WIDTH).await.unwrap();
+        assert_eq!(
+            image::load_from_memory(&body).unwrap().dimensions(),
+            (160, 400)
+        );
         let _ = std::fs::remove_dir_all(&dir);
     }
 
