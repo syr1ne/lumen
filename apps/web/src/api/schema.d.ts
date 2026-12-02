@@ -771,8 +771,8 @@ export interface paths {
         post?: never;
         /**
          * Delete a folder and its subfolders.
-         * @description Subscriptions inside move to the top level, or are unsubscribed with
-         *     `?unsubscribe=true`. Undo with `POST /api/v1/folders/restore` (and
+         * @description Subscriptions inside move to the top level (hidden ones stay hidden),
+         *     or are unsubscribed with `?unsubscribe=true`. Undo with `POST /api/v1/folders/restore` (and
          *     `POST /api/v1/subscriptions/restore` for unsubscribed feeds).
          */
         delete: operations["delete_folder"];

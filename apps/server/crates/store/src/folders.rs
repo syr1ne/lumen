@@ -1,5 +1,6 @@
 //! A user's folder tree (unlimited nesting). Deleting a folder deletes its
-//! subfolders; subscriptions inside move to the top level.
+//! subfolders; subscriptions inside move to the top level (hidden ones stay
+//! hidden).
 //!
 //! Every folder belongs to one category (the views, 0 to 5) and holds only
 //! feeds of that category; subfolders have their parent's. The database
@@ -352,20 +353,26 @@ impl Store {
         Ok(folder)
     }
 
+    /// Deletes a folder and its subfolders; the subscriptions inside move
+    /// to the top level, and hidden ones stay hidden.
     pub async fn delete_folder(&self, user_id: i64, id: i64) -> StoreResult<()> {
+        let mut tx = self.pool.begin().await?;
+        keep_hidden(&mut tx, user_id, id).await?;
         expect_one(
             sqlx::query("DELETE FROM folders WHERE user_id = $1 AND id = $2")
                 .bind(user_id)
                 .bind(id)
-                .execute(&self.pool)
+                .execute(&mut *tx)
                 .await?,
-        )
+        )?;
+        tx.commit().await?;
+        Ok(())
     }
 
     /// Deletes a folder, its subfolders and the subscriptions inside them,
     /// in one transaction. Returns the feed ids unsubscribed from. Without
     /// `include_hidden`, hidden feeds inside are kept (they move to the top
-    /// level like the feeds of a plain delete).
+    /// level like the feeds of a plain delete, still hidden).
     pub async fn delete_folder_and_feeds(
         &self,
         user_id: i64,
@@ -373,6 +380,7 @@ impl Store {
         include_hidden: bool,
     ) -> StoreResult<Vec<i64>> {
         let mut tx = self.pool.begin().await?;
+        keep_hidden(&mut tx, user_id, id).await?;
         let feeds: Vec<i64> = sqlx::query_scalar(
             "DELETE FROM subscriptions WHERE user_id = $1 AND folder_id IN (
                  WITH RECURSIVE sub(id) AS (
@@ -597,6 +605,28 @@ fn folder_name(name: &str) -> StoreResult<String> {
         ));
     }
     Ok(name.to_owned())
+}
+
+/// Marks the subscriptions in folder `id` and its subfolders that are
+/// hidden (by themselves or through a folder) hidden themselves, before the
+/// folders go: they move to the top level, where only their own flag hides
+/// them.
+async fn keep_hidden(conn: &mut sqlx::PgConnection, user_id: i64, id: i64) -> StoreResult<()> {
+    sqlx::query(
+        "UPDATE subscriptions SET hidden = true
+         WHERE user_id = $1 AND NOT hidden
+           AND feed_id IN (SELECT feed_id FROM hidden_feeds($1))
+           AND folder_id IN (
+               WITH RECURSIVE sub(id) AS (
+                   SELECT id FROM folders WHERE id = $2 AND user_id = $1
+                   UNION SELECT c.id FROM folders c JOIN sub ON c.parent_id = sub.id)
+               SELECT id FROM sub)",
+    )
+    .bind(user_id)
+    .bind(id)
+    .execute(conn)
+    .await?;
+    Ok(())
 }
 
 #[cfg(test)]

@@ -393,8 +393,8 @@ pub async fn update_folder(
 
 /// Delete a folder and its subfolders.
 ///
-/// Subscriptions inside move to the top level, or are unsubscribed with
-/// `?unsubscribe=true`. Undo with `POST /api/v1/folders/restore` (and
+/// Subscriptions inside move to the top level (hidden ones stay hidden),
+/// or are unsubscribed with `?unsubscribe=true`. Undo with `POST /api/v1/folders/restore` (and
 /// `POST /api/v1/subscriptions/restore` for unsubscribed feeds).
 #[utoipa::path(delete, path = "/api/v1/folders/{id}", tag = "library",
     params(("id" = i64, Path), DeleteFolderQuery),

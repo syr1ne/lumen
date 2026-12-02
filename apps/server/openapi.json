@@ -1958,7 +1958,7 @@
           "library"
         ],
         "summary": "Delete a folder and its subfolders.",
-        "description": "Subscriptions inside move to the top level, or are unsubscribed with\n`?unsubscribe=true`. Undo with `POST /api/v1/folders/restore` (and\n`POST /api/v1/subscriptions/restore` for unsubscribed feeds).",
+        "description": "Subscriptions inside move to the top level (hidden ones stay hidden),\nor are unsubscribed with `?unsubscribe=true`. Undo with `POST /api/v1/folders/restore` (and\n`POST /api/v1/subscriptions/restore` for unsubscribed feeds).",
         "operationId": "delete_folder",
         "parameters": [
           {

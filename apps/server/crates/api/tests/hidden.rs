@@ -950,3 +950,113 @@ async fn locked_folder_restore_leaves_hidden_feeds_where_they_are(pool: sqlx::Pg
     let lib = c.get("/api/v1/library?include_hidden=true", &me).await.body;
     assert_eq!(lib["subscriptions"][0]["folder_id"], out);
 }
+
+#[sqlx::test(migrator = "lumen_store::MIGRATOR")]
+async fn deleting_a_folder_keeps_the_hidden_feeds_inside_hidden(pool: sqlx::PgPool) {
+    let c = Client::new(pool);
+    let me = c.signup("me@example.com").await;
+    // Two trees: a visible folder with a feed and a hidden subfolder with
+    // one.
+    let mut trees = Vec::new();
+    for name in ["one", "two"] {
+        let top = c
+            .send("POST", "/api/v1/folders", &me, Some(json!({"name": name})))
+            .await
+            .body["id"]
+            .as_i64()
+            .unwrap();
+        let private = c
+            .send(
+                "POST",
+                "/api/v1/folders",
+                &me,
+                Some(json!({"name": "Private", "parent_id": top})),
+            )
+            .await
+            .body["id"]
+            .as_i64()
+            .unwrap();
+        c.follow(
+            &me,
+            json!({"url": format!("https://{name}.example/feed"), "folder_id": top}),
+        )
+        .await;
+        c.follow(
+            &me,
+            json!({"url": format!("https://secret-{name}.example/feed"), "folder_id": private}),
+        )
+        .await;
+        let r = c
+            .send(
+                "PATCH",
+                &format!("/api/v1/folders/{private}"),
+                &me,
+                Some(json!({"hidden": true})),
+            )
+            .await;
+        assert_eq!(r.status, StatusCode::OK, "{:?}", r.body);
+        trees.push(top);
+    }
+
+    // Deleting the first unlocked (its feeds move to the top level), the
+    // second locked with its feeds (the hidden one stays, at the top level).
+    assert_eq!(c.unlock(&me, PASSWORD).await.status, StatusCode::OK);
+    let r = c
+        .send(
+            "DELETE",
+            &format!("/api/v1/folders/{}", trees[0]),
+            &me,
+            None,
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::NO_CONTENT);
+    c.send("POST", "/api/v1/account/hidden/lock", &me, None)
+        .await;
+    let r = c
+        .send(
+            "DELETE",
+            &format!("/api/v1/folders/{}?unsubscribe=true", trees[1]),
+            &me,
+            None,
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::NO_CONTENT);
+
+    // Locked, only the visible feed that was kept shows.
+    let lib = c.get("/api/v1/library", &me).await.body;
+    let urls: Vec<&str> = lib["subscriptions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|s| s["url"].as_str().unwrap())
+        .collect();
+    assert_eq!(urls, ["https://one.example/feed"], "{lib:?}");
+    assert!(lib["folders"].as_array().unwrap().is_empty());
+    // Unlocked, both hidden feeds are there, hidden at the top level.
+    assert_eq!(c.unlock(&me, PASSWORD).await.status, StatusCode::OK);
+    let lib = c.get("/api/v1/library?include_hidden=true", &me).await.body;
+    let mut hidden: Vec<(&str, &Value, &Value)> = lib["subscriptions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|s| s["hidden"] == true)
+        .map(|s| (s["url"].as_str().unwrap(), &s["folder_id"], &s["hidden"]))
+        .collect();
+    hidden.sort_by_key(|h| h.0);
+    assert_eq!(
+        hidden,
+        [
+            (
+                "https://secret-one.example/feed",
+                &Value::Null,
+                &json!(true)
+            ),
+            (
+                "https://secret-two.example/feed",
+                &Value::Null,
+                &json!(true)
+            ),
+        ],
+        "{lib:?}"
+    );
+}
