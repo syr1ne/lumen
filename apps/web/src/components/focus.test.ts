@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from "vitest";
-import { focusAfterRemoval } from "./focus";
+import { focusAfterRemoval, refocus } from "./focus";
 
 const tick = () => new Promise((r) => setTimeout(r));
 
@@ -63,5 +63,31 @@ describe("focusAfterRemoval", () => {
     document.querySelector("#r1")?.remove();
     await tick();
     expect(document.activeElement).toBe(document.querySelector("#after"));
+  });
+});
+
+describe("refocus", () => {
+  afterEach(() => {
+    document.body.innerHTML = "";
+  });
+
+  it("moves the focus off a control that was disabled, to the first usable target", () => {
+    document.body.innerHTML = `<button id="used">Unsubscribe</button><button id="off" disabled>Pause</button><input id="all" type="checkbox">`;
+    const used = document.getElementById("used") as HTMLButtonElement;
+    used.focus();
+    used.disabled = true;
+    refocus(used, document.getElementById("off"), document.getElementById("all"));
+    expect(document.activeElement?.id).toBe("all");
+  });
+
+  it("gives it back to the control used once it is enabled again, and leaves usable focus alone", () => {
+    document.body.innerHTML = `<button id="used">Pause</button><input id="all" type="checkbox"><input id="elsewhere">`;
+    const used = document.getElementById("used") as HTMLButtonElement;
+    // Gone to <body> while it was disabled.
+    refocus(used, document.getElementById("all"));
+    expect(document.activeElement).toBe(used);
+    (document.getElementById("elsewhere") as HTMLInputElement).focus();
+    refocus(used);
+    expect(document.activeElement?.id).toBe("elsewhere");
   });
 });

@@ -11,6 +11,12 @@ vi.mock("../../lib/boxyWave", async (original) => ({
   waveTrigger: () => ({ animate: false, signal: new AbortController().signal, end: () => {} }),
 }));
 
+vi.mock("../../components/Confirm", () => ({ confirmAction: vi.fn(() => Promise.resolve(true)) }));
+vi.mock("./actions", async (original) => ({
+  ...(await original<typeof import("./actions")>()),
+  unsubscribeWithUndo: vi.fn(() => Promise.resolve(true)),
+}));
+
 // jsdom has <dialog> without showModal() and close().
 HTMLDialogElement.prototype.showModal ??= function (this: HTMLDialogElement) {
   this.open = true;
@@ -46,7 +52,7 @@ describe("the feed manager", () => {
     document.body.innerHTML = "";
   });
 
-  it("shows Select all as mixed while only some of the feeds are chosen", () => {
+  const open = () => {
     const qc = new QueryClient();
     qc.setQueryData(keys.library, {
       folders: [],
@@ -64,7 +70,11 @@ describe("the feed manager", () => {
       ),
       document.body,
     );
-    const boxes = [...document.querySelectorAll<HTMLInputElement>(".manager-table input[type=checkbox]")];
+    return [...document.querySelectorAll<HTMLInputElement>(".manager-table input[type=checkbox]")];
+  };
+
+  it("shows Select all as mixed while only some of the feeds are chosen", () => {
+    const boxes = open();
     const [all, first, second] = boxes;
     expect(boxes).toHaveLength(3);
     expect(all?.indeterminate).toBe(false);
@@ -74,5 +84,17 @@ describe("the feed manager", () => {
     second?.click();
     expect(all?.checked).toBe(true);
     expect(all?.indeterminate).toBe(false);
+  });
+
+  it("moves the focus to Select all once Unsubscribe is disabled (nothing chosen any more)", async () => {
+    const [all, first] = open();
+    first?.click();
+    const unsubscribe = [...document.querySelectorAll<HTMLButtonElement>(".manager-buttons button")].find(
+      (b) => b.textContent === "Unsubscribe",
+    ) as HTMLButtonElement;
+    unsubscribe.focus();
+    unsubscribe.click();
+    await vi.waitFor(() => expect(unsubscribe.disabled).toBe(true));
+    await vi.waitFor(() => expect(document.activeElement).toBe(all));
   });
 });

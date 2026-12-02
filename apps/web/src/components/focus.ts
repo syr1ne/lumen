@@ -46,3 +46,17 @@ export function focusAfterRemoval(control: HTMLElement, item: string): void {
   observer.observe(document.body, { childList: true, subtree: true });
   const timer = setTimeout(() => observer.disconnect(), WAIT_MS);
 }
+
+/**
+ * Call after an action whose own control may have gone or been disabled
+ * (a bulk action's button once nothing is chosen; Chrome then drops the
+ * focus on <body>): focus moves to the first of `targets` that is on the
+ * page and enabled. Focus that is somewhere usable stays where it is.
+ */
+export function refocus(...targets: (Element | null | undefined)[]): void {
+  const usable = (el: Element | null | undefined): el is HTMLElement =>
+    el instanceof HTMLElement && el.isConnected && !(el as HTMLButtonElement).disabled;
+  const active = document.activeElement;
+  if (active && active !== document.body && usable(active)) return;
+  targets.find(usable)?.focus();
+}
