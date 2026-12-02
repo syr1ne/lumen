@@ -3,8 +3,10 @@
 
 import {
   createQuery,
+  hashKey,
   type InfiniteData,
   infiniteQueryOptions,
+  type Query,
   type QueryClient,
 } from "@tanstack/solid-query";
 import { toast } from "../components/Toasts";
@@ -206,7 +208,8 @@ export const fetchEntry = (id: number) =>
  * the query keeps the options last given, and query-core reads it on every
  * refetch). By default an infinite query refetches every loaded page, one
  * request after another: 40 for a list scrolled through 40 pages (lu-luh).
- * The pages below load again on the way down.
+ * The pages below load again on the way down. So the list on screen isn't
+ * refetched under someone reading further down (`refreshLists`).
  */
 export const entriesQuery = (f: TimelineFilter) =>
   Object.assign(
@@ -340,6 +343,47 @@ export function patchEntriesInCache(qc: QueryClient, ids: readonly number[], pat
   }
 }
 
+/** The ids of cached list entries of these feeds (to patch them in place). */
+export function cachedEntryIdsOfFeeds(qc: QueryClient, feedIds: ReadonlySet<number>): number[] {
+  const ids = new Set<number>();
+  for (const query of qc.getQueryCache().findAll({ queryKey: keys.allEntries })) {
+    const data = query.state.data as InfiniteData<EntryPage> | undefined;
+    for (const page of data?.pages ?? [])
+      for (const e of page.entries) if (feedIds.has(e.feed_id)) ids.add(e.id);
+  }
+  return [...ids];
+}
+
+/**
+ * Takes these feeds' entries out of the cached lists `inList` picks (all by
+ * default): an unsubscribed or hidden feed leaves the list on screen at
+ * once, which keeps its other pages and its place (refreshLists).
+ */
+export function dropFeedsFromLists(
+  qc: QueryClient,
+  feedIds: ReadonlySet<number>,
+  inList: (f: TimelineFilter) => boolean = () => true,
+): void {
+  if (feedIds.size === 0) return;
+  for (const query of qc.getQueryCache().findAll({ queryKey: keys.allEntries })) {
+    const filter = query.queryKey[1] as TimelineFilter | undefined;
+    const old = query.state.data as InfiniteData<EntryPage> | undefined;
+    if (!old?.pages || !filter || !inList(filter)) continue;
+    let changed = false;
+    const pages = old.pages.map((page) => {
+      if (!page.entries.some((e) => feedIds.has(e.feed_id))) return page;
+      changed = true;
+      return { ...page, entries: page.entries.filter((e) => !feedIds.has(e.feed_id)) };
+    });
+    if (changed)
+      qc.setQueryData<InfiniteData<EntryPage>>(
+        query.queryKey,
+        { ...old, pages },
+        { updatedAt: query.state.dataUpdatedAt },
+      );
+  }
+}
+
 /**
  * Refetches a list from the top: its first page only, dropping the pages
  * scrolled to since (they load again on the way down). A plain refetch of
@@ -441,8 +485,9 @@ export async function markRead(qc: QueryClient, target: MarkReadScope): Promise<
 
 /**
  * Marks a scope read on the server and returns the ids it changed (for
- * undo). With `refetch`, lists are reloaded; otherwise the changed entries
- * are updated in place (so the list doesn't move) and only counts reload.
+ * undo). The changed entries are updated in place in every list (so the
+ * list on screen doesn't move); with `refetch` lists are also marked out of
+ * date (refreshLists), otherwise only counts reload.
  */
 export async function markReadIds(
   qc: QueryClient,
@@ -451,12 +496,8 @@ export async function markReadIds(
   refetch = true,
 ): Promise<number[]> {
   const result = await unwrap(api.POST("/api/v1/entries/mark-read", { body: { ...target, ...bounds } }));
-  if (refetch) {
-    await refreshReading(qc);
-  } else {
-    patchEntriesInCache(qc, result.ids, { read: true });
-    await refreshCounts(qc);
-  }
+  patchEntriesInCache(qc, result.ids, { read: true });
+  await (refetch ? refreshReading(qc) : refreshCounts(qc));
   return result.ids;
 }
 
@@ -476,13 +517,65 @@ export async function refreshCounts(qc: QueryClient): Promise<void> {
   await qc.invalidateQueries({ queryKey: keys.library });
 }
 
-/** Refetches lists, open entries and counts. */
-export async function refreshReading(qc: QueryClient): Promise<void> {
+/**
+ * Refetches lists, open entries and counts. `fromTop` is the person's own
+ * Refresh: the list on screen goes back to the top and loads again from
+ * there; otherwise it stays where it is (`refreshLists`).
+ */
+export async function refreshReading(qc: QueryClient, opts: { fromTop?: boolean } = {}): Promise<void> {
   await Promise.all([
-    qc.invalidateQueries({ queryKey: keys.allEntries }),
+    refreshLists(qc, opts.fromTop),
     qc.invalidateQueries({ queryKey: keys.allEntryDetails }),
     qc.invalidateQueries({ queryKey: keys.library }),
   ]);
+}
+
+/** The list on screen (the timeline), registered while shown (`showingList`). */
+export interface ListOnScreen {
+  queryKey: () => readonly unknown[];
+  /** Shown from the top: loading page 1 again moves nothing being read. */
+  atTop: () => boolean;
+  /** Back to the top (before a Refresh reloads it from there). */
+  toTop: () => void;
+}
+
+const listsOnScreen = new Set<ListOnScreen>();
+
+/** Registers the list on screen; the returned function forgets it. */
+export function showingList(list: ListOnScreen): () => void {
+  listsOnScreen.add(list);
+  return () => {
+    listsOnScreen.delete(list);
+  };
+}
+
+/** Whether refetching this list (its first page only) leaves what is being read in place. */
+function refetchesInPlace(query: Query): boolean {
+  const shown = [...listsOnScreen].find((l) => hashKey(l.queryKey()) === query.queryHash);
+  if (shown) return shown.atTop();
+  return ((query.state.data as InfiniteData<EntryPage> | undefined)?.pages.length ?? 0) <= 1;
+}
+
+/**
+ * Entry lists after a change made elsewhere (marking a feed read in the
+ * sidebar, Undo, unsubscribing, a rule run, a feed's settings, a change the
+ * server refused): every list is marked out of date, and one not on screen
+ * loads its first page when it next opens (entriesQuery's `pages`). A list
+ * on screen is refetched only when that moves nothing being read (shown
+ * from the top, or one page); otherwise it keeps all its pages and its
+ * place (read changes and feeds that left are patched in by the callers)
+ * until it is refreshed from the top: Refresh, "N new", or back to the
+ * window at the top (lu-luh follow-up). With `fromTop` (Refresh) it goes
+ * to the top and loads again from there.
+ */
+export async function refreshLists(qc: QueryClient, fromTop = false): Promise<void> {
+  if (fromTop) for (const list of listsOnScreen) list.toTop();
+  await qc.invalidateQueries({ queryKey: keys.allEntries, refetchType: "none" });
+  await qc.refetchQueries({
+    queryKey: keys.allEntries,
+    type: "active",
+    predicate: (q) => fromTop || refetchesInPlace(q),
+  });
 }
 
 /** An episode's transcript (the server fetches and parses it once). */

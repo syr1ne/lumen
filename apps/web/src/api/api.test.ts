@@ -6,6 +6,7 @@ import { errorText } from "../lib/errors";
 import { ApiError, type EntryPage, type EntrySummary, type Library, setTransport } from "./client";
 import { connectLiveEvents, detailIds, targetsFor } from "./events";
 import {
+  dropFeedsFromLists,
   entriesQuery,
   fetchEntries,
   fetchLibrary,
@@ -15,9 +16,12 @@ import {
   markReadIds,
   patchEntriesInCache,
   refreshFromTop,
+  refreshLists,
   refreshReading,
   rememberFeedTitle,
   setEntryState,
+  showingList,
+  type TimelineFilter,
   withProvisionalTitles,
 } from "./queries";
 import { shellTransport } from "./transport";
@@ -177,15 +181,98 @@ describe("refetching a list scrolled through many pages (lu-luh)", () => {
     return { qc, asked, pages, settled };
   }
 
-  it("refreshing the list on screen asks for its first page only", async () => {
-    const { qc, asked, pages } = threePages();
+  /** The list on screen, scrolled down to row 300 (or shown from the top). */
+  function onScreen(qc: QueryClient, atTop = false) {
+    const toTop = vi.fn();
+    const forget = showingList({ queryKey: () => keys.entries({}), atTop: () => atTop, toTop });
     const stop = new InfiniteQueryObserver(qc, { ...entriesQuery({}), staleTime: Infinity }).subscribe(
       () => {},
     );
+    return {
+      toTop,
+      stop: () => {
+        stop();
+        forget();
+      },
+    };
+  }
+
+  it("Refresh takes the list on screen to the top and asks for its first page only", async () => {
+    const { qc, asked, pages } = threePages();
+    const list = onScreen(qc);
+    await refreshReading(qc, { fromTop: true });
+    list.stop();
+    expect(list.toTop).toHaveBeenCalled();
+    expect(asked).toEqual([null]);
+    expect(pages()).toBe(1);
+  });
+  it("a change made elsewhere leaves the list on screen with all its pages and its place (lu-luh follow-up)", async () => {
+    const { qc, asked, pages } = threePages();
+    const list = onScreen(qc);
+    // A rule run, Undo, unsubscribing, a failed send: refreshReading.
     await refreshReading(qc);
+    // A feed's or folder's settings saved.
+    await refreshLists(qc);
+    list.stop();
+    expect(list.toTop).not.toHaveBeenCalled();
+    expect(asked).toEqual([]);
+    expect(pages()).toBe(3);
+    // Out of date: back to the window at the top, or Refresh, loads it again.
+    expect(qc.getQueryState(keys.entries({}))?.isInvalidated).toBe(true);
+  });
+  it("the sidebar's Mark as read turns the rows on screen read in place, on every page", async () => {
+    const { qc, asked, pages } = threePages();
+    setTransport(async (req) => {
+      const url = new URL(req.url);
+      if (url.pathname.endsWith("/mark-read")) return Response.json({ count: 2, ids: [2, 3] });
+      if (url.pathname.endsWith("/entries")) asked.push(url.searchParams.get("cursor"));
+      return Response.json({ entries: [entry(9, 10)], next_cursor: "e" });
+    });
+    const list = onScreen(qc);
+    await markReadIds(qc, { scope: "feed", id: 10 }, {});
+    list.stop();
+    expect(asked).toEqual([]);
+    expect(pages()).toBe(3);
+    const read = qc
+      .getQueryData<InfiniteData<EntryPage>>(keys.entries({}))
+      ?.pages.map((p) => !!p.entries[0]?.read_at);
+    expect(read).toEqual([false, true, true]);
+  });
+  it("shown from the top, the list on screen is refetched (its first page)", async () => {
+    const { qc, asked, pages } = threePages();
+    const list = onScreen(qc, true);
+    await refreshReading(qc);
+    list.stop();
+    expect(list.toTop).not.toHaveBeenCalled();
+    expect(asked).toEqual([null]);
+    expect(pages()).toBe(1);
+  });
+  it("a list not on screen is refetched from its first page only when it opens again", async () => {
+    const { qc, asked, pages, settled } = threePages();
+    await refreshReading(qc);
+    expect(asked).toEqual([]);
+    const stop = new InfiniteQueryObserver(qc, { ...entriesQuery({}), staleTime: Infinity }).subscribe(
+      () => {},
+    );
+    await settled();
     stop();
     expect(asked).toEqual([null]);
     expect(pages()).toBe(1);
+  });
+  it("unsubscribed or hidden feeds leave the lists in place; hidden ones join the Hidden tab's", () => {
+    const qc = new QueryClient();
+    const two = (a: number, b: number) => ({
+      pages: [{ entries: [entry(1, a)] }, { entries: [entry(2, b), entry(3, a)] }],
+      pageParams: [undefined, "b"],
+    });
+    qc.setQueryData(keys.entries({}), two(10, 11));
+    qc.setQueryData(keys.entries({ hidden: true }), two(12, 12));
+    dropFeedsFromLists(qc, new Set([11]), (f) => !f.hidden);
+    dropFeedsFromLists(qc, new Set([12]), (f) => !f.hidden);
+    const ids = (f: TimelineFilter) =>
+      qc.getQueryData<InfiniteData<EntryPage>>(keys.entries(f))?.pages.map((p) => p.entries.map((e) => e.id));
+    expect(ids({})).toEqual([[1], [3]]);
+    expect(ids({ hidden: true })).toEqual([[1], [2, 3]]);
   });
   it("opening a stale list again asks for its first page only", async () => {
     const { qc, asked, pages, settled } = threePages();

@@ -2,7 +2,14 @@ import { useLocation, useNavigate } from "@solidjs/router";
 import { useQueryClient } from "@tanstack/solid-query";
 import { createEffect, createMemo, createSignal, For, on, Show } from "solid-js";
 import { api, type Folder, type Library, type Subscription, unwrap } from "../../api/client";
-import { keys, markRead, useFullLibrary, useLibrary } from "../../api/queries";
+import {
+  dropFeedsFromLists,
+  keys,
+  markRead,
+  refreshLists,
+  useFullLibrary,
+  useLibrary,
+} from "../../api/queries";
 import { confirmAction } from "../../components/Confirm";
 import { Dialog } from "../../components/Dialog";
 import { FormStatus } from "../../components/FormStatus";
@@ -436,10 +443,10 @@ export function EditSubscriptionDialog() {
           },
         }),
       );
-      await Promise.all([
-        qc.invalidateQueries({ queryKey: keys.library }),
-        qc.invalidateQueries({ queryKey: keys.allEntries }),
-      ]);
+      // Hidden or shown: it leaves the lists of the other side at once. The
+      // list on screen keeps its place (refreshLists).
+      if (hidden !== s.hidden) dropFeedsFromLists(qc, new Set([s.feed_id]), (f) => !!f.hidden !== hidden);
+      await Promise.all([qc.invalidateQueries({ queryKey: keys.library }), refreshLists(qc)]);
       if (hidden !== s.hidden) {
         const name = title || s.title;
         toast({ title: hidden ? t("hidden.feed_hidden", { name }) : t("hidden.feed_shown", { name }) });
@@ -687,10 +694,7 @@ export function EditFolderDialog() {
           },
         }),
       );
-      await Promise.all([
-        qc.invalidateQueries({ queryKey: keys.library }),
-        qc.invalidateQueries({ queryKey: keys.allEntries }),
-      ]);
+      await Promise.all([qc.invalidateQueries({ queryKey: keys.library }), refreshLists(qc)]);
       close();
     } catch (err) {
       setError(errorText(err));

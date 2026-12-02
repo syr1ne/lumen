@@ -6,7 +6,13 @@
 import type { QueryClient } from "@tanstack/solid-query";
 import { api, type Folder, type Library, type Schemas, type Subscription, unwrap } from "../../api/client";
 import { type FeedRefreshed, onFeedRefreshed } from "../../api/events";
-import { keys, refreshReading } from "../../api/queries";
+import {
+  cachedEntryIdsOfFeeds,
+  dropFeedsFromLists,
+  keys,
+  patchEntriesInCache,
+  refreshReading,
+} from "../../api/queries";
 import { toast, toastError } from "../../components/Toasts";
 import { t } from "../../i18n";
 import { offerUndo } from "../../lib/undo";
@@ -37,6 +43,25 @@ const libraryChanged = (qc: QueryClient) =>
 /** The server's limit on ids in one bulk request. */
 const BULK_MAX = 1000;
 
+/** The feeds these subscriptions follow (from the cached library). */
+function feedsOf(qc: QueryClient, subscriptionIds: readonly number[]): Set<number> {
+  const wanted = new Set(subscriptionIds);
+  const subs = qc.getQueryData<Library>(keys.library)?.subscriptions ?? [];
+  return new Set(subs.filter((s) => wanted.has(s.id)).map((s) => s.feed_id));
+}
+
+/**
+ * What a change to these feeds does to the lists already loaded, in place:
+ * the list on screen keeps its pages and its place (refreshLists). Marked
+ * read: their entries turn read. Unsubscribed: they leave every list.
+ * Hidden (or shown): they leave the lists of the other side.
+ */
+function patchLists(qc: QueryClient, feeds: ReadonlySet<number>, action: BulkAction): void {
+  if (action.op === "mark_read") patchEntriesInCache(qc, cachedEntryIdsOfFeeds(qc, feeds), { read: true });
+  else if (action.op === "unsubscribe") dropFeedsFromLists(qc, feeds);
+  else if (action.op === "set_hidden") dropFeedsFromLists(qc, feeds, (f) => !!f.hidden !== action.hidden);
+}
+
 /**
  * One action on many subscriptions, sent BULK_MAX at a time (Select all in
  * a big library is more than one request takes); returns the server's count.
@@ -50,7 +75,9 @@ export async function bulk(qc: QueryClient, ids: readonly number[], action: Bulk
   try {
     for (let i = 0; i < ids.length; i += BULK_MAX) {
       const body = { ids: ids.slice(i, i + BULK_MAX), action };
+      const feeds = feedsOf(qc, body.ids);
       count += (await unwrap(api.POST("/api/v1/subscriptions/bulk", { body }))).count;
+      patchLists(qc, feeds, action);
     }
   } catch (err) {
     // The first requests may have done their part: show it.
@@ -179,6 +206,7 @@ export async function unsubscribeWithUndo(qc: QueryClient, subs: Subscription[])
   try {
     if (subs.length === 1 && subs[0]) {
       await unwrap(api.DELETE("/api/v1/subscriptions/{id}", { params: { path: { id: subs[0].id } } }));
+      dropFeedsFromLists(qc, new Set([subs[0].feed_id]));
       await refreshReading(qc);
       await libraryChanged(qc);
     } else {
@@ -256,7 +284,10 @@ export async function deleteFolderWithUndo(
         params: { path: { id: folder.id }, query: { unsubscribe: withFeeds } },
       }),
     );
-    if (withFeeds) await refreshReading(qc);
+    if (withFeeds) {
+      dropFeedsFromLists(qc, new Set(subs.map((s) => s.feed_id)));
+      await refreshReading(qc);
+    }
     await libraryChanged(qc);
   } catch (err) {
     toastError(err);
@@ -349,6 +380,14 @@ export async function setFolderHidden(
         body: { hidden, ...(out && { parent_id: null }) },
       }),
     );
+    if (library) {
+      // Its feeds leave the lists of the other side (one hidden on its own stays hidden).
+      const inside = folderSubtree(library, folder.id);
+      const feeds = library.subscriptions
+        .filter((s) => s.folder_id != null && inside.has(s.folder_id) && (hidden || !s.hidden))
+        .map((s) => s.feed_id);
+      dropFeedsFromLists(qc, new Set(feeds), (f) => !!f.hidden !== hidden);
+    }
     await refreshReading(qc);
   } catch (err) {
     toastError(err);
@@ -391,8 +430,9 @@ export async function refreshScope(
   } else {
     await refreshFeeds();
   }
-  // New entries arrive live; counts and errors may have changed too.
-  await refreshReading(qc);
+  // New entries arrive live; counts and errors may have changed too. The
+  // person asked: the list on screen loads again from the top.
+  await refreshReading(qc, { fromTop: true });
 }
 
 /** Fetches one subscription's feed now. */

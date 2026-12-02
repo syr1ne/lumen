@@ -24,6 +24,7 @@ import {
   listMark,
   refreshFromTop,
   setEntryState,
+  showingList,
   useFullLibrary,
   useLibrary,
 } from "../../api/queries";
@@ -444,6 +445,16 @@ export function Timeline(props: {
     scroller?.scrollTo({ top: 0 });
     void refreshFromTop(qc, keys.entries(props.state.filter()));
   };
+  // Changes made elsewhere (the sidebar's Mark as read, a rule, a feed's
+  // settings) refetch this list only while it is shown from the top; further
+  // down it keeps its pages and its place (queries.ts refreshLists).
+  onCleanup(
+    showingList({
+      queryKey: () => keys.entries(props.state.filter()),
+      atTop: () => (scroller?.scrollTop ?? 0) < 1,
+      toTop: () => scroller?.scrollTo({ top: 0 }),
+    }),
+  );
   // Back to the window: a stale list refreshes from the top, if it's shown
   // from the top (refreshing under someone reading would shift the list;
   // what arrived meanwhile shows as "N new entries").
