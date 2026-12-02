@@ -17,6 +17,12 @@ export interface PlaybackState {
   updatedAt: number;
   /** Saved here but not on the server yet. */
   dirty?: boolean | undefined;
+  /**
+   * An unsent save: when the server's copy it was made over was saved (the
+   * server's clock; 0 when there was none). A server copy saved after that
+   * came from another device later, and wins.
+   */
+  base?: number | undefined;
 }
 
 /** Closer than this to the end counts as played (seconds). */
@@ -50,10 +56,16 @@ export function resumeAt(state: PlaybackState | undefined, duration?: number): n
   return state.position;
 }
 
-/** The newer of two states (a dirty local save wins a tie). */
+/**
+ * The newer of two states (a dirty local save wins a tie). An unsent save
+ * that knows the server copy it was made over loses only to a copy saved
+ * after that one, by the server's clock: this device's clock may be off.
+ */
 export function newer(a: PlaybackState | undefined, b: PlaybackState | undefined): PlaybackState | undefined {
   if (!a) return b;
   if (!b) return a;
+  if (a.dirty && !b.dirty && a.base !== undefined) return b.updatedAt > a.base ? b : a;
+  if (b.dirty && !a.dirty && b.base !== undefined) return a.updatedAt > b.base ? a : b;
   if (a.updatedAt === b.updatedAt) return a.dirty ? a : b;
   return a.updatedAt > b.updatedAt ? a : b;
 }
@@ -247,12 +259,14 @@ export async function savePlayback(
   const position = Math.max(0, Number.isFinite(save.position) ? save.position : 0);
   const duration =
     save.duration && Number.isFinite(save.duration) && save.duration > 0 ? save.duration : undefined;
+  const before = states().get(entryId);
   const state: PlaybackState = {
     position,
-    duration: duration ?? states().get(entryId)?.duration,
+    duration: duration ?? before?.duration,
     completed: save.completed,
     updatedAt: Date.now(),
     dirty: true,
+    base: before?.dirty ? before.base : (before?.updatedAt ?? 0),
   };
   put(entryId, position <= 0 && !save.completed ? { ...state, position: 0 } : state);
   await send(entryId, state, options.keepalive ?? false);
@@ -287,12 +301,18 @@ async function send(entryId: number, state: PlaybackState, keepalive: boolean): 
   }
 }
 
-/** Sends saves that didn't reach the server (offline at the time). */
+/**
+ * Sends saves that didn't reach the server (offline at the time), unless
+ * another device saved that episode since: its later position stays.
+ */
 async function flushDirty(): Promise<void> {
   const user = owner;
   for (const [id, s] of states()) {
     if (owner !== user) return;
-    if (s.dirty) await send(id, s, false);
+    if (!s.dirty) continue;
+    await fetchPlayback(id);
+    const now = states().get(id);
+    if (owner === user && now?.dirty) await send(id, now, false);
   }
 }
 

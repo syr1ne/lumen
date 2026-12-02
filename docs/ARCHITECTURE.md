@@ -423,7 +423,8 @@ kept before sync without overwriting the account's. Each save sends
 pause, seek, every 10 s while playing and on page hide (`fetch` keepalive;
 a paused episode only when it moved since its last save, so it never puts
 an old position back over another device's), and keeps a device copy per account (`device.playback.<user id>`) whose
-unsent saves go out when the network is back, only to that account
+unsent saves go out when the network is back, only to that account, and
+only when no other device saved that episode since (by the server's clock)
 (`features/media/playback.ts`). When the signed-in account changes (sign-out,
 or another account signing in, here or in another tab: `features/auth/account.ts`
 tells the other tabs) the player stops without saving, and the old account's
