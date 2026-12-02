@@ -70,12 +70,18 @@ let resuming = false;
 /** Seeks are saved once they settle: dragging the position seeks at every step. */
 let seekSave: ReturnType<typeof setTimeout> | undefined;
 const SEEK_SAVE_MS = 600;
+/**
+ * Where this episode was last saved, or resumed from (what the account
+ * already has); undefined until it starts.
+ */
+let savedAt: number | undefined;
 
 const finite = (n: number) => (Number.isFinite(n) && n > 0 ? n : undefined);
 
 /** Saves where the current episode is (here and to the account). */
 function save(options: { completed?: boolean; keepalive?: boolean } = {}): void {
   clearTimeout(seekSave);
+  seekSave = undefined;
   const ep = episode();
   const a = audio;
   if (!ep || !a) return;
@@ -86,11 +92,26 @@ function save(options: { completed?: boolean; keepalive?: boolean } = {}): void 
   const position = a.currentTime;
   const completed = options.completed === true || isNearEnd(position, length);
   throttle.mark(position);
+  savedAt = position;
   void savePlayback(
     ep.entryId,
     { position: completed ? (length ?? position) : position, duration: length, completed },
     { keepalive: options.keepalive === true && !isDesktop() },
   );
+}
+
+/**
+ * Saves unless nothing moved: paused where it was last saved or resumed
+ * from. Hiding the page, closing the player or starting another episode
+ * would otherwise save that old position again, over a later one another
+ * device saved meanwhile.
+ */
+function saveIfMoved(options: { keepalive?: boolean } = {}): void {
+  const a = audio;
+  if (!a) return;
+  const moved =
+    !a.paused || seekSave !== undefined || savedAt === undefined || Math.abs(a.currentTime - savedAt) >= 1;
+  if (moved) save(options);
 }
 
 function element(): HTMLAudioElement {
@@ -107,6 +128,10 @@ function element(): HTMLAudioElement {
       resuming = true;
       a.currentTime = pendingSeek;
       setTime(pendingSeek);
+      savedAt = pendingSeek;
+    } else if (pendingSeek !== undefined && savedAt === pendingSeek) {
+      // Past the file's end: it starts at 0, which isn't worth a save either.
+      savedAt = 0;
     }
     pendingSeek = undefined;
     updatePositionState();
@@ -164,9 +189,9 @@ function element(): HTMLAudioElement {
   installSession(a);
   // Leaving the page: save now, in a request that outlives it.
   if (typeof window !== "undefined") {
-    window.addEventListener("pagehide", () => save({ keepalive: true }));
+    window.addEventListener("pagehide", () => saveIfMoved({ keepalive: true }));
     document.addEventListener("visibilitychange", () => {
-      if (document.visibilityState === "hidden") save({ keepalive: true });
+      if (document.visibilityState === "hidden") saveIfMoved({ keepalive: true });
     });
   }
   return a;
@@ -185,7 +210,7 @@ export function play(ep: Episode, startAt?: number): void {
     } else toggle();
     return;
   }
-  if (episode()) save();
+  if (episode()) saveIfMoved();
   setEpisode(ep);
   setFailed(false);
   setTime(0);
@@ -195,6 +220,7 @@ export function play(ep: Episode, startAt?: number): void {
   userSeeked = false;
   resuming = false;
   pendingSeek = startAt ?? (resumeAt(playbackOf(ep.entryId), ep.duration) || undefined);
+  savedAt = startAt === undefined ? (pendingSeek ?? 0) : undefined;
   throttle.reset();
   a.src = ep.src;
   a.defaultPlaybackRate = playerRate();
@@ -217,6 +243,7 @@ export function play(ep: Episode, startAt?: number): void {
       resuming = true;
       a.currentTime = at;
       setTime(at);
+      savedAt = at;
     }
   });
 }
@@ -335,8 +362,10 @@ export function toggleMute(): void {
 export function stop(options: { save?: boolean } = {}): void {
   if (!episode()) return;
   const a = element();
-  if (options.save === false) clearTimeout(seekSave);
-  else save();
+  if (options.save === false) {
+    clearTimeout(seekSave);
+    seekSave = undefined;
+  } else saveIfMoved();
   setEpisode(undefined);
   setExpanded(false);
   setPlaying(false);

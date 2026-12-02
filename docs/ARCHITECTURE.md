@@ -420,8 +420,9 @@ entries the user can see and checked (finite, 0 to a week).
 their marks), and `POST /api/v1/playback/import` adds positions a device
 kept before sync without overwriting the account's. Each save sends
 `playback_changed` to the user's other clients. The web player saves on
-pause, seek, every 10 s while playing and on page hide (`fetch` keepalive),
-and keeps a device copy per account (`device.playback.<user id>`) whose
+pause, seek, every 10 s while playing and on page hide (`fetch` keepalive;
+a paused episode only when it moved since its last save, so it never puts
+an old position back over another device's), and keeps a device copy per account (`device.playback.<user id>`) whose
 unsent saves go out when the network is back, only to that account
 (`features/media/playback.ts`). When the signed-in account changes (sign-out,
 or another account signing in, here or in another tab: `features/auth/account.ts`

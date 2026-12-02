@@ -54,6 +54,43 @@ describe("player saves", () => {
     expect(saves).toEqual([{ id: 8, position: 42 }]);
   });
 
+  it("doesn't save a paused episode again on hiding the page or closing it (another device may be further)", () => {
+    vi.useFakeTimers();
+    const hidden = vi.spyOn(document, "visibilityState", "get").mockReturnValue("hidden");
+    try {
+      play({ entryId: 10, title: "Episode", feedTitle: "Feed", src: "https://cdn.example/ep4.mp3" });
+      const a = audio as HTMLMediaElement;
+      a.dispatchEvent(new Event("loadedmetadata"));
+      a.currentTime = 120;
+      a.dispatchEvent(new Event("pause"));
+      expect(saves).toEqual([{ id: 10, position: 120 }]);
+      // Paused where it was saved: switching tabs, leaving or closing the
+      // player would put 120 back over a later position from another device.
+      document.dispatchEvent(new Event("visibilitychange"));
+      window.dispatchEvent(new Event("pagehide"));
+      stop();
+      expect(saves).toEqual([{ id: 10, position: 120 }]);
+      // Never started (autoplay refused) where the account had it: nothing to save either.
+      play({ entryId: 11, title: "Episode", feedTitle: "Feed", src: "https://cdn.example/ep5.mp3" });
+      // A new file starts at 0 (jsdom doesn't load it).
+      (audio as HTMLMediaElement).currentTime = 0;
+      (audio as HTMLMediaElement).dispatchEvent(new Event("loadedmetadata"));
+      document.dispatchEvent(new Event("visibilitychange"));
+      expect(saves).toEqual([{ id: 10, position: 120 }]);
+      // Moved while paused (a seek not yet saved): hiding the page saves it.
+      const b = audio as HTMLMediaElement;
+      b.currentTime = 300;
+      b.dispatchEvent(new Event("seeked"));
+      document.dispatchEvent(new Event("visibilitychange"));
+      expect(saves).toEqual([
+        { id: 10, position: 120 },
+        { id: 11, position: 300 },
+      ]);
+    } finally {
+      hidden.mockRestore();
+    }
+  });
+
   it("stops without saving when the signed-in account changed", () => {
     vi.useFakeTimers();
     play({ entryId: 9, title: "Episode", feedTitle: "Feed", src: "https://cdn.example/ep3.mp3" });
