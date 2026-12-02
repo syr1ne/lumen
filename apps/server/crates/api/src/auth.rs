@@ -406,8 +406,11 @@ pub fn set_cookies(resp: &mut Response, cookies: Vec<HeaderValue>) {
 pub const KNOWN_DEVICE_AGE: Duration = Duration::from_secs(400 * 24 * 60 * 60);
 
 /// The known-device cookie for one account. One per account, so a browser
-/// that signs in to two accounts stays known to both. It is only sent to
-/// the sign-in paths.
+/// that signs in to two accounts stays known to both. It is sent to the
+/// API only (`/api/v1`): sign-in reads it, and so does a password change,
+/// which keeps this browser known. (Until 2026-12-02 it was set for
+/// `/api/v1/auth` only, which a password change never received; such
+/// cookies still work for sign-in, and the next one replaces them.)
 ///
 /// It keeps its name over https: `__Host-` needs `Path=/`, which would send
 /// the key with every request, and `__Secure-` doesn't stop a sibling
@@ -443,7 +446,7 @@ pub fn device_cookie(s: &AppState, headers: &HeaderMap, user_id: i64, key: &str)
     let name = device_cookie_name(user_id);
     let max_age = KNOWN_DEVICE_AGE.as_secs();
     HeaderValue::from_str(&format!(
-        "{name}={key}; Path=/api/v1/auth; HttpOnly; SameSite=Strict; Max-Age={max_age}{secure}"
+        "{name}={key}; Path=/api/v1; HttpOnly; SameSite=Strict; Max-Age={max_age}{secure}"
     ))
     .expect("the key is URL-safe")
 }

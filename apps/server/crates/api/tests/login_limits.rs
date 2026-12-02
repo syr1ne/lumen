@@ -148,7 +148,8 @@ async fn strangers_cannot_lock_out_a_known_browser(pool: sqlx::PgPool) {
         .unwrap();
     assert!(raw.contains("HttpOnly"), "{raw}");
     assert!(raw.contains("SameSite=Strict"), "{raw}");
-    assert!(raw.contains("Path=/api/v1/auth"), "{raw}");
+    // Sent to sign-in and to a password change (/api/v1/account/password).
+    assert!(raw.contains("Path=/api/v1;"), "{raw}");
 
     attack(&app, 0).await;
     // Now strangers are stopped, even with the right password…

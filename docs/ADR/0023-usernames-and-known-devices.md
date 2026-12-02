@@ -26,7 +26,7 @@ Asked on 2026-12-02, the owner chose:
   `ana`, `ana2`, `ana3` (migration 0019).
 - **Known devices.** A browser or app that signs in to an account gets a
   random key (an `HttpOnly`, `SameSite=Strict` cookie per account, path
-  `/api/v1/auth`, kept 400 days; apps get `device_key` in the sign-in answer
+  `/api/v1` (sign-in and password changes read it), kept 400 days; apps get `device_key` in the sign-in answer
   and send it back with later sign-ins; the desktop shell keeps it in the
   keychain, out of the page's reach). Only its SHA-256 is stored
   (`known_devices`, at most 20 per account, forgotten after 400 days unused).

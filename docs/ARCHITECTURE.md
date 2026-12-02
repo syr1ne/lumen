@@ -107,7 +107,7 @@ One Cargo workspace, five crates, layered so each knows only the ones below:
   address and per username, and sign-ups per address; browsers and apps
   that signed in before (`known_devices`) skip the per-username lock, so
   strangers can't lock the owner out ([ADR 0023](ADR/0023-usernames-and-known-devices.md)).
-  The known-device cookie (`lumen_device_{id}`, path `/api/v1/auth`) keeps
+  The known-device cookie (`lumen_device_{id}`, path `/api/v1`, so sign-in and a password change both see it) keeps
   its name over https (`__Host-` needs `Path=/`; `__Secure-` doesn't stop
   a sibling subdomain); instead every key sent under that name is tried
   (up to four), so a planted cookie can't hide the browser's own.
