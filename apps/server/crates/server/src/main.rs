@@ -84,6 +84,18 @@ fn run(migrate_only: bool) -> ExitCode {
     }
 }
 
+/// Where the health check connects: the listen address, or this machine's
+/// loopback of the same family when it listens on every interface.
+fn health_addr(listen: std::net::SocketAddr) -> std::net::SocketAddr {
+    use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
+    let ip = match listen.ip() {
+        IpAddr::V4(v4) if v4.is_unspecified() => Ipv4Addr::LOCALHOST.into(),
+        IpAddr::V6(v6) if v6.is_unspecified() => Ipv6Addr::LOCALHOST.into(),
+        ip => ip,
+    };
+    SocketAddr::new(ip, listen.port())
+}
+
 /// For container health checks (the image has no curl): asks the server on
 /// this machine for `/api/v1/health`.
 fn healthcheck() -> ExitCode {
@@ -92,11 +104,18 @@ fn healthcheck() -> ExitCode {
         net::{Ipv4Addr, SocketAddr, TcpStream},
         time::Duration,
     };
-    let port = std::env::var("LUMEN_LISTEN")
+    // The address the server listens on, as `serve` reads it (environment
+    // over the TOML file); the environment alone if the rest doesn't load.
+    let listen = Config::load()
+        .map(|c| c.listen)
         .ok()
-        .and_then(|l| l.parse::<SocketAddr>().ok())
-        .map_or(8080, |a| a.port());
-    let addr = SocketAddr::from((Ipv4Addr::LOCALHOST, port));
+        .or_else(|| {
+            std::env::var("LUMEN_LISTEN")
+                .ok()
+                .and_then(|l| l.parse::<SocketAddr>().ok())
+        })
+        .unwrap_or_else(|| SocketAddr::from((Ipv4Addr::UNSPECIFIED, 8080)));
+    let addr = health_addr(listen);
     let check = || -> std::io::Result<bool> {
         let mut stream = TcpStream::connect_timeout(&addr, Duration::from_secs(3))?;
         stream.set_read_timeout(Some(Duration::from_secs(5)))?;
@@ -134,4 +153,27 @@ async fn shutdown_signal() {
         () = term => {}
     }
     tracing::info!("shutting down");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::health_addr;
+
+    #[test]
+    fn health_check_dials_the_listen_address() {
+        let cases = [
+            ("0.0.0.0:8080", "127.0.0.1:8080"),
+            ("[::]:9000", "[::1]:9000"),
+            ("127.0.0.1:18080", "127.0.0.1:18080"),
+            ("[::1]:8080", "[::1]:8080"),
+            ("192.168.1.34:8080", "192.168.1.34:8080"),
+        ];
+        for (listen, want) in cases {
+            assert_eq!(
+                health_addr(listen.parse().unwrap()),
+                want.parse().unwrap(),
+                "{listen}"
+            );
+        }
+    }
 }
