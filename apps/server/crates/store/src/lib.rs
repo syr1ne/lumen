@@ -46,7 +46,7 @@ pub use entries::{
     MarkReadScope, NewEntry, OpenMode, RuleEffect, RuleEntry, ScanQuery, search_text,
 };
 pub use export::SavedEntry;
-pub use feeds::{Feed, FetchError, FetchSuccess};
+pub use feeds::{Feed, FetchError, FetchSuccess, refresh_job_key};
 pub use folders::{
     CATEGORIES, FOLDER_COLORS, Folder, FolderSettingsPatch, FolderUpdate, RestoredFolder,
     RestoredParent,

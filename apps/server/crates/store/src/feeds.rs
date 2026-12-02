@@ -70,6 +70,15 @@ pub(crate) const ON_CONFLICT_RECLAIM: &str = "ON CONFLICT (url) DO UPDATE SET ur
 /// a sweep in between would delete the feed under the subscription.
 pub const ORPHAN_GRACE_MINUTES: i32 = 10;
 
+/// What a feed's scheduled refresh job is keyed by (`jobs.dedupe_key`),
+/// before the feed's id.
+const REFRESH_JOB_KEY_PREFIX: &str = "refresh_feed:";
+
+/// The dedupe key of a feed's scheduled refresh job: one queued per feed.
+pub fn refresh_job_key(feed_id: i64) -> String {
+    format!("{REFRESH_JOB_KEY_PREFIX}{feed_id}")
+}
+
 impl Store {
     /// Returns the feed for `url`, creating it when no one follows it yet.
     /// A new feed is due for its first check immediately.
@@ -153,15 +162,20 @@ impl Store {
     }
 
     /// Ids of feeds that are due for a check and have at least one subscriber
-    /// who hasn't paused it, most overdue first.
+    /// who hasn't paused it, most overdue first. Feeds whose refresh is
+    /// already queued (a job keyed [`refresh_job_key`]) are left out: they
+    /// stay due until it runs, and a batch full of them would keep every
+    /// other due feed waiting.
     pub async fn due_feed_ids(&self, limit: i64) -> StoreResult<Vec<i64>> {
         Ok(sqlx::query_scalar(
             "SELECT f.id FROM feeds f
              WHERE f.next_check_at <= now()
                AND EXISTS (SELECT 1 FROM subscriptions s WHERE s.feed_id = f.id AND NOT s.paused)
+               AND NOT EXISTS (SELECT 1 FROM jobs j WHERE j.dedupe_key = $2 || f.id)
              ORDER BY f.next_check_at LIMIT $1",
         )
         .bind(limit)
+        .bind(REFRESH_JOB_KEY_PREFIX)
         .fetch_all(&self.pool)
         .await?)
     }
@@ -475,5 +489,51 @@ mod tests {
         );
         let followed = store.feed(new.id).await.unwrap();
         assert!(followed.created_at < Utc::now() - Duration::hours(1));
+    }
+
+    #[sqlx::test(migrator = "crate::MIGRATOR")]
+    async fn feeds_already_queued_dont_fill_the_due_batch(pool: sqlx::PgPool) {
+        let store = Store::from_pool(pool);
+        let u = user(&store, "alpha").await;
+        let mut feeds = Vec::new();
+        for (n, overdue) in [(1, 3), (2, 2), (3, 1)] {
+            let feed = store
+                .upsert_feed(&format!("https://example.com/{n}"))
+                .await
+                .unwrap();
+            store
+                .subscribe(u.id, feed.id, &NewSubscription::default())
+                .await
+                .unwrap();
+            store
+                .record_not_modified(feed.id, Utc::now() - Duration::hours(overdue))
+                .await
+                .unwrap();
+            feeds.push(feed.id);
+        }
+        assert_eq!(store.due_feed_ids(2).await.unwrap(), feeds[..2]);
+        // The most overdue one's refresh is queued (say, waiting for a busy
+        // host): the batch goes on to the next due feeds.
+        store
+            .enqueue_job(
+                "refresh_feed",
+                &serde_json::json!({}),
+                Some(&refresh_job_key(feeds[0])),
+                None,
+            )
+            .await
+            .unwrap();
+        assert_eq!(store.due_feed_ids(2).await.unwrap(), feeds[1..]);
+        // Another kind of job for it (a re-fetch someone asked for) doesn't count.
+        store
+            .enqueue_job(
+                "refresh_feed",
+                &serde_json::json!({}),
+                Some(&format!("{}:force", refresh_job_key(feeds[1]))),
+                None,
+            )
+            .await
+            .unwrap();
+        assert_eq!(store.due_feed_ids(2).await.unwrap(), feeds[1..]);
     }
 }

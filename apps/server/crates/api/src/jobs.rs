@@ -45,9 +45,10 @@ pub struct RefreshFeed {
     pub report_to: Option<i64>,
 }
 
-/// The dedupe key of a feed's refresh job: one queued refresh per feed.
+/// The dedupe key of a feed's refresh job: one queued refresh per feed
+/// (the scheduler leaves feeds with one queued alone).
 pub fn refresh_key(feed_id: i64) -> String {
-    format!("{REFRESH_FEED}:{feed_id}")
+    lumen_store::refresh_job_key(feed_id)
 }
 
 /// Queues a refresh of `feed_id` now. Returns `None` when one is already
@@ -110,4 +111,15 @@ pub async fn enqueue_refresh(s: &AppState, feed_id: i64) -> ApiResult<()> {
     enqueue_refresh_job(&s.store, feed_id).await?;
     s.job_wakeup.notify_one();
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_refresh_key_is_the_one_the_scheduler_skips() {
+        assert_eq!(refresh_key(42), format!("{REFRESH_FEED}:42"));
+        assert_eq!(refresh_key(42), lumen_store::refresh_job_key(42));
+    }
 }

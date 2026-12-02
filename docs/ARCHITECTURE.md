@@ -164,7 +164,8 @@ and hands them back to the queue (unlocked, the attempt not counted).
 
 - **Scheduler** (every 30 s): queues a `refresh_feed` job for each due feed
   that has a subscriber who hasn't paused it. A dedupe key keeps one queued
-  refresh per feed.
+  refresh per feed, and feeds already queued (waiting for a busy host,
+  say) don't take places in a pass's batch of 1,000.
 - **Refresh**: a conditional GET (ETag / Last-Modified) through the SSRF guard,
   at most `FETCH_PER_HOST` at a time per host. As many more jobs for a host
   may wait for a turn; past that, a job for the host (refresh or full text)
