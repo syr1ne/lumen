@@ -125,7 +125,9 @@ test.describe("signed in", () => {
     const reader = page.getByRole("region", { name: "Reader" });
     await expect(reader.getByRole("heading", { name: "First story" })).toBeInViewport();
     await expect(page.getByRole("region", { name: "Entries" })).toBeHidden();
-    await reader.getByRole("button", { name: "Back" }).click();
+    // Phones have no reader toolbar: Back is on the bar along the bottom
+    // (ReadingBar, 6d0b528, lu-hpw.6).
+    await page.getByRole("navigation", { name: "Actions" }).getByRole("button", { name: "Back" }).click();
     await expect(page.getByRole("region", { name: "Entries" })).toBeVisible();
   });
 
