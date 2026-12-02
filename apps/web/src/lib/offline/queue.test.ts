@@ -300,4 +300,24 @@ describe("offline queue", () => {
     await q.flush();
     expect(order.slice(0, 3)).toEqual(["lock", "send 1", "unlock"]);
   });
+
+  it("settles the change that pushes the queue past its compaction limit", async () => {
+    const s = server();
+    const storage = memory();
+    // 500 changes waiting (from a long time offline), then the server is back.
+    storage.write(
+      JSON.stringify(Array.from({ length: 500 }, (_, i) => change(`old-${i}`, [i + 1], { read: true }))),
+    );
+    const { q } = queue(s, storage);
+    const outcome = q.enqueue([1000], { starred: true });
+    // Compacted with the rest, it learns "queued" at once, like they do,
+    // and is still sent with them.
+    await q.settled();
+    await expect(Promise.race([outcome, Promise.resolve("pending")])).resolves.toBe("queued");
+    expect(s.calls).toEqual([
+      { ids: Array.from({ length: 500 }, (_, i) => i + 1), patch: { read: true } },
+      { ids: [1000], patch: { starred: true } },
+    ]);
+    expect(storage.read()).toBeNull();
+  });
 });

@@ -195,11 +195,13 @@ export class OfflineQueue {
   enqueue(ids: readonly number[], patch: StatePatch): Promise<Outcome> {
     const now = (this.opts.now ?? Date.now)();
     const id = `${now.toString(36)}-${(this.counter++).toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
+    // Waiting before a compaction, which re-ids the changes: this one then
+    // learns "queued" with the others instead of never settling.
+    const done = new Promise<Outcome>((resolve, reject) => this.waiters.set(id, { resolve, reject }));
     let changes = this.load();
     changes.push({ id, ids: [...ids], patch: { ...patch }, at: now });
     if (changes.length > COMPACT_AT) changes = this.compact(changes);
     this.save(changes);
-    const done = new Promise<Outcome>((resolve, reject) => this.waiters.set(id, { resolve, reject }));
     void this.flush();
     return done;
   }
