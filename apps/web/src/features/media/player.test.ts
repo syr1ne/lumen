@@ -183,4 +183,22 @@ describe("player saves", () => {
       document.body.innerHTML = "";
     }
   });
+
+  it("saves once when a tab closes while playing (hidden, then left)", () => {
+    const hidden = vi.spyOn(document, "visibilityState", "get").mockReturnValue("hidden");
+    try {
+      play({ entryId: 15, title: "Episode", feedTitle: "Feed", src: "https://cdn.example/ep9.mp3" });
+      const a = audio as HTMLMediaElement;
+      a.currentTime = 0;
+      a.dispatchEvent(new Event("loadedmetadata"));
+      const playingNow = vi.spyOn(a, "paused", "get").mockReturnValue(false);
+      a.currentTime = 95;
+      document.dispatchEvent(new Event("visibilitychange"));
+      window.dispatchEvent(new Event("pagehide"));
+      expect(saves).toEqual([{ id: 15, position: 95 }]);
+      playingNow.mockRestore();
+    } finally {
+      hidden.mockRestore();
+    }
+  });
 });

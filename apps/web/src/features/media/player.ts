@@ -101,16 +101,16 @@ function save(options: { completed?: boolean; keepalive?: boolean } = {}): void 
 }
 
 /**
- * Saves unless nothing moved: paused where it was last saved or resumed
- * from. Hiding the page, closing the player or starting another episode
- * would otherwise save that old position again, over a later one another
- * device saved meanwhile.
+ * Saves unless nothing moved: within a second of where it was last saved
+ * or resumed from. Hiding the page, closing the player or starting another
+ * episode would otherwise save that old position again, over a later one
+ * another device saved meanwhile (and closing a tab, which hides it and
+ * then leaves it, would save twice).
  */
 function saveIfMoved(options: { keepalive?: boolean } = {}): void {
   const a = audio;
   if (!a) return;
-  const moved =
-    !a.paused || seekSave !== undefined || savedAt === undefined || Math.abs(a.currentTime - savedAt) >= 1;
+  const moved = seekSave !== undefined || savedAt === undefined || Math.abs(a.currentTime - savedAt) >= 1;
   if (moved) save(options);
 }
 
