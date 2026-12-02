@@ -1579,7 +1579,7 @@
         "tags": [
           "entries"
         ],
-        "summary": "Fetch the original page of an entry and keep its article text. The result\nis stored on the (shared) entry, so it is fetched once for everyone.",
+        "summary": "Fetch the original page of an entry and keep its article text. The result\nis stored on the (shared) entry, so it is fetched once for everyone.\nFetches count against a per-account limit shared with transcripts (one\nalready stored doesn't).",
         "operationId": "full_text",
         "parameters": [
           {
@@ -1613,6 +1613,16 @@
           },
           "422": {
             "description": "No link, the page couldn't be fetched, or no article was found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many fetched this minute; `Retry-After` says when to try again",
             "content": {
               "application/json": {
                 "schema": {
@@ -1827,7 +1837,7 @@
         "tags": [
           "entries"
         ],
-        "summary": "The transcript an episode links to (`<podcast:transcript>`), parsed.",
+        "summary": "The transcript an episode links to (`<podcast:transcript>`), parsed.\nEach one fetched counts against the full-text limit.",
         "operationId": "transcript",
         "parameters": [
           {
@@ -1861,6 +1871,16 @@
             }
           },
           "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many fetched this minute; `Retry-After` says when to try again",
             "content": {
               "application/json": {
                 "schema": {
@@ -2628,6 +2648,7 @@
           "entries"
         ],
         "summary": "Load an image through the server: for `http:` images on an `https:`\npage, and for people who don't want image hosts to see their address.\nSigned-in only; raster images only; at most 12 MB. With `w`, a resized\ncopy for grid tiles and cards (of originals up to 256 MB), kept in the\ndisk cache and cacheable for a year; one not made within 1.5 s is\nanswered with a transparent 1×1 PNG marked `X-Lumen-Pending` and\n`no-store` while it goes on being made (ask again shortly). With\n`download`, the original comes as a file to save (the lightbox's\ndownload button), up to 64 MB.",
+        "description": "Per account, pictures fetched from their hosts are limited to a\ngenerous number a minute (those in the cache, and copies already being\nmade, don't count), and only two originals over 12 MB download at once:\na thumbnail of a third answers \"pending\" until one has finished.",
         "operationId": "image",
         "parameters": [
           {
@@ -2678,6 +2699,16 @@
             }
           },
           "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many pictures fetched this minute, or (`download`) too many large ones downloading; `Retry-After` says when to try again",
             "content": {
               "application/json": {
                 "schema": {

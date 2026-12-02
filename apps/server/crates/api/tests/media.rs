@@ -16,7 +16,7 @@ use tokio::sync::Notify;
 use tower::ServiceExt;
 use wiremock::{
     Mock, MockServer, ResponseTemplate,
-    matchers::{method, path},
+    matchers::{method, path, path_regex},
 };
 
 struct Env {
@@ -28,12 +28,28 @@ struct Env {
 }
 
 async fn env(pool: sqlx::PgPool) -> Env {
+    env_with(pool, ApiConfig::default()).await
+}
+
+/// With the image cache on, in a directory of its own (`name`).
+async fn env_cached(pool: sqlx::PgPool, name: &str) -> (Env, std::path::PathBuf) {
+    let dir = std::env::temp_dir().join(format!("lumen-media-{name}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let mut config = ApiConfig {
+        image_cache_dir: Some(dir.clone()),
+        ..ApiConfig::default()
+    };
+    config.defaults.image_cache.max_mb = 256;
+    (env_with(pool, config).await, dir)
+}
+
+async fn env_with(pool: sqlx::PgPool, config: ApiConfig) -> Env {
     let store = Store::from_pool(pool);
     let guard = Guard::new(PrivateNetworks::Block, ["127.0.0.1"]);
     let fetcher = Fetcher::new(&FetchSettings::default(), guard.clone()).unwrap();
     let state = AppState::new(
         store.clone(),
-        ApiConfig::default(),
+        config,
         fetcher,
         guard,
         Events::default(),
@@ -93,10 +109,51 @@ impl Env {
     }
 
     async fn send(&self, method: &str, uri: &str) -> (StatusCode, axum::http::HeaderMap, Vec<u8>) {
+        self.send_as(&self.token, method, uri).await
+    }
+
+    /// A second account following the same feed, signed in: its token.
+    async fn another_account(&self) -> String {
+        let user = self
+            .store
+            .create_user(NewUser {
+                username: "another.reader".into(),
+                name: String::new(),
+                password_hash: "x".into(),
+                invite_code_hash: None,
+                first_only: false,
+            })
+            .await
+            .unwrap();
+        self.store
+            .subscribe(user.id, self.feed, &NewSubscription::default())
+            .await
+            .unwrap();
+        let (token, hash) = lumen_api::auth::new_token();
+        self.store
+            .create_session(
+                user.id,
+                &hash,
+                lumen_store::SessionKind::Device,
+                "t",
+                None,
+                None,
+            )
+            .await
+            .unwrap();
+        token
+    }
+
+    async fn send_as(
+        &self,
+        token: &str,
+        method: &str,
+        uri: &str,
+    ) -> (StatusCode, axum::http::HeaderMap, Vec<u8>) {
         let req = Request::builder()
             .method(method)
             .uri(uri)
-            .header(header::AUTHORIZATION, format!("Bearer {}", self.token))
+            .header(header::AUTHORIZATION, format!("Bearer {token}"))
             .body(Body::empty())
             .unwrap();
         let resp = self.app.clone().oneshot(req).await.unwrap();
@@ -425,4 +482,157 @@ async fn image_proxy_sends_its_own_headers(pool: sqlx::PgPool) {
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
     let body: Value = serde_json::from_slice(&body).unwrap();
     assert_eq!(body["error"], "invalid");
+}
+
+/// A 429 in the API's error shape, with a `Retry-After` within `most` seconds.
+fn assert_limited(status: StatusCode, headers: &axum::http::HeaderMap, body: &[u8], most: u64) {
+    assert_eq!(
+        status,
+        StatusCode::TOO_MANY_REQUESTS,
+        "{}",
+        String::from_utf8_lossy(body)
+    );
+    let error: Value = serde_json::from_slice(body).unwrap();
+    assert_eq!(error["error"], "rate_limited");
+    assert!(error["message"].is_string());
+    let wait: u64 = headers[header::RETRY_AFTER]
+        .to_str()
+        .unwrap()
+        .parse()
+        .unwrap();
+    assert!((1..=most).contains(&wait), "Retry-After: {wait}");
+}
+
+/// Reading never meets the image proxy's per-account budget: a Pictures
+/// grid's page of new pictures (each tile asks for its low-resolution copy,
+/// then its sharp one) costs one fetch a tile, and pictures already seen
+/// cost nothing. A script fetching new pictures without end is refused
+/// (429, `Retry-After`) while kept ones are still served, and other
+/// accounts have their own budget.
+#[sqlx::test(migrator = "lumen_store::MIGRATOR")]
+async fn image_proxy_fetches_are_limited_per_account(pool: sqlx::PgPool) {
+    use lumen_api::limits::IMAGE_FETCHES;
+
+    let (e, dir) = env_cached(pool, "image-budget").await;
+    let origin = MockServer::start().await;
+    Mock::given(path_regex(r"^/tile[0-9]+\.jpg$"))
+        .respond_with(ResponseTemplate::new(200).set_body_raw(jpeg(400, 300), "image/jpeg"))
+        .mount(&origin)
+        .await;
+    Mock::given(path_regex(r"^/p[0-9a-z]+\.png$"))
+        .respond_with(
+            ResponseTemplate::new(200).set_body_raw(b"\x89PNG\r\n\x1a\nfake".to_vec(), "image/png"),
+        )
+        .mount(&origin)
+        .await;
+    let thumb =
+        |name: &str, w: u32| format!("/api/v1/proxy/image?url={}/{name}&w={w}", origin.uri());
+    let original = |name: &str| format!("/api/v1/proxy/image?url={}/{name}", origin.uri());
+
+    const TILES: usize = 50;
+    for i in 0..TILES {
+        for w in [160, 480] {
+            let (status, _, _) = e.send("GET", &thumb(&format!("tile{i}.jpg"), w)).await;
+            assert_eq!(status, StatusCode::OK, "tile {i} at {w}");
+        }
+    }
+    // Scrolling back: a hundred thumbnails from the cache.
+    for i in 0..100 {
+        let (status, _, _) = e
+            .send("GET", &thumb(&format!("tile{}.jpg", i % TILES), 160))
+            .await;
+        assert_eq!(status, StatusCode::OK);
+    }
+    // The grid cost one fetch a tile: the rest of the budget is left.
+    for i in TILES..IMAGE_FETCHES as usize {
+        let (status, _, _) = e.send("GET", &original(&format!("p{i}.png"))).await;
+        assert_eq!(status, StatusCode::OK, "picture {i}");
+    }
+
+    let (status, headers, body) = e.send("GET", &original("pnew.png")).await;
+    assert_limited(status, &headers, &body, 60);
+    let (status, headers, body) = e.send("GET", &thumb("tile999.jpg", 160)).await;
+    assert_limited(status, &headers, &body, 60);
+    // Kept pictures are still served.
+    let (status, _, _) = e.send("GET", &original("p60.png")).await;
+    assert_eq!(status, StatusCode::OK);
+    let (status, _, _) = e.send("GET", &thumb("tile7.jpg", 480)).await;
+    assert_eq!(status, StatusCode::OK);
+    // Another account has its own budget.
+    let other = e.another_account().await;
+    let (status, _, _) = e.send_as(&other, "GET", &original("pnew.png")).await;
+    assert_eq!(status, StatusCode::OK);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Full texts and transcripts the server fetches share a per-account
+/// limit; a full text already stored is served without counting.
+#[sqlx::test(migrator = "lumen_store::MIGRATOR")]
+async fn full_text_and_transcript_fetches_are_limited(pool: sqlx::PgPool) {
+    use lumen_api::limits::READER_FETCHES;
+
+    let e = env(pool).await;
+    let origin = MockServer::start().await;
+    let para = "Reading feeds keeps you in charge of what you follow and when. ";
+    Mock::given(path("/post"))
+        .respond_with(ResponseTemplate::new(200).set_body_raw(
+            format!(
+                "<html><body><article><p>{}</p><p>{}</p></article></body></html>",
+                para.repeat(4),
+                para.repeat(3)
+            ),
+            "text/html",
+        ))
+        .mount(&origin)
+        .await;
+    Mock::given(path("/t.vtt"))
+        .respond_with(ResponseTemplate::new(200).set_body_raw(
+            "WEBVTT\n\n00:00:01.000 --> 00:00:03.000\nWelcome.\n",
+            "text/vtt",
+        ))
+        .mount(&origin)
+        .await;
+    let stored = e.entry(&format!("{}/post", origin.uri()), json!([])).await;
+    let episode = e
+        .entry(
+            "https://pod.example/1",
+            json!([{"url": format!("{}/t.vtt", origin.uri()), "rel": "transcript"}]),
+        )
+        .await;
+
+    let (status, _, _) = e
+        .send("POST", &format!("/api/v1/entries/{stored}/fulltext"))
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    for _ in 1..READER_FETCHES {
+        let (status, _, body) = e
+            .send("GET", &format!("/api/v1/entries/{episode}/transcript"))
+            .await;
+        assert_eq!(status, StatusCode::OK, "{}", String::from_utf8_lossy(&body));
+    }
+    let (status, headers, body) = e
+        .send("GET", &format!("/api/v1/entries/{episode}/transcript"))
+        .await;
+    assert_limited(status, &headers, &body, 60);
+    let fresh = e
+        .entry(&format!("{}/post?again", origin.uri()), json!([]))
+        .await;
+    let (status, headers, body) = e
+        .send("POST", &format!("/api/v1/entries/{fresh}/fulltext"))
+        .await;
+    assert_limited(status, &headers, &body, 60);
+    // Stored: no fetch, no count.
+    let (status, _, _) = e
+        .send("POST", &format!("/api/v1/entries/{stored}/fulltext"))
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    let other = e.another_account().await;
+    let (status, _, _) = e
+        .send_as(
+            &other,
+            "GET",
+            &format!("/api/v1/entries/{episode}/transcript"),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK);
 }

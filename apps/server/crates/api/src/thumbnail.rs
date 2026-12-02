@@ -19,6 +19,12 @@
 //! never gets here: the proxy refuses it before anything is decoded.
 //! Identical thumbnail requests at once share one fetch and resize, and
 //! only a few originals are held in memory at once.
+//!
+//! A loader for an account ([`ImageLoader::for_account`], the proxy's) is
+//! held to that account's limits ([`ImageLimits`]): fetches from images'
+//! hosts come out of a per-minute budget, and only a few large originals
+//! download at once. The refresher's warming is the server's own work and
+//! isn't counted.
 
 use std::{
     collections::HashMap,
@@ -45,7 +51,10 @@ use image::{
 use lumen_core::{FetchError, Fetcher};
 use tokio::sync::Semaphore;
 
-use crate::image_cache::{ImageCache, variant_key};
+use crate::{
+    image_cache::{ImageCache, variant_key},
+    limits::{ImageLimits, Slot},
+};
 
 /// The widths thumbnails are made at, in pixels; others are rounded up to
 /// the next one (and down to the largest). Up to [`MAX_GRID_WIDTH`] for
@@ -633,6 +642,12 @@ pub enum LoadError {
     NotAnImage,
     /// Too large to make a thumbnail of, and to pass on.
     TooLarge,
+    /// The account's budget of fetches ([`crate::limits::IMAGE_FETCHES`])
+    /// is spent: try again after this long.
+    Limited(Duration),
+    /// The account is downloading as many large originals as it may
+    /// ([`crate::limits::BIG_IMAGES_PER_ACCOUNT`]): try again shortly.
+    Busy,
 }
 
 type Loaded = Result<(String, Bytes), LoadError>;
@@ -768,6 +783,11 @@ pub struct ImageLoader {
     big_downloads: Arc<Mutex<std::collections::HashSet<String>>>,
     /// Thumbnails being made.
     flights: Arc<Flights>,
+    /// Per-account limits, shared by every clone.
+    limits: Arc<ImageLimits>,
+    /// The account the loads are for ([`Self::for_account`]); none for the
+    /// server's own work (warming).
+    account: Option<i64>,
 }
 
 impl ImageLoader {
@@ -784,6 +804,42 @@ impl ImageLoader {
             detached: Arc::default(),
             big_downloads: Arc::default(),
             flights: Arc::default(),
+            limits: Arc::default(),
+            account: None,
+        }
+    }
+
+    /// This loader for `account`'s requests: held to its limits.
+    #[must_use]
+    pub fn for_account(&self, account: i64) -> Self {
+        Self {
+            account: Some(account),
+            ..self.clone()
+        }
+    }
+
+    /// Counts a fetch from an image's host against the account's budget.
+    fn charge(&self) -> Result<(), LoadError> {
+        match self.account {
+            Some(id) => self.limits.take_fetch(id).map_err(LoadError::Limited),
+            None => Ok(()),
+        }
+    }
+
+    /// A large original download for the account, unless it has as many
+    /// under way as it may ([`LoadError::Busy`]); the fetch counted for
+    /// finding out it is large is taken back then, so asking again while
+    /// the others download costs nothing.
+    fn begin_big(&self) -> Result<Option<Slot>, LoadError> {
+        let Some(id) = self.account else {
+            return Ok(None);
+        };
+        match self.limits.begin_big(id) {
+            Some(slot) => Ok(Some(slot)),
+            None => {
+                self.limits.give_back_fetch(id);
+                Err(LoadError::Busy)
+            }
         }
     }
 
@@ -803,6 +859,7 @@ impl ImageLoader {
         if let Some(hit) = self.cache.get(url).await {
             return Ok(hit);
         }
+        self.charge()?;
         let (content_type, body) = {
             let _original = self.originals.acquire().await;
             self.fetch(url, MAX_IMAGE_BYTES, FETCH_TIMEOUT).await?
@@ -817,6 +874,7 @@ impl ImageLoader {
     pub async fn download(&self, url: &str) -> Result<(String, Bytes), LoadError> {
         match self.original(url).await {
             Err(LoadError::Fetch(FetchError::TooLarge { .. })) => {
+                let _mine = self.begin_big()?;
                 let _big = self.big.acquire().await;
                 self.fetch(url, MAX_DOWNLOAD_BYTES, BIG_FETCH_TIMEOUT).await
             }
@@ -865,6 +923,13 @@ impl ImageLoader {
         let mut step = wait;
         loop {
             match tokio::time::timeout(step, &mut job).await {
+                // The account's other large originals are still downloading:
+                // answered as one being made, as late as one would be, so
+                // clients ask again at the usual pace.
+                Ok(Ok(Err(LoadError::Busy))) => {
+                    tokio::time::sleep_until(started + wait).await;
+                    return Ready::Pending;
+                }
                 // The work panicked: asking again starts it over.
                 Ok(joined) => return joined.map_or(Ready::Pending, Ready::Done),
                 Err(_) if started.elapsed() < wait || !big() => step = Duration::from_millis(100),
@@ -936,12 +1001,13 @@ impl ImageLoader {
     /// fetched for copies isn't kept: the copies are what is asked for
     /// again); larger than [`MAX_IMAGE_BYTES`], a few at a time.
     async fn original_for_copies(&self, url: &str) -> Loaded {
-        let fetched = match self.cache.get(url).await {
-            Some(hit) => Ok(hit),
-            None => self.fetch(url, MAX_IMAGE_BYTES, FETCH_TIMEOUT).await,
-        };
-        match fetched {
+        if let Some(hit) = self.cache.get(url).await {
+            return Ok(hit);
+        }
+        self.charge()?;
+        match self.fetch(url, MAX_IMAGE_BYTES, FETCH_TIMEOUT).await {
             Err(LoadError::Fetch(FetchError::TooLarge { .. })) => {
+                let _mine = self.begin_big()?;
                 let _downloading = BigDownload::start(&self.big_downloads, url);
                 let _big = self.big.acquire().await;
                 self.fetch(url, MAX_THUMB_SOURCE_BYTES, BIG_FETCH_TIMEOUT)
@@ -1027,7 +1093,11 @@ impl ImageLoader {
         let mut works = Vec::new();
         for (i, w) in widths.into_iter().enumerate() {
             let key = variant_key(url, w);
-            let me = self.clone();
+            // Work no one asked for yet: not the account's.
+            let me = Self {
+                account: None,
+                ..self.clone()
+            };
             let rest = rest.clone();
             let url = url.to_owned();
             let work_key = key.clone();
@@ -1780,6 +1850,77 @@ mod tests {
         }
         assert_eq!(loader.detached.load(Ordering::Relaxed), 0);
         assert!(loader.big_downloads.lock().unwrap().is_empty());
+    }
+
+    /// One account downloads at most two large originals at once: a third
+    /// is answered "pending" without starting, while another account's
+    /// goes ahead; once the first two are done, it is made.
+    #[tokio::test]
+    async fn an_account_downloads_few_large_originals_at_once() {
+        use lumen_core::{FetchSettings, Guard, PrivateNetworks};
+        use wiremock::{Mock, MockServer, ResponseTemplate, matchers::path_regex};
+
+        use crate::limits::BIG_IMAGES_PER_ACCOUNT;
+
+        let origin = MockServer::start().await;
+        let big = [photo(800, 600), vec![0u8; MAX_IMAGE_BYTES + 1024]].concat();
+        // The first two answer slowly, so they are still downloading when
+        // the third is asked for.
+        for (re, delay) in [(r"^/big[01]\.jpg$", 1500), (r"^/big2\.jpg$", 500)] {
+            Mock::given(path_regex(re))
+                .respond_with(
+                    ResponseTemplate::new(200)
+                        .insert_header("content-type", "image/jpeg")
+                        .set_body_bytes(big.clone())
+                        .set_delay(Duration::from_millis(delay)),
+                )
+                .mount(&origin)
+                .await;
+        }
+        let guard = Guard::new(PrivateNetworks::Block, ["127.0.0.1"]);
+        let fetcher = Fetcher::new(&FetchSettings::default(), guard).unwrap();
+        let loader = ImageLoader::new(ImageCache::new(None), fetcher);
+        let (mine, theirs) = (loader.for_account(1), loader.for_account(2));
+        let wait = Duration::from_millis(100);
+        let url = |i: usize| format!("{}/big{i}.jpg", origin.uri());
+        let downloading = |u: &str| loader.big_downloads.lock().unwrap().contains(u);
+
+        assert_eq!(BIG_IMAGES_PER_ACCOUNT, 2);
+        let (zero, one) = (url(0), url(1));
+        let (first, second) = tokio::join!(
+            mine.thumbnail_within(&zero, 320, wait),
+            mine.thumbnail_within(&one, 320, wait)
+        );
+        assert!(matches!((first, second), (Ready::Pending, Ready::Pending)));
+        assert!(downloading(&zero) && downloading(&one));
+
+        let third = url(2);
+        let asked = tokio::time::Instant::now();
+        assert!(matches!(
+            mine.thumbnail_within(&third, 320, wait).await,
+            Ready::Pending
+        ));
+        assert!(
+            asked.elapsed() >= wait,
+            "answered no sooner than one being made"
+        );
+        assert!(!downloading(&third), "not started for this account");
+        // Another account's goes ahead.
+        assert!(matches!(
+            theirs.thumbnail_within(&third, 320, wait).await,
+            Ready::Pending
+        ));
+        assert!(downloading(&third));
+
+        let mut made = None;
+        for _ in 0..100 {
+            if let Ready::Done(loaded) = mine.thumbnail_within(&third, 320, wait).await {
+                made = Some(loaded);
+                break;
+            }
+        }
+        let (_, body) = made.expect("made in time").unwrap();
+        assert_eq!(image::load_from_memory(&body).unwrap().width(), 320);
     }
 
     #[test]

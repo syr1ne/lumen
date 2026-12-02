@@ -1,5 +1,7 @@
 //! In-memory rate limits for sign-in, sign-up, data exports and the fetches
-//! people can start (previews, OPML downloads).
+//! people can start (previews, OPML downloads, full texts, transcripts, the
+//! image proxy's), and caps on what one account may have under way at once
+//! (large image downloads).
 //!
 //! Counts live in this process. With several replicas each keeps its own
 //! counts, which loosens the limit by the replica count; that is acceptable
@@ -7,7 +9,7 @@
 
 use std::{
     collections::HashMap,
-    sync::Mutex,
+    sync::{Arc, Mutex, PoisonError},
     time::{Duration, Instant},
 };
 
@@ -47,6 +49,24 @@ const RULE_PREVIEW_WINDOW: Duration = Duration::from_secs(60);
 /// every push service the account's browsers use).
 const PUSH_TESTS: u32 = 5;
 const PUSH_TEST_WINDOW: Duration = Duration::from_secs(60);
+/// Full texts and transcripts fetched per account in the window: each
+/// fetches a page the entry links to (a full text already stored costs
+/// nothing). One a second is far more than anyone reads.
+pub const READER_FETCHES: u32 = 60;
+const READER_FETCH_WINDOW: Duration = Duration::from_secs(60);
+/// Pictures the image proxy fetches from their hosts per account in the
+/// window. Pictures in the cache, copies already under way (another tile's,
+/// a pending one asked again) and copies made from kept ones cost nothing,
+/// and one download makes a grid tile's low-resolution and sharp copies: a
+/// page of 50 new pictures costs about 50, one seen before nothing. Ten new
+/// pictures a second for a minute is more than scrolling the Pictures view
+/// asks; a script using the server to crawl images stops here.
+pub const IMAGE_FETCHES: u32 = 600;
+const IMAGE_FETCH_WINDOW: Duration = Duration::from_secs(60);
+/// Originals larger than the proxy's usual limit (up to 256 MB for a
+/// thumbnail, 64 MB for Download) one account downloads at once. The server
+/// downloads three at a time, so one account never holds them all.
+pub const BIG_IMAGES_PER_ACCOUNT: usize = 2;
 /// Most keys remembered; past this the oldest are dropped.
 const MAX_TRACKED: usize = 50_000;
 
@@ -85,16 +105,19 @@ impl Counter {
 
     /// Checks every key against its limit and, when none is over, counts
     /// this attempt against all of them, atomically, so parallel requests
-    /// can't squeeze in extra tries. Returns false when limited.
-    fn try_take(&self, keys: &[(String, u32)]) -> bool {
+    /// can't squeeze in extra tries. When limited, how long until every key
+    /// over its limit starts a new window.
+    fn try_take(&self, keys: &[(String, u32)]) -> Result<(), Duration> {
         let mut counts = self.counts.lock().expect("not poisoned");
         let window = self.window;
         counts.retain(|_, (_, at)| at.elapsed() < window);
-        if keys
+        let wait = keys
             .iter()
-            .any(|(k, limit)| counts.get(k).is_some_and(|(n, _)| n >= limit))
-        {
-            return false;
+            .filter_map(|(k, limit)| counts.get(k).filter(|(n, _)| n >= limit))
+            .map(|(_, at)| window.saturating_sub(at.elapsed()))
+            .max();
+        if let Some(wait) = wait {
+            return Err(wait);
         }
         if counts.len() + keys.len() > MAX_TRACKED {
             let mut by_age: Vec<(String, Instant)> =
@@ -109,7 +132,7 @@ impl Counter {
             let entry = counts.entry(k.clone()).or_insert((0, now));
             entry.0 += 1;
         }
-        true
+        Ok(())
     }
 
     fn forget(&self, keys: &[String]) {
@@ -127,6 +150,54 @@ impl Counter {
     }
 }
 
+/// How many of something each account has under way at once.
+#[derive(Debug, Default)]
+struct InUse(Mutex<HashMap<i64, usize>>);
+
+impl InUse {
+    fn lock(&self) -> std::sync::MutexGuard<'_, HashMap<i64, usize>> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// One more for `user`, unless they have `limit` under way already.
+    fn begin(self: &Arc<Self>, user: i64, limit: usize) -> Option<Slot> {
+        let mut map = self.lock();
+        let n = map.entry(user).or_insert(0);
+        if *n >= limit {
+            return None;
+        }
+        *n += 1;
+        Some(Slot {
+            owner: self.clone(),
+            user,
+        })
+    }
+
+    #[cfg(test)]
+    fn count(&self, user: i64) -> usize {
+        self.lock().get(&user).copied().unwrap_or(0)
+    }
+}
+
+/// One thing under way for an account; dropping it ends it.
+#[derive(Debug)]
+pub struct Slot {
+    owner: Arc<InUse>,
+    user: i64,
+}
+
+impl Drop for Slot {
+    fn drop(&mut self) {
+        let mut map = self.owner.lock();
+        if let Some(n) = map.get_mut(&self.user) {
+            *n = n.saturating_sub(1);
+            if *n == 0 {
+                map.remove(&self.user);
+            }
+        }
+    }
+}
+
 #[derive(Debug)]
 pub struct RateLimits {
     login: Counter,
@@ -135,6 +206,7 @@ pub struct RateLimits {
     rule_preview: Counter,
     fetch: Counter,
     push_test: Counter,
+    reader_fetch: Counter,
 }
 
 impl Default for RateLimits {
@@ -146,7 +218,50 @@ impl Default for RateLimits {
             rule_preview: Counter::new(RULE_PREVIEW_WINDOW),
             fetch: Counter::new(FETCH_WINDOW),
             push_test: Counter::new(PUSH_TEST_WINDOW),
+            reader_fetch: Counter::new(READER_FETCH_WINDOW),
         }
+    }
+}
+
+/// The image proxy's per-account limits ([`IMAGE_FETCHES`],
+/// [`BIG_IMAGES_PER_ACCOUNT`]). The image loader holds them, so every
+/// clone of it shares them.
+#[derive(Debug)]
+pub struct ImageLimits {
+    fetches: Counter,
+    big: Arc<InUse>,
+}
+
+impl Default for ImageLimits {
+    fn default() -> Self {
+        Self {
+            fetches: Counter::new(IMAGE_FETCH_WINDOW),
+            big: Arc::default(),
+        }
+    }
+}
+
+impl ImageLimits {
+    fn fetch_key(user_id: i64) -> String {
+        key("image", &user_id.to_string())
+    }
+
+    /// Counts a fetch from an image's host for `user_id`; when their
+    /// budget is spent, how long until it is renewed.
+    pub fn take_fetch(&self, user_id: i64) -> Result<(), Duration> {
+        self.fetches
+            .try_take(&[(Self::fetch_key(user_id), IMAGE_FETCHES)])
+    }
+
+    /// Takes back a fetch counted for work that didn't go ahead.
+    pub fn give_back_fetch(&self, user_id: i64) {
+        self.fetches.give_back(&Self::fetch_key(user_id));
+    }
+
+    /// A large original download for `user_id`, unless they have
+    /// [`BIG_IMAGES_PER_ACCOUNT`] under way already.
+    pub fn begin_big(&self, user_id: i64) -> Option<Slot> {
+        self.big.begin(user_id, BIG_IMAGES_PER_ACCOUNT)
     }
 }
 
@@ -233,7 +348,7 @@ impl RateLimits {
     ) -> Result<LoginAttempt<'_>, ApiError> {
         let mut keys = wide.clone();
         keys.push((narrow_key.clone(), LOGIN_FAILURES));
-        if !self.login.try_take(&keys) {
+        if self.login.try_take(&keys).is_err() {
             return Err(ApiError::too_many(refusal));
         }
         Ok(LoginAttempt {
@@ -244,7 +359,11 @@ impl RateLimits {
     }
 
     pub fn take_signup(&self, addr: &str) -> Result<(), ApiError> {
-        if self.signup.try_take(&[(key("addr", addr), SIGNUPS)]) {
+        if self
+            .signup
+            .try_take(&[(key("addr", addr), SIGNUPS)])
+            .is_ok()
+        {
             Ok(())
         } else {
             Err(ApiError::too_many(
@@ -256,7 +375,7 @@ impl RateLimits {
 
 impl RateLimits {
     /// Counts one use of `counter` by `user_id`, or answers 429 with
-    /// `message`.
+    /// `message` and when to try again.
     fn take_per_user(
         counter: &Counter,
         kind: &str,
@@ -264,11 +383,20 @@ impl RateLimits {
         limit: u32,
         message: &'static str,
     ) -> Result<(), ApiError> {
-        if counter.try_take(&[(key(kind, &user_id.to_string()), limit)]) {
-            Ok(())
-        } else {
-            Err(ApiError::too_many(message))
-        }
+        counter
+            .try_take(&[(key(kind, &user_id.to_string()), limit)])
+            .map_err(|wait| ApiError::too_many(message).retry_after(wait))
+    }
+
+    /// Counts a full text or transcript `user_id` has the server fetch.
+    pub fn take_reader_fetch(&self, user_id: i64) -> Result<(), ApiError> {
+        Self::take_per_user(
+            &self.reader_fetch,
+            "reader_fetch",
+            user_id,
+            READER_FETCHES,
+            "too many full texts and transcripts fetched; try again in a minute",
+        )
     }
 
     /// Counts a fetch the user asked for (a feed or page preview, an OPML
@@ -517,5 +645,67 @@ mod tests {
         }
         assert!(limits.take_signup("1.1.1.1").is_err());
         assert!(limits.take_signup("2.2.2.2").is_ok());
+    }
+
+    #[test]
+    fn per_account_refusals_say_when_to_try_again() {
+        let limits = RateLimits::default();
+        for _ in 0..PUSH_TESTS {
+            limits.take_push_test(5).unwrap();
+        }
+        let refused = limits.take_push_test(5).unwrap_err();
+        assert_eq!(refused.status(), axum::http::StatusCode::TOO_MANY_REQUESTS);
+        let resp = axum::response::IntoResponse::into_response(refused);
+        let secs: u64 = resp.headers()[axum::http::header::RETRY_AFTER]
+            .to_str()
+            .unwrap()
+            .parse()
+            .unwrap();
+        assert!((1..=PUSH_TEST_WINDOW.as_secs()).contains(&secs), "{secs}");
+    }
+
+    #[test]
+    fn reader_fetch_limit_per_account() {
+        let limits = RateLimits::default();
+        for _ in 0..READER_FETCHES {
+            limits.take_reader_fetch(1).unwrap();
+        }
+        assert!(limits.take_reader_fetch(1).is_err());
+        assert!(limits.take_reader_fetch(2).is_ok());
+    }
+
+    #[test]
+    fn image_fetch_budget_per_account() {
+        let limits = ImageLimits::default();
+        for _ in 0..IMAGE_FETCHES {
+            limits.take_fetch(1).unwrap();
+        }
+        let wait = limits.take_fetch(1).unwrap_err();
+        assert!(wait <= IMAGE_FETCH_WINDOW);
+        assert!(limits.take_fetch(2).is_ok());
+        // A fetch that didn't go ahead is taken back.
+        limits.give_back_fetch(1);
+        assert!(limits.take_fetch(1).is_ok());
+        assert!(limits.take_fetch(1).is_err());
+    }
+
+    #[test]
+    fn large_image_downloads_per_account() {
+        let limits = ImageLimits::default();
+        let held: Vec<Slot> = (0..BIG_IMAGES_PER_ACCOUNT)
+            .map(|_| limits.begin_big(1).unwrap())
+            .collect();
+        assert!(limits.begin_big(1).is_none());
+        // Another account isn't held up.
+        let other = limits.begin_big(2).unwrap();
+        drop(held);
+        assert_eq!(limits.big.count(1), 0);
+        assert!(limits.begin_big(1).is_some());
+        drop(other);
+        assert_eq!(limits.big.count(2), 0);
+        assert!(
+            limits.big.lock().is_empty(),
+            "nothing kept for idle accounts"
+        );
     }
 }

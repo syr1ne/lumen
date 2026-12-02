@@ -108,6 +108,14 @@ One Cargo workspace, five crates, layered so each knows only the ones below:
   (`token`, migration 0009): named bearer tokens with full access, shown
   once, revoked in the device list. `GET /account/export` returns one JSON
   file with everything the account holds (OPML inside), 5 per hour.
+- **Per-account limits** (`lumen-api::limits`, in memory) stop one account
+  from monopolising what the server shares, well above what reading asks:
+  full texts and transcripts the server fetches, 60 a minute (a full text
+  already stored is free); pictures the image proxy fetches from their
+  hosts, 600 a minute (cache hits, copies already being made and copies
+  made from kept ones are free, so a Pictures page of 50 new pictures costs
+  50); and two originals over 12 MB downloading at once (three
+  server-wide). A refusal is a 429 `rate_limited` with `Retry-After`.
 - **Admin** (`/api/v1/admin/…`, `Admin` extractor): the user list (search,
   counts), make/remove admin, disable (ends the sessions), reset password
   (server-made, shown once), delete. Admin actions are logged with ids
@@ -214,7 +222,10 @@ and hands them back to the queue (unlocked, the attempt not counted).
   copies (the asked-for one answers first); narrower copies come from wider
   cached ones. A large original still downloading after 1.5 s answers a
   1×1 "pending" PNG (`x-lumen-pending`, `no-store`) that the client retries,
-  so slow pictures don't hold the browser's six connections. Grid tiles
+  so slow pictures don't hold the browser's six connections; so does one
+  whose account already has two large originals downloading (it starts
+  once one has finished). A thumbnail over the account's per-minute
+  budget is a 429, and the client loads the picture the usual way. Grid tiles
   show the 160 pixel copy first, then the sharp one. The web
   client loads grid tiles, cards and list thumbnails this way by default
   (the desktop app through the shell's `lumen-image:` scheme).

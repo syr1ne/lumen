@@ -30,6 +30,9 @@ pub const MAX_IMAGE_URL: usize = 8 * 1024;
 /// Pages larger than this aren't read for full text.
 const MAX_PAGE_BYTES: usize = 5 * 1024 * 1024;
 const FETCH_TIMEOUT: Duration = Duration::from_secs(20);
+/// What a download refused while the account's other large originals
+/// download is told to wait.
+const BUSY_RETRY: Duration = Duration::from_secs(10);
 
 fn fetch_error(e: &FetchError) -> ApiError {
     ApiError::new(
@@ -41,12 +44,15 @@ fn fetch_error(e: &FetchError) -> ApiError {
 
 /// Fetch the original page of an entry and keep its article text. The result
 /// is stored on the (shared) entry, so it is fetched once for everyone.
+/// Fetches count against a per-account limit shared with transcripts (one
+/// already stored doesn't).
 #[utoipa::path(post, path = "/api/v1/entries/{id}/fulltext", tag = "entries",
     params(("id" = i64, Path)),
     responses(
         (status = 200, body = Entry),
         (status = 404, body = ErrorBody),
-        (status = 422, body = ErrorBody, description = "No link, the page couldn't be fetched, or no article was found")))]
+        (status = 422, body = ErrorBody, description = "No link, the page couldn't be fetched, or no article was found"),
+        (status = 429, body = ErrorBody, description = "Too many fetched this minute; `Retry-After` says when to try again")))]
 pub async fn full_text(
     State(s): State<AppState>,
     me: CurrentUser,
@@ -66,6 +72,7 @@ pub async fn full_text(
             "this entry has no link",
         )
     })?;
+    s.limits.take_reader_fetch(me.id)?;
     let article = fulltext::fetch_article(&s.fetcher, &url, MAX_PAGE_BYTES, FETCH_TIMEOUT)
         .await
         .map_err(|e| fetch_error(&e))?
@@ -120,12 +127,14 @@ impl From<transcript::Transcript> for Transcript {
 }
 
 /// The transcript an episode links to (`<podcast:transcript>`), parsed.
+/// Each one fetched counts against the full-text limit.
 #[utoipa::path(get, path = "/api/v1/entries/{id}/transcript", tag = "entries",
     params(("id" = i64, Path)),
     responses(
         (status = 200, body = Transcript),
         (status = 404, body = ErrorBody, description = "No such entry, or it has no transcript"),
-        (status = 422, body = ErrorBody)))]
+        (status = 422, body = ErrorBody),
+        (status = 429, body = ErrorBody, description = "Too many fetched this minute; `Retry-After` says when to try again")))]
 pub async fn transcript(
     State(s): State<AppState>,
     me: CurrentUser,
@@ -145,6 +154,7 @@ pub async fn transcript(
                 "this episode has no transcript",
             )
         })?;
+    s.limits.take_reader_fetch(me.id)?;
     let file = s
         .fetcher
         .get(
@@ -262,14 +272,20 @@ fn percent_decode(s: &str) -> String {
 /// `no-store` while it goes on being made (ask again shortly). With
 /// `download`, the original comes as a file to save (the lightbox's
 /// download button), up to 64 MB.
+///
+/// Per account, pictures fetched from their hosts are limited to a
+/// generous number a minute (those in the cache, and copies already being
+/// made, don't count), and only two originals over 12 MB download at once:
+/// a thumbnail of a third answers "pending" until one has finished.
 #[utoipa::path(get, path = "/api/v1/proxy/image", tag = "entries", params(ImageQuery),
     responses(
         (status = 200, description = "The image", content_type = "image/*"),
         (status = 415, body = ErrorBody, description = "Not a raster image"),
-        (status = 422, body = ErrorBody)))]
+        (status = 422, body = ErrorBody),
+        (status = 429, body = ErrorBody, description = "Too many pictures fetched this minute, or (`download`) too many large ones downloading; `Retry-After` says when to try again")))]
 pub async fn image(
     State(s): State<AppState>,
-    _: CurrentUser,
+    me: CurrentUser,
     Query(q): Query<ImageQuery>,
 ) -> ApiResult<Response> {
     if q.url.len() > MAX_IMAGE_URL {
@@ -283,17 +299,17 @@ pub async fn image(
         ));
     }
     let width = q.w.filter(|&w| w > 0 && !q.download);
+    let images = s.images.for_account(me.id);
     let loaded = match width {
-        Some(w) => match s
-            .images
+        Some(w) => match images
             .thumbnail_within(parsed.as_str(), w, ANSWER_WITHIN)
             .await
         {
             Ready::Done(loaded) => loaded,
             Ready::Pending => return Ok(pending_image()),
         },
-        None if q.download => s.images.download(parsed.as_str()).await,
-        None => s.images.original(parsed.as_str()).await,
+        None if q.download => images.download(parsed.as_str()).await,
+        None => images.original(parsed.as_str()).await,
     };
     let not_an_image = || {
         ApiError::new(
@@ -310,6 +326,14 @@ pub async fn image(
             "too_large",
             "that image is too large to make a thumbnail of",
         ),
+        LoadError::Limited(wait) => {
+            ApiError::too_many("too many pictures loaded through the server; try again in a minute")
+                .retry_after(wait)
+        }
+        LoadError::Busy => ApiError::too_many(
+            "large pictures are already downloading for you; try again when one has finished",
+        )
+        .retry_after(BUSY_RETRY),
     })?;
     // Checked again here: a cache file written by an older version may
     // carry the host's own spelling.

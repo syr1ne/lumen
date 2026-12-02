@@ -628,6 +628,8 @@ export interface paths {
         /**
          * Fetch the original page of an entry and keep its article text. The result
          *     is stored on the (shared) entry, so it is fetched once for everyone.
+         *     Fetches count against a per-account limit shared with transcripts (one
+         *     already stored doesn't).
          */
         post: operations["full_text"];
         delete?: never;
@@ -697,7 +699,10 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** The transcript an episode links to (`<podcast:transcript>`), parsed. */
+        /**
+         * The transcript an episode links to (`<podcast:transcript>`), parsed.
+         *     Each one fetched counts against the full-text limit.
+         */
         get: operations["transcript"];
         put?: never;
         post?: never;
@@ -1008,6 +1013,10 @@ export interface paths {
          *     `no-store` while it goes on being made (ask again shortly). With
          *     `download`, the original comes as a file to save (the lightbox's
          *     download button), up to 64 MB.
+         * @description Per account, pictures fetched from their hosts are limited to a
+         *     generous number a minute (those in the cache, and copies already being
+         *     made, don't count), and only two originals over 12 MB download at once:
+         *     a thumbnail of a third answers "pending" until one has finished.
          */
         get: operations["image"];
         put?: never;
@@ -4635,6 +4644,15 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorBody"];
                 };
             };
+            /** @description Too many fetched this minute; `Retry-After` says when to try again */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
         };
     };
     entry_highlights: {
@@ -4806,6 +4824,15 @@ export interface operations {
                 };
             };
             422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Too many fetched this minute; `Retry-After` says when to try again */
+            429: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -5416,6 +5443,15 @@ export interface operations {
                 };
             };
             422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Too many pictures fetched this minute, or (`download`) too many large ones downloading; `Retry-After` says when to try again */
+            429: {
                 headers: {
                     [name: string]: unknown;
                 };
