@@ -16,7 +16,7 @@ import { errorText } from "../../lib/errors";
 import { textParagraph } from "../../lib/html";
 import { inlineStyles, markReadOnOpen } from "../../lib/prefs";
 import { prepareHtml } from "../media/article";
-import { columnWidthOf } from "../media/media";
+import { readingColumnWidth } from "../media/media";
 import { EntryFlagButtons } from "../timeline/EntryActions";
 import { Article } from "./Article";
 import { focusOwnsKey } from "./extras";
@@ -39,13 +39,15 @@ export default function QuickLook(props: {
   }));
   const [scroller, setScroller] = createSignal<HTMLDivElement>();
   const [tocOpen, setTocOpen] = createSignal(false);
+  const hasPane = createMemo(() => scroller() !== undefined);
   const html = createMemo(() => {
     const e = query.data;
     if (!e) return "";
-    // Pictures as copies no narrower than the dialog (see Reader.tsx).
+    hasPane();
+    // Pictures as copies as wide as its column, measured in the dialog (see Reader.tsx).
     return prepareHtml(e.content_html ?? (e.summary ? textParagraph(e.summary) : ""), {
       inlineStyles: inlineStyles(),
-      columnWidth: untrack(() => columnWidthOf(scroller())),
+      columnWidth: untrack(() => readingColumnWidth(undefined, scroller())),
     });
   });
   const close = () => setQuickLook(undefined);

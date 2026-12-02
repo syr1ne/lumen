@@ -378,12 +378,43 @@ export function columnSrc(url: string, cssWidth: number): string {
 }
 
 /**
- * How wide a reading column is, in CSS pixels, for its pictures' copies:
- * the element's width once it is laid out, else the window's (a column is
- * never wider).
+ * The widest an article's column is by default (styles: `.article`'s
+ * `max-width`): the guess while there is nothing to measure, rather than
+ * the window (a 1920 px window would ask for copies three times too wide).
  */
-export function columnWidthOf(el: Element | undefined): number {
-  return el?.clientWidth || (typeof innerWidth === "number" && innerWidth > 0 ? innerWidth : MAX_THUMB_WIDTH);
+const READING_COLUMN_MAX = 720;
+
+/**
+ * How wide a reading column is, in CSS pixels, for its pictures' copies:
+ * the article's text (`body`) once it is laid out; before that (the first
+ * article, or one that wasn't loaded yet) a hidden copy of the article's
+ * frame measured in its scroll area (`pane`), so the reading width
+ * setting, padding and the phone layout count; else at most the default
+ * column.
+ */
+export function readingColumnWidth(body: Element | undefined, pane: Element | undefined): number {
+  if (body?.clientWidth) return body.clientWidth;
+  const probed = pane ? probeColumnWidth(pane) : 0;
+  if (probed) return probed;
+  const viewport = typeof innerWidth === "number" && innerWidth > 0 ? innerWidth : READING_COLUMN_MAX;
+  return Math.min(viewport, READING_COLUMN_MAX);
+}
+
+/** The text width of an article laid out in `pane` (0 where nothing is laid out). */
+function probeColumnWidth(pane: Element): number {
+  const article = document.createElement("article");
+  article.className = "article";
+  // In the flow, so it is as wide as the article would be; nothing shows.
+  article.style.cssText = "visibility:hidden;height:0;padding-block:0;overflow:hidden;animation:none";
+  article.setAttribute("aria-hidden", "true");
+  const main = article.appendChild(document.createElement("div"));
+  main.className = "article-main";
+  const text = main.appendChild(document.createElement("div"));
+  text.className = "article-body";
+  pane.append(article);
+  const width = text.clientWidth;
+  article.remove();
+  return width;
 }
 
 /**

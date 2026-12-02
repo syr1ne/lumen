@@ -39,12 +39,12 @@ import {
   bodyHasVideo,
   clock,
   columnSrc,
-  columnWidthOf,
   galleryTileWidth,
   hasTranscript,
   imageSrc,
   isDirectVideo,
   readerGallery,
+  readingColumnWidth,
   retryWithoutThumb,
   thumbnailOf,
   thumbSrc,
@@ -231,7 +231,7 @@ export function Article(props: ArticleProps) {
         entry={props.entry}
         bodyHtml={props.html}
         pictures={picturesEntry()}
-        columnWidth={() => columnWidthOf(body())}
+        columnWidth={() => readingColumnWidth(body(), props.scroller())}
       />
       <p class="article-byline label">
         <Show when={props.entry.author}>
@@ -569,7 +569,7 @@ export function EntryMedia(props: {
   );
   /** How wide each picture of the grid is: its copies are that wide, not originals. */
   const tileWidth = () =>
-    galleryTileWidth(gallery().length, props.columnWidth?.() ?? columnWidthOf(undefined));
+    galleryTileWidth(gallery().length, props.columnWidth?.() ?? readingColumnWidth(undefined, undefined));
   const video = () => (bodyHasVideo(props.bodyHtml) ? undefined : videoOf(props.entry));
   const audio = () => audioOf(props.entry);
   return (

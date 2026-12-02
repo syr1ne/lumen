@@ -25,6 +25,7 @@ import {
   proxiedSrc,
   proxyBase,
   readerGallery,
+  readingColumnWidth,
   retryWithoutThumb,
   serverYoutubeEmbed,
   snapWidth,
@@ -229,6 +230,38 @@ describe("pictures in the reading column (lu-x7j)", () => {
       expect(columnSrc(url, 720)).toBe(url);
     } finally {
       setThumbsViaServer(true);
+    }
+  });
+
+  it("measures the column before the article's text is laid out, never the window (lu-x7j follow-up)", () => {
+    const wide = Object.getOwnPropertyDescriptor(window, "innerWidth");
+    Object.defineProperty(window, "innerWidth", { value: 1920, configurable: true });
+    // jsdom lays nothing out: the article's text, measured where it would be, is 640 wide.
+    const width = vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockImplementation(function (
+      this: HTMLElement,
+    ) {
+      return this.classList.contains("article-body") ? 640 : 0;
+    });
+    try {
+      const pane = document.createElement("div");
+      document.body.append(pane);
+      // The pane is there, the article's text not yet: a hidden copy of its frame, then gone.
+      expect(readingColumnWidth(undefined, pane)).toBe(640);
+      expect(pane.childElementCount).toBe(0);
+      // Laid out: its own width.
+      const body = document.createElement("div");
+      body.className = "article-body";
+      expect(readingColumnWidth(body, pane)).toBe(640);
+      // Nothing to measure yet: the default column at most, not 1920.
+      width.mockReturnValue(0);
+      expect(readingColumnWidth(undefined, undefined)).toBe(720);
+      withRatio(1, () => {
+        expect(columnSrc(url, readingColumnWidth(undefined, pane))).toBe(copy(960));
+      });
+      pane.remove();
+    } finally {
+      width.mockRestore();
+      if (wide) Object.defineProperty(window, "innerWidth", wide);
     }
   });
 

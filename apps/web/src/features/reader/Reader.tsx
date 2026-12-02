@@ -30,7 +30,7 @@ import { provideCommand } from "../commands/handlers";
 import { AskAi } from "../layout/Chrome";
 import type { ReaderState } from "../layout/state";
 import { prepareHtml } from "../media/article";
-import { columnWidthOf } from "../media/media";
+import { readingColumnWidth } from "../media/media";
 import { takeOpenMode, WebsiteNotice } from "../rules/openMode";
 import { Article } from "./Article";
 import { copyMenu, openGallery, printArticle, shareEntry } from "./actions";
@@ -129,13 +129,18 @@ export function Reader(props: { state: ReaderState; step: (delta: number) => voi
   // text itself changes (not when the entry is starred or refetched):
   // embedded videos keep playing and selections survive. Its pictures load
   // as copies as wide as the column (measured, not tracked: a new width
-  // doesn't replace the text), not as originals of any size.
+  // doesn't replace the text), not as originals of any size. Before the
+  // article's text is there, the column is measured in the pane; once the
+  // pane itself appears, this runs again (copies come in a few widths, so
+  // the text is only replaced when the guess before was off).
+  const hasPane = createMemo(() => scroller() !== undefined);
   const html = createMemo(() => {
     const e = query.data;
     if (!e) return "";
+    hasPane();
     return prepareHtml(
       (showFull() ? e.content_full : null) ?? e.content_html ?? (e.summary ? textParagraph(e.summary) : ""),
-      { inlineStyles: inlineStyles(), columnWidth: untrack(() => columnWidthOf(body())) },
+      { inlineStyles: inlineStyles(), columnWidth: untrack(() => readingColumnWidth(body(), scroller())) },
     );
   });
   const loadFull = (id: number) => full.load(id);
