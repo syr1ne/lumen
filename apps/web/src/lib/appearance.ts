@@ -27,13 +27,13 @@ import {
 
 /** Accent presets, each with its light- and dark-theme shade. */
 export const ACCENTS = [
-  { id: "orange", light: "#c2410c", dark: "#fb923c" },
+  { id: "orange", light: "#c0400c", dark: "#fb923c" },
   { id: "blue", light: "#1d4ed8", dark: "#60a5fa" },
-  { id: "green", light: "#15803d", dark: "#4ade80" },
+  { id: "green", light: "#147c3b", dark: "#4ade80" },
   { id: "purple", light: "#7e22ce", dark: "#c084fc" },
   { id: "pink", light: "#be185d", dark: "#f472b6" },
   { id: "red", light: "#b91c1c", dark: "#f87171" },
-  { id: "yellow", light: "#a16207", dark: "#facc15" },
+  { id: "yellow", light: "#995d07", dark: "#facc15" },
   { id: "gray", light: "#52525b", dark: "#a1a1aa" },
 ] as const;
 /** Lumen's own accent (base.css). */

@@ -4,6 +4,7 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
+import { ACCENTS, DEFAULT_ACCENT } from "../lib/appearance";
 
 const css = readFileSync(join(__dirname, "base.css"), "utf8");
 
@@ -42,4 +43,15 @@ describe("colour contrast", () => {
       expect(failing).toEqual([]);
     });
   }
+
+  it("every accent preset reads at 4.5:1 as link text in its theme", () => {
+    const failing = [...ACCENTS, { id: "default", ...DEFAULT_ACCENT }].flatMap((a) =>
+      (["light", "dark"] as const).flatMap((theme) =>
+        BACKGROUNDS.filter((bg) => contrast(a[theme], themes[theme][bg] as string) < 4.5).map(
+          (bg) => `${a.id} (${theme}) on ${bg}`,
+        ),
+      ),
+    );
+    expect(failing).toEqual([]);
+  });
 });
