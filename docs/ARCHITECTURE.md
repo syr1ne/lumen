@@ -228,8 +228,11 @@ and hands them back to the queue (unlocked, the attempt not counted).
   the SSRF guard would still let its address be fetched (the policy can
   tighten: a second account, other allowed hosts); while private ranges are
   refused, its host's addresses are looked up again, at most once a minute
-  per host (not through `FETCH_PROXY`, which resolves names itself: then
-  only the address's IP literal is checked, as for a fetch).
+  per host, whether the name resolved or not, and checks arriving while a
+  lookup is under way wait for it (a grid of one host's pictures makes one
+  lookup). A name that no longer resolves is refused (it can't be told from
+  a private host's). Not through `FETCH_PROXY`, which resolves names
+  itself: then only the address's IP literal is checked, as for a fetch.
 - **Thumbnails** (`lumen-api::thumbnail`): `/proxy/image?w=` downscales
   JPEG, PNG and WebP pictures (pure Rust, the `image` crate) to one of six
   widths on the blocking pool, at most four at a time, with decoding limits
