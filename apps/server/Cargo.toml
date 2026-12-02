@@ -74,3 +74,12 @@ debug = "line-tables-only"
 
 [profile.dev.package."*"]
 debug = false
+
+# Password hashing (Argon2id, 19 MiB) is ~20x slower unoptimised: debug
+# builds took 1.5-3 s per sign-in, which slowed the test suites and timed
+# out end-to-end waits on a busy machine. Release builds are unaffected.
+[profile.dev.package.argon2]
+opt-level = 3
+
+[profile.dev.package.blake2]
+opt-level = 3
