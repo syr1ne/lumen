@@ -19,6 +19,20 @@ HTMLMediaElement.prototype.play = function (this: HTMLMediaElement) {
 HTMLMediaElement.prototype.pause = () => {};
 HTMLMediaElement.prototype.load = () => {};
 
+// The OS media controls: which actions the page handles right now.
+const handlers = new Map<string, unknown>();
+Object.defineProperty(navigator, "mediaSession", {
+  configurable: true,
+  value: {
+    metadata: null,
+    playbackState: "none",
+    setActionHandler: (action: string, handler: unknown) => {
+      if (handler) handlers.set(action, handler);
+      else handlers.delete(action);
+    },
+  },
+});
+
 const { play, stop } = await import("./player");
 
 describe("player saves", () => {
@@ -104,5 +118,22 @@ describe("player saves", () => {
     document.dispatchEvent(new Event("visibilitychange"));
     vi.advanceTimersByTime(1000);
     expect(saves).toEqual([]);
+  });
+
+  it("gives the media keys back to the page's other players once it closes", () => {
+    play({ entryId: 12, title: "Episode", feedTitle: "Feed", src: "https://cdn.example/ep6.mp3" });
+    expect([...handlers.keys()].sort()).toEqual([
+      "pause",
+      "play",
+      "seekbackward",
+      "seekforward",
+      "seekto",
+      "stop",
+    ]);
+    // Closed: play / pause keys reach an article's video again, not an empty player.
+    stop();
+    expect([...handlers.keys()]).toEqual([]);
+    play({ entryId: 13, title: "Episode", feedTitle: "Feed", src: "https://cdn.example/ep7.mp3" });
+    expect(handlers.has("play")).toBe(true);
   });
 });

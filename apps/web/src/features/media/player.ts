@@ -186,7 +186,6 @@ function element(): HTMLAudioElement {
     });
   });
   a.addEventListener("volumechange", () => setMuted(a.muted));
-  installSession(a);
   // Leaving the page: save now, in a request that outlives it.
   if (typeof window !== "undefined") {
     window.addEventListener("pagehide", () => saveIfMoved({ keepalive: true }));
@@ -226,6 +225,7 @@ export function play(ep: Episode, startAt?: number): void {
   a.defaultPlaybackRate = playerRate();
   a.playbackRate = playerRate();
   a.volume = playerVolume();
+  installSession(a);
   sessionMetadata(ep);
   void a.play().catch(() => {
     // Refused (autoplay rules) or replaced by another episode; errors show
@@ -379,10 +379,21 @@ export function stop(options: { save?: boolean } = {}): void {
 }
 
 // ── Media Session (OS media keys, lock screen, headphones) ────────────────
+// The handlers are the player's only while it has an episode: set, they take
+// the media keys from every other player on the page (an article's video).
 
 function session(): MediaSession | undefined {
   return typeof navigator !== "undefined" && "mediaSession" in navigator ? navigator.mediaSession : undefined;
 }
+
+const ACTIONS: readonly MediaSessionAction[] = [
+  "play",
+  "pause",
+  "seekbackward",
+  "seekforward",
+  "seekto",
+  "stop",
+];
 
 function installSession(a: HTMLAudioElement): void {
   const s = session();
@@ -441,4 +452,11 @@ function clearSession(): void {
   if (!s) return;
   s.metadata = null;
   s.playbackState = "none";
+  for (const action of ACTIONS) {
+    try {
+      s.setActionHandler(action, null);
+    } catch {
+      // Not supported here: never set either.
+    }
+  }
 }
