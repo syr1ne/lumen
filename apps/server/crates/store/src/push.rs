@@ -144,14 +144,19 @@ impl Store {
     }
 
     /// Where to send a user's notifications (`only`: one subscription).
+    /// Browsers whose session expired get nothing, though the hourly
+    /// sweep may not have removed them yet.
     pub async fn push_targets(
         &self,
         user_id: i64,
         only: Option<i64>,
     ) -> StoreResult<Vec<PushTarget>> {
         Ok(sqlx::query_as(
-            "SELECT id, endpoint, p256dh, auth FROM push_subscriptions
-             WHERE user_id = $1 AND ($2::BIGINT IS NULL OR id = $2) ORDER BY id",
+            "SELECT p.id, p.endpoint, p.p256dh, p.auth
+             FROM push_subscriptions p JOIN sessions s ON s.id = p.session_id
+             WHERE p.user_id = $1 AND ($2::BIGINT IS NULL OR p.id = $2)
+               AND (s.expires_at IS NULL OR s.expires_at > now())
+             ORDER BY p.id",
         )
         .bind(user_id)
         .bind(only)
@@ -322,5 +327,28 @@ mod tests {
         assert!(d.last_sent_at.is_some());
         store.drop_push_subscription(id).await.unwrap();
         assert!(store.push_devices(a.id, s).await.unwrap().is_empty());
+    }
+
+    #[sqlx::test(migrator = "crate::MIGRATOR")]
+    async fn an_expired_session_gets_no_pushes(pool: sqlx::PgPool) {
+        let store = Store::from_pool(pool);
+        let a = user(&store, "alpha").await;
+        let idle = Some(std::time::Duration::from_secs(3600));
+        let s = store
+            .create_session(a.id, b"a", SessionKind::Browser, "", None, idle)
+            .await
+            .unwrap()
+            .id;
+        store
+            .upsert_push_subscription(a.id, s, &sub("https://push.example/x"))
+            .await
+            .unwrap();
+        assert_eq!(store.push_targets(a.id, None).await.unwrap().len(), 1);
+        // Expired, but not swept yet (housekeeping runs hourly).
+        sqlx::query("UPDATE sessions SET expires_at = now() - interval '1 second'")
+            .execute(store.pool())
+            .await
+            .unwrap();
+        assert!(store.push_targets(a.id, None).await.unwrap().is_empty());
     }
 }
