@@ -56,6 +56,10 @@ export async function markScopeRead(qc: QueryClient, target: MarkReadScope): Pro
  * show when its first page loaded);
  * searches mark what is loaded. The loaded entries turn
  * read at once, and come back if the server fails.
+ *
+ * Later pages can hold entries stored after the first page loaded, which
+ * the server's bound leaves unread; they were on screen, so they are marked
+ * too, by id (else they would turn unread again on the next refetch).
  */
 export async function markAll(ctx: MarkContext): Promise<void> {
   const target = ctx.searching ? undefined : scopeMarkRead(ctx.scope);
@@ -68,6 +72,14 @@ export async function markAll(ctx: MarkContext): Promise<void> {
     patchEntriesInCache(ctx.qc, local, { read: true });
     try {
       ids = await markReadIds(ctx.qc, target, markBound(ctx.mark));
+      const marked = new Set(ids);
+      const shownSince = local.filter((id) => !marked.has(id));
+      if (shownSince.length > 0) {
+        await setEntryStateMany(ctx.qc, shownSince, { read: true });
+        // The counts loaded with the mark above still had them unread.
+        await refreshCounts(ctx.qc);
+        ids = [...ids, ...shownSince];
+      }
     } catch (err) {
       await refreshReading(ctx.qc);
       throw err;
