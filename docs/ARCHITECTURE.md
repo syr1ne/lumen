@@ -127,7 +127,9 @@ One Cargo workspace, five crates, layered so each knows only the ones below:
 
 Jobs live in the `jobs` table and are claimed with `FOR UPDATE SKIP LOCKED`.
 Several server processes could share them, and a job whose worker died is
-reclaimed after ten minutes.
+reclaimed after ten minutes. At shutdown the worker stops claiming jobs
+while HTTP drains, gives running jobs 5 s to finish, then stops the rest
+and hands them back to the queue (unlocked, the attempt not counted).
 
 - **Scheduler** (every 30 s): queues a `refresh_feed` job for each due feed
   that has a subscriber who hasn't paused it. A dedupe key keeps one queued

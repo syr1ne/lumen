@@ -247,6 +247,7 @@ pub async fn serve(
         }),
         wakeup,
         concurrency: config.fetch_workers,
+        shutdown_grace: crate::worker::SHUTDOWN_GRACE,
         id: format!(
             "{}:{}",
             std::env::var("HOSTNAME").unwrap_or_else(|_| "lumen".into()),
@@ -257,12 +258,15 @@ pub async fn serve(
     let upkeep = tokio::spawn(crate::upkeep::run(state.clone(), stop_rx.clone()));
     let background = tokio::spawn(worker.run(stop_rx));
 
-    // At shutdown, end the SSE streams first: open streams would otherwise
-    // keep graceful shutdown waiting forever.
+    // At shutdown, the worker stops claiming jobs while HTTP drains (and
+    // finishes or hands back the running ones); the SSE streams end first:
+    // open streams would otherwise keep graceful shutdown waiting forever.
     let shutdown = {
         let events = state.events.clone();
+        let stop_tx = stop_tx.clone();
         async move {
             shutdown.await;
+            let _ = stop_tx.send(true);
             events.close();
         }
     };

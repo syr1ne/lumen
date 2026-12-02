@@ -2,12 +2,15 @@
 //! housekeeping. Jobs live in Postgres (`lumen-store::jobs`), so several
 //! server processes can share them.
 
-use std::{sync::Arc, time::Duration};
+use std::{collections::HashMap, sync::Arc, time::Duration};
 
 use chrono::Utc;
 use lumen_api::jobs::{FULL_TEXT, FullText, REFRESH_FEED, RefreshFeed, enqueue_refresh_job};
 use lumen_store::{Job, Store};
-use tokio::sync::{Notify, Semaphore, watch};
+use tokio::{
+    sync::{Notify, Semaphore, watch},
+    task::{self, JoinError, JoinSet},
+};
 
 use crate::refresh::{Outcome, Refresher};
 
@@ -25,6 +28,9 @@ const RETRY_AFTER: chrono::Duration = chrono::Duration::minutes(1);
 /// A job whose host is busy goes back to the queue for this long (plus up
 /// to 3 s).
 const HOST_BUSY_WAIT: chrono::Duration = chrono::Duration::seconds(2);
+/// How long jobs running at shutdown may take to finish (within Docker's
+/// 10 s stop timeout, which the HTTP server's drain shares).
+pub const SHUTDOWN_GRACE: Duration = Duration::from_secs(5);
 
 pub struct Worker {
     pub store: Store,
@@ -33,11 +39,16 @@ pub struct Worker {
     pub concurrency: usize,
     /// Identifies this process in `jobs.locked_by`.
     pub id: String,
+    /// How long running jobs may take to finish at shutdown
+    /// ([`SHUTDOWN_GRACE`]).
+    pub shutdown_grace: Duration,
 }
 
 impl Worker {
     /// Runs the job loop, the scheduler and housekeeping until `shutdown`
-    /// turns true. Jobs in flight at shutdown are reclaimed later.
+    /// turns true. No job is claimed after that; jobs running then get
+    /// `shutdown_grace` to finish, and the rest are stopped and handed back
+    /// to the queue.
     pub async fn run(self: Arc<Self>, shutdown: watch::Receiver<bool>) {
         let jobs = tokio::spawn(self.clone().run_jobs(shutdown.clone()));
         let schedule = tokio::spawn(self.clone().run_scheduler(shutdown.clone()));
@@ -47,9 +58,16 @@ impl Worker {
 
     async fn run_jobs(self: Arc<Self>, mut shutdown: watch::Receiver<bool>) {
         let slots = Arc::new(Semaphore::new(self.concurrency));
+        // Running jobs, and the id of each one's job (to hand back the
+        // ones stopped at shutdown).
+        let mut running = JoinSet::new();
+        let mut claimed: HashMap<task::Id, i64> = HashMap::new();
         loop {
+            while let Some(done) = running.try_join_next_with_id() {
+                claimed.remove(&task_id(&done));
+            }
             if *shutdown.borrow() {
-                return;
+                break;
             }
             let free = slots.available_permits();
             if free > 0 {
@@ -62,7 +80,8 @@ impl Worker {
                         for job in jobs {
                             let permit = slots.clone().acquire_owned().await.expect("never closed");
                             let me = self.clone();
-                            tokio::spawn(async move {
+                            let job_id = job.id;
+                            let task = running.spawn(async move {
                                 let turned_away = me.run_job(job).await;
                                 drop(permit);
                                 // Its slot is free for another job now.
@@ -70,6 +89,7 @@ impl Worker {
                                     me.wakeup.notify_one();
                                 }
                             });
+                            claimed.insert(task.id(), job_id);
                         }
                         continue;
                     }
@@ -81,6 +101,40 @@ impl Worker {
                 () = self.wakeup.notified() => {}
                 () = tokio::time::sleep(POLL) => {}
                 _ = shutdown.changed() => {}
+            }
+        }
+        self.drain(running, claimed).await;
+    }
+
+    /// At shutdown: lets running jobs finish for `shutdown_grace`, then
+    /// stops the rest and hands their jobs back to the queue (unlocked,
+    /// the attempt given back), so the next process can run them at once
+    /// instead of after [`STALE_AFTER`].
+    async fn drain(&self, mut running: JoinSet<()>, mut claimed: HashMap<task::Id, i64>) {
+        let deadline = tokio::time::sleep(self.shutdown_grace);
+        tokio::pin!(deadline);
+        loop {
+            tokio::select! {
+                done = running.join_next_with_id() => match done {
+                    Some(done) => {
+                        claimed.remove(&task_id(&done));
+                    }
+                    None => break,
+                },
+                () = &mut deadline => break,
+            }
+        }
+        running.abort_all();
+        while let Some(done) = running.join_next_with_id().await {
+            // Finished (or panicked) before it could be stopped.
+            if !matches!(&done, Err(e) if e.is_cancelled()) {
+                claimed.remove(&task_id(&done));
+            }
+        }
+        for job in claimed.into_values() {
+            tracing::info!(job, "handing a job back to the queue at shutdown");
+            if let Err(e) = self.store.release_job(job, &self.id, Utc::now()).await {
+                tracing::warn!(job, error = %e, "couldn't hand a job back to the queue");
             }
         }
     }
@@ -192,5 +246,13 @@ impl Worker {
                 Err(e) => tracing::warn!(error = %e, "removing unfollowed feeds failed"),
             }
         }
+    }
+}
+
+/// The task a [`JoinSet`] result is from.
+fn task_id(done: &Result<(task::Id, ()), JoinError>) -> task::Id {
+    match done {
+        Ok((id, ())) => *id,
+        Err(e) => e.id(),
     }
 }

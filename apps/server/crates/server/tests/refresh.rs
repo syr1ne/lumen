@@ -400,6 +400,7 @@ async fn scheduler_queues_due_feeds_once(pool: sqlx::PgPool) {
         wakeup: Arc::new(Notify::new()),
         concurrency: 2,
         id: "test".into(),
+        shutdown_grace: std::time::Duration::from_secs(1),
     };
     assert_eq!(worker.schedule_due().await.unwrap(), 1);
     // Already queued: not queued twice.
@@ -1464,6 +1465,7 @@ async fn a_slow_host_leaves_worker_slots_to_other_hosts(pool: sqlx::PgPool) {
         wakeup: Arc::new(Notify::new()),
         concurrency: 5,
         id: "test".into(),
+        shutdown_grace: std::time::Duration::from_secs(1),
     });
     let (stop, stopped) = tokio::sync::watch::channel(false);
     let running = tokio::spawn(worker.run(stopped));
@@ -1491,4 +1493,76 @@ async fn a_slow_host_leaves_worker_slots_to_other_hosts(pool: sqlx::PgPool) {
     }
     let _ = stop.send(true);
     running.abort();
+}
+
+#[sqlx::test(migrator = "lumen_store::MIGRATOR")]
+async fn shutdown_finishes_or_hands_back_running_jobs(pool: sqlx::PgPool) {
+    let s = setup(pool).await;
+    let server = MockServer::start().await;
+    for (p, secs) in [("/quick.xml", 0), ("/stuck.xml", 25)] {
+        Mock::given(method("GET"))
+            .and(path(p))
+            .respond_with(
+                ResponseTemplate::new(200)
+                    .insert_header("content-type", "application/rss+xml")
+                    .set_body_string(RSS)
+                    .set_delay(std::time::Duration::from_millis(300 + secs * 1000)),
+            )
+            .mount(&server)
+            .await;
+    }
+    let mut feeds = Vec::new();
+    for p in ["/quick.xml", "/stuck.xml"] {
+        let feed = s
+            .store
+            .upsert_feed(&format!("{}{p}", server.uri()))
+            .await
+            .unwrap();
+        s.store
+            .subscribe(s.user, feed.id, &NewSubscription::default())
+            .await
+            .unwrap();
+        lumen_api::jobs::enqueue_refresh_job(&s.store, feed.id)
+            .await
+            .unwrap();
+        feeds.push(feed.id);
+    }
+    let worker = Arc::new(Worker {
+        store: s.store.clone(),
+        refresher: s.refresher.clone(),
+        wakeup: Arc::new(Notify::new()),
+        concurrency: 4,
+        id: "test".into(),
+        shutdown_grace: std::time::Duration::from_secs(1),
+    });
+    let (stop, stopped) = tokio::sync::watch::channel(false);
+    let running = tokio::spawn(worker.run(stopped));
+    let store = s.store.clone();
+    assert!(
+        eventually(5, || async {
+            jobs(&store).await.iter().filter(|j| j.2).count() == 2
+        })
+        .await
+    );
+
+    // Shutdown waits (at most the grace period) for running jobs: the quick
+    // one finishes, the stuck one is stopped and handed back.
+    stop.send(true).unwrap();
+    tokio::time::timeout(std::time::Duration::from_secs(5), running)
+        .await
+        .expect("the worker stops within its grace period")
+        .unwrap();
+    assert_eq!(
+        s.store.feed(feeds[0]).await.unwrap().title.as_deref(),
+        Some("Example Feed")
+    );
+    assert_eq!(jobs(&s.store).await, vec![(feeds[1], 0, false)]);
+    // Claimable at once, not after the stale timeout.
+    let next = s
+        .store
+        .claim_jobs("next", 10, std::time::Duration::from_secs(600))
+        .await
+        .unwrap();
+    assert_eq!(next.len(), 1);
+    assert_eq!(next[0].attempts, 1);
 }
