@@ -1182,3 +1182,204 @@ async fn new_pictures_get_their_thumbnails_made(pool: sqlx::PgPool) {
     assert!(cache.get(&picture).await.is_none());
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// A `new_entry` rule on `feed_id` for entries titled `title`.
+fn arrival_rule(feed_id: i64, title: &str, actions: serde_json::Value) -> RuleInput {
+    RuleInput {
+        name: title.into(),
+        enabled: true,
+        sort_order: None,
+        trigger: "new_entry".into(),
+        scope_folder_id: None,
+        scope_feed_id: Some(feed_id),
+        conditions: json!({"any": [[{"field": "entry_title", "op": "eq", "value": title}]]}),
+        actions,
+        version: None,
+    }
+}
+
+/// A subscribed feed serving [`RSS`], whose subscriber wants full text and
+/// has a rule that marks "Second" read and notifies about it.
+async fn feed_with_arrival_work(s: &Setup, server: &MockServer) -> i64 {
+    Mock::given(method("GET"))
+        .and(path("/feed.xml"))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .insert_header("content-type", "application/rss+xml")
+                .set_body_string(RSS),
+        )
+        .mount(server)
+        .await;
+    let feed = s
+        .store
+        .upsert_feed(&format!("{}/feed.xml", server.uri()))
+        .await
+        .unwrap();
+    let sub = s
+        .store
+        .subscribe(s.user, feed.id, &NewSubscription::default())
+        .await
+        .unwrap();
+    s.store
+        .update_subscription(
+            s.user,
+            sub.id,
+            &lumen_store::SubscriptionPatch {
+                full_text: Some(Some(true)),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+    s.store
+        .create_rule(
+            s.user,
+            &arrival_rule(
+                feed.id,
+                "second",
+                json!([{"type": "mark_read"}, {"type": "notify"}]),
+            ),
+        )
+        .await
+        .unwrap();
+    feed.id
+}
+
+/// Makes writes to `table` fail (those matching `when`), until
+/// [`allow_writes`].
+async fn refuse_writes(store: &Store, table: &str, when: &str) {
+    sqlx::query(
+        "CREATE OR REPLACE FUNCTION refuse_write() RETURNS trigger LANGUAGE plpgsql
+         AS $$ BEGIN RAISE EXCEPTION 'injected failure'; END $$",
+    )
+    .execute(store.pool())
+    .await
+    .unwrap();
+    sqlx::query(sqlx::AssertSqlSafe(format!(
+        "CREATE TRIGGER refuse_write BEFORE INSERT OR UPDATE ON {table}
+         FOR EACH ROW WHEN ({when}) EXECUTE FUNCTION refuse_write()"
+    )))
+    .execute(store.pool())
+    .await
+    .unwrap();
+}
+
+async fn allow_writes(store: &Store, table: &str) {
+    sqlx::query(sqlx::AssertSqlSafe(format!(
+        "DROP TRIGGER refuse_write ON {table}"
+    )))
+    .execute(store.pool())
+    .await
+    .unwrap();
+}
+
+/// The user's entries, newest first.
+async fn listed(s: &Setup) -> Vec<lumen_store::EntrySummary> {
+    s.store
+        .entries(
+            s.user,
+            &EntryQuery {
+                limit: 10,
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap()
+}
+
+/// What the event stream has right now (nothing within 200 ms: `None`).
+async fn next_event(events: &mut (impl futures::Stream<Item = Event> + Unpin)) -> Option<Event> {
+    tokio::time::timeout(std::time::Duration::from_millis(200), events.next())
+        .await
+        .ok()
+        .flatten()
+}
+
+#[sqlx::test(migrator = "lumen_store::MIGRATOR")]
+async fn a_failure_after_storing_entries_still_runs_rules_once(pool: sqlx::PgPool) {
+    let s = setup(pool).await;
+    let server = MockServer::start().await;
+    let feed = feed_with_arrival_work(&s, &server).await;
+    let mut events = Box::pin(s.events.stream(s.user));
+
+    // Recording the fetch (after the entries are stored) fails.
+    refuse_writes(&s.store, "feeds", "NEW.last_success_at IS NOT NULL").await;
+    assert_eq!(
+        s.refresher.refresh(feed).await.unwrap(),
+        Outcome::Updated { new_entries: 2 }
+    );
+    // The rule ran, both full texts were queued and subscribers were told.
+    let entries = listed(&s).await;
+    assert_eq!(entries.len(), 2);
+    assert!(entries[0].read_at.is_some(), "\"Second\" was marked read");
+    assert!(entries[1].read_at.is_none());
+    assert_eq!(s.store.job_count().await.unwrap(), 2);
+    assert_eq!(
+        next_event(&mut events).await,
+        Some(Event::EntriesAdded {
+            feed_id: feed,
+            count: 2,
+            stored_seq: 1,
+        })
+    );
+    assert!(matches!(
+        next_event(&mut events).await,
+        Some(Event::Notify { title, feed_title, .. })
+            if title.as_deref() == Some("Second") && feed_title == "Example Feed"
+    ));
+    assert_eq!(
+        next_event(&mut events).await,
+        Some(Event::FeedUpdated { feed_id: feed })
+    );
+    assert_eq!(next_event(&mut events).await, None);
+
+    // The next refresh records the fetch; nothing happens twice.
+    allow_writes(&s.store, "feeds").await;
+    assert_eq!(
+        s.refresher.refresh(feed).await.unwrap(),
+        Outcome::Updated { new_entries: 0 }
+    );
+    assert!(s.store.feed(feed).await.unwrap().last_success_at.is_some());
+    assert_eq!(next_event(&mut events).await, None);
+    assert_eq!(s.store.job_count().await.unwrap(), 2);
+}
+
+#[sqlx::test(migrator = "lumen_store::MIGRATOR")]
+async fn entries_are_stored_with_their_rule_actions_or_not_at_all(pool: sqlx::PgPool) {
+    let s = setup(pool).await;
+    let server = MockServer::start().await;
+    let feed = feed_with_arrival_work(&s, &server).await;
+    let mut events = Box::pin(s.events.stream(s.user));
+
+    // Writing the rule's action fails (as a stopped process would leave
+    // it): the refresh fails and stores nothing, so the entries are still
+    // new next time.
+    refuse_writes(&s.store, "entry_states", "true").await;
+    assert!(s.refresher.refresh(feed).await.is_err());
+    assert!(listed(&s).await.is_empty());
+    assert_eq!(s.store.job_count().await.unwrap(), 0);
+    assert_eq!(next_event(&mut events).await, None);
+
+    allow_writes(&s.store, "entry_states").await;
+    assert_eq!(
+        s.refresher.refresh(feed).await.unwrap(),
+        Outcome::Updated { new_entries: 2 }
+    );
+    let entries = listed(&s).await;
+    assert_eq!(entries.len(), 2);
+    assert!(entries[0].read_at.is_some(), "\"Second\" was marked read");
+    assert_eq!(s.store.job_count().await.unwrap(), 2);
+    assert_eq!(
+        next_event(&mut events).await,
+        Some(Event::EntriesAdded {
+            feed_id: feed,
+            count: 2,
+            stored_seq: 1,
+        })
+    );
+    assert!(matches!(
+        next_event(&mut events).await,
+        Some(Event::Notify { .. })
+    ));
+    assert_eq!(next_event(&mut events).await, None);
+}

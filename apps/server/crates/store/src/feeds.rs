@@ -201,6 +201,28 @@ impl Store {
         )
     }
 
+    /// Stores the title and site a fetch found (kept when `None`), ahead of
+    /// [`Store::record_fetch_success`]: rules run on the new entries see
+    /// the feed as this fetch describes it.
+    pub async fn record_feed_title(
+        &self,
+        id: i64,
+        title: Option<&str>,
+        site_url: Option<&str>,
+    ) -> StoreResult<()> {
+        expect_one(
+            sqlx::query(
+                "UPDATE feeds SET title = COALESCE($2, title), site_url = COALESCE($3, site_url)
+                 WHERE id = $1",
+            )
+            .bind(id)
+            .bind(title)
+            .bind(site_url)
+            .execute(&self.pool)
+            .await?,
+        )
+    }
+
     /// Records a `304 Not Modified`: a success that changes nothing else.
     pub async fn record_not_modified(
         &self,

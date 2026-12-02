@@ -137,6 +137,14 @@ reclaimed after ten minutes.
   sanitises the feed, and new entries are stored, deduplicated by guid and by a
   hash of URL and title. One query first finds the items stored before and
   unchanged; only new and changed items are written.
+  - **New entries** commit in one transaction with subscribers' rule
+    actions (read, star, read later, hide) and their full-text jobs, so a
+    refresh that fails or stops before the commit stores nothing and the
+    next one sees the same entries as new. After the commit nothing fails
+    the refresh: subscribers are told (new entries, rule notifications)
+    and recording the fetch (validators, next check) is logged when it
+    fails, leaving the feed due. The feed's title and site are written
+    before the rules run, so rules see them.
   - **Next check:** about a quarter of the feed's average gap between posts,
     never sooner than its TTL or `Cache-Control` hint, within the configured
     bounds and with ±10% jitter. Subscribers' intervals (their own or their

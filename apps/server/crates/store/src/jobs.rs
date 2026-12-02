@@ -32,18 +32,7 @@ impl Store {
         dedupe_key: Option<&str>,
         run_at: Option<DateTime<Utc>>,
     ) -> StoreResult<Option<i64>> {
-        Ok(sqlx::query_scalar(
-            "INSERT INTO jobs (kind, payload, dedupe_key, run_at)
-             VALUES ($1, $2, $3, COALESCE($4, now()))
-             ON CONFLICT (dedupe_key) DO NOTHING
-             RETURNING id",
-        )
-        .bind(kind)
-        .bind(payload)
-        .bind(dedupe_key)
-        .bind(run_at)
-        .fetch_optional(&self.pool)
-        .await?)
+        enqueue_job(&self.pool, kind, payload, dedupe_key, run_at).await
     }
 
     /// Claims up to `limit` due jobs for `worker`. Jobs locked longer than
@@ -128,6 +117,29 @@ impl Store {
             .fetch_one(&self.pool)
             .await?)
     }
+}
+
+/// [`Store::enqueue_job`] on any connection (a transaction, for jobs that
+/// must be queued together with what they act on).
+pub(crate) async fn enqueue_job<'e>(
+    db: impl sqlx::PgExecutor<'e>,
+    kind: &str,
+    payload: &serde_json::Value,
+    dedupe_key: Option<&str>,
+    run_at: Option<DateTime<Utc>>,
+) -> StoreResult<Option<i64>> {
+    Ok(sqlx::query_scalar(
+        "INSERT INTO jobs (kind, payload, dedupe_key, run_at)
+         VALUES ($1, $2, $3, COALESCE($4, now()))
+         ON CONFLICT (dedupe_key) DO NOTHING
+         RETURNING id",
+    )
+    .bind(kind)
+    .bind(payload)
+    .bind(dedupe_key)
+    .bind(run_at)
+    .fetch_optional(db)
+    .await?)
 }
 
 #[cfg(test)]

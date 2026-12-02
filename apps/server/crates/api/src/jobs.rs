@@ -1,7 +1,7 @@
 //! Background job kinds the API queues. The worker that runs them lives in
 //! the `lumen-server` binary.
 
-use lumen_store::{Store, StoreResult};
+use lumen_store::{EntryBatch, Store, StoreResult};
 use serde::{Deserialize, Serialize};
 
 use crate::{AppState, error::ApiResult};
@@ -17,15 +17,19 @@ pub struct FullText {
     pub entry_id: i64,
 }
 
-/// Queues fetching one entry's full text (no-op when already queued).
-pub async fn enqueue_full_text_job(store: &Store, entry_id: i64) -> StoreResult<Option<i64>> {
+/// Queues fetching a new entry's full text (no-op when already queued)
+/// with the entry itself, so it is queued if and only if the entry is
+/// stored.
+pub async fn enqueue_full_text_job(
+    batch: &mut EntryBatch,
+    entry_id: i64,
+) -> StoreResult<Option<i64>> {
     let payload = serde_json::to_value(FullText { entry_id }).expect("serialisable");
-    store
+    batch
         .enqueue_job(
             FULL_TEXT,
             &payload,
             Some(&format!("{FULL_TEXT}:{entry_id}")),
-            None,
         )
         .await
 }

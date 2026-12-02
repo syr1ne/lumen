@@ -582,13 +582,31 @@ impl Store {
         feed_id: i64,
         entries: &[NewEntry],
     ) -> StoreResult<(Vec<i64>, Option<i64>)> {
+        self.begin_insert_entries(feed_id, entries)
+            .await?
+            .commit()
+            .await
+    }
+
+    /// [`Store::store_entries`], left uncommitted: what is written through
+    /// the batch commits together with the entries.
+    pub async fn begin_insert_entries(
+        &self,
+        feed_id: i64,
+        entries: &[NewEntry],
+    ) -> StoreResult<EntryBatch> {
         let skip = self.entries_to_skip(feed_id, entries).await?;
         self.keep_listed_tombstones(feed_id, entries).await?;
-        let mut inserted = Vec::new();
+        let mut batch = EntryBatch {
+            pool: self.pool.clone(),
+            tx: None,
+            ids: Vec::new(),
+        };
         if skip.len() == entries.len() {
-            return Ok((inserted, None));
+            return Ok(batch);
         }
-        let mut tx = self.pool.begin().await?;
+        let tx = batch.tx().await?;
+        let mut inserted = Vec::new();
         for (i, entry) in entries.iter().enumerate() {
             if skip.contains(&i) {
                 continue;
@@ -642,13 +660,8 @@ impl Store {
                 inserted.push(id);
             }
         }
-        let seq = if inserted.is_empty() {
-            None
-        } else {
-            Some(stamp_stored(&mut tx, &inserted).await?)
-        };
-        tx.commit().await?;
-        Ok((inserted, seq))
+        batch.ids = inserted;
+        Ok(batch)
     }
 
     /// Indexes of `entries` that storing would leave alone: stored with the
@@ -946,64 +959,14 @@ impl Store {
         user_id: i64,
         effects: &[RuleEffect],
     ) -> StoreResult<Vec<i64>> {
-        // One row per entry (a row can't be updated twice in one statement).
-        let mut merged = std::collections::BTreeMap::<i64, RuleEffect>::new();
-        for fx in effects
-            .iter()
-            .filter(|f| f.read || f.star || f.read_later || f.hide)
-        {
-            let m = merged.entry(fx.entry_id).or_insert(RuleEffect {
-                entry_id: fx.entry_id,
-                ..Default::default()
-            });
-            m.read |= fx.read;
-            m.star |= fx.star;
-            m.read_later |= fx.read_later;
-            m.hide |= fx.hide;
-        }
-        if merged.is_empty() {
-            return Ok(Vec::new());
-        }
-        let col = |f: fn(&RuleEffect) -> bool| merged.values().map(f).collect::<Vec<bool>>();
-        let ids: Vec<i64> = merged.keys().copied().collect();
-        Ok(sqlx::query_scalar(sql!(
-            "INSERT INTO entry_states AS st
-                 (user_id, entry_id, read_at, starred_at, read_later_at, hidden_at)
-             SELECT $1, e.id, CASE WHEN x.r THEN now() END, CASE WHEN x.s THEN now() END,
-                    CASE WHEN x.l THEN now() END, CASE WHEN x.h THEN now() END
-             FROM unnest($2::BIGINT[], $3::BOOL[], $4::BOOL[], $5::BOOL[], $6::BOOL[])
-                  AS x (id, r, s, l, h)
-             JOIN entries e ON e.id = x.id
-             WHERE {VISIBLE_TO_USER_1}
-             ON CONFLICT (user_id, entry_id) DO UPDATE SET
-                read_at = COALESCE(st.read_at, EXCLUDED.read_at),
-                starred_at = COALESCE(st.starred_at, EXCLUDED.starred_at),
-                read_later_at = COALESCE(st.read_later_at, EXCLUDED.read_later_at),
-                hidden_at = COALESCE(st.hidden_at, EXCLUDED.hidden_at)
-             RETURNING entry_id"
-        ))
-        .bind(user_id)
-        .bind(&ids)
-        .bind(col(|f| f.read))
-        .bind(col(|f| f.star))
-        .bind(col(|f| f.read_later))
-        .bind(col(|f| f.hide))
-        .fetch_all(&self.pool)
-        .await?)
+        apply_rule_effects(&self.pool, user_id, effects).await
     }
 
     /// Shared data of entries for the rules engine, by id. Not scoped to a
     /// user: callers pass ids they already know the user can see (new
     /// entries of a feed they follow, or rows of their own timeline).
     pub async fn rule_entries(&self, ids: &[i64]) -> StoreResult<Vec<RuleEntry>> {
-        Ok(sqlx::query_as(
-            "SELECT id, feed_id, title, url, author, summary, content_html, media, attachments,
-                    categories
-             FROM entries WHERE id = ANY($1) ORDER BY id",
-        )
-        .bind(ids)
-        .fetch_all(&self.pool)
-        .await?)
+        rule_entries(&self.pool, ids).await
     }
 
     /// Visible, unhidden entries of the user's subscriptions in timeline
@@ -1061,6 +1024,147 @@ fn json_or_empty(value: &serde_json::Value) -> serde_json::Value {
     } else {
         value.clone()
     }
+}
+
+/// A feed's new entries, stored but not committed. What is written through
+/// the batch (subscribers' rule actions, follow-up jobs) commits together
+/// with the entries or not at all: a refresh that fails or stops before
+/// [`EntryBatch::commit`] stores nothing, and the next one sees the same
+/// entries as new again.
+pub struct EntryBatch {
+    pool: sqlx::PgPool,
+    /// Opened at the first write (none when nothing in the fetch was new or
+    /// changed).
+    tx: Option<sqlx::Transaction<'static, Postgres>>,
+    ids: Vec<i64>,
+}
+
+impl EntryBatch {
+    /// The ids of the entries that are new, in feed order.
+    pub fn ids(&self) -> &[i64] {
+        &self.ids
+    }
+
+    /// The batch's transaction, opened now if need be.
+    async fn tx(&mut self) -> StoreResult<&mut PgConnection> {
+        if self.tx.is_none() {
+            self.tx = Some(self.pool.begin().await?);
+        }
+        Ok(&mut **self.tx.as_mut().expect("just opened"))
+    }
+
+    /// The new entries' shared data for the rules engine.
+    pub async fn rule_entries(&mut self) -> StoreResult<Vec<RuleEntry>> {
+        if self.ids.is_empty() {
+            return Ok(Vec::new());
+        }
+        let ids = self.ids.clone();
+        rule_entries(self.tx().await?, &ids).await
+    }
+
+    /// [`Store::apply_rule_effects`], in the batch.
+    pub async fn apply_rule_effects(
+        &mut self,
+        user_id: i64,
+        effects: &[RuleEffect],
+    ) -> StoreResult<Vec<i64>> {
+        apply_rule_effects(self.tx().await?, user_id, effects).await
+    }
+
+    /// [`Store::enqueue_job`], in the batch.
+    pub async fn enqueue_job(
+        &mut self,
+        kind: &str,
+        payload: &serde_json::Value,
+        dedupe_key: Option<&str>,
+    ) -> StoreResult<Option<i64>> {
+        crate::jobs::enqueue_job(self.tx().await?, kind, payload, dedupe_key, None).await
+    }
+
+    /// Commits the entries and everything written with them. Returns the
+    /// new entries' ids and the number they were stamped with
+    /// ([`Store::store_entries`]). The stamp is the last statement: its row
+    /// lock on `entry_seq` is held only until the commit, so the numbers
+    /// follow the order refreshes commit in.
+    pub async fn commit(mut self) -> StoreResult<(Vec<i64>, Option<i64>)> {
+        let seq = if self.ids.is_empty() {
+            None
+        } else {
+            let ids = std::mem::take(&mut self.ids);
+            let seq = stamp_stored(self.tx().await?, &ids).await?;
+            self.ids = ids;
+            Some(seq)
+        };
+        if let Some(tx) = self.tx {
+            tx.commit().await?;
+        }
+        Ok((self.ids, seq))
+    }
+}
+
+async fn apply_rule_effects<'e>(
+    db: impl sqlx::PgExecutor<'e>,
+    user_id: i64,
+    effects: &[RuleEffect],
+) -> StoreResult<Vec<i64>> {
+    // One row per entry (a row can't be updated twice in one statement).
+    let mut merged = std::collections::BTreeMap::<i64, RuleEffect>::new();
+    for fx in effects
+        .iter()
+        .filter(|f| f.read || f.star || f.read_later || f.hide)
+    {
+        let m = merged.entry(fx.entry_id).or_insert(RuleEffect {
+            entry_id: fx.entry_id,
+            ..Default::default()
+        });
+        m.read |= fx.read;
+        m.star |= fx.star;
+        m.read_later |= fx.read_later;
+        m.hide |= fx.hide;
+    }
+    if merged.is_empty() {
+        return Ok(Vec::new());
+    }
+    let col = |f: fn(&RuleEffect) -> bool| merged.values().map(f).collect::<Vec<bool>>();
+    let ids: Vec<i64> = merged.keys().copied().collect();
+    Ok(sqlx::query_scalar(sql!(
+        "INSERT INTO entry_states AS st
+                 (user_id, entry_id, read_at, starred_at, read_later_at, hidden_at)
+             SELECT $1, e.id, CASE WHEN x.r THEN now() END, CASE WHEN x.s THEN now() END,
+                    CASE WHEN x.l THEN now() END, CASE WHEN x.h THEN now() END
+             FROM unnest($2::BIGINT[], $3::BOOL[], $4::BOOL[], $5::BOOL[], $6::BOOL[])
+                  AS x (id, r, s, l, h)
+             JOIN entries e ON e.id = x.id
+             WHERE {VISIBLE_TO_USER_1}
+             ON CONFLICT (user_id, entry_id) DO UPDATE SET
+                read_at = COALESCE(st.read_at, EXCLUDED.read_at),
+                starred_at = COALESCE(st.starred_at, EXCLUDED.starred_at),
+                read_later_at = COALESCE(st.read_later_at, EXCLUDED.read_later_at),
+                hidden_at = COALESCE(st.hidden_at, EXCLUDED.hidden_at)
+             RETURNING entry_id"
+    ))
+    .bind(user_id)
+    .bind(&ids)
+    .bind(col(|f| f.read))
+    .bind(col(|f| f.star))
+    .bind(col(|f| f.read_later))
+    .bind(col(|f| f.hide))
+    .fetch_all(db)
+    .await?)
+}
+
+async fn rule_entries<'e>(
+    db: impl sqlx::PgExecutor<'e>,
+    ids: &[i64],
+) -> StoreResult<Vec<RuleEntry>> {
+    Ok(sqlx::query_as(
+        "SELECT id, feed_id, title, url, author, summary, content_html, media, attachments,
+                    categories
+             FROM entries WHERE id = ANY($1) ORDER BY id",
+    )
+    .bind(ids)
+    .fetch_all(db)
+    .await?)
 }
 
 #[cfg(test)]
