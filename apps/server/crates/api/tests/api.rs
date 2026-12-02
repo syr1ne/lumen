@@ -185,6 +185,61 @@ async fn setup_registration_and_invites(pool: sqlx::PgPool) {
     assert_eq!(denied.status, StatusCode::FORBIDDEN);
 }
 
+/// Without a working invite, sign-up says the same whether or not the
+/// username exists: before, a taken one answered 409 `username_taken`
+/// (checked before the invite), which told anyone which accounts exist.
+#[sqlx::test(migrator = "lumen_store::MIGRATOR")]
+async fn invite_only_sign_up_doesnt_say_which_usernames_exist(pool: sqlx::PgPool) {
+    let c = Client::new(pool);
+    let admin = c.signup("admin", json!({})).await.cookie.unwrap();
+    let invite = |note: &'static str| {
+        let (c, admin) = (&c, &admin);
+        async move {
+            let r = c
+                .send(
+                    "POST",
+                    "/api/v1/admin/invites",
+                    Some(admin),
+                    Some(json!({ "note": note })),
+                )
+                .await;
+            assert_eq!(r.status, StatusCode::CREATED);
+            r.body["code"].as_str().unwrap().to_owned()
+        }
+    };
+    let first = invite("first").await;
+    assert_eq!(
+        c.signup("bravo", json!({ "invite_code": first }))
+            .await
+            .status,
+        StatusCode::OK
+    );
+
+    let taken = c.signup("Bravo", json!({ "invite_code": "guess" })).await;
+    let free = c.signup("nobody", json!({ "invite_code": "guess" })).await;
+    assert_eq!(taken.status, StatusCode::FORBIDDEN);
+    assert_eq!((taken.status, &taken.body), (free.status, &free.body));
+    assert_eq!(taken.body["error"], "invalid_invite");
+
+    // With a working invite the name is checked, and the invite isn't
+    // spent on a name that is taken.
+    let second = invite("second").await;
+    let r = c.signup("bravo", json!({ "invite_code": second })).await;
+    assert_eq!(r.status, StatusCode::CONFLICT);
+    assert_eq!(r.body["error"], "username_taken");
+    let invites = c
+        .send("GET", "/api/v1/admin/invites", Some(&admin), None)
+        .await
+        .body;
+    let second = invites
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|i| i["note"] == "second")
+        .unwrap();
+    assert!(second["used_at"].is_null(), "{second:?}");
+}
+
 #[sqlx::test(migrator = "lumen_store::MIGRATOR")]
 async fn sign_in_devices_and_sessions(pool: sqlx::PgPool) {
     let c = Client::new(pool);

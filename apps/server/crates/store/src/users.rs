@@ -75,6 +75,28 @@ impl Store {
         if new.first_only && existing > 0 {
             return Err(StoreError::Conflict("first_account".to_owned()));
         }
+        // The invite first: an unknown, used or expired code fails the same
+        // way whether or not the username is taken, so sign-up can't tell
+        // someone without an invite which usernames exist. The row lock
+        // keeps the invite for this sign-up until it commits.
+        let invite: Option<i64> = match &new.invite_code_hash {
+            Some(code_hash) => {
+                let id = sqlx::query_scalar(
+                    "SELECT id FROM invites
+                     WHERE code_hash = $1 AND used_at IS NULL
+                       AND (expires_at IS NULL OR expires_at > now())
+                     FOR UPDATE",
+                )
+                .bind(code_hash)
+                .fetch_optional(&mut *tx)
+                .await?;
+                if id.is_none() {
+                    return Err(StoreError::Invalid("invite code is invalid or used".into()));
+                }
+                id
+            }
+            None => None,
+        };
         let user: User = sqlx::query_as(sql!(
             "INSERT INTO users (username, name, password_hash, is_admin)
              VALUES ($1, $2, $3, $4) RETURNING {USER_COLUMNS}"
@@ -89,19 +111,12 @@ impl Store {
             StoreError::Conflict(_) => StoreError::Conflict("username".to_owned()),
             other => other,
         })?;
-        if let Some(code_hash) = &new.invite_code_hash {
-            let redeemed = sqlx::query(
-                "UPDATE invites SET used_by = $1, used_at = now()
-                 WHERE code_hash = $2 AND used_at IS NULL
-                   AND (expires_at IS NULL OR expires_at > now())",
-            )
-            .bind(user.id)
-            .bind(code_hash)
-            .execute(&mut *tx)
-            .await?;
-            if redeemed.rows_affected() == 0 {
-                return Err(StoreError::Invalid("invite code is invalid or used".into()));
-            }
+        if let Some(id) = invite {
+            sqlx::query("UPDATE invites SET used_by = $1, used_at = now() WHERE id = $2")
+                .bind(user.id)
+                .bind(id)
+                .execute(&mut *tx)
+                .await?;
         }
         tx.commit().await?;
         Ok(user)
