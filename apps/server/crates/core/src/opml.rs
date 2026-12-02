@@ -280,11 +280,13 @@ struct OutlineAttrs {
 }
 
 impl OutlineAttrs {
+    /// `title`, else `text`: a blank `title=""` doesn't hide the `text`.
     fn name(&self) -> Option<String> {
-        self.title
-            .clone()
-            .or_else(|| self.text.clone())
-            .filter(|s| !s.trim().is_empty())
+        [&self.title, &self.text]
+            .into_iter()
+            .flatten()
+            .find(|s| !s.trim().is_empty())
+            .cloned()
     }
     fn feed(&self) -> Option<OpmlFeed> {
         let url = self.xml_url.clone().filter(|u| !u.trim().is_empty())?;
@@ -501,6 +503,21 @@ mod tests {
             "</outline>".repeat(MAX_DEPTH)
         );
         assert!(parse(&ok).is_ok());
+    }
+
+    #[test]
+    fn a_blank_title_falls_back_to_the_text() {
+        let doc = parse(
+            r#"<opml><body><outline text="News" title="">
+                 <outline text="Daily" title=" " xmlUrl="https://d.example/rss"/>
+               </outline></body></opml>"#,
+        )
+        .unwrap();
+        let OpmlNode::Folder { name, children } = &doc.root[0] else {
+            panic!("a folder");
+        };
+        assert_eq!(name, "News");
+        assert!(matches!(&children[0], OpmlNode::Feed(f) if f.title.as_deref() == Some("Daily")));
     }
 
     #[test]
