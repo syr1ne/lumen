@@ -423,7 +423,12 @@ test("social is one centred column of posts beside the sidebar, opened over the 
   await expect(post.getByRole("link", { name: "Open the original" })).toBeVisible();
   await post.getByRole("button", { name: "Ana" }).click();
   const look = page.getByRole("dialog", { name: "Quick look" });
-  await expect(look.getByText("Posting from the e2e social feed.")).toBeVisible();
+  // The post has no title: its first words are the headline (5225640,
+  // lu-hpw.10), here all of them, and the post follows in full.
+  await expect(
+    look.getByRole("heading", { level: 1, name: "Posting from the e2e social feed." }),
+  ).toBeVisible();
+  await expect(look.locator(".article-body").getByText("Posting from the e2e social feed.")).toBeVisible();
   await expect(look.getByRole("button", { name: "Open in the reader" })).toHaveCount(0);
   await page.keyboard.press("Escape");
   await expect(look).toBeHidden();
