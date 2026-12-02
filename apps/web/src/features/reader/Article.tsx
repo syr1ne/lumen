@@ -21,6 +21,7 @@ import { keys, setEntryState, transcriptQuery, useLibrary } from "../../api/quer
 import { Icon } from "../../components/Icon";
 import { Spot } from "../../components/Spot";
 import { toastError } from "../../components/Toasts";
+import { tabKeys } from "../../components/tabs";
 import { dateTime, t } from "../../i18n";
 import { WAVES } from "../../lib/boxyWave";
 import { createPresence } from "../../lib/boxyWave/solid";
@@ -252,12 +253,13 @@ export function Article(props: ArticleProps) {
       </p>
       {props.children}
       <Show when={podcastTabs()}>
-        <div class="cells article-tabs" role="tablist" aria-label={t("reader.episode")}>
+        <div class="cells article-tabs" role="tablist" aria-label={t("reader.episode")} onKeyDown={tabKeys}>
           <button
             type="button"
             role="tab"
             class="cell"
             aria-selected={tab() === "notes"}
+            tabIndex={tab() === "notes" ? 0 : -1}
             onClick={() => setTab("notes")}
           >
             {t("reader.show_notes")}
@@ -267,6 +269,7 @@ export function Article(props: ArticleProps) {
             role="tab"
             class="cell"
             aria-selected={tab() === "transcript"}
+            tabIndex={tab() === "transcript" ? 0 : -1}
             onClick={() => setTab("transcript")}
           >
             {t("transcript.label")}

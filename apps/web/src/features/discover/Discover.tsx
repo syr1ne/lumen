@@ -10,6 +10,7 @@ import { keys, useMeta } from "../../api/queries";
 import { Dialog } from "../../components/Dialog";
 import { FormStatus } from "../../components/FormStatus";
 import { toast } from "../../components/Toasts";
+import { tabKeys } from "../../components/tabs";
 import { type Key, relativeTime, t } from "../../i18n";
 import { errorText } from "../../lib/errors";
 import { safeUrl } from "../../lib/html";
@@ -45,14 +46,17 @@ export default function Discover() {
   const tab = () => discover()?.tab ?? "rsshub";
   return (
     <Dialog open onClose={() => setDiscover(undefined)} title={t("discover.title")} class="discover-dialog">
-      <div class="cells discover-tabs" role="tablist" aria-label={t("discover.title")}>
+      <div class="cells discover-tabs" role="tablist" aria-label={t("discover.title")} onKeyDown={tabKeys}>
         <For each={TABS}>
           {(x) => (
             <button
               type="button"
               role="tab"
               class="cell"
+              id={`discover-tab-${x.id}`}
               aria-selected={tab() === x.id}
+              aria-controls="discover-pane"
+              tabIndex={tab() === x.id ? 0 : -1}
               onClick={() => setDiscover({ tab: x.id })}
             >
               {t(x.label)}
@@ -60,7 +64,7 @@ export default function Discover() {
           )}
         </For>
       </div>
-      <div role="tabpanel" class="discover-pane">
+      <div role="tabpanel" class="discover-pane" id="discover-pane" aria-labelledby={`discover-tab-${tab()}`}>
         <Switch>
           <Match when={tab() === "rsshub"}>
             <RsshubBrowser initial={discover()?.query ?? ""} />
