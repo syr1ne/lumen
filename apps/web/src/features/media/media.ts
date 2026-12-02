@@ -2,7 +2,7 @@
 // JSON the server stores (lumen-core's Media / Attachment).
 
 import type { EntrySummary } from "../../api/client";
-import { isDesktop, shellSchemeBase, shellServerOrigin } from "../../api/transport";
+import { isDesktop, shellImageKey, shellSchemeBase, shellServerOrigin } from "../../api/transport";
 import { proxyImages, thumbsViaServer } from "../../lib/prefs";
 
 interface Media {
@@ -270,9 +270,14 @@ export function proxyBase(): string {
   return shellSchemeBase(IMAGE_SCHEME) ?? PROXY_PATH;
 }
 
-/** A picture through the image proxy; with `w`, a thumbnail that wide. */
+/**
+ * A picture through the image proxy; with `w`, a thumbnail that wide. In
+ * the desktop app the address carries the shell's key, which frames in the
+ * page don't have.
+ */
 export function proxiedSrc(url: string, w?: number): string {
-  return `${proxyBase()}?url=${encodeURIComponent(url)}${w ? `&w=${w}` : ""}`;
+  const key = shellImageKey();
+  return `${proxyBase()}?url=${encodeURIComponent(url)}${w ? `&w=${w}` : ""}${key ? `&k=${key}` : ""}`;
 }
 
 /** Is this address the image proxy's (the picture already went through the server)? */

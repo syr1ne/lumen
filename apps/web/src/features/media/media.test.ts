@@ -1,6 +1,6 @@
 import { clearMocks, mockConvertFileSrc, mockIPC } from "@tauri-apps/api/mocks";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
-import { setShellServer } from "../../api/transport";
+import { setShellImageKey, setShellServer } from "../../api/transport";
 import { escapeHtml, safeUrl, textParagraph } from "../../lib/html";
 import { setProxyImages, setThumbsViaServer } from "../../lib/prefs";
 import { articleSlides, prepareHtml } from "./article";
@@ -638,6 +638,22 @@ describe("in the desktop app", () => {
     desktop("windows");
     expect(proxyBase()).toBe("http://lumen-image.localhost/");
     expect(proxiedSrc(pic)).toBe(`http://lumen-image.localhost/?url=${enc}`);
+  });
+
+  it("carries the shell's key, which frames in the page don't have (lu-c21)", async () => {
+    const { desktop: shell } = await import("../../api/desktop");
+    mockIPC((cmd) => (cmd === "desktop_state" ? { server_url: null, image_key: "k3y" } : null));
+    mockConvertFileSrc("macos");
+    try {
+      await shell.state();
+      expect(proxiedSrc(pic, 320)).toBe(`lumen-image://localhost/?url=${enc}&w=320&k=k3y`);
+      expect(new URL(thumbSrc(pic, 100), location.href).searchParams.get("k")).toBe("k3y");
+      // Browsers' addresses never carry it.
+      clearMocks();
+      expect(proxiedSrc(pic)).toBe(`/api/v1/proxy/image?url=${enc}`);
+    } finally {
+      setShellImageKey(null);
+    }
   });
 
   it("knows Windows by its user agent when Tauri can't say", () => {

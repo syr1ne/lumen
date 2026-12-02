@@ -1,5 +1,8 @@
 import { render } from "solid-js/web";
 import { App, makeQueryClient } from "./App";
+import { desktop } from "./api/desktop";
+import { keys } from "./api/queries";
+import { isDesktop } from "./api/transport";
 import { installImageFallback } from "./features/media/media";
 import { loadLocale, locale } from "./i18n";
 import { applyAppearance } from "./lib/appearance";
@@ -40,7 +43,14 @@ installImageFallback();
 // The page's language loads first (English is bundled); a failed load falls back to English.
 // The last session and library saved on this device paint at once (then refresh).
 const client = makeQueryClient();
-void Promise.all([loadLocale(locale()).catch(() => {}), seedFromDevice(client)]).then(() =>
+// The desktop shell's state first: pictures through the shell need its key.
+const shellState = isDesktop()
+  ? desktop.state().then(
+      (s) => client.setQueryData(keys.desktop, s),
+      () => {},
+    )
+  : undefined;
+void Promise.all([loadLocale(locale()).catch(() => {}), seedFromDevice(client), shellState]).then(() =>
   render(() => <App client={client} />, root),
 );
 // Offline reading and push (browsers only; not in the desktop app).

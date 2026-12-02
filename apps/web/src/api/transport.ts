@@ -80,6 +80,22 @@ export function shellServerOrigin(): string | undefined {
   return isDesktop() ? serverOrigin : undefined;
 }
 
+let imageKey: string | undefined;
+
+/**
+ * Remembers the key the shell's `lumen-image:` addresses carry (from
+ * `desktop_state`; a new one each launch). Only this page has it, not the
+ * frames inside it, so they can't use the shell's image proxy.
+ */
+export function setShellImageKey(key: string | null | undefined): void {
+  imageKey = key || undefined;
+}
+
+/** The key for the shell's `lumen-image:` addresses; undefined in browsers. */
+export function shellImageKey(): string | undefined {
+  return isDesktop() ? imageKey : undefined;
+}
+
 const browserTransport: Transport = (request) => fetch(new Request(request, { credentials: "same-origin" }));
 
 /** A transport that sends every request through the desktop shell. */

@@ -5,7 +5,7 @@
 import { createQuery } from "@tanstack/solid-query";
 import { t } from "../i18n";
 import { keys } from "./queries";
-import { isDesktop, setShellServer, shellInvoke } from "./transport";
+import { isDesktop, setShellImageKey, setShellServer, shellInvoke } from "./transport";
 
 interface DesktopState {
   version: string;
@@ -19,6 +19,8 @@ interface DesktopState {
   /** System notifications for rules' "notify me" while in the background. */
   notifications: boolean;
   can_update: boolean;
+  /** The key the shell's `lumen-image:` addresses carry. */
+  image_key: string;
 }
 
 export type DeepLink = { kind: "subscribe"; url: string } | { kind: "entry"; id: number };
@@ -97,6 +99,7 @@ export const desktop = {
   state: () =>
     invoke<DesktopState>("desktop_state").then((s) => {
       setShellServer(s.server_url);
+      setShellImageKey(s.image_key);
       return s;
     }),
   /** Checks the server and remembers it; returns its meta document. */

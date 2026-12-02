@@ -140,6 +140,9 @@ struct Shell {
     notify_throttle: Mutex<notify::Throttle>,
     /// Pictures loading through `lumen-image:` (see `images.rs`).
     image_slots: Semaphore,
+    /// The key `lumen-image:` addresses must carry: made at launch, handed
+    /// to the bundled page only (`desktop_state`).
+    image_key: String,
 }
 
 fn shell(app: &AppHandle) -> &Shell {
@@ -533,6 +536,8 @@ struct DesktopState {
     dock_badge: bool,
     notifications: bool,
     can_update: bool,
+    /// For the page's `lumen-image:` addresses (`images.rs`).
+    image_key: String,
 }
 
 #[tauri::command]
@@ -555,6 +560,7 @@ async fn desktop_state(app: AppHandle) -> DesktopState {
         dock_badge: config.dock_badge,
         notifications: config.notifications,
         can_update: updater_pubkey().is_some(),
+        image_key: s.image_key.clone(),
     }
 }
 
@@ -917,7 +923,8 @@ async fn background_updates(app: AppHandle) {
 
 /// A `lumen-image:` request: a picture through the server's image proxy,
 /// with the shell's connection and token (`images.rs`). Only the main
-/// window's page may use it.
+/// window may use it, and within it only the bundled page, which alone has
+/// the key (frames load in the same web view).
 async fn serve_image(
     app: &AppHandle,
     from_main: bool,
@@ -929,7 +936,7 @@ async fn serve_image(
         return forbidden;
     };
     let conn = s.conn.read().await.clone();
-    images::serve(&request, conn.as_deref(), &s.image_slots).await
+    images::serve(&request, &s.image_key, conn.as_deref(), &s.image_slots).await
 }
 
 // ── Window ───────────────────────────────────────────────────────────────────
@@ -1179,6 +1186,7 @@ fn main() {
                 announced: Mutex::new(updates::Announced::default()),
                 notify_throttle: Mutex::new(notify::Throttle::default()),
                 image_slots: Semaphore::new(images::MAX_IN_FLIGHT),
+                image_key: images::new_key(),
             });
             let window = build_window(&handle, !hidden)?;
             #[cfg(target_os = "macos")]

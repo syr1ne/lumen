@@ -30,7 +30,11 @@ mode.
   token and passes back `image/*` answers (not SVG) with their status and
   `Cache-Control`, at most eight requests at a time. Signed out: 401; the
   server unreachable: 502. A 401 from the server doesn't sign out (that's
-  `api_request`'s call).
+  `api_request`'s call). Each address also carries `k`, a key made at
+  launch and given to the bundled page only (`desktop_state`); without it
+  the answer is 403, so a page framed inside the app (an embed) can't use
+  the proxy. The request itself can't tell them apart: both come from the
+  main web view, and `<img>` loads carry no `Origin`.
 - **Rust holds the live event stream** and re-emits each event to the page
   (`lumen://event`). It recounts unread entries after each burst, so the
   tray tooltip and the Dock or taskbar badge stay right with the window

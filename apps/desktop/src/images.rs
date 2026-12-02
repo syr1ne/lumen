@@ -16,6 +16,14 @@
 //! - At most [`MAX_IN_FLIGHT`] at a time, so a grid of tiles doesn't flood
 //!   the server.
 //! - A 401 is passed on as it is: signing out is `api_request`'s business.
+//! - Only the bundled page may use it: every address carries `k`, a key
+//!   made at each launch that the page gets over IPC (`desktop_state`),
+//!   which frames don't have. Nothing in the request itself tells the page
+//!   from a frame inside it (lu-c21): Tauri names the requesting web view
+//!   (the main one for both); an `<img>` load sends no `Origin`, and a frame
+//!   can drop its `Referer`. Without the key, a framed page (an embed)
+//!   could have the shell fetch through the proxy with the token. The key
+//!   never leaves the shell: the proxy's query is rebuilt without it.
 //!
 //! The lightbox's Download button (`save_image`) gets a picture's original
 //! the same way: an address checked as above, the proxy's `download` answer
@@ -43,6 +51,32 @@ const MAX_BODY: usize = 16 * 1024 * 1024;
 
 /// The most digits a width may have.
 const MAX_WIDTH_DIGITS: usize = 5;
+
+/// A new key for the page's `lumen-image:` addresses: 128 random bits, as
+/// hex. Made once per launch; only the bundled page gets it.
+pub fn new_key() -> String {
+    let mut bytes = [0u8; 16];
+    getrandom::fill(&mut bytes).expect("the OS has random numbers");
+    bytes.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+/// Does the address carry the page's key (`k`, exactly once)?
+fn has_key(uri: &http::Uri, key: &str) -> bool {
+    let mut found = None;
+    for (name, value) in url::form_urlencoded::parse(uri.query().unwrap_or("").as_bytes()) {
+        if name == "k" && found.replace(value).is_some() {
+            return false;
+        }
+    }
+    // Compared without stopping at the first difference.
+    found.is_some_and(|k| {
+        k.len() == key.len()
+            && k.bytes()
+                .zip(key.bytes())
+                .fold(0u8, |diff, (a, b)| diff | (a ^ b))
+                == 0
+    })
+}
 
 /// What a picture address asks the proxy for.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -187,15 +221,20 @@ fn is_raster(content_type: &str) -> bool {
     essence.len() > "image/".len() && essence.starts_with("image/") && essence != "image/svg+xml"
 }
 
-/// Answers one `lumen-image:` request: checks it, then loads the picture
-/// through the server's proxy with the device token.
+/// Answers one `lumen-image:` request: checks it carries the page's `key`
+/// and asks for a picture, then loads the picture through the server's
+/// proxy with the device token.
 pub async fn serve(
     request: &http::Request<Vec<u8>>,
+    key: &str,
     conn: Option<&Connection>,
     slots: &Semaphore,
 ) -> Response<Vec<u8>> {
     if request.method() != Method::GET {
         return plain(StatusCode::METHOD_NOT_ALLOWED, "");
+    }
+    if !has_key(request.uri(), key) {
+        return plain(StatusCode::FORBIDDEN, "");
     }
     let image = match ImageRequest::parse(request.uri()) {
         Ok(image) => image,
@@ -294,8 +333,16 @@ mod tests {
         ImageRequest::parse(&uri(s))
     }
 
+    const KEY: &str = "00112233445566778899aabbccddeeff";
+
+    /// The address with the page's key, as the bundled page sends it.
+    fn keyed(s: &str) -> String {
+        let sep = if s.contains('?') { '&' } else { '?' };
+        format!("{s}{sep}k={KEY}")
+    }
+
     fn get(s: &str) -> http::Request<Vec<u8>> {
-        http::Request::get(s).body(Vec::new()).unwrap()
+        http::Request::get(keyed(s)).body(Vec::new()).unwrap()
     }
 
     const PIC: &str = "https%3A%2F%2Fcdn.example%2Fa.png%3Fx%3D1%26y%3D2";
@@ -396,7 +443,7 @@ mod tests {
     #[test]
     fn rebuilds_the_query_from_url_and_width_only() {
         let req = parse(&format!(
-            "lumen-image://localhost/?download=true&url={PIC}&w=320&path=%2Fapi%2Fv1%2Fadmin&authorization=x"
+            "lumen-image://localhost/?download=true&url={PIC}&w=320&path=%2Fapi%2Fv1%2Fadmin&authorization=x&k={KEY}"
         ))
         .unwrap();
         assert_eq!(
@@ -460,6 +507,7 @@ mod tests {
             &get(&format!(
                 "lumen-image://localhost/?url={PIC}&w=320&download=true"
             )),
+            KEY,
             Some(&conn),
             &slots(),
         )
@@ -610,6 +658,7 @@ mod tests {
                 &get(&format!(
                     "lumen-image://localhost/?url=https%3A%2F%2Fcdn.example%2F{pic}"
                 )),
+                KEY,
                 Some(&conn),
                 &slots(),
             )
@@ -630,6 +679,7 @@ mod tests {
         let conn = signed_in(&server).await;
         let resp = serve(
             &get(&format!("lumen-image://localhost/?url={PIC}")),
+            KEY,
             Some(&conn),
             &slots(),
         )
@@ -651,22 +701,61 @@ mod tests {
             .mount(&server)
             .await;
         let req = get(&format!("lumen-image://localhost/?url={PIC}"));
-        assert_eq!(serve(&req, None, &slots()).await.status(), 401);
+        assert_eq!(serve(&req, KEY, None, &slots()).await.status(), 401);
         let conn = signed_in(&server).await;
         conn.forget_token().await;
-        assert_eq!(serve(&req, Some(&conn), &slots()).await.status(), 401);
+        assert_eq!(serve(&req, KEY, Some(&conn), &slots()).await.status(), 401);
         // Bad requests never reach the server either.
         let conn = signed_in(&server).await;
         for bad in [
             "lumen-image://localhost/?url=file%3A%2F%2F%2Fetc%2Fpasswd",
             "lumen-image://localhost/api/v1/library",
         ] {
-            assert_eq!(serve(&get(bad), Some(&conn), &slots()).await.status(), 400);
+            assert_eq!(
+                serve(&get(bad), KEY, Some(&conn), &slots()).await.status(),
+                400
+            );
         }
-        let post = http::Request::post(format!("lumen-image://localhost/?url={PIC}"))
+        let post = http::Request::post(keyed(&format!("lumen-image://localhost/?url={PIC}")))
             .body(Vec::new())
             .unwrap();
-        assert_eq!(serve(&post, Some(&conn), &slots()).await.status(), 405);
+        assert_eq!(serve(&post, KEY, Some(&conn), &slots()).await.status(), 405);
+    }
+
+    /// A frame inside the page (an embed) can point an `<img>` at the
+    /// scheme too, but it doesn't have the page's key (lu-c21).
+    #[tokio::test]
+    async fn only_the_pages_key_opens_the_proxy() {
+        let server = MockServer::start().await;
+        Mock::given(wiremock::matchers::any())
+            .respond_with(ResponseTemplate::new(200))
+            .expect(0)
+            .mount(&server)
+            .await;
+        let conn = signed_in(&server).await;
+        let other = "ffeeddccbbaa99887766554433221100";
+        for uri in [
+            format!("lumen-image://localhost/?url={PIC}"),
+            format!("lumen-image://localhost/?url={PIC}&k="),
+            format!("lumen-image://localhost/?url={PIC}&k={other}"),
+            format!("lumen-image://localhost/?url={PIC}&k={}", &KEY[..31]),
+            format!("lumen-image://localhost/?url={PIC}&k={KEY}0"),
+            format!("lumen-image://localhost/?url={PIC}&k={KEY}&k={other}"),
+            format!("lumen-image://localhost/?url={PIC}&k={other}&k={KEY}"),
+            format!("http://lumen-image.localhost/?url={PIC}&K={KEY}"),
+        ] {
+            let req = http::Request::get(&uri).body(Vec::new()).unwrap();
+            let resp = serve(&req, KEY, Some(&conn), &slots()).await;
+            assert_eq!(resp.status(), 403, "{uri}");
+        }
+    }
+
+    #[test]
+    fn keys_are_fresh_and_long() {
+        let (a, b) = (new_key(), new_key());
+        assert_ne!(a, b);
+        assert_eq!(a.len(), 32);
+        assert!(a.bytes().all(|c| c.is_ascii_hexdigit()));
     }
 
     #[tokio::test]
@@ -680,6 +769,7 @@ mod tests {
         let conn = signed_in_at(&format!("http://127.0.0.1:{port}"));
         let resp = serve(
             &get(&format!("lumen-image://localhost/?url={PIC}")),
+            KEY,
             Some(&conn),
             &slots(),
         )
@@ -706,7 +796,7 @@ mod tests {
                 let (conn, slots) = (conn.clone(), slots.clone());
                 tokio::spawn(async move {
                     let req = get(&format!("lumen-image://localhost/?url={PIC}&w=160"));
-                    serve(&req, Some(&conn), &slots).await.status()
+                    serve(&req, KEY, Some(&conn), &slots).await.status()
                 })
             })
             .collect();
