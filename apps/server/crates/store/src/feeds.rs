@@ -223,6 +223,19 @@ impl Store {
         )
     }
 
+    /// Names a feed that has no name yet (`title`, from an OPML import's
+    /// outline), so it isn't listed by its address until a fetch names it.
+    /// A fetch that finds the feed's own title replaces it; a named feed
+    /// keeps its name.
+    pub async fn seed_feed_title(&self, id: i64, title: &str) -> StoreResult<()> {
+        sqlx::query("UPDATE feeds SET title = $2 WHERE id = $1 AND title IS NULL")
+            .bind(id)
+            .bind(title)
+            .execute(&self.pool)
+            .await?;
+        Ok(())
+    }
+
     /// Records a `304 Not Modified`: a success that changes nothing else.
     pub async fn record_not_modified(
         &self,
@@ -315,6 +328,32 @@ mod tests {
         let a = store.upsert_feed("https://example.com/feed").await.unwrap();
         let b = store.upsert_feed("https://example.com/feed").await.unwrap();
         assert_eq!(a.id, b.id);
+    }
+
+    #[sqlx::test(migrator = "crate::MIGRATOR")]
+    async fn a_seeded_title_lasts_until_a_fetch_names_the_feed(pool: sqlx::PgPool) {
+        let store = Store::from_pool(pool);
+        let feed = store.upsert_feed("https://example.com/feed").await.unwrap();
+        store.seed_feed_title(feed.id, "From OPML").await.unwrap();
+        assert_eq!(
+            store.feed(feed.id).await.unwrap().title.as_deref(),
+            Some("From OPML")
+        );
+        // A second seed doesn't rename it.
+        store.seed_feed_title(feed.id, "Another").await.unwrap();
+        assert_eq!(
+            store.feed(feed.id).await.unwrap().title.as_deref(),
+            Some("From OPML")
+        );
+        store
+            .record_feed_title(feed.id, Some("Its own"), None)
+            .await
+            .unwrap();
+        store.seed_feed_title(feed.id, "Later OPML").await.unwrap();
+        assert_eq!(
+            store.feed(feed.id).await.unwrap().title.as_deref(),
+            Some("Its own")
+        );
     }
 
     #[sqlx::test(migrator = "crate::MIGRATOR")]

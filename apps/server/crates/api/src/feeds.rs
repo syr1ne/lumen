@@ -27,7 +27,7 @@ use crate::{
     events::Event,
     hidden::require_unlocked,
     jobs,
-    library::{feed_limit_error, load_library, normalize_feed_url},
+    library::{custom_title, feed_limit_error, load_library, normalize_feed_url},
     settings::ServerSettings,
 };
 
@@ -235,7 +235,8 @@ async fn import_doc(s: &AppState, me: &CurrentUser, doc: OpmlDoc) -> ApiResult<I
                     let result = match check_import(s, user_id, &feed, &cap).await {
                         Ok(Some(url)) => {
                             let folder = import_folder(s, me, &path, view, &mut made).await?;
-                            import_feed(s, user_id, folder, &url, view, &mut cap).await
+                            let title = seed_title(&feed);
+                            import_feed(s, user_id, folder, &url, title, view, &mut cap).await
                         }
                         Ok(None) => Ok(false),
                         Err(e) => Err(e),
@@ -488,14 +489,26 @@ async fn check_import(
     Ok(Some(url))
 }
 
+/// The name an OPML outline gives its feed, to show until the feed is
+/// fetched (lu-12n): trimmed, at most 300 characters, and none when it is
+/// only the address (exports name untitled feeds by their URL).
+fn seed_title(feed: &OpmlFeed) -> Option<String> {
+    feed.title
+        .as_deref()
+        .filter(|t| t.trim() != feed.xml_url)
+        .and_then(custom_title)
+}
+
 /// Subscribes to one OPML feed that [`check_import`] accepted (`url` is its
-/// address). `Ok(false)` when already subscribed after all; `Err` carries
-/// the reason shown in the report.
+/// address); a feed with no name yet takes `title` until it is fetched.
+/// `Ok(false)` when already subscribed after all; `Err` carries the reason
+/// shown in the report.
 async fn import_feed(
     s: &AppState,
     user_id: i64,
     folder_id: Option<i64>,
     url: &str,
+    title: Option<String>,
     view: i16,
     cap: &mut FeedCap,
 ) -> Result<bool, String> {
@@ -504,6 +517,14 @@ async fn import_feed(
         .upsert_feed(url)
         .await
         .map_err(|e| message(&e.into()))?;
+    if row.title.is_none()
+        && let Some(title) = title
+    {
+        s.store
+            .seed_feed_title(row.id, &title)
+            .await
+            .map_err(|e| message(&e.into()))?;
+    }
     match s
         .store
         .subscribe(

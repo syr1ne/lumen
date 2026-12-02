@@ -470,6 +470,84 @@ async fn opml_import_takes_folder_names_the_store_would_refuse(pool: sqlx::PgPoo
     assert_eq!(folders[0]["name"], "N".repeat(200));
 }
 
+/// An imported feed is named after its outline until its first fetch
+/// names it (lu-12n), not listed by its address; a feed that already has a
+/// name keeps it.
+#[sqlx::test(migrator = "lumen_store::MIGRATOR")]
+async fn opml_import_names_feeds_after_their_outlines(pool: sqlx::PgPool) {
+    let c = Client::new(pool, None);
+    let me = c.signup("myself").await;
+    let named = c
+        .store
+        .upsert_feed("https://named.example/feed")
+        .await
+        .unwrap();
+    c.store
+        .record_feed_title(named.id, Some("Its own name"), None)
+        .await
+        .unwrap();
+    let file = r#"<opml version="2.0"><body>
+          <outline text="Daily  " xmlUrl="https://daily.example/feed"/>
+          <outline text="Renamed" xmlUrl="https://named.example/feed"/>
+          <outline text="https://bare.example/feed" xmlUrl="https://bare.example/feed"/>
+          <outline xmlUrl="https://untitled.example/feed"/>
+        </body></opml>"#;
+    let r = c
+        .send(
+            "POST",
+            "/api/v1/opml/import",
+            &me,
+            Some(json!({ "opml": file })),
+        )
+        .await;
+    assert_eq!(r.body["added"], 4, "{:?}", r.body);
+    let titles: std::collections::HashMap<String, (String, Value)> = c
+        .subs(&me)
+        .await
+        .iter()
+        .map(|s| {
+            (
+                s["url"].as_str().unwrap().to_owned(),
+                (
+                    s["title"].as_str().unwrap().to_owned(),
+                    s["custom_title"].clone(),
+                ),
+            )
+        })
+        .collect();
+    let title = |u: &str| titles[u].0.as_str();
+    assert_eq!(title("https://daily.example/feed"), "Daily");
+    assert_eq!(title("https://named.example/feed"), "Its own name");
+    assert_eq!(
+        title("https://bare.example/feed"),
+        "https://bare.example/feed"
+    );
+    assert_eq!(
+        title("https://untitled.example/feed"),
+        "https://untitled.example/feed"
+    );
+    // The subscriptions keep no name of their own: the feed's takes over.
+    assert!(titles.values().all(|(_, custom)| custom.is_null()));
+    let daily = c
+        .store
+        .feed_by_url("https://daily.example/feed")
+        .await
+        .unwrap()
+        .unwrap();
+    c.store
+        .record_feed_title(daily.id, Some("The Daily"), None)
+        .await
+        .unwrap();
+    let after: Vec<String> = c
+        .subs(&me)
+        .await
+        .iter()
+        .filter(|s| s["url"] == "https://daily.example/feed")
+        .map(|s| s["title"].as_str().unwrap().to_owned())
+        .collect();
+    assert_eq!(after, vec!["The Daily"]);
+}
+
 #[sqlx::test(migrator = "lumen_store::MIGRATOR")]
 async fn opml_from_an_address_is_capped(pool: sqlx::PgPool) {
     let c = Client::new(pool, None);

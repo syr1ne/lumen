@@ -291,6 +291,8 @@ and hands them back to the queue (unlocked, the attempt not counted).
   need them (a folder of articles and videos becomes two folders). A feed
   is checked (address, already followed, the subscription cap) before
   anything is stored, so one it doesn't add makes no folder and no feed row.
+  A feed that has no name yet takes its outline's until a fetch finds the
+  feed's own (the subscription gets no custom title).
 
 ### Discovery
 
