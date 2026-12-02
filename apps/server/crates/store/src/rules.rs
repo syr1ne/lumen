@@ -142,18 +142,27 @@ impl Store {
         .await?)
     }
 
+    /// Creates a rule, unless the account has [`MAX_RULES`] already.
     pub async fn create_rule(&self, user_id: i64, input: &RuleInput) -> StoreResult<Rule> {
         self.check_rule_scope(user_id, input).await?;
+        let mut tx = self.pool.begin().await?;
+        // One create at a time per account, so two at once can't both see
+        // room for one more. `NO KEY UPDATE` leaves other rows that point at
+        // the user (sessions, entry states) free to be written meanwhile.
+        sqlx::query("SELECT 1 FROM users WHERE id = $1 FOR NO KEY UPDATE")
+            .bind(user_id)
+            .fetch_one(&mut *tx)
+            .await?;
         let count: i64 = sqlx::query_scalar("SELECT count(*) FROM rules WHERE user_id = $1")
             .bind(user_id)
-            .fetch_one(&self.pool)
+            .fetch_one(&mut *tx)
             .await?;
         if count >= MAX_RULES {
             return Err(StoreError::Invalid(format!(
                 "an account can have at most {MAX_RULES} rules"
             )));
         }
-        Ok(sqlx::query_as(sql!(
+        let rule = sqlx::query_as(sql!(
             "INSERT INTO rules (user_id, name, enabled, sort_order, trigger, scope_folder_id,
                                 scope_feed_id, conditions, actions)
              VALUES ($1, $2, $3,
@@ -171,8 +180,10 @@ impl Store {
         .bind(input.scope_feed_id)
         .bind(&input.conditions)
         .bind(&input.actions)
-        .fetch_one(&self.pool)
-        .await?)
+        .fetch_one(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        Ok(rule)
     }
 
     /// Replaces a rule. With `version` set, fails with [`StoreError::Stale`]
@@ -350,6 +361,35 @@ mod tests {
 
         store.delete_rule(a, first.id).await.unwrap();
         assert_eq!(store.rules(a).await.unwrap().len(), 1);
+    }
+
+    /// Creates at the same moment can't take an account past the limit.
+    #[sqlx::test(migrator = "crate::MIGRATOR")]
+    async fn the_rule_limit_holds_for_creates_at_once(pool: sqlx::PgPool) {
+        let store = Store::from_pool(pool);
+        let a = user(&store, "alpha").await.id;
+        for n in 0..MAX_RULES - 5 {
+            store
+                .create_rule(a, &input(&format!("r{n}")))
+                .await
+                .unwrap();
+        }
+        let tries: Vec<_> = (0..20)
+            .map(|n| {
+                let store = store.clone();
+                tokio::spawn(async move { store.create_rule(a, &input(&format!("x{n}"))).await })
+            })
+            .collect();
+        let mut created = 0;
+        for t in tries {
+            match t.await.unwrap() {
+                Ok(_) => created += 1,
+                Err(StoreError::Invalid(_)) => {}
+                Err(e) => panic!("{e}"),
+            }
+        }
+        assert_eq!(created, 5);
+        assert_eq!(store.rules(a).await.unwrap().len(), MAX_RULES as usize);
     }
 
     #[sqlx::test(migrator = "crate::MIGRATOR")]
