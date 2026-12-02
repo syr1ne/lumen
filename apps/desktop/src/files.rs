@@ -71,7 +71,24 @@ fn clean_stem(stem: &str, fallback: &str) -> String {
     if clean.is_empty() {
         clean = fallback.into();
     }
+    if is_windows_device(&clean) {
+        clean = format!("{fallback}-{clean}");
+    }
     clean
+}
+
+/// Is this a name Windows reserves for a device (`CON`, `NUL`, `COM1`…),
+/// whatever follows its first dot? Windows opens the device instead of a
+/// file in Downloads (`nul.jpg` writes nowhere), so a picture's address or
+/// a page's suggestion mustn't name one. Checked on every platform: the
+/// file may be copied to Windows later.
+fn is_windows_device(stem: &str) -> bool {
+    let base = stem.split('.').next().unwrap_or(stem).to_ascii_lowercase();
+    match base.as_bytes() {
+        b"con" | b"prn" | b"aux" | b"nul" => true,
+        [b'c', b'o', b'm', d] | [b'l', b'p', b't', d] => d.is_ascii_digit(),
+        _ => false,
+    }
 }
 
 /// A raster picture's extension, read from its first bytes (never from what
@@ -336,6 +353,36 @@ mod tests {
         }
         // Spaces around the whole name are trimmed first.
         assert_eq!(ok(" x.json ").as_deref(), Some("x.json"));
+    }
+
+    /// Windows opens a device for these, not a file in Downloads: the save
+    /// would "succeed" with nothing on disk.
+    #[test]
+    fn names_never_name_a_windows_device() {
+        let ok = |s: &str| safe_file_name(s).map(|(a, b)| format!("{a}.{b}"));
+        assert_eq!(ok("con.json").as_deref(), Some("lumen-con.json"));
+        assert_eq!(ok("NUL.txt").as_deref(), Some("lumen-NUL.txt"));
+        assert_eq!(ok("aux.final.md").as_deref(), Some("lumen-aux.final.md"));
+        assert_eq!(ok("Com1.csv").as_deref(), Some("lumen-Com1.csv"));
+        assert_eq!(ok("lpt9.xml").as_deref(), Some("lumen-lpt9.xml"));
+        assert_eq!(ok("../prn.png").as_deref(), Some("lumen-prn.png"));
+        let stem = |u: &str| image_stem(&url::Url::parse(u).unwrap());
+        assert_eq!(stem("https://x.test/a/nul.jpg"), "image-nul");
+        assert_eq!(stem("https://x.test/CON"), "image-CON");
+        // Look-alikes are ordinary names.
+        for fine in [
+            "console.json",
+            "nullable.json",
+            "com.json",
+            "com10.json",
+            "auxx.md",
+        ] {
+            assert_eq!(ok(fine).as_deref(), Some(fine));
+        }
+        assert_eq!(
+            data_export_name(Some("attachment; filename=\"aux.json\"")),
+            "lumen-aux"
+        );
     }
 
     #[test]
