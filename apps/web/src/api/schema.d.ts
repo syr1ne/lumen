@@ -721,7 +721,8 @@ export interface paths {
         };
         /**
          * The signed-in user's live events (Server-Sent Events). Each SSE `event:`
-         *     name matches the JSON `type`.
+         *     name matches the JSON `type`. An account has at most 16 open at once
+         *     (every tab and device holds one); more are refused until one closes.
          */
         get: operations["events"];
         put?: never;
@@ -4858,6 +4859,15 @@ export interface operations {
                 };
                 content: {
                     "text/event-stream": components["schemas"]["Event"];
+                };
+            };
+            /** @description The account has as many streams open as it may; `Retry-After` says when to try again */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
                 };
             };
         };

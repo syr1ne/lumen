@@ -650,6 +650,11 @@ async fn export_is_scoped_and_limited(pool: sqlx::PgPool) {
         .to_str()
         .unwrap();
     assert!(disposition.starts_with("attachment; filename=\"lumen-export-"));
+    // Streamed as it is written.
+    assert_eq!(
+        r.headers.get(header::CONTENT_TYPE).unwrap(),
+        "application/json"
+    );
     let b = &r.body;
     assert_eq!(b["format"], "lumen-export");
     assert_eq!(b["version"], 3);

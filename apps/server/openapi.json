@@ -1897,7 +1897,7 @@
         "tags": [
           "events"
         ],
-        "summary": "The signed-in user's live events (Server-Sent Events). Each SSE `event:`\nname matches the JSON `type`.",
+        "summary": "The signed-in user's live events (Server-Sent Events). Each SSE `event:`\nname matches the JSON `type`. An account has at most 16 open at once\n(every tab and device holds one); more are refused until one closes.",
         "operationId": "events",
         "responses": {
           "200": {
@@ -1906,6 +1906,16 @@
               "text/event-stream": {
                 "schema": {
                   "$ref": "#/components/schemas/Event"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "The account has as many streams open as it may; `Retry-After` says when to try again",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
                 }
               }
             }

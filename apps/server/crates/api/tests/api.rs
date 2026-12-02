@@ -326,6 +326,78 @@ async fn unauthenticated_requests_are_rejected(pool: sqlx::PgPool) {
     assert_eq!(r.status, StatusCode::UNAUTHORIZED);
 }
 
+/// An account has at most `EVENT_STREAMS` live update streams open: one
+/// more is refused (429, `Retry-After`) rather than an open one closed
+/// (clients reconnect a closed stream at once), until one closes. Other
+/// accounts aren't affected.
+#[sqlx::test(migrator = "lumen_store::MIGRATOR")]
+async fn event_streams_are_capped_per_account(pool: sqlx::PgPool) {
+    use lumen_api::limits::EVENT_STREAMS;
+
+    let c = Client::new(pool);
+    let cookie = c.signup("stream.reader", json!({})).await.cookie.unwrap();
+    let open = |auth: String| {
+        let app = c.app.clone();
+        async move {
+            let req = Request::builder()
+                .uri("/api/v1/events")
+                .header(header::COOKIE, auth)
+                .body(Body::empty())
+                .unwrap();
+            app.oneshot(req).await.unwrap()
+        }
+    };
+    let mut streams = Vec::new();
+    for i in 0..EVENT_STREAMS {
+        let resp = open(cookie.clone()).await;
+        assert_eq!(resp.status(), StatusCode::OK, "stream {i}");
+        streams.push(resp);
+    }
+    let refused = open(cookie.clone()).await;
+    assert_eq!(refused.status(), StatusCode::TOO_MANY_REQUESTS);
+    assert!(refused.headers().contains_key(header::RETRY_AFTER));
+    let bytes = refused.into_body().collect().await.unwrap().to_bytes();
+    let body: Value = serde_json::from_slice(&bytes).unwrap();
+    assert_eq!(body["error"], "rate_limited");
+
+    // Another account opens its own.
+    let other = c
+        .store
+        .create_user(lumen_store::NewUser {
+            username: "second_reader".into(),
+            name: String::new(),
+            password_hash: "x".into(),
+            invite_code_hash: None,
+            first_only: false,
+        })
+        .await
+        .unwrap();
+    let (token, hash) = lumen_api::auth::new_token();
+    c.store
+        .create_session(
+            other.id,
+            &hash,
+            lumen_store::SessionKind::Device,
+            "t",
+            None,
+            None,
+        )
+        .await
+        .unwrap();
+    let req = Request::builder()
+        .uri("/api/v1/events")
+        .header(header::AUTHORIZATION, format!("Bearer {token}"))
+        .body(Body::empty())
+        .unwrap();
+    let theirs = c.app.clone().oneshot(req).await.unwrap();
+    assert_eq!(theirs.status(), StatusCode::OK);
+
+    // A closed stream (a tab closed) frees its place.
+    drop(streams.pop());
+    let again = open(cookie.clone()).await;
+    assert_eq!(again.status(), StatusCode::OK);
+}
+
 /// Titles of every page of `path` (which ends in a query string), two at a time.
 async fn walk_titles(c: &Client, me: &str, path: &str) -> Vec<String> {
     let mut titles = Vec::new();

@@ -1,7 +1,7 @@
 //! In-memory rate limits for sign-in, sign-up, data exports and the fetches
 //! people can start (previews, OPML downloads, full texts, transcripts, the
 //! image proxy's), and caps on what one account may have under way at once
-//! (large image downloads).
+//! (event streams, large image downloads).
 //!
 //! Counts live in this process. With several replicas each keeps its own
 //! counts, which loosens the limit by the replica count; that is acceptable
@@ -67,6 +67,11 @@ const IMAGE_FETCH_WINDOW: Duration = Duration::from_secs(60);
 /// thumbnail, 64 MB for Download) one account downloads at once. The server
 /// downloads three at a time, so one account never holds them all.
 pub const BIG_IMAGES_PER_ACCOUNT: usize = 2;
+/// Event streams one account may have open at once: every tab and device
+/// holds one, so this is far more than a person uses.
+pub const EVENT_STREAMS: usize = 16;
+/// What a refused event stream is told to wait.
+const EVENT_STREAM_RETRY: Duration = Duration::from_secs(30);
 /// Most keys remembered; past this the oldest are dropped.
 const MAX_TRACKED: usize = 50_000;
 
@@ -207,6 +212,7 @@ pub struct RateLimits {
     fetch: Counter,
     push_test: Counter,
     reader_fetch: Counter,
+    event_streams: Arc<InUse>,
 }
 
 impl Default for RateLimits {
@@ -219,6 +225,7 @@ impl Default for RateLimits {
             fetch: Counter::new(FETCH_WINDOW),
             push_test: Counter::new(PUSH_TEST_WINDOW),
             reader_fetch: Counter::new(READER_FETCH_WINDOW),
+            event_streams: Arc::default(),
         }
     }
 }
@@ -397,6 +404,20 @@ impl RateLimits {
             READER_FETCHES,
             "too many full texts and transcripts fetched; try again in a minute",
         )
+    }
+
+    /// An event stream for `user_id`, open until the slot is dropped; 429
+    /// once they have [`EVENT_STREAMS`] open. The new one is refused rather
+    /// than the oldest closed: clients reconnect a stream that ends at once,
+    /// so closing one would only move the problem to another tab, round and
+    /// round, while a refused client backs off and tries again later.
+    pub fn begin_event_stream(&self, user_id: i64) -> Result<Slot, ApiError> {
+        self.event_streams
+            .begin(user_id, EVENT_STREAMS)
+            .ok_or_else(|| {
+                ApiError::too_many("too many live update streams open for this account")
+                    .retry_after(EVENT_STREAM_RETRY)
+            })
     }
 
     /// Counts a fetch the user asked for (a feed or page preview, an OPML
@@ -707,5 +728,20 @@ mod tests {
             limits.big.lock().is_empty(),
             "nothing kept for idle accounts"
         );
+    }
+
+    #[test]
+    fn event_streams_per_account() {
+        let limits = RateLimits::default();
+        let mut open: Vec<Slot> = (0..EVENT_STREAMS)
+            .map(|_| limits.begin_event_stream(1).unwrap())
+            .collect();
+        let refused = limits.begin_event_stream(1).unwrap_err();
+        assert_eq!(refused.status(), axum::http::StatusCode::TOO_MANY_REQUESTS);
+        assert!(limits.begin_event_stream(2).is_ok());
+        // A closed stream frees its place.
+        open.pop();
+        open.push(limits.begin_event_stream(1).unwrap());
+        assert_eq!(limits.event_streams.count(1), EVENT_STREAMS);
     }
 }

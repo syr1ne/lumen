@@ -107,7 +107,10 @@ One Cargo workspace, five crates, layered so each knows only the ones below:
   against the sign-in limits). API tokens are a third session kind
   (`token`, migration 0009): named bearer tokens with full access, shown
   once, revoked in the device list. `GET /account/export` returns one JSON
-  file with everything the account holds (OPML inside), 5 per hour.
+  file with everything the account holds (OPML inside), 5 per hour. It is
+  read from the database first, then written out as it is sent (64 KB at a
+  time, each saved entry let go once written), so the data is held once and
+  the file never whole.
 - **Per-account limits** (`lumen-api::limits`, in memory) stop one account
   from monopolising what the server shares, well above what reading asks:
   full texts and transcripts the server fetches, 60 a minute (a full text
@@ -115,7 +118,8 @@ One Cargo workspace, five crates, layered so each knows only the ones below:
   hosts, 600 a minute (cache hits, copies already being made and copies
   made from kept ones are free, so a Pictures page of 50 new pictures costs
   50); and two originals over 12 MB downloading at once (three
-  server-wide). A refusal is a 429 `rate_limited` with `Retry-After`.
+  server-wide); event streams, 16 open at once (see Live updates). A
+  refusal is a 429 `rate_limited` with `Retry-After`.
 - **Admin** (`/api/v1/admin/…`, `Admin` extractor): the user list (search,
   counts), make/remove admin, disable (ends the sessions), reset password
   (server-made, shown once), delete. Admin actions are logged with ids
@@ -419,7 +423,12 @@ The hub is an in-process broadcast channel. Multiple replicas would need
 Postgres `LISTEN/NOTIFY` here. Streams end at shutdown so graceful shutdown
 doesn't hang, and within a minute of their session ending (signed out,
 revoked, a password change, the account disabled), so a stream opened
-before doesn't go on receiving events.
+before doesn't go on receiving events. An account has at most 16 streams
+open (every tab and device holds one); one more is refused (429 with
+`Retry-After`) rather than an open one closed: clients reconnect a stream
+that ends at once, so closing the oldest would only move the problem from
+tab to tab, while a refused client backs off (the web client up to a
+minute, as the desktop shell) and gets in once a tab closes.
 
 ### Web Push (Phase 6)
 

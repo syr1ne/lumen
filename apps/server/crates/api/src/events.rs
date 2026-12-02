@@ -18,7 +18,11 @@ use tokio::sync::{broadcast, watch};
 use tokio_stream::wrappers::{BroadcastStream, errors::BroadcastStreamRecvError};
 use utoipa::ToSchema;
 
-use crate::{AppState, auth::CurrentUser};
+use crate::{
+    AppState,
+    auth::CurrentUser,
+    error::{ApiResult, ErrorBody},
+};
 
 /// Something changed for a user. Clients refetch what the event names;
 /// events carry ids, not data.
@@ -180,23 +184,33 @@ pub async fn session_ended(store: Store, user_id: i64, session_id: i64, every: D
 }
 
 /// The signed-in user's live events (Server-Sent Events). Each SSE `event:`
-/// name matches the JSON `type`.
+/// name matches the JSON `type`. An account has at most 16 open at once
+/// (every tab and device holds one); more are refused until one closes.
 #[utoipa::path(get, path = "/api/v1/events", tag = "events",
     responses((status = 200, content_type = "text/event-stream", body = Event,
-               description = "A stream of events")))]
+               description = "A stream of events"),
+              (status = 429, body = ErrorBody,
+               description = "The account has as many streams open as it may; `Retry-After` says when to try again")))]
 pub async fn events(
     State(s): State<AppState>,
     user: CurrentUser,
-) -> Sse<impl Stream<Item = Result<SseEvent, Infallible>>> {
+) -> ApiResult<Sse<impl Stream<Item = Result<SseEvent, Infallible>>>> {
+    // Held while the stream is open.
+    let slot = s.limits.begin_event_stream(user.id)?;
     // The stream ends when its session does.
     let ended = session_ended(s.store.clone(), user.id, user.session_id, SESSION_CHECK);
-    let stream = s.events.stream(user.id).take_until(ended).map(|event| {
-        Ok(SseEvent::default()
-            .event(event.name())
-            .json_data(&event)
-            .unwrap_or_else(|_| SseEvent::default().event("resync").data("{}")))
-    });
-    Sse::new(stream).keep_alive(KeepAlive::new().interval(Duration::from_secs(25)))
+    let stream = s
+        .events
+        .stream(user.id)
+        .take_until(ended)
+        .map(move |event| {
+            let _open = &slot;
+            Ok(SseEvent::default()
+                .event(event.name())
+                .json_data(&event)
+                .unwrap_or_else(|_| SseEvent::default().event("resync").data("{}")))
+        });
+    Ok(Sse::new(stream).keep_alive(KeepAlive::new().interval(Duration::from_secs(25))))
 }
 
 #[cfg(test)]
