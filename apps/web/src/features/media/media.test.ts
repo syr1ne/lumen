@@ -698,6 +698,52 @@ describe("in the desktop app", () => {
     expect(imageSrc(pic)).toBe(`lumen-image://localhost/?url=${enc}`);
   });
 
+  it("loads plain-http pictures through the shell everywhere, with its key (lu-463)", async () => {
+    const { desktop: shell } = await import("../../api/desktop");
+    mockIPC((cmd) => (cmd === "desktop_state" ? { server_url: null, image_key: "k3y" } : null));
+    mockConvertFileSrc("macos");
+    const old = "http://old.example/pics/a.jpg?s=1&t=2";
+    /** Where a picture address leads: the scheme's root, the picture and the key. */
+    const target = (src: string | null | undefined) => {
+      const u = new URL(src ?? "", location.href);
+      return [`${u.protocol}//${u.host}${u.pathname}`, u.searchParams.get("url"), u.searchParams.get("k")];
+    };
+    const viaShell = ["lumen-image://localhost/", old, "k3y"];
+    try {
+      await shell.state();
+      for (const thumbs of [true, false]) {
+        setThumbsViaServer(thumbs);
+        // Tiles, cards, avatars and favicons; the reader's column and grid; the lightbox.
+        for (const src of [
+          thumbSrc(old, 36),
+          lowThumbSrc(old),
+          columnSrc(old, 600),
+          columnSrc(old, 5000),
+          viewSrc(old),
+          previewSrc({ src: "https://cdn.example/a.jpg", preview: old }),
+          imageSrc(old),
+        ])
+          expect(target(src), `${src} (thumbnails ${thumbs})`).toEqual(viaShell);
+        // Feed HTML (the reader, Quick Look, social cards); the lightbox opens the original.
+        const block = document.createElement("div");
+        const feed = `<p><img src="${escapeHtml(old)}" srcset="${escapeHtml(old)} 2x"></p>`;
+        block.innerHTML = prepareHtml(feed, { columnWidth: 600 });
+        const img = block.querySelector("img");
+        expect(target(img?.getAttribute("src"))).toEqual(viaShell);
+        expect(img?.hasAttribute("srcset")).toBe(false);
+        expect(articleSlides(block).map((s) => s.src)).toEqual([old]);
+        // Pictures that never went through the server still don't.
+        for (const kept of ["data:image/png;base64,AAAA", "blob:tauri://localhost/1234"]) {
+          for (const src of [thumbSrc(kept, 36), columnSrc(kept, 600), viewSrc(kept), imageSrc(kept)])
+            expect(src).toBe(kept);
+        }
+      }
+      expect(imageSrc("https://cdn.example/a.jpg")).toBe("https://cdn.example/a.jpg");
+    } finally {
+      setShellImageKey(null);
+    }
+  });
+
   /** A tile: its own error handler tries the picture without the thumbnail, then gives up. */
   function tile(url: string) {
     const img = document.createElement("img");

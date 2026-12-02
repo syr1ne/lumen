@@ -523,6 +523,34 @@ mod tests {
         assert_eq!(resp.body(), &[0xff, 0xd8, 0xff, 0xe0]);
     }
 
+    /// The CSP lets pictures load over `https:` only; plain-`http:` ones
+    /// come through the scheme, and the server fetches them (lu-463).
+    #[tokio::test]
+    async fn plain_http_pictures_load_through_the_proxy() {
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path("/api/v1/proxy/image"))
+            .and(query_param("url", "http://old.example/a.jpg?s=1"))
+            .and(has_header("authorization", "Bearer lmn_kept"))
+            .respond_with(
+                ResponseTemplate::new(200)
+                    .insert_header("content-type", "image/jpeg")
+                    .set_body_bytes(vec![0xff, 0xd8]),
+            )
+            .expect(2)
+            .mount(&server)
+            .await;
+        let conn = signed_in(&server).await;
+        for form in [
+            "lumen-image://localhost/?url=http%3A%2F%2Fold.example%2Fa.jpg%3Fs%3D1",
+            "http://lumen-image.localhost/?url=http%3A%2F%2Fold.example%2Fa.jpg%3Fs%3D1&w=160",
+        ] {
+            let resp = serve(&get(form), KEY, Some(&conn), &slots()).await;
+            assert_eq!(resp.status(), 200, "{form}");
+            assert_eq!(resp.body(), &[0xff, 0xd8], "{form}");
+        }
+    }
+
     #[test]
     fn download_paths_carry_the_checked_address_only() {
         let url = picture_url("https://cdn.example/a.png?x=1&y=2#frag").unwrap();
