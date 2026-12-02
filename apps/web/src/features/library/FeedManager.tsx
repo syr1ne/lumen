@@ -5,7 +5,7 @@
 
 import { useNavigate } from "@solidjs/router";
 import { createQuery, useQueryClient } from "@tanstack/solid-query";
-import { createMemo, createSignal, For, type JSX, Show } from "solid-js";
+import { createMemo, createRenderEffect, createSignal, For, type JSX, Show } from "solid-js";
 import { api, unwrap } from "../../api/client";
 import { useLibrary } from "../../api/queries";
 import { confirmAction } from "../../components/Confirm";
@@ -245,6 +245,12 @@ export default function FeedManager() {
                     type="checkbox"
                     aria-label={t("manager.select_all")}
                     checked={allShown()}
+                    // Some of the list chosen: neither ticked nor empty.
+                    ref={(el) =>
+                      createRenderEffect(() => {
+                        el.indeterminate = !allShown() && shown().some((r) => selected().has(r.sub.id));
+                      })
+                    }
                     onChange={(e) => {
                       const on = e.currentTarget.checked;
                       const next = new Set(selected());
