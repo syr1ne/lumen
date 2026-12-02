@@ -44,6 +44,45 @@ async fn discovery_from_html_page() {
     assert_eq!(found[0].title.as_deref(), Some("Site"));
 }
 
+/// A page in another charset than UTF-8 (a Japanese site in Shift_JIS)
+/// gives its feeds' titles readably, from the header or a `<meta>`.
+#[tokio::test]
+async fn discovery_reads_the_pages_charset() {
+    let server = MockServer::start().await;
+    let page = |meta: &str| {
+        let html = format!(
+            r#"<html><head>{meta}<title>日本語のブログ</title>
+            <link rel="alternate" type="application/rss+xml" title="新着記事" href="/rss.xml">
+            <link rel="alternate" type="application/atom+xml" href="/atom.xml"></head></html>"#
+        );
+        encoding_rs::SHIFT_JIS.encode(&html).0.into_owned()
+    };
+    Mock::given(path("/meta"))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .set_body_raw(page(r#"<meta charset="Shift_JIS">"#), "text/html"),
+        )
+        .mount(&server)
+        .await;
+    Mock::given(path("/header"))
+        .respond_with(
+            ResponseTemplate::new(200).set_body_raw(page(""), "text/html; charset=Shift_JIS"),
+        )
+        .mount(&server)
+        .await;
+    for p in ["meta", "header"] {
+        let found = discover(&fetcher(), &format!("{}/{p}", server.uri()))
+            .await
+            .unwrap();
+        let titles: Vec<Option<&str>> = found.iter().map(|c| c.title.as_deref()).collect();
+        assert_eq!(
+            titles,
+            vec![Some("新着記事"), Some("日本語のブログ")],
+            "{p}"
+        );
+    }
+}
+
 #[tokio::test]
 async fn discovery_probes_common_paths() {
     let server = MockServer::start().await;

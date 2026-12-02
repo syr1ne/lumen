@@ -80,11 +80,15 @@ pub async fn discover(fetcher: &Fetcher, input: &str) -> Result<Vec<Candidate>, 
     }
     let base =
         Url::parse(&page.final_url).map_err(|e| DiscoverError::InvalidInput(e.to_string()))?;
-    // Parsing a large page is CPU-heavy: off the async workers.
+    // Parsing a large page is CPU-heavy: off the async workers. The page is
+    // read in its own charset (header, then `<meta>`), so the titles of a
+    // Shift_JIS or GBK page aren't garbled.
     let body = page.body.clone();
+    let content_type = page.content_type.clone();
     let page_base = base.clone();
     let (mut found, page_title) = tokio::task::spawn_blocking(move || {
-        links_in_html(&String::from_utf8_lossy(&body), &page_base)
+        let html = crate::scrape::decode(&body, content_type.as_deref(), "");
+        links_in_html(&html, &page_base)
     })
     .await
     .unwrap_or_default();
