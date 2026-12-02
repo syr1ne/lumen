@@ -149,6 +149,7 @@ function element(): HTMLAudioElement {
     setPlaying(true);
     setFailed(false);
     sessionState("playing");
+    pausePagePlayers();
   });
   a.addEventListener("pause", () => {
     setPlaying(false);
@@ -376,6 +377,34 @@ export function stop(options: { save?: boolean } = {}): void {
   a.removeAttribute("src");
   a.load();
   clearSession();
+}
+
+// ── One player with sound at a time ───────────────────────────────────────
+// A video or audio on the page (an article's, the lightbox's, one in a
+// feed's text) starting with sound pauses the podcast and the page's other
+// players; the podcast starting pauses the page's. Muted ones (a frame
+// picked from a video, a looping GIF) neither pause nor are paused.
+
+/** Pauses the page's players that play with sound, except `keep`. */
+function pausePagePlayers(keep?: EventTarget | null): void {
+  if (typeof document === "undefined") return;
+  for (const m of document.querySelectorAll<HTMLMediaElement>("video, audio")) {
+    if (m !== keep && !m.paused && !m.muted) m.pause();
+  }
+}
+
+if (typeof document !== "undefined") {
+  // `play` doesn't bubble: heard on the way down.
+  document.addEventListener(
+    "play",
+    (e) => {
+      const m = e.target;
+      if (!(m instanceof HTMLMediaElement) || m === audio || m.muted) return;
+      pausePagePlayers(m);
+      if (audio && !audio.paused) audio.pause();
+    },
+    true,
+  );
 }
 
 // ── Media Session (OS media keys, lock screen, headphones) ────────────────

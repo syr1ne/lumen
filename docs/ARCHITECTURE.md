@@ -427,7 +427,11 @@ unsent saves go out when the network is back, only to that account
 (`features/media/playback.ts`). When the signed-in account changes (sign-out,
 or another account signing in, here or in another tab: `features/auth/account.ts`
 tells the other tabs) the player stops without saving, and the old account's
-unsent saves stay on the device until it signs in again.
+unsent saves stay on the device until it signs in again. One player with
+sound plays at a time: a video or audio on the page starting pauses the
+podcast and the page's others, and the podcast pauses them (muted ones,
+such as GIF videos, are left alone; a video site's frame can't be told).
+The Media Session handlers are set only while an episode is loaded.
 
 ### Highlights
 

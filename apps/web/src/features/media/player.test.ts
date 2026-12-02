@@ -136,4 +136,51 @@ describe("player saves", () => {
     play({ entryId: 13, title: "Episode", feedTitle: "Feed", src: "https://cdn.example/ep7.mp3" });
     expect(handlers.has("play")).toBe(true);
   });
+
+  it("plays one thing with sound at a time: the podcast or one of the page's players", () => {
+    /** A page player that is playing, recording its pauses. */
+    const playingOnPage = (tag: "video" | "audio", muted = false) => {
+      const m = document.createElement(tag);
+      m.muted = muted;
+      let paused = false;
+      Object.defineProperty(m, "paused", { configurable: true, get: () => paused });
+      m.pause = vi.fn(() => {
+        paused = true;
+      });
+      document.body.append(m);
+      return m;
+    };
+    try {
+      play({ entryId: 14, title: "Episode", feedTitle: "Feed", src: "https://cdn.example/ep8.mp3" });
+      const podcast = audio as HTMLMediaElement;
+      let podcastPaused = false;
+      Object.defineProperty(podcast, "paused", { configurable: true, get: () => podcastPaused });
+      const podcastPause = vi.spyOn(podcast, "pause").mockImplementation(() => {
+        podcastPaused = true;
+      });
+      // An article's video starts with sound: the podcast pauses.
+      const video = playingOnPage("video");
+      const gif = playingOnPage("video", true);
+      video.dispatchEvent(new Event("play"));
+      expect(podcastPause).toHaveBeenCalledTimes(1);
+      // Another player on the page starts: the video pauses; a muted GIF plays on.
+      const other = playingOnPage("audio");
+      other.dispatchEvent(new Event("play"));
+      expect(video.pause).toHaveBeenCalledTimes(1);
+      expect(gif.pause).not.toHaveBeenCalled();
+      // The podcast plays again: the page's player pauses.
+      podcastPaused = false;
+      podcast.dispatchEvent(new Event("play"));
+      expect(other.pause).toHaveBeenCalledTimes(1);
+      expect(gif.pause).not.toHaveBeenCalled();
+      // A muted video starting stops nothing.
+      podcastPause.mockClear();
+      gif.dispatchEvent(new Event("play"));
+      expect(podcastPause).not.toHaveBeenCalled();
+      delete (podcast as { paused?: boolean }).paused;
+      podcastPause.mockRestore();
+    } finally {
+      document.body.innerHTML = "";
+    }
+  });
 });
