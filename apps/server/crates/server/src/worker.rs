@@ -82,12 +82,8 @@ impl Worker {
                             let me = self.clone();
                             let job_id = job.id;
                             let task = running.spawn(async move {
-                                let turned_away = me.run_job(job).await;
+                                me.run_job(job).await;
                                 drop(permit);
-                                // Its slot is free for another job now.
-                                if turned_away {
-                                    me.wakeup.notify_one();
-                                }
                             });
                             claimed.insert(task.id(), job_id);
                         }
@@ -101,6 +97,11 @@ impl Worker {
                 () = self.wakeup.notified() => {}
                 () = tokio::time::sleep(POLL) => {}
                 _ = shutdown.changed() => {}
+                // A job ended: its slot is free for the next one now, not
+                // at the next poll.
+                Some(done) = running.join_next_with_id() => {
+                    claimed.remove(&task_id(&done));
+                }
             }
         }
         self.drain(running, claimed).await;
@@ -139,9 +140,8 @@ impl Worker {
         }
     }
 
-    /// Runs one job; `true` when it went back to the queue because its
-    /// host is busy.
-    async fn run_job(&self, job: Job) -> bool {
+    /// Runs one job and records how it went.
+    async fn run_job(&self, job: Job) {
         // `Ok(false)`: the job's host is busy; it didn't run.
         let result = match job.kind.as_str() {
             REFRESH_FEED => match serde_json::from_value::<RefreshFeed>(job.payload.clone()) {
@@ -166,7 +166,6 @@ impl Worker {
             },
             other => Err(format!("unknown job kind {other:?}")),
         };
-        let turned_away = result == Ok(false);
         let done = match result {
             Ok(true) => self.store.complete_job(job.id).await,
             // Back to the queue for a few seconds (spread out, so a busy
@@ -188,7 +187,6 @@ impl Worker {
         if let Err(e) = done {
             tracing::warn!(job = job.id, error = %e, "couldn't record the job's result");
         }
-        turned_away
     }
 
     /// Queues a refresh for every due feed that has subscribers.

@@ -1614,3 +1614,39 @@ async fn shutdown_finishes_or_hands_back_running_jobs(pool: sqlx::PgPool) {
     assert_eq!(next.len(), 1);
     assert_eq!(next[0].attempts, 1);
 }
+
+#[sqlx::test(migrator = "lumen_store::MIGRATOR")]
+async fn a_finished_job_frees_its_slot_at_once(pool: sqlx::PgPool) {
+    let s = setup(pool).await;
+    // Jobs that end at once (an unknown kind fails and waits a minute).
+    for n in 0..3 {
+        s.store
+            .enqueue_job("no_such_kind", &json!({ "n": n }), None, None)
+            .await
+            .unwrap();
+    }
+    let worker = Arc::new(Worker {
+        store: s.store.clone(),
+        refresher: s.refresher.clone(),
+        wakeup: Arc::new(Notify::new()),
+        concurrency: 1,
+        id: "test".into(),
+        shutdown_grace: std::time::Duration::from_secs(1),
+    });
+    let (stop, stopped) = tokio::sync::watch::channel(false);
+    let running = tokio::spawn(worker.run(stopped));
+    let store = s.store.clone();
+    // One slot: each job runs as soon as the one before ends, not a poll
+    // (5 s) later.
+    let all_ran = eventually(3, || async {
+        sqlx::query_scalar::<_, i64>("SELECT count(*) FROM jobs WHERE last_error IS NOT NULL")
+            .fetch_one(store.pool())
+            .await
+            .unwrap()
+            == 3
+    })
+    .await;
+    let _ = stop.send(true);
+    running.await.unwrap();
+    assert!(all_ran, "the slot waited for the next poll");
+}
