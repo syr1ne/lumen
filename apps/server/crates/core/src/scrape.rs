@@ -186,6 +186,20 @@ pub(crate) fn header_charset(content_type: Option<&str>) -> Option<&'static enco
     from_label(c.split(';').next().unwrap_or(c).trim_matches('"'))
 }
 
+/// The address a page's relative links resolve against, as a browser
+/// resolves them: its first `<base href>` (itself relative to the page)
+/// when that is a web address, else the page's own.
+pub(crate) fn document_base(doc: &Html, page: &Url) -> Url {
+    static BASE: std::sync::LazyLock<Selector> =
+        std::sync::LazyLock::new(|| Selector::parse("base[href]").expect("valid selector"));
+    doc.select(&BASE)
+        .next()
+        .and_then(|b| b.value().attr("href"))
+        .and_then(|href| page.join(href.trim()).ok())
+        .filter(|u| matches!(u.scheme(), "http" | "https"))
+        .unwrap_or_else(|| page.clone())
+}
+
 /// The text of the first element matching `sel` inside `item` (or of
 /// `item` itself), or its `attr` attribute when one is named.
 fn pick(item: ElementRef, sel: &Option<Selector>, attr: &str) -> Option<String> {
@@ -253,7 +267,9 @@ pub fn scrape(
     let body = &body[..body.len().min(MAX_PAGE_BYTES)];
     let html = decode(body, content_type, &cfg.encoding);
     let doc = Html::parse_document(&html);
-    let base = Url::parse(page_url).ok();
+    let page = Url::parse(page_url).ok();
+    // Links and pictures resolve against the page's `<base href>`.
+    let base = page.as_ref().map(|p| document_base(&doc, p));
     let page_title = Selector::parse("title")
         .ok()
         .and_then(|s| doc.select(&s).next())
@@ -332,7 +348,7 @@ pub fn scrape(
     }
     Ok(ParsedFeed {
         title: page_title,
-        site_url: base.map(|b| b.to_string()),
+        site_url: page.map(|p| p.to_string()),
         entries,
         ..Default::default()
     })
@@ -441,6 +457,39 @@ mod tests {
                 .unwrap_err()
                 .0
                 .contains("no items")
+        );
+    }
+
+    #[test]
+    fn links_resolve_against_the_pages_base() {
+        let page = r#"<html><head><base href="/blog/"></head><body>
+            <li><a href="posts/1">One</a><div class="b"><img src="img/1.png"></div></li>
+            <li><a href="/top">Two</a></li></body></html>"#;
+        let c = ScrapeConfig {
+            item: "li".into(),
+            title: "a".into(),
+            link: "a".into(),
+            content: ".b".into(),
+            ..Default::default()
+        };
+        let f = scrape(page.as_bytes(), None, "https://x.test/news/today", &c).unwrap();
+        assert_eq!(
+            f.entries[0].url.as_deref(),
+            Some("https://x.test/blog/posts/1")
+        );
+        assert_eq!(f.entries[0].media[0].url, "https://x.test/blog/img/1.png");
+        assert_eq!(f.entries[1].url.as_deref(), Some("https://x.test/top"));
+        assert_eq!(
+            f.site_url.as_deref(),
+            Some("https://x.test/news/today"),
+            "the site is still the page"
+        );
+        // A base that isn't a web address is ignored.
+        let bad = page.replace("/blog/", "javascript:alert(1)");
+        let f = scrape(bad.as_bytes(), None, "https://x.test/news/today", &c).unwrap();
+        assert_eq!(
+            f.entries[0].url.as_deref(),
+            Some("https://x.test/news/posts/1")
         );
     }
 

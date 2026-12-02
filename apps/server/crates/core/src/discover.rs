@@ -122,9 +122,11 @@ pub fn normalize_input(input: &str) -> Result<Url, DiscoverError> {
     Ok(u)
 }
 
-/// Feed links in a page, and the page's title.
-fn links_in_html(html: &str, base: &Url) -> (Vec<Candidate>, Option<String>) {
+/// Feed links in a page (relative to its `<base href>`), and the page's
+/// title.
+fn links_in_html(html: &str, page: &Url) -> (Vec<Candidate>, Option<String>) {
     let doc = Html::parse_document(html);
+    let base = &crate::scrape::document_base(&doc, page);
     let title = doc
         .select(&SELECT_TITLE)
         .next()
@@ -206,6 +208,15 @@ mod tests {
         assert_eq!(c.len(), 2);
         assert_eq!(c[0].url, "https://site.test/feed.xml");
         assert_eq!(c[1].url, "https://site.test/blog/atom.xml");
+    }
+
+    #[test]
+    fn links_resolve_against_the_pages_base() {
+        let page = Url::parse("https://site.test/blog/post").unwrap();
+        let html = r#"<head><base href="https://cdn.test/feeds/">
+            <link rel="alternate" type="application/rss+xml" href="rss.xml"></head>"#;
+        let (c, _) = links_in_html(html, &page);
+        assert_eq!(c[0].url, "https://cdn.test/feeds/rss.xml");
     }
 
     #[test]
