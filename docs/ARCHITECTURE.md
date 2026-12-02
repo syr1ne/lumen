@@ -568,8 +568,13 @@ JavaScript gzipped (budget 200 KB, `pnpm check:size`), with secondary
 screens and the other languages in lazy chunks. It is the only UI: browsers
 load it from the server (`LUMEN_WEB_DIR`), the desktop shell bundles it.
 After an upgrade, a lazy chunk of the build an open page started with is
-gone (404): Vite's `vite:preloadError` makes the page reload to get the new
-build (`lib/staleBuild.ts`), at most once a minute per tab so it can't loop.
+gone (404): on Vite's `vite:preloadError` the page reloads to get the new
+build (`lib/staleBuild.ts`), but only when it is online and the chunk
+really answers 404 (Safari doesn't name it: when the server's page no
+longer loads this page's entry script), at most once a minute per tab so it
+can't loop. Any other failed load (offline, a 502) leaves the page as it
+is: lazy parts (`lazyPart`) show nothing and a toast, and try again the
+next time they open.
 Lists and entries are fetched ahead on intent (`features/layout/prefetch.ts`:
 a pointer resting on a link or a list row, keyboard focus, a press), never
 offline, with Save-Data, on 2G or for hidden feeds.
@@ -621,6 +626,15 @@ offline, with Save-Data, on 2G or for hidden feeds.
     star patches don't move it, and patches keep a list's fetch time).
     Against a server without marks, both fall back to when the list
     loaded.
+  - **Refetching lists:** a list that isn't on screen asks for its first
+    page only when it opens again or is fetched ahead (`pages: 1` on
+    `entriesQuery`), not one request per page it once scrolled through.
+    Changes made elsewhere (a feed marked read from the sidebar,
+    unsubscribing, hiding, rule and feed edits) change the loaded rows in
+    place and mark lists out of date without refetching; the list on
+    screen refetches only while shown from the top or holding one page, so
+    someone reading further down keeps their pages and place. Refresh
+    (`r`) reloads from the top.
   - **Undo:** `lib/undo.ts` keeps one stack (20 deep) for toast Undo
     buttons and ⌘Z; each undo runs once. Mark-read undo uses the ids
     `POST /entries/mark-read` returns, so it unmarks exactly what changed.

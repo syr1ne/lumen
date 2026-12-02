@@ -71,7 +71,9 @@ test("the feed manager moves two feeds into a folder at once", async ({ page }) 
   // The folder column shows it too.
   await manager.getByRole("searchbox", { name: "Filter by name, address or folder" }).fill("bulk e2e");
   await expect(manager.getByText("2 of", { exact: false })).toBeVisible();
-  await manager.getByRole("button", { name: "Close" }).click();
+  // The dialog's own Close (the "Moved" toast, shown inside the dialog,
+  // has one too).
+  await manager.locator(".dialog-head").getByRole("button", { name: "Close" }).click();
   await expect(manager).toBeHidden();
 });
 
