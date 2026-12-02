@@ -101,6 +101,16 @@ export function prepareHtml(
       }
     }
   }
+  // A table wider than the column scrolls sideways in a box of its own
+  // (keeping its table semantics), instead of widening the article so the
+  // whole reader scrolls sideways on a phone.
+  for (const table of root.querySelectorAll("table")) {
+    if (table.parentElement?.closest("table, .table-scroll")) continue;
+    const box = table.ownerDocument.createElement("div");
+    box.className = "table-scroll";
+    table.replaceWith(box);
+    box.append(table);
+  }
   return tpl.innerHTML;
 }
 

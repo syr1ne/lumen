@@ -1196,6 +1196,8 @@ kbd {
 }
 .article-title {
   margin: 14px 0 16px;
+  /* A title that is one long address breaks instead of running off a phone. */
+  overflow-wrap: anywhere;
   font-family: var(--reading);
   font-size: 34px;
   font-weight: 650;
@@ -1232,6 +1234,12 @@ kbd {
 .article-body iframe {
   max-width: 100%;
   height: auto;
+}
+/* Feed tables (prepareHtml boxes them): wider than the column, they scroll
+   on their own instead of the reader or the list. */
+.table-scroll {
+  max-width: 100%;
+  overflow-x: auto;
 }
 .article-body pre {
   overflow-x: auto;

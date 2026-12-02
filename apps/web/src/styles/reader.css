@@ -564,6 +564,9 @@
   [data-printing] .article-body :is(img, video, pre, blockquote, figure) {
     break-inside: avoid;
   }
+  [data-printing] .article-body .table-scroll {
+    overflow: visible;
+  }
   [data-printing] .article-body :is(h2, h3) {
     break-after: avoid;
   }
