@@ -6,7 +6,7 @@ import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { saveAccountExport, saveBlob } from "../lib/save";
 import { ApiError } from "./client";
-import { desktop, exportName } from "./desktop";
+import { type DeepLink, desktop, exportName, listenDeepLinks } from "./desktop";
 import { connectLiveEvents } from "./events";
 import { keys } from "./queries";
 import { defaultTransport, isDesktop, setShellServer, shellServerOrigin } from "./transport";
@@ -59,6 +59,39 @@ describe("inside the desktop shell", () => {
     expect(await desktop.takeDeepLinks()).toEqual([{ kind: "entry", id: 7 }]);
     expect(seen[0]).toBe('set_start_at_login {"value":true}');
     expect(seen[1]).toContain('"unread":"{count} unread"');
+  });
+
+  it("listens for deep links before taking the ones that came first", async () => {
+    // From take_deep_links on, the shell sends links as events: one sent
+    // before the listener is in place would be lost.
+    const order: string[] = [];
+    mockIPC((cmd) => {
+      order.push(cmd);
+      if (cmd === "take_deep_links") return [{ kind: "entry", id: 7 }];
+      if (cmd === "plugin:event|listen") return 1;
+      return null;
+    });
+    const followed: DeepLink[] = [];
+    const stop = listenDeepLinks((link) => followed.push(link));
+    await vi.waitFor(() => expect(followed).toEqual([{ kind: "entry", id: 7 }]));
+    const listen = order.indexOf("plugin:event|listen");
+    expect(listen).toBeGreaterThanOrEqual(0);
+    expect(order.indexOf("take_deep_links")).toBeGreaterThan(listen);
+    stop();
+  });
+
+  it("leaves deep links with the shell when it stops before asking", async () => {
+    const order: string[] = [];
+    mockIPC((cmd) => {
+      order.push(cmd);
+      if (cmd === "take_deep_links") return [{ kind: "entry", id: 7 }];
+      return 1;
+    });
+    const followed: DeepLink[] = [];
+    listenDeepLinks((link) => followed.push(link))();
+    await vi.waitFor(() => expect(order).toContain("plugin:event|unlisten"));
+    expect(order).not.toContain("take_deep_links");
+    expect(followed).toEqual([]);
   });
 
   it("takes live events from the shell instead of EventSource", async () => {

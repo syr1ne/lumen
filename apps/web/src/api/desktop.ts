@@ -154,6 +154,29 @@ export async function onShellEvent<T>(name: string, handler: (payload: T) => voi
   return listen<T>(name, (e) => handler(e.payload));
 }
 
+/**
+ * Follows the `feed:` and `lumen://` links the shell hands the page: once
+ * the listener is in place, it takes the ones that arrived earlier. Asking
+ * first would lose a link that arrives in between: from that call on the
+ * shell sends links as events, and nothing would be listening yet. Returns
+ * a function that stops (a page that stops before it asked leaves the
+ * links with the shell).
+ */
+export function listenDeepLinks(follow: (link: DeepLink) => void): () => void {
+  let stopped = false;
+  const listening = onShellEvent<DeepLink>("lumen://deeplink", follow);
+  void listening
+    .then(() => (stopped ? [] : desktop.takeDeepLinks()))
+    .then((links) => {
+      for (const link of links) follow(link);
+    })
+    .catch(() => {});
+  return () => {
+    stopped = true;
+    void listening.then((stop) => stop()).catch(() => {});
+  };
+}
+
 /** The shell's state (desktop only). */
 export function useDesktopState() {
   return createQuery(() => ({

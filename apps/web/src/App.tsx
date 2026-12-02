@@ -2,7 +2,14 @@ import { Navigate, Route, Router, type RouteSectionProps, useLocation, useNaviga
 import { QueryCache, QueryClient, QueryClientProvider } from "@tanstack/solid-query";
 import { createEffect, ErrorBoundary, onCleanup, onMount } from "solid-js";
 import { ApiError } from "./api/client";
-import { type DeepLink, desktop, onShellEvent, shellLabels, type UpdateNotice } from "./api/desktop";
+import {
+  type DeepLink,
+  desktop,
+  listenDeepLinks,
+  onShellEvent,
+  shellLabels,
+  type UpdateNotice,
+} from "./api/desktop";
 import { keys } from "./api/queries";
 import { isDesktop } from "./api/transport";
 import { ConfirmHost } from "./components/Confirm";
@@ -103,16 +110,7 @@ function DeepLinks() {
       navigate(`${onReader ? location.pathname : "/"}?entry=${link.id}`);
     }
   };
-  onMount(() => {
-    const stop = onShellEvent<DeepLink>("lumen://deeplink", follow);
-    void desktop
-      .takeDeepLinks()
-      .then((links) => {
-        for (const link of links) follow(link);
-      })
-      .catch(() => {});
-    onCleanup(() => void stop.then((s) => s()));
-  });
+  onMount(() => onCleanup(listenDeepLinks(follow)));
   return null;
 }
 
