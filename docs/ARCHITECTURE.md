@@ -122,7 +122,8 @@ reclaimed after ten minutes.
 - **Refresh**: a conditional GET (ETag / Last-Modified) through the SSRF guard,
   at most `FETCH_PER_HOST` at a time per host. Then lumen-core parses and
   sanitises the feed, and new entries are stored, deduplicated by guid and by a
-  hash of URL and title.
+  hash of URL and title. One query first finds the items stored before and
+  unchanged; only new and changed items are written.
   - **Next check:** about a quarter of the feed's average gap between posts,
     never sooner than its TTL or `Cache-Control` hint, within the configured
     bounds and with ±10% jitter. Subscribers' intervals (their own or their

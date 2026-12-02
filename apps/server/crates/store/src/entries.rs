@@ -5,6 +5,8 @@
 //! starred it, saved it for later or highlighted it (so saved items survive
 //! unsubscribing).
 
+use std::collections::{HashMap, HashSet};
+
 use chrono::{DateTime, Utc};
 use serde::Serialize;
 use sqlx::{Postgres, QueryBuilder};
@@ -456,15 +458,28 @@ impl Store {
     /// Stores a feed's items. New guids are inserted, unless another item
     /// already has the same dedupe hash (the feed rewrote its guids). Known
     /// guids are updated when their text, media or author changed, keeping
-    /// their timeline position. Returns the ids that were inserted.
+    /// their timeline position. Returns the ids that were inserted, in feed
+    /// order.
+    ///
+    /// Most of a fetch is items stored before and unchanged: one query finds
+    /// them first and they are skipped, so a refresh writes (and locks) only
+    /// new and changed rows. Skipping them changes nothing, as the upsert
+    /// below would leave them alone too.
     pub async fn insert_entries(
         &self,
         feed_id: i64,
         entries: &[NewEntry],
     ) -> StoreResult<Vec<i64>> {
-        let mut tx = self.pool.begin().await?;
+        let unchanged = self.unchanged_entries(feed_id, entries).await?;
         let mut inserted = Vec::new();
-        for entry in entries {
+        if unchanged.len() == entries.len() {
+            return Ok(inserted);
+        }
+        let mut tx = self.pool.begin().await?;
+        for (i, entry) in entries.iter().enumerate() {
+            if unchanged.contains(&i) {
+                continue;
+            }
             let row: Option<(i64, bool)> = sqlx::query_as(
                 "INSERT INTO entries AS e (feed_id, guid, dedupe_hash, url, title, author, summary,
                                       content_html, published_at, sort_at, media, attachments,
@@ -512,6 +527,61 @@ impl Store {
         }
         tx.commit().await?;
         Ok(inserted)
+    }
+
+    /// Indexes of `entries` stored with the same guid and the same text,
+    /// media and author (the columns [`Store::insert_entries`] compares), so
+    /// storing them again would change nothing. An item whose guid comes
+    /// twice in the batch is never skipped: an earlier copy may rewrite the
+    /// row before it.
+    async fn unchanged_entries(
+        &self,
+        feed_id: i64,
+        entries: &[NewEntry],
+    ) -> StoreResult<HashSet<usize>> {
+        if entries.is_empty() {
+            return Ok(HashSet::new());
+        }
+        let mut copies: HashMap<&str, u32> = HashMap::new();
+        for e in entries {
+            *copies.entry(e.guid.as_str()).or_default() += 1;
+        }
+        let col = |f: fn(&NewEntry) -> &Option<String>| -> Vec<Option<&str>> {
+            entries.iter().map(|e| f(e).as_deref()).collect()
+        };
+        let json = |f: fn(&NewEntry) -> &serde_json::Value| -> Vec<serde_json::Value> {
+            entries.iter().map(|e| json_or_empty(f(e))).collect()
+        };
+        let same: Vec<i64> = sqlx::query_scalar(
+            "SELECT t.n - 1 FROM unnest($2::text[], $3::text[], $4::text[], $5::text[],
+                                        $6::text[], $7::text[], $8::jsonb[], $9::jsonb[],
+                                        $10::text[])
+                 WITH ORDINALITY AS t(guid, url, title, author, summary, content_html, media,
+                                      attachments, author_avatar, n)
+             JOIN entries e ON e.feed_id = $1 AND e.guid = t.guid
+             WHERE (e.url, e.title, e.author, e.summary, e.content_html, e.media,
+                    e.attachments, e.author_avatar)
+                   IS NOT DISTINCT FROM
+                   (t.url, t.title, t.author, t.summary, t.content_html, t.media,
+                    t.attachments, t.author_avatar)",
+        )
+        .bind(feed_id)
+        .bind(entries.iter().map(|e| e.guid.as_str()).collect::<Vec<_>>())
+        .bind(col(|e| &e.url))
+        .bind(col(|e| &e.title))
+        .bind(col(|e| &e.author))
+        .bind(col(|e| &e.summary))
+        .bind(col(|e| &e.content_html))
+        .bind(json(|e| &e.media))
+        .bind(json(|e| &e.attachments))
+        .bind(col(|e| &e.author_avatar))
+        .fetch_all(&self.pool)
+        .await?;
+        Ok(same
+            .into_iter()
+            .filter_map(|i| usize::try_from(i).ok())
+            .filter(|&i| copies[entries[i].guid.as_str()] == 1)
+            .collect())
     }
 
     /// Stores the article extracted from an entry's page (full text).
@@ -957,6 +1027,132 @@ mod tests {
                 .as_deref(),
             Some("<p>Full</p>")
         );
+    }
+
+    /// `(guid, title, dedupe_hash, xmin)` of each of the feed's entries, by
+    /// guid; xmin changes only when a row is written.
+    async fn rows(store: &Store, feed: i64) -> Vec<(String, Option<String>, String, String)> {
+        sqlx::query_as(
+            "SELECT guid, title, dedupe_hash, xmin::text FROM entries
+             WHERE feed_id = $1 ORDER BY guid",
+        )
+        .bind(feed)
+        .fetch_all(store.pool())
+        .await
+        .unwrap()
+    }
+
+    /// The id and summary of the feed's entry with `guid`.
+    async fn by_guid(store: &Store, feed: i64, guid: &str) -> (i64, Option<String>) {
+        sqlx::query_as("SELECT id, summary FROM entries WHERE feed_id = $1 AND guid = $2")
+            .bind(feed)
+            .bind(guid)
+            .fetch_one(store.pool())
+            .await
+            .unwrap()
+    }
+
+    #[sqlx::test(migrator = "crate::MIGRATOR")]
+    async fn a_mixed_batch_inserts_updates_and_skips(pool: sqlx::PgPool) {
+        let store = Store::from_pool(pool);
+        let (_, feed, _) = setup(&store).await;
+        let now = Utc::now();
+        store
+            .insert_entries(feed, &[item(1, now), item(2, now), item(3, now)])
+            .await
+            .unwrap();
+        let before = rows(&store, feed).await;
+
+        let mut changed = item(2, now);
+        changed.summary = Some("Edited".into());
+        // The feed rewrote item 3's guid: same hash, so not new.
+        let mut moved = item(3, now);
+        moved.guid = "guid-3-moved".into();
+        // Item 4 twice in one fetch: inserted once, the later copy wins.
+        let mut again = item(4, now);
+        again.summary = Some("Second copy".into());
+        // A new guid with item 4's hash, after item 4 went in.
+        let mut copy = item(9, now);
+        copy.dedupe_hash = "hash-4".into();
+        // A changed item whose new hash belongs to another entry: left alone.
+        let mut clash = item(1, now);
+        clash.guid = "guid-2".into();
+        clash.summary = Some("Clash".into());
+        let batch = [
+            item(5, now),
+            item(1, now),
+            changed,
+            moved,
+            item(4, now),
+            item(6, now),
+            again,
+            copy,
+            clash,
+        ];
+        let ids = store.insert_entries(feed, &batch).await.unwrap();
+
+        let after = rows(&store, feed).await;
+        assert_eq!(
+            ids,
+            [
+                by_guid(&store, feed, "guid-5").await.0,
+                by_guid(&store, feed, "guid-4").await.0,
+                by_guid(&store, feed, "guid-6").await.0
+            ],
+            "the new entries, in feed order"
+        );
+        let guids: Vec<&str> = after.iter().map(|r| r.0.as_str()).collect();
+        assert_eq!(
+            guids,
+            ["guid-1", "guid-2", "guid-3", "guid-4", "guid-5", "guid-6"]
+        );
+        assert_eq!(after[0], before[0], "unchanged item 1 isn't written");
+        assert_ne!(after[1].3, before[1].3, "item 2 was updated");
+        assert_eq!(after[2], before[2], "item 3 under a new guid isn't written");
+        assert_eq!(
+            by_guid(&store, feed, "guid-2").await.1.as_deref(),
+            Some("Edited")
+        );
+        assert_eq!(
+            by_guid(&store, feed, "guid-4").await.1.as_deref(),
+            Some("Second copy")
+        );
+
+        // The same fetch again (without the clash and the first copy of
+        // item 4, which would rewrite it twice) changes nothing.
+        let same: Vec<NewEntry> = batch
+            .iter()
+            .enumerate()
+            .filter(|&(i, _)| i != 4 && i != 8)
+            .map(|(_, e)| e.clone())
+            .collect();
+        assert!(store.insert_entries(feed, &same).await.unwrap().is_empty());
+        assert_eq!(rows(&store, feed).await, after);
+    }
+
+    #[sqlx::test(migrator = "crate::MIGRATOR")]
+    async fn unchanged_items_are_not_written_or_locked(pool: sqlx::PgPool) {
+        let store = Store::from_pool(pool);
+        let (_, feed, _) = setup(&store).await;
+        let now = Utc::now();
+        let items = [item(1, now), item(2, now)];
+        store.insert_entries(feed, &items).await.unwrap();
+        // Another transaction holds item 1's row: refreshing the unchanged
+        // feed doesn't wait for it.
+        let mut other = store.pool().begin().await.unwrap();
+        sqlx::query("SELECT 1 FROM entries WHERE guid = 'guid-1' FOR UPDATE")
+            .execute(&mut *other)
+            .await
+            .unwrap();
+        let again = tokio::time::timeout(
+            std::time::Duration::from_secs(5),
+            store.insert_entries(feed, &items),
+        )
+        .await
+        .expect("an unchanged refresh doesn't lock rows")
+        .unwrap();
+        assert!(again.is_empty());
+        other.rollback().await.unwrap();
     }
 
     #[sqlx::test(migrator = "crate::MIGRATOR")]
