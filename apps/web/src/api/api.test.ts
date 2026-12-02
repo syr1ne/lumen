@@ -7,6 +7,9 @@ import {
   entriesQuery,
   fetchEntries,
   keys,
+  listMark,
+  markBound,
+  markReadIds,
   patchEntriesInCache,
   refreshFromTop,
   refreshReading,
@@ -206,6 +209,73 @@ describe("refetching a list scrolled through many pages (lu-luh)", () => {
   });
 });
 
+describe("a list's mark (lu-82n)", () => {
+  /** A server whose first pages carry the mark `seq()`; the mark-read bodies it got. */
+  function server(seq: () => number) {
+    const marked: unknown[] = [];
+    setTransport(async (req) => {
+      const url = new URL(req.url);
+      if (url.pathname.endsWith("/mark-read")) {
+        marked.push(await req.json());
+        return Response.json({ count: 0, ids: [] });
+      }
+      const first = !url.searchParams.has("cursor");
+      return Response.json({
+        entries: [entry(first ? 1 : 2, 10)],
+        next_cursor: first ? "b" : null,
+        ...(first && { stored_up_to: seq() }),
+      });
+    });
+    return marked;
+  }
+
+  it("is page 1's: read patches and later pages keep it, a refetch from the top replaces it", async () => {
+    let seq = 7;
+    const marked = server(() => seq);
+    const qc = new QueryClient();
+    const key = keys.entries({});
+    const observer = new InfiniteQueryObserver(qc, { ...entriesQuery({}), staleTime: Infinity });
+    const stop = observer.subscribe(() => {});
+    await vi.waitFor(() => expect(observer.getCurrentResult().isSuccess).toBe(true));
+    const mark = () => listMark(qc.getQueryData<InfiniteData<EntryPage>>(key), 0);
+    expect(mark()).toEqual({ storedUpTo: 7, loadedAt: 0 });
+
+    // Refreshes store entries meanwhile; the list scrolls on and reads.
+    seq = 9;
+    await observer.fetchNextPage();
+    patchEntriesInCache(qc, [1, 2], { read: true });
+    expect(qc.getQueryData<InfiniteData<EntryPage>>(key)?.pages).toHaveLength(2);
+    expect(mark().storedUpTo).toBe(7);
+    await markReadIds(qc, { scope: "all" }, markBound(mark()), false);
+    expect(marked).toEqual([{ scope: "all", stored_up_to: 7 }]);
+
+    await refreshFromTop(qc, key);
+    expect(mark().storedUpTo).toBe(9);
+    stop();
+  });
+
+  it("falls back to when the list loaded, for servers without marks", () => {
+    const data = { pages: [{ entries: [] }], pageParams: [undefined] };
+    expect(listMark(data, 1_000)).toEqual({ loadedAt: 1_000 });
+    expect(markBound(listMark(data, 1_000))).toEqual({ until: new Date(1_000).toISOString() });
+  });
+
+  it("patching keeps when lists were fetched, and leaves lists without the entry alone", () => {
+    const qc = new QueryClient();
+    const holding = keys.entries({ feedId: 10 });
+    const other = keys.entries({ starred: true });
+    const page = (id: number) => ({ pages: [{ entries: [entry(id, 10)] }], pageParams: [undefined] });
+    qc.setQueryData(holding, page(1), { updatedAt: 1_000 });
+    qc.setQueryData(other, page(2), { updatedAt: 2_000 });
+    void qc.invalidateQueries({ queryKey: other, refetchType: "none" });
+    patchEntriesInCache(qc, [1], { read: true });
+    expect(qc.getQueryData<InfiniteData<EntryPage>>(holding)?.pages[0]?.entries[0]?.read_at).toBeTruthy();
+    expect(qc.getQueryState(holding)?.dataUpdatedAt).toBe(1_000);
+    expect(qc.getQueryState(other)?.dataUpdatedAt).toBe(2_000);
+    expect(qc.getQueryState(other)?.isInvalidated).toBe(true);
+  });
+});
+
 describe("fetchEntries", () => {
   it("sends only the filters that are set", async () => {
     let url = "";
@@ -249,7 +319,10 @@ describe("local changes and lists not on screen", () => {
 
 describe("live events", () => {
   it("refetches counts but only marks lists stale", () => {
-    expect(targetsFor({ type: "entries_added", feed_id: 1, count: 2 })).toEqual(["lists", "library"]);
+    expect(targetsFor({ type: "entries_added", feed_id: 1, count: 2, stored_seq: 3 })).toEqual([
+      "lists",
+      "library",
+    ]);
     expect(targetsFor({ type: "library_changed" })).toEqual(["library"]);
     expect(targetsFor({ type: "resync" })).toContain("details");
     expect(targetsFor({ type: "highlights_changed", entry_id: 3 })).toEqual(["highlights"]);

@@ -26,7 +26,13 @@ use crate::{AppState, auth::CurrentUser};
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum Event {
     /// A refresh stored new entries in a feed the user follows.
-    EntriesAdded { feed_id: i64, count: usize },
+    EntriesAdded {
+        feed_id: i64,
+        count: usize,
+        /// The number they were stored with: a list whose first page's
+        /// `stored_up_to` is lower doesn't show them yet.
+        stored_seq: i64,
+    },
     /// Read / starred / read-later state changed (possibly on another device).
     EntriesChanged { ids: Vec<i64> },
     /// Many entries changed at once (mark all as read); refetch lists and counts.
@@ -264,6 +270,7 @@ mod tests {
             Event::EntriesAdded {
                 feed_id: 1,
                 count: 2,
+                stored_seq: 3,
             },
             Event::EntriesChanged { ids: vec![] },
             Event::EntriesBulkChanged,

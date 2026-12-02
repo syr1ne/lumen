@@ -1711,6 +1711,16 @@ export interface components {
              *     oldest first); absent on the last page.
              */
             next_cursor?: string | null;
+            /**
+             * Format: int64
+             * @description On the first page (no `cursor`): the list's mark, a number that
+             *     grows as refreshes store entries (in the order they commit, not a
+             *     time). Pass it as `stored_up_to` to `POST /entries/mark-read` so
+             *     entries stored after this page loaded stay unread; an
+             *     `entries_added` event with a higher `stored_seq` brought entries
+             *     this list doesn't show yet. Absent on later pages.
+             */
+            stored_up_to?: number | null;
         };
         /** @description An entry as listed in the timeline, with the user's state. */
         EntrySummary: {
@@ -1765,6 +1775,12 @@ export interface components {
             count: number;
             /** Format: int64 */
             feed_id: number;
+            /**
+             * Format: int64
+             * @description The number they were stored with: a list whose first page's
+             *     `stored_up_to` is lower doesn't show them yet.
+             */
+            stored_seq: number;
             /** @enum {string} */
             type: "entries_added";
         } | {
@@ -2258,9 +2274,17 @@ export interface components {
             older_than?: number | null;
             scope: components["schemas"]["MarkReadKind"];
             /**
+             * Format: int64
+             * @description Only entries the list could show: its first page's `stored_up_to`,
+             *     so entries stored since it loaded stay unread.
+             */
+            stored_up_to?: number | null;
+            /**
              * Format: date-time
-             * @description Only entries up to this time: pass when the list was loaded, so
-             *     entries that arrived since stay unread.
+             * @description Only entries stored up to this time. Older clients' bound (when the
+             *     list was loaded); `stored_up_to` is exact, as the time an entry was
+             *     stored is when its refresh began, which can be before a list that
+             *     didn't show it loaded.
              */
             until?: string | null;
         };

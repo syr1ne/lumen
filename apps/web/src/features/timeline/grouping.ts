@@ -3,6 +3,7 @@
 // Kept apart from the components so they can be tested without a page.
 
 import type { EntrySummary, Library } from "../../api/client";
+import type { ListMark } from "../../api/queries";
 import type { Scope } from "../layout/state";
 import { folderSubtree } from "../library/tree";
 
@@ -146,10 +147,20 @@ export interface Arrival {
   count: number;
   /** When it arrived (ms). */
   at: number;
+  /** The number the server stored them with (`stored_seq`). */
+  storedSeq?: number;
+}
+
+/** Whether an arrival is newer than what a list showed when it loaded. */
+function after(a: Arrival, mark: ListMark): boolean {
+  return a.storedSeq !== undefined && mark.storedUpTo !== undefined
+    ? a.storedSeq > mark.storedUpTo
+    : a.at > mark.loadedAt;
 }
 
 /**
- * How many entries arrived for this list since it loaded (`since`, ms).
+ * How many entries arrived for this list since it loaded (`mark`: the same
+ * mark "Mark all read" stops at, so what this counts stays unread).
  * `library` holds the feeds the list can show: without hidden feeds, or
  * only those for the Hidden tab's lists.
  */
@@ -157,9 +168,9 @@ export function newCount(
   scope: Scope,
   library: Library | undefined,
   arrivals: readonly Arrival[],
-  since: number,
+  mark: ListMark,
 ): number {
-  const recent = arrivals.filter((a) => a.at > since);
+  const recent = arrivals.filter((a) => after(a, mark));
   if (recent.length === 0) return 0;
   const subs = library?.subscriptions ?? [];
   let feeds: ((feedId: number) => boolean) | undefined;

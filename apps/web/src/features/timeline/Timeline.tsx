@@ -21,6 +21,7 @@ import {
   entriesQuery,
   entryQuery,
   keys,
+  listMark,
   refreshFromTop,
   setEntryState,
   useFullLibrary,
@@ -393,13 +394,18 @@ export function Timeline(props: {
   const hoverEnd = () => clearTimeout(hoverTimer);
   onCleanup(hoverEnd);
 
+  /**
+   * What the list showed when its first page loaded (queries.ts listMark).
+   * Not `dataUpdatedAt`: every page and every read or star patch moves that.
+   */
+  const mark = () => listMark(query.data, query.dataUpdatedAt || Date.now());
   const context = () => ({
     qc,
     scope: scope(),
     searching: !!props.state.query(),
     oldestFirst: props.state.filter().order === "oldest",
     loaded: entries(),
-    loadedAt: query.dataUpdatedAt || Date.now(),
+    mark: mark(),
   });
   const markAllRead = () => markAll(context()).catch(toastError);
   props.onLoaded({
@@ -409,9 +415,10 @@ export function Timeline(props: {
     hasMore: () => !!query.hasNextPage,
   });
 
-  // "N new entries": what arrived for this list since it loaded.
+  // "N new entries": what arrived for this list since it loaded, by the
+  // mark "Mark all read" stops at.
   const fresh = createMemo(() =>
-    props.state.query() ? 0 : newCount(scope(), library.data, arrivals(), query.dataUpdatedAt),
+    props.state.query() ? 0 : newCount(scope(), library.data, arrivals(), mark()),
   );
   const showNew = () => {
     scroller?.scrollTo({ top: 0 });

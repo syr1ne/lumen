@@ -292,8 +292,12 @@ impl Refresher {
                     // `to_new_entry`) is a failed fetch, so the feed backs off
                     // and shows the error, instead of being retried every
                     // minute.
-                    let inserted = match self.store.insert_entries(feed_id, &entries).await {
-                        Ok(ids) => ids,
+                    let (inserted, stored_seq) = match self
+                        .store
+                        .store_entries(feed_id, &entries)
+                        .await
+                    {
+                        Ok(stored) => stored,
                         Err(StoreError::Db(e)) => {
                             tracing::warn!(feed_id, error = %e, "couldn't store the feed's entries");
                             return self
@@ -333,14 +337,20 @@ impl Refresher {
                         .await;
                     self.warm_thumbnails(feed_id, &inserted).await;
                     let subscribers = self.store.feed_subscribers(feed_id).await?;
-                    if !inserted.is_empty() {
+                    if let Some(stored_seq) = stored_seq {
                         // Entries a user's rule hid aren't new to them.
                         for &user in &subscribers {
                             let hidden = applied.hidden.get(&user).copied().unwrap_or(0);
                             let count = inserted.len().saturating_sub(hidden);
                             if count > 0 {
-                                self.events
-                                    .send(user, Event::EntriesAdded { feed_id, count });
+                                self.events.send(
+                                    user,
+                                    Event::EntriesAdded {
+                                        feed_id,
+                                        count,
+                                        stored_seq,
+                                    },
+                                );
                             }
                         }
                     }

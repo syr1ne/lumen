@@ -97,6 +97,13 @@ pub struct EntryPage {
     /// Pass as `cursor` for the next page (older ones, newer ones when
     /// oldest first); absent on the last page.
     pub next_cursor: Option<String>,
+    /// On the first page (no `cursor`): the list's mark, a number that
+    /// grows as refreshes store entries (in the order they commit, not a
+    /// time). Pass it as `stored_up_to` to `POST /entries/mark-read` so
+    /// entries stored after this page loaded stay unread; an
+    /// `entries_added` event with a higher `stored_seq` brought entries
+    /// this list doesn't show yet. Absent on later pages.
+    pub stored_up_to: Option<i64>,
 }
 
 #[derive(Debug, Deserialize, ToSchema)]
@@ -134,8 +141,13 @@ pub struct MarkRead {
     pub hidden_feeds: bool,
     /// The feed id, folder id or view number; not used with `all`.
     pub id: Option<i64>,
-    /// Only entries up to this time: pass when the list was loaded, so
-    /// entries that arrived since stay unread.
+    /// Only entries the list could show: its first page's `stored_up_to`,
+    /// so entries stored since it loaded stay unread.
+    pub stored_up_to: Option<i64>,
+    /// Only entries stored up to this time. Older clients' bound (when the
+    /// list was loaded); `stored_up_to` is exact, as the time an entry was
+    /// stored is when its refresh began, which can be before a list that
+    /// didn't show it loaded.
     pub until: Option<DateTime<Utc>>,
     /// Only entries older than this entry in timeline order (`sort_at`,
     /// then `id`), as listed newest first: "mark below as read" (above when
@@ -210,7 +222,13 @@ pub async fn list_entries(
         with_pictures: q.with_pictures,
         inline_html: q.inline_html,
     };
-    let mut entries = s.store.entries(me.id, &query).await?;
+    // The first page carries the list's mark, read in the same snapshot.
+    let (mut entries, stored_up_to) = if query.before.is_none() {
+        let (entries, mark) = s.store.entries_with_mark(me.id, &query).await?;
+        (entries, Some(mark))
+    } else {
+        (s.store.entries(me.id, &query).await?, None)
+    };
     let more = entries.len() as i64 > limit;
     entries.truncate(usize::try_from(limit).unwrap_or(usize::MAX));
     let next_cursor = more
@@ -226,6 +244,7 @@ pub async fn list_entries(
     Ok(Json(EntryPage {
         entries,
         next_cursor,
+        stored_up_to,
     }))
 }
 
@@ -324,6 +343,7 @@ pub async fn mark_read(
     let [older_than, newer_than] = keys;
     let bounds = MarkReadBounds {
         until: body.until,
+        stored_up_to: body.stored_up_to,
         older_than,
         newer_than,
     };

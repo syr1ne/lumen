@@ -117,11 +117,18 @@ async fn fetch_store_notify_then_not_modified(pool: sqlx::PgPool) {
 
     let outcome = s.refresher.refresh(feed.id).await.unwrap();
     assert_eq!(outcome, Outcome::Updated { new_entries: 2 });
+    // Numbered as stored: a list loaded now shows them (lu-82n).
+    let all = EntryQuery {
+        limit: 10,
+        ..Default::default()
+    };
+    let (_, mark) = s.store.entries_with_mark(s.user, &all).await.unwrap();
     assert_eq!(
         events.next().await,
         Some(Event::EntriesAdded {
             feed_id: feed.id,
-            count: 2
+            count: 2,
+            stored_seq: mark,
         })
     );
 
@@ -482,7 +489,8 @@ async fn rules_act_for_their_owner_only(pool: sqlx::PgPool) {
         mine.next().await,
         Some(Event::EntriesAdded {
             feed_id: feed.id,
-            count: 1
+            count: 1,
+            stored_seq: 1,
         })
     );
     match mine.next().await {
@@ -498,7 +506,8 @@ async fn rules_act_for_their_owner_only(pool: sqlx::PgPool) {
         theirs.next().await,
         Some(Event::EntriesAdded {
             feed_id: feed.id,
-            count: 2
+            count: 2,
+            stored_seq: 1,
         })
     );
 

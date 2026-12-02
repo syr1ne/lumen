@@ -530,7 +530,7 @@ export function EditSubscriptionDialog() {
                 class="button"
                 type="button"
                 onClick={() =>
-                  void markRead(qc, { scope: "feed", id: s().feed_id }, new Date().toISOString())
+                  void markRead(qc, { scope: "feed", id: s().feed_id })
                     .then((n) => toast({ title: t("library.marked_read", { n }) }))
                     .catch((err) => setError(errorText(err)))
                 }

@@ -613,6 +613,94 @@ fn enc(value: &str) -> String {
         .collect()
 }
 
+/// lu-82n: "Mark all as read" with the mark of the list's first page
+/// leaves entries stored after it loaded, even ones stored with an older
+/// time; later pages carry no mark; the old `until` still works.
+#[sqlx::test(migrator = "lumen_store::MIGRATOR")]
+async fn mark_read_up_to_the_lists_mark(pool: sqlx::PgPool) {
+    let c = Client::new(pool);
+    let me = c.signup("myself", json!({})).await.cookie.unwrap();
+    let sub = c
+        .send(
+            "POST",
+            "/api/v1/subscriptions",
+            Some(&me),
+            Some(json!({"url": "https://example.com/feed.xml"})),
+        )
+        .await;
+    let feed_id = sub.body["feed_id"].as_i64().unwrap();
+    let item = |n: i64| NewEntry {
+        guid: format!("g{n}"),
+        dedupe_hash: format!("h{n}"),
+        title: Some(format!("Item {n}")),
+        published_at: Some(chrono::Utc::now() - chrono::Duration::minutes(n)),
+        ..Default::default()
+    };
+    let shown = c
+        .store
+        .insert_entries(feed_id, &[item(0), item(1)])
+        .await
+        .unwrap();
+
+    let page = c
+        .send("GET", "/api/v1/entries?limit=1", Some(&me), None)
+        .await;
+    assert_eq!(page.status, StatusCode::OK, "{:?}", page.body);
+    let mark = page.body["stored_up_to"].as_i64().unwrap();
+    let cursor = page.body["next_cursor"].as_str().unwrap();
+    let next = c
+        .send(
+            "GET",
+            &format!("/api/v1/entries?limit=1&cursor={cursor}"),
+            Some(&me),
+            None,
+        )
+        .await;
+    assert!(next.body["stored_up_to"].is_null(), "{:?}", next.body);
+
+    // Stored after the list loaded, with a stored time from before.
+    let late = c.store.insert_entries(feed_id, &[item(2)]).await.unwrap();
+    sqlx::query("UPDATE entries SET inserted_at = inserted_at - interval '1 hour'")
+        .execute(c.store.pool())
+        .await
+        .unwrap();
+    let marked = c
+        .send(
+            "POST",
+            "/api/v1/entries/mark-read",
+            Some(&me),
+            Some(json!({"scope": "all", "stored_up_to": mark})),
+        )
+        .await;
+    assert_eq!(marked.status, StatusCode::OK, "{:?}", marked.body);
+    assert_eq!(marked.body["ids"], json!(shown));
+    let unread = walk_titles(&c, &me, "/api/v1/entries?unread=true").await;
+    assert_eq!(unread, ["Item 2"]);
+
+    // Older clients' bound, the time the list loaded, still applies.
+    let past = (chrono::Utc::now() - chrono::Duration::days(1)).to_rfc3339();
+    let none = c
+        .send(
+            "POST",
+            "/api/v1/entries/mark-read",
+            Some(&me),
+            Some(json!({"scope": "all", "until": past})),
+        )
+        .await;
+    assert_eq!(none.body["count"], 0, "{:?}", none.body);
+    let reloaded = c.send("GET", "/api/v1/entries", Some(&me), None).await;
+    let mark = reloaded.body["stored_up_to"].as_i64().unwrap();
+    let rest = c
+        .send(
+            "POST",
+            "/api/v1/entries/mark-read",
+            Some(&me),
+            Some(json!({"scope": "feed", "id": feed_id, "stored_up_to": mark})),
+        )
+        .await;
+    assert_eq!(rest.body["ids"], json!(late));
+}
+
 /// Social posts' content comes with a list only when it asks
 /// (`inline_html`, the Social layout); other lists stay light.
 #[sqlx::test(migrator = "lumen_store::MIGRATOR")]

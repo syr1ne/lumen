@@ -4,7 +4,9 @@
 import type { QueryClient } from "@tanstack/solid-query";
 import type { EntrySummary } from "../../api/client";
 import {
+  type ListMark,
   type MarkReadScope,
+  markBound,
   markReadIds,
   patchEntriesInCache,
   refreshCounts,
@@ -26,8 +28,8 @@ interface MarkContext {
   oldestFirst: boolean;
   /** The loaded entries, in list order. */
   loaded: readonly EntrySummary[];
-  /** When the list was loaded (ms): entries stored since stay unread. */
-  loadedAt: number;
+  /** What the list showed when it loaded: entries stored since stay unread. */
+  mark: ListMark;
 }
 
 const unreadIds = (entries: readonly EntrySummary[]) => entries.filter((e) => !e.read_at).map((e) => e.id);
@@ -44,13 +46,14 @@ function report(qc: QueryClient, ids: readonly number[], reload: boolean): void 
   });
 }
 
-/** Marks a whole feed, folder or view read now, with Undo (sidebar menus). */
+/** Marks a whole feed, folder or view read now (the server's now), with Undo (sidebar menus). */
 export async function markScopeRead(qc: QueryClient, target: MarkReadScope): Promise<void> {
-  report(qc, await markReadIds(qc, target, { until: new Date().toISOString() }), true);
+  report(qc, await markReadIds(qc, target, {}), true);
 }
 
 /**
- * Mark all as read: the server marks the whole scope (up to load time);
+ * Mark all as read: the server marks the whole scope (what the list could
+ * show when its first page loaded);
  * searches mark what is loaded. The loaded entries turn
  * read at once, and come back if the server fails.
  */
@@ -64,7 +67,7 @@ export async function markAll(ctx: MarkContext): Promise<void> {
   } else {
     patchEntriesInCache(ctx.qc, local, { read: true });
     try {
-      ids = await markReadIds(ctx.qc, target, { until: new Date(ctx.loadedAt).toISOString() });
+      ids = await markReadIds(ctx.qc, target, markBound(ctx.mark));
     } catch (err) {
       await refreshReading(ctx.qc);
       throw err;
@@ -96,7 +99,7 @@ export async function markRelative(ctx: MarkContext, anchor: number, above: bool
         ctx.qc,
         target,
         {
-          until: new Date(ctx.loadedAt).toISOString(),
+          ...markBound(ctx.mark),
           [relativeBound(above, ctx.oldestFirst)]: anchor,
         },
         false,

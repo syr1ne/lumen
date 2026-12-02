@@ -62,6 +62,19 @@ One Cargo workspace, five crates, layered so each knows only the ones below:
   (`hidden_folders(uid)`, `hidden_feeds(uid)`). See "Hidden feeds" below.
 - A starred, saved or highlighted entry stays visible after unsubscribing,
   and its feed survives the hourly sweep of feeds nobody follows.
+- **Mark all read covers what the list showed** (migration 0021, lu-82n).
+  A refresh that stores entries stamps them, as its last step, with the
+  next number from the one-row `entry_seq` (`entries.stored_seq`); the row
+  lock is held until commit, so the numbers follow commit order (ids and
+  `inserted_at` follow when rows were inserted, which a slow refresh can
+  put before a list it isn't in). A list's first page reads
+  `entry_seq.last` in the same snapshot as its entries (a repeatable-read
+  transaction) and returns it as `stored_up_to`; `POST /entries/mark-read`
+  with that `stored_up_to` (also mark above / below) leaves anything stored
+  later, and `entries_added` carries its `stored_seq` so clients can tell
+  which arrivals a list doesn't show yet. Entries from before 0021 have no
+  number and count as older than every list. `until` (a time) is still
+  accepted from older clients.
 - Every store method that acts for a user takes the user id and filters by it
   in SQL. A row that belongs to someone else is "not found".
 
@@ -503,7 +516,11 @@ offline, with Save-Data, on 2G or for hidden feeds.
   - **Live events:** they refetch counts and open entries, but only mark
     lists stale, so the list being read never shifts. New entries show a
     button instead, counting the `entries_added` events for the list on
-    screen since it loaded.
+    screen above its mark (the first page's `stored_up_to`, which "Mark all
+    read" also stops at; it lives on page 1, so later pages and read or
+    star patches don't move it, and patches keep a list's fetch time).
+    Against a server without marks, both fall back to when the list
+    loaded.
   - **Undo:** `lib/undo.ts` keeps one stack (20 deep) for toast Undo
     buttons and ⌘Z; each undo runs once. Mark-read undo uses the ids
     `POST /entries/mark-read` returns, so it unmarks exactly what changed.

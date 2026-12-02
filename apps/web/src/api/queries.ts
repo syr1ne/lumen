@@ -197,6 +197,31 @@ export const entriesQuery = (f: TimelineFilter) =>
     { pages: 1 },
   );
 
+/**
+ * What a list showed when its first page loaded, for "Mark all read" and
+ * the "N new" button: the server's mark on that page (`stored_up_to`), which
+ * follows the order refreshes commit in, and the time it loaded (this
+ * device's clock), for servers without marks. It lives on page 1, so it
+ * survives state patches and later pages, and changes only when page 1 is
+ * fetched again.
+ */
+export interface ListMark {
+  storedUpTo?: number;
+  loadedAt: number;
+}
+
+export function listMark(data: InfiniteData<EntryPage> | undefined, loadedAt: number): ListMark {
+  const storedUpTo = data?.pages[0]?.stored_up_to;
+  return storedUpTo == null ? { loadedAt } : { storedUpTo, loadedAt };
+}
+
+/** The mark-read bound for a list's mark: its server mark, else when it loaded. */
+export function markBound(mark: ListMark): MarkReadBounds {
+  return mark.storedUpTo !== undefined
+    ? { stored_up_to: mark.storedUpTo }
+    : { until: new Date(mark.loadedAt).toISOString() };
+}
+
 /** One entry with its text: the reader, quick look and prefetches. */
 export const entryQuery = (id: number) => ({ queryKey: keys.entry(id), queryFn: () => fetchEntry(id) });
 
@@ -251,8 +276,12 @@ export function patchEntriesInCache(qc: QueryClient, ids: readonly number[], pat
   }
   // Only pages holding a changed entry are copied: the rest (and lists
   // without any) keep their identity, so nothing downstream recomputes.
-  qc.setQueriesData<InfiniteData<EntryPage>>({ queryKey: keys.allEntries }, (old) => {
-    if (!old) return old;
+  // Lists without one aren't written at all, and those written keep when
+  // they were fetched: a write would make them fresh again (and take back
+  // an invalidation), though nothing was fetched.
+  for (const query of qc.getQueryCache().findAll({ queryKey: keys.allEntries })) {
+    const old = query.state.data as InfiniteData<EntryPage> | undefined;
+    if (!old?.pages) continue;
     let changed = false;
     const pages = old.pages.map((page) => {
       if (!page.entries.some((e) => wanted.has(e.id))) return page;
@@ -267,8 +296,13 @@ export function patchEntriesInCache(qc: QueryClient, ids: readonly number[], pat
         }),
       };
     });
-    return changed ? { ...old, pages } : old;
-  });
+    if (changed)
+      qc.setQueryData<InfiniteData<EntryPage>>(
+        query.queryKey,
+        { ...old, pages },
+        { updatedAt: query.state.dataUpdatedAt },
+      );
+  }
   if (unreadDelta.size > 0) {
     qc.setQueryData<Library>(keys.library, (old) =>
       old
@@ -365,15 +399,21 @@ export type MarkReadScope = (
   hidden_feeds?: boolean;
 };
 
-/** Limits on a mark-read: load time, and an entry above or below which to mark. */
+/**
+ * Limits on a mark-read: what the list showed (its mark, or for servers
+ * without marks the time it loaded; neither means everything up to now, by
+ * the server's clock), and an entry above or below which to mark.
+ */
 interface MarkReadBounds {
-  until: string;
+  stored_up_to?: number;
+  until?: string;
   older_than?: number;
   newer_than?: number;
 }
 
-export async function markRead(qc: QueryClient, target: MarkReadScope, until: string): Promise<number> {
-  return (await markReadIds(qc, target, { until })).length;
+/** Marks a whole scope read, up to now. */
+export async function markRead(qc: QueryClient, target: MarkReadScope): Promise<number> {
+  return (await markReadIds(qc, target, {})).length;
 }
 
 /**
