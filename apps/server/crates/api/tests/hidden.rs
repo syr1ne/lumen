@@ -890,7 +890,7 @@ async fn locked_sessions_cant_reach_hidden_entries_by_id(pool: sqlx::PgPool) {
 #[sqlx::test(migrator = "lumen_store::MIGRATOR")]
 async fn locked_folder_restore_leaves_hidden_feeds_where_they_are(pool: sqlx::PgPool) {
     let c = Client::new(pool);
-    let me = c.signup("me@example.com").await;
+    let me = c.signup("myself").await;
     // A feed hidden only through its folder.
     let r = c
         .send(
@@ -954,7 +954,7 @@ async fn locked_folder_restore_leaves_hidden_feeds_where_they_are(pool: sqlx::Pg
 #[sqlx::test(migrator = "lumen_store::MIGRATOR")]
 async fn deleting_a_folder_keeps_the_hidden_feeds_inside_hidden(pool: sqlx::PgPool) {
     let c = Client::new(pool);
-    let me = c.signup("me@example.com").await;
+    let me = c.signup("myself").await;
     // Two trees: a visible folder with a feed and a hidden subfolder with
     // one.
     let mut trees = Vec::new();
@@ -1064,7 +1064,7 @@ async fn deleting_a_folder_keeps_the_hidden_feeds_inside_hidden(pool: sqlx::PgPo
 #[sqlx::test(migrator = "lumen_store::MIGRATOR")]
 async fn locked_sessions_dont_see_rules_on_hidden_feeds(pool: sqlx::PgPool) {
     let c = Client::new(pool);
-    let me = c.signup("me@example.com").await;
+    let me = c.signup("myself").await;
     let shown = c
         .follow(&me, json!({"url": "https://shown.example/feed"}))
         .await;
@@ -1227,7 +1227,7 @@ async fn locked_sessions_dont_see_rules_on_hidden_feeds(pool: sqlx::PgPool) {
 #[sqlx::test(migrator = "lumen_store::MIGRATOR")]
 async fn locked_opml_imports_reuse_their_own_folder(pool: sqlx::PgPool) {
     let c = Client::new(pool);
-    let me = c.signup("me@example.com").await;
+    let me = c.signup("myself").await;
     let news = c
         .send(
             "POST",
