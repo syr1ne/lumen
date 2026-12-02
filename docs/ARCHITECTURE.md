@@ -158,7 +158,8 @@ One Cargo workspace, five crates, layered so each knows only the ones below:
 
 Jobs live in the `jobs` table and are claimed with `FOR UPDATE SKIP LOCKED`.
 Several server processes could share them, and a job whose worker died is
-reclaimed after ten minutes. At shutdown the worker stops claiming jobs
+reclaimed after ten minutes; should the first worker still finish, only the
+job's new holder can complete, fail or hand it back. At shutdown the worker stops claiming jobs
 while HTTP drains, gives running jobs 5 s to finish, then stops the rest
 and hands them back to the queue (unlocked, the attempt not counted).
 

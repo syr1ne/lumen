@@ -167,7 +167,7 @@ impl Worker {
             other => Err(format!("unknown job kind {other:?}")),
         };
         let done = match result {
-            Ok(true) => self.store.complete_job(job.id).await,
+            Ok(true) => self.store.complete_job(job.id, &self.id).await.map(Some),
             // Back to the queue for a few seconds (spread out, so a busy
             // host's jobs come back a few at a time), attempt not counted.
             Ok(false) => {
@@ -175,17 +175,25 @@ impl Worker {
                 self.store
                     .release_job(job.id, &self.id, Utc::now() + wait)
                     .await
+                    .map(|()| None)
             }
             Err(error) => {
                 tracing::warn!(job = job.id, kind = %job.kind, %error, "job failed");
                 self.store
-                    .fail_job(job.id, &error, Utc::now() + RETRY_AFTER)
+                    .fail_job(job.id, &self.id, &error, Utc::now() + RETRY_AFTER)
                     .await
-                    .map(|_| ())
+                    .map(|retried| Some(retried.is_some()))
             }
         };
-        if let Err(e) = done {
-            tracing::warn!(job = job.id, error = %e, "couldn't record the job's result");
+        match done {
+            // Its lock went stale and another worker took it over: that
+            // run's result counts, not this one's.
+            Ok(Some(false)) => {
+                tracing::info!(job = job.id, kind = %job.kind,
+                    "a job ran past its lock and another worker took it over; result dropped");
+            }
+            Ok(_) => {}
+            Err(e) => tracing::warn!(job = job.id, error = %e, "couldn't record the job's result"),
         }
     }
 

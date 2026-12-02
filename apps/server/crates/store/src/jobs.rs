@@ -8,7 +8,7 @@ use std::time::Duration;
 
 use chrono::{DateTime, Utc};
 
-use crate::{Store, StoreResult, expect_one};
+use crate::{Store, StoreResult};
 
 #[derive(Debug, Clone, sqlx::FromRow)]
 pub struct Job {
@@ -94,44 +94,51 @@ impl Store {
         .await?)
     }
 
-    /// Removes a finished job.
-    pub async fn complete_job(&self, id: i64) -> StoreResult<()> {
-        expect_one(
-            sqlx::query("DELETE FROM jobs WHERE id = $1")
-                .bind(id)
-                .execute(&self.pool)
-                .await?,
-        )
+    /// Removes a finished job `worker` holds. Returns `false`, changing
+    /// nothing, when it no longer holds it: its lock went stale and another
+    /// worker took the job over, and that one's run counts.
+    pub async fn complete_job(&self, id: i64, worker: &str) -> StoreResult<bool> {
+        let done = sqlx::query("DELETE FROM jobs WHERE id = $1 AND locked_by = $2")
+            .bind(id)
+            .bind(worker)
+            .execute(&self.pool)
+            .await?;
+        Ok(done.rows_affected() > 0)
     }
 
-    /// Records a failure. The job is retried at `retry_at` unless it used all
-    /// its attempts, in which case it is dropped. Returns whether it will be
-    /// retried.
+    /// Records a failure of a job `worker` holds. The job is retried at
+    /// `retry_at` unless it used all its attempts, in which case it is
+    /// dropped. Returns whether it will be retried, or `None`, changing
+    /// nothing, when `worker` no longer holds it (see
+    /// [`Store::complete_job`]).
     pub async fn fail_job(
         &self,
         id: i64,
+        worker: &str,
         error: &str,
         retry_at: DateTime<Utc>,
-    ) -> StoreResult<bool> {
-        let dropped = sqlx::query("DELETE FROM jobs WHERE id = $1 AND attempts >= max_attempts")
-            .bind(id)
-            .execute(&self.pool)
-            .await?;
+    ) -> StoreResult<Option<bool>> {
+        let dropped = sqlx::query(
+            "DELETE FROM jobs WHERE id = $1 AND locked_by = $2 AND attempts >= max_attempts",
+        )
+        .bind(id)
+        .bind(worker)
+        .execute(&self.pool)
+        .await?;
         if dropped.rows_affected() > 0 {
-            return Ok(false);
+            return Ok(Some(false));
         }
-        expect_one(
-            sqlx::query(
-                "UPDATE jobs SET locked_at = NULL, locked_by = NULL, last_error = $2, run_at = $3
-                 WHERE id = $1",
-            )
-            .bind(id)
-            .bind(error)
-            .bind(retry_at)
-            .execute(&self.pool)
-            .await?,
-        )?;
-        Ok(true)
+        let retried = sqlx::query(
+            "UPDATE jobs SET locked_at = NULL, locked_by = NULL, last_error = $3, run_at = $4
+             WHERE id = $1 AND locked_by = $2",
+        )
+        .bind(id)
+        .bind(worker)
+        .bind(error)
+        .bind(retry_at)
+        .execute(&self.pool)
+        .await?;
+        Ok((retried.rows_affected() > 0).then_some(true))
     }
 
     /// Hands a job `worker` claimed back to the queue without counting the
@@ -215,7 +222,7 @@ mod tests {
         assert_eq!(claimed[0].attempts, 1);
         // Already locked: a second worker gets nothing.
         assert!(store.claim_jobs("w2", 10, STALE).await.unwrap().is_empty());
-        store.complete_job(claimed[0].id).await.unwrap();
+        assert!(store.complete_job(claimed[0].id, "w1").await.unwrap());
         assert_eq!(store.job_count().await.unwrap(), 0);
     }
 
@@ -232,10 +239,16 @@ mod tests {
             .unwrap();
         let now = Utc::now();
         let job = store.claim_jobs("w", 1, STALE).await.unwrap().remove(0);
-        assert!(store.fail_job(job.id, "e1", now).await.unwrap());
+        assert_eq!(
+            store.fail_job(job.id, "w", "e1", now).await.unwrap(),
+            Some(true)
+        );
         let job = store.claim_jobs("w", 1, STALE).await.unwrap().remove(0);
         assert_eq!(job.attempts, 2);
-        assert!(!store.fail_job(job.id, "e2", now).await.unwrap());
+        assert_eq!(
+            store.fail_job(job.id, "w", "e2", now).await.unwrap(),
+            Some(false)
+        );
         assert_eq!(store.job_count().await.unwrap(), 0);
     }
 
@@ -293,5 +306,59 @@ mod tests {
         let reclaimed = store.claim_jobs("alive", 10, STALE).await.unwrap();
         assert_eq!(reclaimed.len(), 1);
         assert_eq!(reclaimed[0].attempts, 2);
+    }
+
+    #[sqlx::test(migrator = "crate::MIGRATOR")]
+    async fn a_superseded_worker_leaves_the_new_holders_job_alone(pool: sqlx::PgPool) {
+        let store = Store::from_pool(pool);
+        store
+            .enqueue_job("slow", &json!({}), Some("slow:1"), None)
+            .await
+            .unwrap();
+        let job = store.claim_jobs("old", 1, STALE).await.unwrap().remove(0);
+        // The old worker went quiet past the stale timeout; another took over.
+        sqlx::query("UPDATE jobs SET locked_at = now() - interval '1 hour'")
+            .execute(store.pool())
+            .await
+            .unwrap();
+        let taken = store.claim_jobs("new", 1, STALE).await.unwrap().remove(0);
+        assert_eq!(taken.id, job.id);
+        let holder = || async {
+            sqlx::query_scalar::<_, Option<String>>("SELECT locked_by FROM jobs WHERE id = $1")
+                .bind(job.id)
+                .fetch_optional(store.pool())
+                .await
+                .unwrap()
+        };
+
+        // The old worker finishing neither deletes nor unlocks it...
+        assert!(!store.complete_job(job.id, "old").await.unwrap());
+        assert_eq!(holder().await, Some(Some("new".into())));
+        assert_eq!(
+            store
+                .fail_job(job.id, "old", "boom", Utc::now())
+                .await
+                .unwrap(),
+            None
+        );
+        assert_eq!(holder().await, Some(Some("new".into())));
+        // ...so nobody else can claim it while the new holder runs it.
+        assert!(
+            store
+                .claim_jobs("third", 1, STALE)
+                .await
+                .unwrap()
+                .is_empty()
+        );
+        assert!(
+            store
+                .enqueue_job("slow", &json!({}), Some("slow:1"), None)
+                .await
+                .unwrap()
+                .is_none()
+        );
+        // The new holder's result counts.
+        assert!(store.complete_job(job.id, "new").await.unwrap());
+        assert_eq!(holder().await, None);
     }
 }

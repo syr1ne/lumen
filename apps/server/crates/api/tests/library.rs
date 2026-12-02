@@ -1142,7 +1142,7 @@ async fn bulk_read_refresh_and_restore_cover_every_feed(pool: sqlx::PgPool) {
             .await
             .unwrap();
         for j in &jobs {
-            c.store.complete_job(j.id).await.unwrap();
+            assert!(c.store.complete_job(j.id, "test").await.unwrap());
         }
         jobs
     };
@@ -1172,7 +1172,7 @@ async fn bulk_read_refresh_and_restore_cover_every_feed(pool: sqlx::PgPool) {
     assert_eq!(r.body["count"], 2);
     assert!(drain().await.is_empty());
     for j in &jobs {
-        c.store.complete_job(j.id).await.unwrap();
+        assert!(c.store.complete_job(j.id, "test").await.unwrap());
     }
     let r = c
         .bulk(&me, &[ids[0], theirs], json!({"op": "refresh"}))
