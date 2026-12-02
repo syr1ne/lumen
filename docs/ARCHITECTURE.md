@@ -210,7 +210,8 @@ and hands them back to the queue (unlocked, the attempt not counted).
   - **Page-to-feed feeds** (`scrape://…`, ADR 0016) fetch their page (at
     most 5 MB) and run their CSS selectors on a blocking thread instead of
     the feed parser; everything after that is the same.
-- **Housekeeping** (hourly): removes expired sessions and feeds nobody follows.
+- **Housekeeping** (two minutes after startup, then hourly): removes expired
+  sessions, known devices unused for 400 days and feeds nobody follows.
   A feed stored (or looked up again while unfollowed) in the last 10 minutes
   stays: storing a feed and subscribing to it are separate steps, and a
   sweep in between would break the subscription.

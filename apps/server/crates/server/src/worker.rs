@@ -23,6 +23,10 @@ const SCHEDULE_EVERY: Duration = Duration::from_secs(30);
 /// Most feeds queued per scheduler pass.
 const SCHEDULE_BATCH: i64 = 1000;
 const HOUSEKEEPING_EVERY: Duration = Duration::from_secs(60 * 60);
+/// The first housekeeping runs this long after startup: not on the way to
+/// serving, but before an hour has passed, so a server restarted more often
+/// than hourly still sweeps.
+const HOUSEKEEPING_FIRST: Duration = Duration::from_secs(2 * 60);
 /// A job that failed for an internal reason (database trouble) retries after this.
 const RETRY_AFTER: chrono::Duration = chrono::Duration::minutes(1);
 /// A job whose host is busy goes back to the queue for this long (plus up
@@ -227,30 +231,50 @@ impl Worker {
         }
     }
 
-    async fn run_housekeeping(self: Arc<Self>, mut shutdown: watch::Receiver<bool>) {
+    async fn run_housekeeping(self: Arc<Self>, shutdown: watch::Receiver<bool>) {
+        self.housekeeping_every(HOUSEKEEPING_FIRST, HOUSEKEEPING_EVERY, shutdown)
+            .await;
+    }
+
+    /// Runs [`Worker::housekeeping`] `first` after it is called, then every
+    /// `every`, until `shutdown` turns true.
+    pub async fn housekeeping_every(
+        &self,
+        first: Duration,
+        every: Duration,
+        mut shutdown: watch::Receiver<bool>,
+    ) {
+        let mut wait = first;
         loop {
             tokio::select! {
-                () = tokio::time::sleep(HOUSEKEEPING_EVERY) => {}
+                () = tokio::time::sleep(wait) => {}
                 _ = shutdown.changed() => {}
             }
             if *shutdown.borrow() {
                 return;
             }
-            match self.store.delete_expired_sessions().await {
-                Ok(n) if n > 0 => tracing::info!(sessions = n, "removed expired sessions"),
-                Ok(_) => {}
-                Err(e) => tracing::warn!(error = %e, "removing expired sessions failed"),
-            }
-            match self.store.delete_stale_known_devices().await {
-                Ok(n) if n > 0 => tracing::info!(devices = n, "forgot long-unused known devices"),
-                Ok(_) => {}
-                Err(e) => tracing::warn!(error = %e, "forgetting unused known devices failed"),
-            }
-            match self.store.delete_orphan_feeds().await {
-                Ok(n) if n > 0 => tracing::info!(feeds = n, "removed feeds nobody follows"),
-                Ok(_) => {}
-                Err(e) => tracing::warn!(error = %e, "removing unfollowed feeds failed"),
-            }
+            self.housekeeping().await;
+            wait = every;
+        }
+    }
+
+    /// Removes expired sessions, long-unused known devices and feeds nobody
+    /// follows. Failures are logged.
+    pub async fn housekeeping(&self) {
+        match self.store.delete_expired_sessions().await {
+            Ok(n) if n > 0 => tracing::info!(sessions = n, "removed expired sessions"),
+            Ok(_) => {}
+            Err(e) => tracing::warn!(error = %e, "removing expired sessions failed"),
+        }
+        match self.store.delete_stale_known_devices().await {
+            Ok(n) if n > 0 => tracing::info!(devices = n, "forgot long-unused known devices"),
+            Ok(_) => {}
+            Err(e) => tracing::warn!(error = %e, "forgetting unused known devices failed"),
+        }
+        match self.store.delete_orphan_feeds().await {
+            Ok(n) if n > 0 => tracing::info!(feeds = n, "removed feeds nobody follows"),
+            Ok(_) => {}
+            Err(e) => tracing::warn!(error = %e, "removing unfollowed feeds failed"),
         }
     }
 }
@@ -260,5 +284,17 @@ fn task_id(done: &Result<(task::Id, ()), JoinError>) -> task::Id {
     match done {
         Ok((id, ())) => *id,
         Err(e) => e.id(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn housekeeping_first_runs_well_within_its_first_hour() {
+        // A server restarted more often than hourly still sweeps.
+        assert!(HOUSEKEEPING_FIRST <= Duration::from_secs(5 * 60));
+        assert!(HOUSEKEEPING_FIRST < HOUSEKEEPING_EVERY);
     }
 }

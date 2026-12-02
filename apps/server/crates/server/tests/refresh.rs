@@ -1693,3 +1693,62 @@ async fn each_person_who_asks_for_a_refetch_hears_how_it_went(pool: sqlx::PgPool
             .unwrap();
     assert_eq!(report_to, [s.user, other]);
 }
+
+#[sqlx::test(migrator = "lumen_store::MIGRATOR")]
+async fn housekeeping_first_runs_before_its_period(pool: sqlx::PgPool) {
+    let s = setup(pool).await;
+    let session = s
+        .store
+        .create_session(
+            s.user,
+            b"token",
+            lumen_store::SessionKind::Browser,
+            "",
+            None,
+            Some(std::time::Duration::from_secs(3600)),
+        )
+        .await
+        .unwrap();
+    sqlx::query("UPDATE sessions SET expires_at = now() - interval '1 minute' WHERE id = $1")
+        .bind(session.id)
+        .execute(s.store.pool())
+        .await
+        .unwrap();
+    let worker = Arc::new(Worker {
+        store: s.store.clone(),
+        refresher: s.refresher.clone(),
+        wakeup: Arc::new(Notify::new()),
+        concurrency: 1,
+        id: "test".into(),
+        shutdown_grace: std::time::Duration::from_secs(1),
+    });
+    let (stop, stopped) = tokio::sync::watch::channel(false);
+    let sweeping = tokio::spawn({
+        let worker = worker.clone();
+        async move {
+            worker
+                .housekeeping_every(
+                    std::time::Duration::from_millis(50),
+                    std::time::Duration::from_secs(3600),
+                    stopped,
+                )
+                .await;
+        }
+    });
+    // The first sweep comes after `first`, not after the hour.
+    let store = s.store.clone();
+    let swept = eventually(5, || async {
+        sqlx::query_scalar::<_, i64>("SELECT count(*) FROM sessions")
+            .fetch_one(store.pool())
+            .await
+            .unwrap()
+            == 0
+    })
+    .await;
+    stop.send(true).unwrap();
+    tokio::time::timeout(std::time::Duration::from_secs(5), sweeping)
+        .await
+        .expect("housekeeping stops at shutdown")
+        .unwrap();
+    assert!(swept, "the expired session was never swept");
+}
