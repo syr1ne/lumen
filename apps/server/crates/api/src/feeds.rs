@@ -275,15 +275,28 @@ async fn import_folder(
             parent = Some(id);
             continue;
         }
-        let name = &path[depth - 1];
+        let name = import_folder_name(&path[depth - 1]);
         let folder = s
             .store
-            .ensure_folder(me.id, parent, name, category, me.hidden_unlocked)
+            .ensure_folder(me.id, parent, &name, category, me.hidden_unlocked)
             .await?;
         made.insert(key, folder.id);
         parent = Some(folder.id);
     }
     Ok(parent)
+}
+
+/// A folder name from a file as the store takes it (without control
+/// characters, at most 200 characters), "Untitled" when nothing is left:
+/// a name the store refuses would stop the whole import halfway.
+fn import_folder_name(raw: &str) -> String {
+    let cleaned: String = raw.chars().filter(|c| !c.is_control()).collect();
+    let name: String = cleaned.trim().chars().take(200).collect();
+    if name.trim().is_empty() {
+        "Untitled".to_owned()
+    } else {
+        name
+    }
 }
 
 #[derive(Debug, Deserialize, ToSchema)]

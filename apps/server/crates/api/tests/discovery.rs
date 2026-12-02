@@ -440,6 +440,36 @@ async fn opml_preview_marks_feeds_and_imports_only_the_chosen(pool: sqlx::PgPool
     assert_eq!(r.status, StatusCode::UNPROCESSABLE_ENTITY);
 }
 
+/// A folder name the store wouldn't take as it is (too long) is shortened,
+/// not a reason to stop the import halfway through.
+#[sqlx::test(migrator = "lumen_store::MIGRATOR")]
+async fn opml_import_takes_folder_names_the_store_would_refuse(pool: sqlx::PgPool) {
+    let c = Client::new(pool, None);
+    let me = c.signup("myself").await;
+    let long = "N".repeat(300);
+    let file = format!(
+        r#"<opml version="2.0"><body>
+          <outline text="First" xmlUrl="https://first.example/feed"/>
+          <outline text="{long}"><outline text="A" xmlUrl="https://a.example/feed"/></outline>
+          <outline text="Last" xmlUrl="https://last.example/feed"/>
+        </body></opml>"#
+    );
+    let r = c
+        .send(
+            "POST",
+            "/api/v1/opml/import",
+            &me,
+            Some(json!({ "opml": file })),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::OK, "{:?}", r.body);
+    assert_eq!(r.body["added"], 3, "{:?}", r.body);
+    let library = c.send("GET", "/api/v1/library", &me, None).await.body;
+    let folders = library["folders"].as_array().unwrap();
+    assert_eq!(folders.len(), 1);
+    assert_eq!(folders[0]["name"], "N".repeat(200));
+}
+
 #[sqlx::test(migrator = "lumen_store::MIGRATOR")]
 async fn opml_from_an_address_is_capped(pool: sqlx::PgPool) {
     let c = Client::new(pool, None);
