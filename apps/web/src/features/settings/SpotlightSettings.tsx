@@ -2,6 +2,7 @@
 // lists and articles, in priority order.
 
 import { createUniqueId, For, Index, Show } from "solid-js";
+import { focusAfterRemoval } from "../../components/focus";
 import { Icon } from "../../components/Icon";
 import { Spot } from "../../components/Spot";
 import { t } from "../../i18n";
@@ -85,7 +86,10 @@ function RuleRow(props: { rule: SpotRule; index: number; count: number }) {
           class="icon-button"
           aria-label={t("appearance.spot_delete")}
           title={t("appearance.spot_delete")}
-          onClick={() => setSpotRules(spotRules().filter((_, j) => j !== props.index))}
+          onClick={(e) => {
+            focusAfterRemoval(e.currentTarget, ".spot-rule");
+            setSpotRules(spotRules().filter((_, j) => j !== props.index));
+          }}
         >
           <Icon name="x" size={16} />
         </button>

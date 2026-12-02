@@ -5,6 +5,7 @@
 
 import { createSignal, For, onCleanup, onMount, Show } from "solid-js";
 import { confirmAction } from "../../components/Confirm";
+import { focusAfterRemoval } from "../../components/focus";
 import { Icon } from "../../components/Icon";
 import { toast } from "../../components/Toasts";
 import { t } from "../../i18n";
@@ -140,7 +141,8 @@ export default function Shortcuts() {
                     keys: displayKeys(keys),
                     command: t(props.def.label),
                   })}
-                  onClick={() => {
+                  onClick={(e) => {
+                    focusAfterRemoval(e.currentTarget, ".key-chip");
                     stop();
                     setPending(undefined);
                     unbind(id, i());

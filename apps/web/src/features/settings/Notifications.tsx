@@ -18,6 +18,7 @@ import {
 import { ApiError, api, type Schemas, unwrap } from "../../api/client";
 import { isDesktop } from "../../api/transport";
 import { FormStatus, useFormStatus } from "../../components/FormStatus";
+import { focusAfterRemoval } from "../../components/focus";
 import { Icon } from "../../components/Icon";
 import { toast, toastError } from "../../components/Toasts";
 import { dateTime, relativeTime, t } from "../../i18n";
@@ -141,7 +142,14 @@ function DeviceRow(props: {
       <button type="button" class="cell" onClick={() => props.onTest(d())}>
         {t("notify.test_short")}
       </button>
-      <button type="button" class="cell danger" onClick={() => props.onRemove(d())}>
+      <button
+        type="button"
+        class="cell danger"
+        onClick={(e) => {
+          focusAfterRemoval(e.currentTarget, "li");
+          props.onRemove(d());
+        }}
+      >
         {t("notify.remove")}
       </button>
     </li>
