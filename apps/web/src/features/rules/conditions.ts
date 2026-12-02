@@ -150,6 +150,15 @@ export function cleanConditions(groups: Condition[][]): Conditions {
   };
 }
 
+/**
+ * Whether a rewrite has text to find, so it is saved. Only an empty one is
+ * left out: spaces are text too (two spaces to one, a no-break space to a
+ * space), as the server takes them.
+ */
+export function rewriteIsFilled(r: { from: string }): boolean {
+  return r.from !== "";
+}
+
 /** What is wrong with a row, as a message key, before the server is asked. */
 export function rowProblem(c: Condition): Key | undefined {
   if (kindOf(c.field) === "number") {

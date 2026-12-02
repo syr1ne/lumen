@@ -30,7 +30,7 @@ import { folderChoices } from "../library/tree";
 import { SwitchRow } from "../settings/controls";
 import { FieldCell, FormActions } from "../settings/forms";
 import { ConditionEditor } from "./ConditionEditor";
-import { cleanConditions, groupsOf, portable, rowProblem } from "./conditions";
+import { cleanConditions, groupsOf, portable, rewriteIsFilled, rowProblem } from "./conditions";
 
 type Simple = Exclude<Action["type"], "rewrite">;
 type Rewrite = Extract<Action, { type: "rewrite" }>;
@@ -75,7 +75,7 @@ function draftOf(rule?: Rule): Draft {
 function actionsOf(d: Draft): Action[] {
   return [
     ...SIMPLE.filter((a) => d.simple.includes(a.id)).map((a) => ({ type: a.id }) as Action),
-    ...d.rewrites.filter((r) => r.from.trim() !== ""),
+    ...d.rewrites.filter(rewriteIsFilled),
   ];
 }
 
