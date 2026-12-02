@@ -220,40 +220,46 @@ async fn import_doc(s: &AppState, me: &CurrentUser, doc: OpmlDoc) -> ApiResult<I
         max: ServerSettings::load(s).await?.max_feeds_per_user,
         count: s.store.subscription_count(user_id).await?,
     };
-    let mut stack: Vec<(Vec<OpmlNode>, Vec<String>)> = vec![(doc.root, Vec::new())];
-    while let Some((nodes, path)) = stack.pop() {
-        for node in nodes {
-            match node {
-                OpmlNode::Folder { name, children } => {
-                    let mut inner = path.clone();
-                    inner.push(name);
-                    stack.push((children, inner));
-                }
-                OpmlNode::Feed(feed) => {
-                    let view = feed
-                        .view
-                        .map_or(0, |v| i16::try_from(v.as_i64()).unwrap_or(0));
-                    // Checked before anything is stored, so a refused feed
-                    // leaves no folder and no unfollowed feed row behind.
-                    let result = match check_import(s, user_id, &feed, &cap).await {
-                        Ok(Some(url)) => {
-                            let folder = import_folder(s, me, &path, view, &mut made).await?;
-                            let title = seed_title(&feed);
-                            import_feed(s, user_id, folder, &url, title, view, &mut cap).await
-                        }
-                        Ok(None) => Ok(false),
-                        Err(e) => Err(e),
-                    };
-                    match result {
-                        Ok(true) => report.added += 1,
-                        // A hidden feed counts here even while locked,
-                        // as `POST /subscriptions` answers 409 (ADR 0018).
-                        Ok(false) => report.existing += 1,
-                        Err(e) => report.failed.push(ImportFailure {
-                            url: feed.xml_url.clone(),
-                            reason: e,
-                        }),
+    // In document order, depth first: folders are made, and feeds placed,
+    // in the file's order, and a feed listed twice goes where it is first
+    // (as the preview says).
+    let mut stack: Vec<(std::vec::IntoIter<OpmlNode>, Vec<String>)> =
+        vec![(doc.root.into_iter(), Vec::new())];
+    while let Some((nodes, path)) = stack.last_mut() {
+        let Some(node) = nodes.next() else {
+            stack.pop();
+            continue;
+        };
+        match node {
+            OpmlNode::Folder { name, children } => {
+                let mut inner = path.clone();
+                inner.push(name);
+                stack.push((children.into_iter(), inner));
+            }
+            OpmlNode::Feed(feed) => {
+                let view = feed
+                    .view
+                    .map_or(0, |v| i16::try_from(v.as_i64()).unwrap_or(0));
+                // Checked before anything is stored, so a refused feed
+                // leaves no folder and no unfollowed feed row behind.
+                let result = match check_import(s, user_id, &feed, &cap).await {
+                    Ok(Some(url)) => {
+                        let folder = import_folder(s, me, path, view, &mut made).await?;
+                        let title = seed_title(&feed);
+                        import_feed(s, user_id, folder, &url, title, view, &mut cap).await
                     }
+                    Ok(None) => Ok(false),
+                    Err(e) => Err(e),
+                };
+                match result {
+                    Ok(true) => report.added += 1,
+                    // A hidden feed counts here even while locked,
+                    // as `POST /subscriptions` answers 409 (ADR 0018).
+                    Ok(false) => report.existing += 1,
+                    Err(e) => report.failed.push(ImportFailure {
+                        url: feed.xml_url.clone(),
+                        reason: e,
+                    }),
                 }
             }
         }

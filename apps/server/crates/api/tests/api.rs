@@ -1595,7 +1595,8 @@ async fn opml_import_makes_nothing_for_feeds_it_refuses(pool: sqlx::PgPool) {
         assert!(c.store.feed_by_url(url).await.unwrap().is_none(), "{url}");
     }
 
-    // Under the cap, the folders a feed is added to are made, no others.
+    // Under the cap, the folders a feed is added to are made, no others:
+    // B, first in the file, is added; C is over the cap.
     c.send(
         "PUT",
         "/api/v1/admin/settings",
@@ -1613,5 +1614,17 @@ async fn opml_import_makes_nothing_for_feeds_it_refuses(pool: sqlx::PgPool) {
         .map(|f| f["name"].as_str().unwrap())
         .collect();
     names.sort_unstable();
-    assert_eq!(names, ["Over the cap"], "{:?}", library.body["folders"]);
+    assert_eq!(
+        names,
+        ["Inner", "Over the cap"],
+        "{:?}",
+        library.body["folders"]
+    );
+    assert!(
+        c.store
+            .feed_by_url("https://c.example/feed")
+            .await
+            .unwrap()
+            .is_none()
+    );
 }

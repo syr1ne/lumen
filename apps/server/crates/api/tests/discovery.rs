@@ -470,6 +470,50 @@ async fn opml_import_takes_folder_names_the_store_would_refuse(pool: sqlx::PgPoo
     assert_eq!(folders[0]["name"], "N".repeat(200));
 }
 
+/// A plain import (`POST /opml`) makes the file's folders in its order and
+/// puts a feed listed twice where it is first, as the preview says.
+#[sqlx::test(migrator = "lumen_store::MIGRATOR")]
+async fn opml_import_follows_the_files_order(pool: sqlx::PgPool) {
+    let c = Client::new(pool, None);
+    let me = c.signup("myself").await;
+    let req = Request::builder()
+        .method("POST")
+        .uri("/api/v1/opml")
+        .header("sec-fetch-site", "same-origin")
+        .header(header::COOKIE, &me)
+        .header(header::CONTENT_TYPE, "text/x-opml")
+        .body(Body::from(OPML))
+        .unwrap();
+    let resp = c.app.clone().oneshot(req).await.unwrap();
+    assert_eq!(resp.status(), StatusCode::OK);
+    let library = c.send("GET", "/api/v1/library", &me, None).await.body;
+    let mut folders: Vec<(f64, String, i64)> = library["folders"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|f| {
+            (
+                f["sort_order"].as_f64().unwrap(),
+                f["name"].as_str().unwrap().to_owned(),
+                f["id"].as_i64().unwrap(),
+            )
+        })
+        .collect();
+    folders.sort_by(|a, b| a.0.total_cmp(&b.0));
+    let names: Vec<&str> = folders.iter().map(|(_, n, _)| n.as_str()).collect();
+    assert_eq!(names, vec!["Tech", "Deep", "News"]);
+    let a = c
+        .subs(&me)
+        .await
+        .into_iter()
+        .find(|s| s["url"] == "https://a.example/feed")
+        .unwrap();
+    assert_eq!(
+        a["folder_id"], folders[0].2,
+        "A is in Tech, where it is first"
+    );
+}
+
 /// `feed:` addresses, typed or pasted, are followed as the web address
 /// they wrap.
 #[sqlx::test(migrator = "lumen_store::MIGRATOR")]
