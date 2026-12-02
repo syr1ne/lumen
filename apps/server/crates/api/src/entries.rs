@@ -54,6 +54,15 @@ pub struct EntryListQuery {
     /// asks for this; entries it couldn't draw are left out.
     #[serde(default)]
     pub with_pictures: bool,
+    /// Only entries with a video or a GIF: a video item, a GIF (by MIME
+    /// type or a `.gif` / `.gifv` address), or a YouTube, Vimeo or
+    /// Bilibili link as the entry's address or a media item's. The Videos
+    /// grid asks for this. Unread counts still count every entry.
+    #[serde(default)]
+    pub with_videos: bool,
+    /// Leave out YouTube Shorts (addresses with `youtube.com/shorts/`).
+    #[serde(default)]
+    pub no_shorts: bool,
     /// Fill in `inline_html`, the content of Social-view entries, for a
     /// list that shows posts whole (the Social layout). Without it,
     /// `inline_html` is always absent.
@@ -220,6 +229,8 @@ pub async fn list_entries(
         limit: limit + 1,
         hidden: hidden_scope(q.hidden_feeds),
         with_pictures: q.with_pictures,
+        with_videos: q.with_videos,
+        no_shorts: q.no_shorts,
         inline_html: q.inline_html,
     };
     // The first page carries the list's mark, read in the same snapshot.

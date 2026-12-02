@@ -4428,6 +4428,15 @@ export interface operations {
                  */
                 with_pictures?: boolean;
                 /**
+                 * @description Only entries with a video or a GIF: a video item, a GIF (by MIME
+                 *     type or a `.gif` / `.gifv` address), or a YouTube, Vimeo or
+                 *     Bilibili link as the entry's address or a media item's. The Videos
+                 *     grid asks for this. Unread counts still count every entry.
+                 */
+                with_videos?: boolean;
+                /** @description Leave out YouTube Shorts (addresses with `youtube.com/shorts/`). */
+                no_shorts?: boolean;
+                /**
                  * @description Fill in `inline_html`, the content of Social-view entries, for a
                  *     list that shows posts whole (the Social layout). Without it,
                  *     `inline_html` is always absent.

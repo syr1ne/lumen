@@ -133,6 +133,10 @@ pub struct EntryQuery {
     pub hidden: HiddenFeeds,
     /// Only entries with a picture to show: the Pictures layout.
     pub with_pictures: bool,
+    /// Only entries with a video or a GIF: the Videos grid.
+    pub with_videos: bool,
+    /// Leave out YouTube Shorts (the Videos grid, unless asked for them).
+    pub no_shorts: bool,
     /// Fill in `inline_html` (Social-view rows' content), for a list that
     /// shows posts whole; otherwise it is left out.
     pub inline_html: bool,
@@ -439,6 +443,21 @@ pub(crate) use has_picture;
 
 const HAS_PICTURE: &str = has_picture!();
 
+/// SQL: entry `e` has something the Videos grid plays: a video item, a GIF
+/// (by MIME type or a `.gif` / `.gifv` address), or a YouTube, Vimeo or
+/// Bilibili link as its address or a media item's. A little wider than the
+/// web's `hasVideoOrGif` (it doesn't check video ids or file types), which
+/// still has the last word on what the grid draws; this keeps a feed's
+/// articles from filling the pages it loads (lu-21i).
+const HAS_VIDEO: &str = r#"(e.url ~* '^https?://([^/?#]*\.)?(youtube\.com|youtube-nocookie\.com|youtu\.be|vimeo\.com|bilibili\.com)([/?#:]|$)'
+     OR (jsonb_typeof(e.media) = 'array' AND e.media @? '$[*] ? (@.url.type() == "string"
+         && (@.kind == "video" || @.mime like_regex "^image/gif" flag "i"
+             || @.url like_regex "\\.gifv?([?#]|$)" flag "i"
+             || @.url like_regex "^https?://([^/?#]*\\.)?(youtube\\.com|youtube-nocookie\\.com|youtu\\.be|vimeo\\.com|bilibili\\.com)([/?#:]|$)" flag "i"))'))"#;
+
+/// SQL: entry `e` is a YouTube Short (the web's `isShort`).
+const IS_SHORT: &str = r"(e.url ~ 'youtube\.com/shorts/')";
+
 /// The entry is one `user_id` can see: a subscribed feed's, or saved, or
 /// highlighted.
 pub(crate) const VISIBLE_TO_USER_1: &str = "(EXISTS (SELECT 1 FROM subscriptions s
@@ -485,6 +504,14 @@ fn entries_query(user_id: i64, q: &EntryQuery) -> QueryBuilder<Postgres> {
     }
     if q.with_pictures {
         qb.push(" AND ").push(HAS_PICTURE);
+    }
+    if q.with_videos {
+        qb.push(" AND ").push(HAS_VIDEO);
+    }
+    if q.no_shorts {
+        qb.push(" AND NOT COALESCE(")
+            .push(IS_SHORT)
+            .push(", FALSE)");
     }
     if let Some(text) = q.search.as_deref().and_then(search_text) {
         SearchPlan::new(&text).push(&mut qb);
@@ -1285,6 +1312,93 @@ mod tests {
                 .inline_html
                 .is_none()
         );
+    }
+
+    /// lu-21i: the Videos grid asks the server for entries with a video or
+    /// a GIF (and without Shorts), so a feed of articles doesn't make it
+    /// load page after page of entries it can't show.
+    #[sqlx::test(migrator = "crate::MIGRATOR")]
+    async fn videos_grid_lists_entries_with_a_video_or_gif(pool: sqlx::PgPool) {
+        use serde_json::json;
+        let store = Store::from_pool(pool);
+        let (u, feed, sub) = setup(&store).await;
+        let now = Utc::now();
+        let with = |n: u32, url: Option<&str>, media: serde_json::Value| NewEntry {
+            url: url.map(str::to_owned),
+            media,
+            ..item(n, now - Duration::minutes(i64::from(n)))
+        };
+        let items = [
+            with(
+                0,
+                Some("https://www.youtube.com/watch?v=abcdefghijk"),
+                json!([]),
+            ),
+            with(
+                1,
+                None,
+                json!([{"kind": "video", "url": "https://x/v.mp4"}]),
+            ),
+            with(
+                2,
+                None,
+                json!([{"kind": "image", "url": "https://x/a.GIF?w=1"}]),
+            ),
+            with(
+                3,
+                None,
+                json!([{"kind": "image", "url": "https://x/a", "mime": "image/gif"}]),
+            ),
+            with(
+                4,
+                Some("https://example.com/post"),
+                json!([{"kind": "image", "url": "https://player.vimeo.com/video/123"}]),
+            ),
+            with(5, Some("https://youtu.be/abcdefghijk"), json!([])),
+            with(
+                6,
+                Some("https://www.youtube.com/shorts/abcdefghijk"),
+                json!([]),
+            ),
+            // Articles and still pictures: not in the grid.
+            with(7, Some("https://example.com/article"), json!([])),
+            with(
+                8,
+                None,
+                json!([{"kind": "image", "url": "https://x/a.jpg"}]),
+            ),
+            with(
+                9,
+                Some("https://notyoutube.com/watch"),
+                json!({"kind": "video"}),
+            ),
+            with(10, Some("https://example.com/youtube.com/x"), json!([])),
+        ];
+        store.insert_entries(feed, &items).await.unwrap();
+        let titles = |list: Vec<EntrySummary>| -> Vec<String> {
+            list.into_iter().map(|e| e.title.unwrap()).collect()
+        };
+        let videos = EntryQuery {
+            with_videos: true,
+            limit: 20,
+            ..Default::default()
+        };
+        assert_eq!(
+            titles(store.entries(u, &videos).await.unwrap()),
+            [
+                "Item 0", "Item 1", "Item 2", "Item 3", "Item 4", "Item 5", "Item 6"
+            ]
+        );
+        let no_shorts = EntryQuery {
+            no_shorts: true,
+            ..videos
+        };
+        assert_eq!(
+            titles(store.entries(u, &no_shorts).await.unwrap()),
+            ["Item 0", "Item 1", "Item 2", "Item 3", "Item 4", "Item 5"]
+        );
+        // Unread counts still count every entry: the list layout shows them.
+        assert_eq!(store.subscription(u, sub).await.unwrap().unread_count, 11);
     }
 
     #[sqlx::test(migrator = "crate::MIGRATOR")]

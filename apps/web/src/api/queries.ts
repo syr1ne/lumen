@@ -34,6 +34,10 @@ export interface TimelineFilter {
   hidden?: boolean;
   /** Only entries with a picture to show (the Pictures layout). */
   pictures?: boolean;
+  /** Only entries with a video or a GIF (the Videos grid). */
+  videos?: boolean;
+  /** Without YouTube Shorts. */
+  noShorts?: boolean;
   /** With each Social post's whole text (`inline_html`; the Social layout). */
   inline?: boolean;
 }
@@ -162,6 +166,8 @@ async function fetchEntryPage(f: TimelineFilter, cursor: string | undefined): Pr
           ...(f.history && { history: true }),
           ...(f.hidden && { hidden_feeds: true }),
           ...(f.pictures && { with_pictures: true }),
+          ...(f.videos && { with_videos: true }),
+          ...(f.noShorts && { no_shorts: true }),
           ...(f.inline && { inline_html: true }),
           ...(cursor !== undefined && { cursor }),
           limit: PAGE_SIZE,

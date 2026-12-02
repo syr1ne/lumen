@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Library } from "../../api/client";
+import { setShowShorts } from "../../lib/prefs";
 import {
   CATEGORY,
   collectionPath,
@@ -172,6 +173,23 @@ describe("scopes and tabs", () => {
       "inline",
     );
     expect(listFilter({ kind: "all" }, library, "", false)).not.toHaveProperty("inline");
+  });
+
+  it("the Videos grid asks for entries with a video, and Shorts only when shown (lu-21i)", () => {
+    const videos = { kind: "view", view: CATEGORY.videos } as const;
+    setShowShorts(false);
+    expect(listFilter(videos, library, "", false)).toMatchObject({ videos: true, noShorts: true });
+    setShowShorts(true);
+    expect(listFilter(videos, library, "", false)).toMatchObject({ videos: true });
+    expect(listFilter(videos, library, "", false)).not.toHaveProperty("noShorts");
+    // As a list it shows everything.
+    setShowsAsList(CATEGORY.videos, true);
+    expect(listFilter(videos, library, "", false)).not.toHaveProperty("videos");
+    setShowsAsList(CATEGORY.videos, false);
+    setShowShorts(false);
+    expect(listFilter({ kind: "view", view: CATEGORY.audio }, library, "", false)).not.toHaveProperty(
+      "videos",
+    );
   });
 
   it("a collection within a category asks for that category only", () => {

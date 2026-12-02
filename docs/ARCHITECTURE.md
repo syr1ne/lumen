@@ -584,7 +584,12 @@ offline, with Save-Data, on 2G or for hidden feeds.
     `features/layout/categories.ts`; the `listCategories` preference). The Pictures layout
     asks for `with_pictures`, so it lists only entries with a picture (an
     image, or a video's poster), and a Pictures feed's unread count counts
-    only those
+    only those. The Videos grid (not its list) asks for `with_videos` (a
+    video item, a GIF, or a YouTube, Vimeo or Bilibili link) and, unless
+    Shorts are shown, `no_shorts`; it still checks each entry itself
+    (`hasVideoOrGif`, a little narrower), and stops loading pages by itself
+    after three in a row that showed nothing ("Load more" asks for more;
+    lu-21i). Videos unread counts count every entry, as the list shows them
 
   Panes scroll inside a `minmax(0, 1fr)` grid row (legacy ADR 0012).
 - **Keyboard.** One registry (`features/commands/registry.ts`) lists every

@@ -1321,6 +1321,24 @@
             }
           },
           {
+            "name": "with_videos",
+            "in": "query",
+            "description": "Only entries with a video or a GIF: a video item, a GIF (by MIME\ntype or a `.gif` / `.gifv` address), or a YouTube, Vimeo or\nBilibili link as the entry's address or a media item's. The Videos\ngrid asks for this. Unread counts still count every entry.",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          },
+          {
+            "name": "no_shorts",
+            "in": "query",
+            "description": "Leave out YouTube Shorts (addresses with `youtube.com/shorts/`).",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          },
+          {
             "name": "inline_html",
             "in": "query",
             "description": "Fill in `inline_html`, the content of Social-view entries, for a\nlist that shows posts whole (the Social layout). Without it,\n`inline_html` is always absent.",

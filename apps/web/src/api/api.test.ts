@@ -290,8 +290,12 @@ describe("fetchEntries", () => {
     expect(q.get("cursor")).toBe("123_4");
     expect(q.has("feed_id")).toBe(false);
     expect(q.has("with_pictures")).toBe(false);
+    expect(q.has("with_videos")).toBe(false);
     await fetchEntries({ view: 2, pictures: true }, undefined);
     expect(new URL(url).searchParams.get("with_pictures")).toBe("true");
+    await fetchEntries({ view: 3, videos: true, noShorts: true }, undefined);
+    expect(new URL(url).searchParams.get("with_videos")).toBe("true");
+    expect(new URL(url).searchParams.get("no_shorts")).toBe("true");
   });
 });
 

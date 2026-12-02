@@ -69,7 +69,15 @@ import { markAll, markRelative } from "./actions";
 import { type CardLayout, EntryCard } from "./Cards";
 import { setColumnWidth, toggleOrder } from "./display";
 import { type EntryMenuContext, entryMenu } from "./entryMenu";
-import { entriesToMark, newCount, type Placed, sameDay, type TimelineItem, timelineItems } from "./grouping";
+import {
+  entriesToMark,
+  fillGuard,
+  newCount,
+  type Placed,
+  sameDay,
+  type TimelineItem,
+  timelineItems,
+} from "./grouping";
 import {
   AUDIO_ROW,
   fixedSizeLayout,
@@ -293,15 +301,25 @@ export function Timeline(props: {
   );
 
   // Load the next page when the last rows come into view, or when filtering
-  // (hidden Shorts) left nothing to scroll.
+  // (the Videos grid) left nothing to scroll; but not page after page that
+  // shows nothing (fillGuard): then "Load more" asks.
+  const fill = fillGuard();
+  const [stalled, setStalled] = createSignal(false);
   createEffect(() => {
     const shown = virtual.getVirtualItems();
     const last = shown[shown.length - 1];
     const nearEnd = last ? last.index >= items().length - 5 : entries().length === 0 && all().length > 0;
     if (nearEnd && query.hasNextPage && !query.isFetchingNextPage) {
-      void query.fetchNextPage();
+      const allowed = fill.allow(query.data?.pages.length ?? 0, entries().length);
+      setStalled(!allowed);
+      if (allowed) void query.fetchNextPage();
     }
   });
+  const loadMore = () => {
+    fill.reset();
+    setStalled(false);
+    void query.fetchNextPage();
+  };
   // Another list (tab, category, feed, folder): the old rows leave as ash
   // while the new ones settle in the same box. Not for searching, filters,
   // new entries or marking read: only when the list itself changes. A
@@ -325,6 +343,8 @@ export function Timeline(props: {
       () => {
         scroller?.scrollTo({ top: 0 });
         marked.clear();
+        fill.reset();
+        setStalled(false);
       },
       { defer: true },
     ),
@@ -659,7 +679,7 @@ export function Timeline(props: {
             query.isSuccess &&
             entries().length === 0 &&
             // Filtered to nothing so far: the next page may have some.
-            !(filteredAway() && query.hasNextPage) &&
+            !(filteredAway() && query.hasNextPage && !stalled()) &&
             !firstRun() &&
             !welcome.shown()
           }
@@ -680,6 +700,11 @@ export function Timeline(props: {
               <button type="button" class="button" onClick={() => setShowsAsList(view(), true)}>
                 {t("timeline.show_list")}
               </button>
+              <Show when={query.hasNextPage}>
+                <button type="button" class="button" disabled={query.isFetchingNextPage} onClick={loadMore}>
+                  {t("timeline.load_more")}
+                </button>
+              </Show>
             </Show>
             <Show when={props.state.query() && scope().kind !== "all"}>
               <button
@@ -763,6 +788,13 @@ export function Timeline(props: {
         <Show when={query.isFetchingNextPage}>
           <div class="pane-center small">
             <Spinner label={t("status.loading")} />
+          </div>
+        </Show>
+        <Show when={stalled() && query.hasNextPage && !query.isFetchingNextPage && entries().length > 0}>
+          <div class="pane-center small">
+            <button type="button" class="button" onClick={loadMore}>
+              {t("timeline.load_more")}
+            </button>
           </div>
         </Show>
       </div>

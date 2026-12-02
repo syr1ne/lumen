@@ -5,6 +5,7 @@ import {
   type Arrival,
   dayGroup,
   entriesToMark,
+  fillGuard,
   loadedAround,
   newCount,
   relativeBound,
@@ -207,5 +208,35 @@ describe("new entries pill", () => {
       subscriptions: [{ feed_id: 9, view_type: 0, folder_id: null }],
     } as unknown as Library;
     expect(newCount({ kind: "hidden" }, hidden, withHidden, { loadedAt: 0 })).toBe(4);
+  });
+});
+
+describe("loading pages by itself (lu-21i)", () => {
+  it("stops after pages in a row that show nothing, until reset", () => {
+    const fill = fillGuard(3);
+    // Page 1 shows nothing (a feed of articles in the Videos grid).
+    expect(fill.allow(1, 0)).toBe(true);
+    // Asked again before page 2 arrived: still one page that showed nothing.
+    expect(fill.allow(1, 0)).toBe(true);
+    expect(fill.allow(2, 0)).toBe(true);
+    expect(fill.allow(3, 0)).toBe(false);
+    expect(fill.allow(3, 0)).toBe(false);
+    // "Load more": three more tries.
+    fill.reset();
+    expect(fill.allow(3, 0)).toBe(true);
+    expect(fill.allow(4, 0)).toBe(true);
+    expect(fill.allow(5, 0)).toBe(false);
+  });
+
+  it("keeps going while pages add something, and starts over from the top", () => {
+    const fill = fillGuard(2);
+    expect(fill.allow(1, 1)).toBe(true);
+    expect(fill.allow(2, 1)).toBe(true);
+    // A page with one video in it: the count starts again.
+    expect(fill.allow(3, 2)).toBe(true);
+    expect(fill.allow(4, 2)).toBe(true);
+    expect(fill.allow(5, 2)).toBe(false);
+    // Refetched from the top (one page): a new start.
+    expect(fill.allow(1, 0)).toBe(true);
   });
 });

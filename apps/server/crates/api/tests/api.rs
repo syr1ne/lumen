@@ -701,6 +701,57 @@ async fn mark_read_up_to_the_lists_mark(pool: sqlx::PgPool) {
     assert_eq!(rest.body["ids"], json!(late));
 }
 
+/// lu-21i: the Videos grid's list holds only entries with a video or a GIF
+/// (Shorts left out when asked), so its pages aren't articles it can't show;
+/// the category's unread count still counts every entry.
+#[sqlx::test(migrator = "lumen_store::MIGRATOR")]
+async fn videos_grid_lists_only_entries_with_a_video(pool: sqlx::PgPool) {
+    let c = Client::new(pool);
+    let me = c.signup("myself", json!({})).await.cookie.unwrap();
+    let sub = c
+        .send(
+            "POST",
+            "/api/v1/subscriptions",
+            Some(&me),
+            Some(json!({"url": "https://example.com/videos.xml", "view_type": 3})),
+        )
+        .await;
+    assert_eq!(sub.status, StatusCode::CREATED, "{:?}", sub.body);
+    let feed_id = sub.body["feed_id"].as_i64().unwrap();
+    let item = |n: i64, url: &str| NewEntry {
+        guid: format!("g{n}"),
+        dedupe_hash: format!("h{n}"),
+        title: Some(format!("Item {n}")),
+        url: Some(url.into()),
+        published_at: Some(chrono::Utc::now() - chrono::Duration::minutes(n)),
+        ..Default::default()
+    };
+    // Mostly articles, as a channel that also posts text would be.
+    let mut items: Vec<NewEntry> = (0..8)
+        .map(|n| item(n, &format!("https://example.com/post/{n}")))
+        .collect();
+    items.push(item(8, "https://www.youtube.com/watch?v=abcdefghijk"));
+    items.push(item(9, "https://www.youtube.com/shorts/abcdefghijk"));
+    c.store.insert_entries(feed_id, &items).await.unwrap();
+
+    let grid = walk_titles(&c, &me, "/api/v1/entries?view=3&with_videos=true").await;
+    assert_eq!(grid, ["Item 8", "Item 9"]);
+    let no_shorts = walk_titles(
+        &c,
+        &me,
+        "/api/v1/entries?view=3&with_videos=true&no_shorts=true",
+    )
+    .await;
+    assert_eq!(no_shorts, ["Item 8"]);
+    // The list layout still shows (and counts) everything.
+    assert_eq!(
+        walk_titles(&c, &me, "/api/v1/entries?view=3").await.len(),
+        10
+    );
+    let library = c.send("GET", "/api/v1/library", Some(&me), None).await;
+    assert_eq!(library.body["subscriptions"][0]["unread_count"], 10);
+}
+
 /// Social posts' content comes with a list only when it asks
 /// (`inline_html`, the Social layout); other lists stay light.
 #[sqlx::test(migrator = "lumen_store::MIGRATOR")]

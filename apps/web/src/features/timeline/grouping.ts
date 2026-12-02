@@ -127,6 +127,38 @@ export function entriesToMark(
   return out;
 }
 
+/**
+ * Whether the timeline may load another page by itself, when its last rows
+ * are in view. A list that also filters on this device (the Videos grid
+ * draws only what it can play, a little less than the server's
+ * `with_videos` lets through) can get pages that add nothing it shows; its
+ * last rows then stay in view and each page would ask for the next, to the
+ * feed's first entry (lu-21i). After `max` such pages in a row it stops
+ * until `reset` (the person scrolls, or asks for more). Pages are counted
+ * as they arrive, so asking twice for the same one counts once; fewer
+ * pages (refetched from the top) start over.
+ */
+export function fillGuard(max = 3) {
+  let pages = 0;
+  let shown = 0;
+  let misses = 0;
+  return {
+    /** `loaded`: pages loaded; `showing`: entries the list shows. */
+    allow(loaded: number, showing: number): boolean {
+      if (loaded < pages) misses = 0;
+      else if (loaded > pages) misses = showing > shown ? 0 : misses + 1;
+      pages = loaded;
+      shown = showing;
+      return misses < max;
+    },
+    reset() {
+      pages = 0;
+      shown = 0;
+      misses = 0;
+    },
+  };
+}
+
 /** "Mark above" / "below": which side of the entry, by its timeline time. */
 export function relativeBound(above: boolean, oldestFirst: boolean): "newer_than" | "older_than" {
   // Newest first, the entries above are newer; oldest first, older.
