@@ -28,6 +28,7 @@ pub mod media;
 pub mod meta;
 pub mod playback;
 pub mod preferences;
+pub mod proxy;
 pub mod push;
 pub mod rules;
 pub mod settings;
@@ -64,6 +65,9 @@ pub struct ApiConfig {
     pub public_url: Option<url::Url>,
     /// Trust `X-Forwarded-For` / `X-Forwarded-Proto` from a reverse proxy.
     pub trust_proxy: bool,
+    /// The addresses the reverse proxy connects from; forwarded headers
+    /// from anyone else are dropped (see [`proxy`]).
+    pub trusted_proxies: proxy::TrustedProxies,
     /// The RSSHub instance `rsshub://` feeds are fetched from; `None`
     /// disables them. The environment's value: an admin's saved setting
     /// wins (see [`fetch_settings`]).
@@ -315,6 +319,11 @@ pub fn router(state: AppState) -> Router {
         .layer(DefaultBodyLimit::max(BODY_LIMIT))
         .layer(middleware::from_fn(error::json_errors))
         .layer(middleware::from_fn(api_headers))
+        // First of all: forwarded headers only from the proxy.
+        .layer(middleware::from_fn_with_state(
+            state.clone(),
+            proxy::forwarded_headers,
+        ))
         .with_state(state)
 }
 

@@ -267,20 +267,28 @@ pub fn cross_site_error() -> ApiError {
 
 /// The client's address, for rate limits. Behind a reverse proxy every
 /// request comes from the proxy: with `trust_proxy`, use the address the
-/// proxy appended to `X-Forwarded-For` (the right-most one; a client can only
-/// forge the entries before it).
+/// proxy appended to `X-Forwarded-For`: the right-most entry of all its
+/// lines together (a client can only forge the entries before it; some
+/// proxies add a line of their own instead of appending). Forwarded headers
+/// from a peer that isn't a trusted proxy were removed already
+/// ([`crate::proxy`]).
 pub fn client_addr(s: &AppState, headers: &HeaderMap, connect: Option<SocketAddr>) -> String {
     if s.config.trust_proxy
-        && let Some(ip) = headers
-            .get("x-forwarded-for")
-            .and_then(|v| v.to_str().ok())
-            .and_then(|v| v.rsplit(',').next())
-            .map(str::trim)
-            .filter(|ip| ip.parse::<std::net::IpAddr>().is_ok())
+        && let Some(ip) = forwarded_for(headers)
     {
-        return rate_limit_addr(ip.parse().expect("checked above"));
+        return rate_limit_addr(ip);
     }
     connect.map_or_else(|| "unknown".to_owned(), |a| rate_limit_addr(a.ip()))
+}
+
+/// The right-most address of every `X-Forwarded-For` line taken together.
+fn forwarded_for(headers: &HeaderMap) -> Option<std::net::IpAddr> {
+    let last_line = headers
+        .get_all("x-forwarded-for")
+        .iter()
+        .filter_map(|v| v.to_str().ok())
+        .rfind(|v| !v.trim().is_empty())?;
+    last_line.rsplit(',').next()?.trim().parse().ok()
 }
 
 /// The address rate limits count against. One IPv6 client usually controls
@@ -562,6 +570,19 @@ mod tests {
         assert!(a.starts_with("lmn_"));
         assert_eq!(ha, token_hash(&a));
         assert_eq!(ha.len(), 32);
+    }
+
+    #[test]
+    fn forwarded_for_reads_the_last_line() {
+        let mut h = HeaderMap::new();
+        assert_eq!(forwarded_for(&h), None);
+        // The client's own line first, the proxy's own line last.
+        h.append("x-forwarded-for", "6.6.6.6".parse().unwrap());
+        h.append("x-forwarded-for", "1.1.1.1, 203.0.113.9".parse().unwrap());
+        assert_eq!(forwarded_for(&h), Some("203.0.113.9".parse().unwrap()));
+        let mut h = HeaderMap::new();
+        h.append("x-forwarded-for", "not an address".parse().unwrap());
+        assert_eq!(forwarded_for(&h), None);
     }
 
     #[test]

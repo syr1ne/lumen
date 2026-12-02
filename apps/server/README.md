@@ -34,8 +34,9 @@ Environment variables win.
 | `LUMEN_LISTEN` | `listen` | `0.0.0.0:8080` | Listen address |
 | `LUMEN_PUBLIC_URL` | `public_url` | none | Public URL; `https` makes cookies `Secure` |
 | `LUMEN_TRUST_PROXY` | `trust_proxy` | false | Trust `X-Forwarded-For` / `-Proto` |
+| `LUMEN_TRUSTED_PROXIES` | `trusted_proxies` | loopback and private networks | Addresses or ranges (`10.0.0.0/8`, comma-separated) the reverse proxy connects from; with `LUMEN_TRUST_PROXY`, forwarded headers from anyone else are dropped |
 | `LUMEN_WEB_DIR` | `web_dir` | none | Serve the built web client from this folder |
-| `BLOCK_PRIVATE_NETWORKS` | `private_networks` (`auto`/`block`/`allow`) | auto | Loopback and private ranges: refused once the server has two accounts (`auto`), always (`true`), never (`false`) |
+| `BLOCK_PRIVATE_NETWORKS` | `private_networks` (`auto`/`block`/`allow`) | auto | Loopback and private ranges: refused once the server has two accounts (`auto`), always (`true`/`block`), never (`false`/`allow`); any other value stops the server from starting |
 | `ALLOWED_PRIVATE_HOSTS` | `allowed_private_hosts` | none | Host names that may resolve to private addresses |
 | `RSSHUB_URL` | `rsshub_url` | none | RSSHub instance for `rsshub://` feeds; none disables them. Every user can reach it, so leave RSSHub's `ALLOW_USER_SUPPLY_UNSAFE_DOMAIN` off |
 | `RSSHUB_KEY` | `rsshub_key` | none | Its access key |

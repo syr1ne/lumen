@@ -52,13 +52,18 @@ pub enum PrivateNetworks {
 }
 
 impl PrivateNetworks {
-    /// Read the `BLOCK_PRIVATE_NETWORKS` setting: `true`/`1`/`yes` blocks,
-    /// `false`/`0`/`no` allows, anything else (or empty) is automatic.
-    pub fn from_setting(value: &str) -> Self {
+    /// Reads the `BLOCK_PRIVATE_NETWORKS` setting: `true`/`1`/`yes`/`on`/
+    /// `block` blocks, `false`/`0`/`no`/`off`/`allow` allows, `auto` or
+    /// empty is automatic. Anything else is an error: a typo mustn't quietly
+    /// leave private networks reachable.
+    pub fn from_setting(value: &str) -> Result<Self, String> {
         match value.trim().to_ascii_lowercase().as_str() {
-            "1" | "true" | "yes" => Self::Block,
-            "0" | "false" | "no" => Self::Allow,
-            _ => Self::Auto,
+            "1" | "true" | "yes" | "on" | "block" => Ok(Self::Block),
+            "0" | "false" | "no" | "off" | "allow" => Ok(Self::Allow),
+            "" | "auto" => Ok(Self::Auto),
+            other => Err(format!(
+                "{other:?}: use true (block), false (allow) or auto"
+            )),
         }
     }
 }
@@ -474,12 +479,20 @@ mod tests {
         assert!(allow.check_url(&url("http://169.254.169.254/")).is_err());
         assert!(allow.check_url(&url("http://[fe80::1]/")).is_err());
 
-        assert_eq!(
-            PrivateNetworks::from_setting(" TRUE "),
-            PrivateNetworks::Block
-        );
-        assert_eq!(PrivateNetworks::from_setting("no"), PrivateNetworks::Allow);
-        assert_eq!(PrivateNetworks::from_setting(""), PrivateNetworks::Auto);
+        for (v, want) in [
+            (" TRUE ", PrivateNetworks::Block),
+            ("on", PrivateNetworks::Block),
+            ("block", PrivateNetworks::Block),
+            ("no", PrivateNetworks::Allow),
+            ("off", PrivateNetworks::Allow),
+            ("", PrivateNetworks::Auto),
+            ("Auto", PrivateNetworks::Auto),
+        ] {
+            assert_eq!(PrivateNetworks::from_setting(v), Ok(want), "{v}");
+        }
+        for typo in ["ture", "blok", "enabled"] {
+            assert!(PrivateNetworks::from_setting(typo).is_err(), "{typo}");
+        }
     }
 
     #[test]

@@ -213,6 +213,7 @@ pub async fn serve(
         ApiConfig {
             public_url: config.public_url.clone(),
             trust_proxy: config.trust_proxy,
+            trusted_proxies: config.trusted_proxies()?,
             rsshub: config.rsshub(),
             defaults: config.server_defaults(),
             image_cache_dir: image_cache_dir(&config),
