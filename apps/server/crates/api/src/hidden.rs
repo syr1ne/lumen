@@ -120,7 +120,8 @@ async fn status(s: &AppState, me: &CurrentUser) -> ApiResult<HiddenStatus> {
 }
 
 /// Checks the password that unlocks hidden feeds (the separate one, else
-/// the account's), counting a wrong one against the sign-in limits.
+/// the account's), counting a wrong one against its own limits (not the
+/// sign-in ones, which a sign-in with the account password resets).
 async fn check_unlock_password(
     s: &AppState,
     me: &CurrentUser,
@@ -137,8 +138,7 @@ async fn check_unlock_password(
     if password.len() > 1024 {
         return Err(wrong());
     }
-    let user = s.store.user(me.id).await?;
-    let attempt = s.limits.begin_login(&user.email, addr)?;
+    let attempt = s.limits.begin_unlock(me.id, addr)?;
     let hash = match s.store.hidden_password_hash(me.id).await? {
         Some(hash) => hash,
         None => s.store.password_hash(me.id).await?,

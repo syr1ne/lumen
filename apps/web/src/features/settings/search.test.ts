@@ -24,7 +24,7 @@ describe("settings search", () => {
 
   it("needs every word, in any case, from the heading, the settings or the tab", () => {
     expect(searchSettings("REFRESH min", en, everyTab).map((h) => h.title)).toEqual(["Refreshing"]);
-    expect(searchSettings("account email", en, everyTab).map((h) => h.title)).toContain("Sign-in email");
+    expect(searchSettings("account username", en, everyTab).map((h) => h.title)).toContain("Username");
     expect(searchSettings("nothing like this", en, everyTab)).toEqual([]);
     expect(searchSettings("   ", en, everyTab)).toEqual([]);
   });

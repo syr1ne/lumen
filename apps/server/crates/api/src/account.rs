@@ -14,17 +14,18 @@ use utoipa::ToSchema;
 use crate::{
     AppState,
     auth::{
-        BROWSER_IDLE, CurrentUser, check_email, check_password, clear_cookie, dummy_hash,
-        hash_password, new_token, resolve, session_cookie, token_hash, user_agent, verify_password,
+        BROWSER_IDLE, CurrentUser, check_password, check_username, clear_cookie, device_cookie,
+        device_cookie_key, dummy_hash, hash_password, new_token, random_secret, resolve,
+        session_cookie, token_hash, user_agent, verify_password,
     },
     error::{ApiError, ApiResult, ErrorBody},
-    limits::ClientAddr,
+    limits::{ClientAddr, Vouch},
     settings::{Registration, ServerSettings},
 };
 
 #[derive(Debug, Deserialize, ToSchema)]
 pub struct SignUp {
-    pub email: String,
+    pub username: String,
     pub password: String,
     #[serde(default)]
     pub name: String,
@@ -37,11 +38,15 @@ pub struct SignUp {
 
 #[derive(Debug, Deserialize, ToSchema)]
 pub struct SignIn {
-    pub email: String,
+    pub username: String,
     pub password: String,
     /// Set by the desktop and mobile apps: answer with a device token named
     /// this instead of setting a cookie.
     pub device_name: Option<String>,
+    /// Apps: the `device_key` an earlier sign-in to this account gave. A
+    /// known device isn't stopped by the lock that strangers' failed
+    /// guesses put on the account. Browsers hold theirs in a cookie.
+    pub device_key: Option<String>,
 }
 
 #[derive(Debug, Serialize, ToSchema)]
@@ -50,6 +55,9 @@ pub struct SignedIn {
     /// The bearer token, only for device sign-ins. Shown once; the server
     /// keeps only its hash.
     pub token: Option<String>,
+    /// Apps: this device's key for this account, to send with later
+    /// sign-ins (`SignIn::device_key`). Browsers get a cookie instead.
+    pub device_key: Option<String>,
 }
 
 #[derive(Debug, Serialize, ToSchema)]
@@ -70,8 +78,8 @@ pub struct PasswordChange {
 }
 
 #[derive(Debug, Deserialize, ToSchema)]
-pub struct EmailChange {
-    pub email: String,
+pub struct UsernameChange {
+    pub username: String,
     /// The current password, to confirm it's you.
     pub password: String,
 }
@@ -116,16 +124,46 @@ pub(crate) fn clean_name(name: &str) -> String {
         .collect()
 }
 
-/// Starts a browser session (cookie) or issues a device token.
+/// A new known-device key.
+fn new_device_key() -> String {
+    format!("lmd_{}", random_secret(32))
+}
+
+/// The known-device key this sign-in presents for `user_id`: the app's
+/// `device_key`, else the browser's cookie for that account.
+fn presented_device_key<'a>(
+    headers: &'a HeaderMap,
+    user_id: i64,
+    from_body: Option<&'a str>,
+) -> Option<&'a str> {
+    from_body
+        .map(str::trim)
+        .filter(|k| !k.is_empty() && k.len() <= 128)
+        .or_else(|| device_cookie_key(headers, user_id))
+}
+
+/// Starts a browser session (cookie) or issues a device token, and makes
+/// sure the browser or app is a known device of the account: `known_key`
+/// is the key it showed when the account already knows it; otherwise a new
+/// one is made and remembered.
 async fn sign_in(
     s: &AppState,
     headers: &HeaderMap,
     user: User,
     device_name: Option<&str>,
+    known_key: Option<&str>,
 ) -> ApiResult<Response> {
     let (token, hash) = new_token();
     let ua = user_agent(headers);
     s.store.touch_login(user.id).await?;
+    let device_key = match known_key {
+        Some(key) => key.to_owned(),
+        None => {
+            let key = new_device_key();
+            s.store.remember_device(user.id, &token_hash(&key)).await?;
+            key
+        }
+    };
     match device_name {
         Some(name) => {
             let name = clean_name(name);
@@ -147,6 +185,7 @@ async fn sign_in(
             Ok(Json(SignedIn {
                 user,
                 token: Some(token),
+                device_key: Some(device_key),
             })
             .into_response())
         }
@@ -161,9 +200,20 @@ async fn sign_in(
                     Some(BROWSER_IDLE),
                 )
                 .await?;
-            let mut resp = Json(SignedIn { user, token: None }).into_response();
+            let user_id = user.id;
+            let mut resp = Json(SignedIn {
+                user,
+                token: None,
+                device_key: None,
+            })
+            .into_response();
             resp.headers_mut()
                 .insert(header::SET_COOKIE, session_cookie(s, headers, &token));
+            // Sent again when already known, so the cookie's age restarts.
+            resp.headers_mut().append(
+                header::SET_COOKIE,
+                device_cookie(s, headers, user_id, &device_key),
+            );
             Ok(resp)
         }
     }
@@ -175,7 +225,7 @@ async fn sign_in(
     responses(
         (status = 200, body = SignedIn, description = "Signed in; browsers get the session cookie"),
         (status = 403, body = ErrorBody, description = "Registration is closed or needs an invite"),
-        (status = 409, body = ErrorBody, description = "The email is taken"),
+        (status = 409, body = ErrorBody, description = "The username is taken"),
         (status = 422, body = ErrorBody),
         (status = 429, body = ErrorBody)))]
 pub async fn signup(
@@ -184,7 +234,7 @@ pub async fn signup(
     headers: HeaderMap,
     Json(body): Json<SignUp>,
 ) -> ApiResult<Response> {
-    let email = check_email(&body.email)?;
+    let username = check_username(&body.username)?;
     check_password(&body.password)?;
     let first = s.store.user_count().await? == 0;
     let mut invite_code_hash = None;
@@ -212,7 +262,7 @@ pub async fn signup(
     let user = s
         .store
         .create_user(NewUser {
-            email,
+            username,
             name: clean_name(&body.name),
             password_hash,
             invite_code_hash,
@@ -227,17 +277,22 @@ pub async fn signup(
             ),
             StoreError::Conflict(_) => ApiError::new(
                 StatusCode::CONFLICT,
-                "email_taken",
-                "an account with this email exists",
+                "username_taken",
+                "an account with this username exists",
             ),
             StoreError::Invalid(m) => ApiError::new(StatusCode::FORBIDDEN, "invalid_invite", m),
             other => other.into(),
         })?;
     s.refresh_network_policy().await?;
-    sign_in(&s, &headers, user, body.device_name.as_deref()).await
+    sign_in(&s, &headers, user, body.device_name.as_deref(), None).await
 }
 
-/// Sign in with email and password.
+/// Sign in with username and password.
+///
+/// Failed guesses are limited per address and per username. The
+/// per-username limit doesn't apply to browsers and apps that have signed
+/// in to the account before (a known-device cookie, or `device_key` for
+/// apps), so strangers guessing can't lock the owner out.
 #[utoipa::path(post, path = "/api/v1/auth/login", tag = "auth", request_body = SignIn,
     responses(
         (status = 200, body = SignedIn, description = "Signed in; browsers get the session cookie"),
@@ -249,17 +304,34 @@ pub async fn login(
     headers: HeaderMap,
     Json(body): Json<SignIn>,
 ) -> ApiResult<Response> {
-    // Not an address anyone could have signed up with: refuse before it
-    // reaches the rate limiter.
-    if body.email.len() > 254 || body.password.len() > 1024 {
-        return Err(ApiError::new(
+    let bad = || {
+        ApiError::new(
             StatusCode::UNAUTHORIZED,
             "bad_credentials",
-            "wrong email or password",
-        ));
+            "wrong username or password",
+        )
+    };
+    // Not a name anyone could have: refuse before it reaches the rate
+    // limiter (which keeps a counter per name).
+    if body.username.trim().len() > crate::auth::USERNAME_MAX || body.password.len() > 1024 {
+        return Err(bad());
     }
-    let attempt = s.limits.begin_login(&body.email, &addr)?;
-    let found = s.store.user_by_email(&body.email).await?;
+    let found = s.store.user_by_username(&body.username).await?;
+    // A known device of this account? Only a key the store knows counts.
+    let mut known: Option<(&str, Vec<u8>)> = None;
+    if let Some((user, _)) = &found
+        && let Some(key) = presented_device_key(&headers, user.id, body.device_key.as_deref())
+    {
+        let hash = token_hash(key);
+        if s.store.is_known_device(user.id, &hash).await? {
+            known = Some((key, hash));
+        }
+    }
+    let vouch = match &known {
+        Some((_, hash)) => Vouch::KnownDevice(hash),
+        None => Vouch::Stranger,
+    };
+    let attempt = s.limits.begin_login(&body.username, &addr, vouch)?;
     let ok = match &found {
         Some((user, hash)) if !user.disabled => {
             verify_password(body.password.clone(), hash.clone()).await
@@ -271,14 +343,11 @@ pub async fn login(
         }
     };
     let Some((user, _)) = found.filter(|_| ok) else {
-        return Err(ApiError::new(
-            StatusCode::UNAUTHORIZED,
-            "bad_credentials",
-            "wrong email or password",
-        ));
+        return Err(bad());
     };
     attempt.succeeded();
-    sign_in(&s, &headers, user, body.device_name.as_deref()).await
+    let known_key = known.map(|(key, _)| key);
+    sign_in(&s, &headers, user, body.device_name.as_deref(), known_key).await
 }
 
 /// Sign out: ends this session (or revokes the device token used) and clears
@@ -331,6 +400,7 @@ pub async fn change_password(
     State(s): State<AppState>,
     me: CurrentUser,
     ClientAddr(addr): ClientAddr,
+    headers: HeaderMap,
     Json(body): Json<PasswordChange>,
 ) -> ApiResult<StatusCode> {
     check_password(&body.new)?;
@@ -338,6 +408,10 @@ pub async fn change_password(
     let new_hash = hash_password(body.new).await?;
     s.store.set_password_hash(me.id, &new_hash).await?;
     s.store.delete_sessions(me.id, Some(me.session_id)).await?;
+    // Devices that signed in with the old password aren't vouched for any
+    // more; this browser keeps its cookie's standing.
+    let keep = device_cookie_key(&headers, me.id).map(token_hash);
+    s.store.forget_devices(me.id, keep.as_deref()).await?;
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -353,7 +427,9 @@ async fn confirm_password(
     if password.len() > 1024 {
         return Err(wrong_password());
     }
-    let attempt = s.limits.begin_login(&user.email, addr)?;
+    let attempt = s
+        .limits
+        .begin_login(&user.username, addr, Vouch::Session(me.session_id))?;
     let hash = s.store.password_hash(me.id).await?;
     if !verify_password(password, hash).await {
         return Err(wrong_password());
@@ -370,35 +446,35 @@ fn wrong_password() -> ApiError {
     )
 }
 
-/// Change your sign-in email.
+/// Change your sign-in username.
 ///
 /// Needs the current password. Other sessions stay signed in.
-#[utoipa::path(post, path = "/api/v1/account/email", tag = "account",
-    request_body = EmailChange,
+#[utoipa::path(post, path = "/api/v1/account/username", tag = "account",
+    request_body = UsernameChange,
     responses((status = 200, body = User), (status = 401, body = ErrorBody),
-        (status = 409, body = ErrorBody, description = "Another account has this email"),
+        (status = 409, body = ErrorBody, description = "Another account has this username"),
         (status = 422, body = ErrorBody), (status = 429, body = ErrorBody)))]
-pub async fn change_email(
+pub async fn change_username(
     State(s): State<AppState>,
     me: CurrentUser,
     ClientAddr(addr): ClientAddr,
-    Json(body): Json<EmailChange>,
+    Json(body): Json<UsernameChange>,
 ) -> ApiResult<Json<User>> {
-    let email = check_email(&body.email)?;
+    let username = check_username(&body.username)?;
     confirm_password(&s, &me, &addr, body.password).await?;
     let user = s
         .store
-        .set_user_email(me.id, &email)
+        .set_username(me.id, &username)
         .await
         .map_err(|e| match e {
             StoreError::Conflict(_) => ApiError::new(
                 StatusCode::CONFLICT,
-                "email_taken",
-                "an account with this email exists",
+                "username_taken",
+                "an account with this username exists",
             ),
             other => other.into(),
         })?;
-    tracing::info!(user = me.id, "sign-in email changed");
+    tracing::info!(user = me.id, "sign-in username changed");
     Ok(Json(user))
 }
 

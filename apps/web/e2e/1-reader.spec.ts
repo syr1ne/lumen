@@ -5,7 +5,7 @@ import { FEED_PORT } from "./global-setup";
 // with an empty database.
 test.describe.configure({ mode: "serial" });
 
-const EMAIL = "admin@example.com";
+const USERNAME = "admin";
 const PASSWORD = "correct horse battery";
 const mod = process.platform === "darwin" ? "Meta" : "Control";
 
@@ -14,7 +14,7 @@ test("first run: create the admin account", async ({ page }) => {
   await expect(page).toHaveURL(/\/signup$/);
   await expect(page.getByRole("heading", { name: "Set up Lumen" })).toBeVisible();
   await page.getByLabel("Name").fill("Admin");
-  await page.getByLabel("Email").fill(EMAIL);
+  await page.getByLabel("Username").fill(USERNAME);
   await page.getByLabel("Password", { exact: true }).fill(PASSWORD);
   await page.getByLabel("Password again").fill(PASSWORD);
   await page.getByRole("button", { name: "Create admin account" }).click();
@@ -24,7 +24,7 @@ test("first run: create the admin account", async ({ page }) => {
 test.describe("signed in", () => {
   test.beforeEach(async ({ page }) => {
     await page.goto("/login");
-    await page.getByLabel("Email").fill(EMAIL);
+    await page.getByLabel("Username").fill(USERNAME);
     await page.getByLabel("Password").fill(PASSWORD);
     await page.getByRole("button", { name: "Sign in" }).click();
     await expect(page.getByRole("navigation", { name: "Library" })).toBeVisible();

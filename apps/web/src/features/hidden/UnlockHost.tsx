@@ -32,7 +32,7 @@ export function UnlockHost() {
       close();
       if (go) navigate("/hidden");
     } catch (err) {
-      // A wrong password reads as such (not "wrong email or password").
+      // A wrong password reads as such (not "wrong username or password").
       setError(
         err instanceof ApiError && err.code === "bad_credentials"
           ? t("account.wrong_password")

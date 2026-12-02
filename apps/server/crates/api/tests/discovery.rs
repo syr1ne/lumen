@@ -98,14 +98,14 @@ impl Client {
         }
     }
 
-    async fn signup(&self, email: &str) -> String {
+    async fn signup(&self, username: &str) -> String {
         let req = Request::builder()
             .method("POST")
             .uri("/api/v1/auth/signup")
             .header("sec-fetch-site", "same-origin")
             .header(header::CONTENT_TYPE, "application/json")
             .body(Body::from(
-                json!({ "email": email, "password": "a long password" }).to_string(),
+                json!({ "username": username, "password": "a long password" }).to_string(),
             ))
             .unwrap();
         let resp = self.app.clone().oneshot(req).await.unwrap();
@@ -115,7 +115,7 @@ impl Client {
     }
 
     async fn two_users(&self) -> (String, String) {
-        let admin = self.signup("owner@example.com").await;
+        let admin = self.signup("owner").await;
         let r = self
             .send(
                 "PUT",
@@ -125,7 +125,7 @@ impl Client {
             )
             .await;
         assert_eq!(r.status, StatusCode::OK, "{:?}", r.body);
-        let other = self.signup("other@example.com").await;
+        let other = self.signup("other").await;
         (admin, other)
     }
 
@@ -153,7 +153,7 @@ async fn feed_server() -> MockServer {
 #[sqlx::test(migrator = "lumen_store::MIGRATOR")]
 async fn preview_shows_the_feed_and_stores_nothing(pool: sqlx::PgPool) {
     let c = Client::new(pool, None);
-    let me = c.signup("me@example.com").await;
+    let me = c.signup("myself").await;
     let server = feed_server().await;
     let url = format!("{}/feed.xml", server.uri());
 
@@ -226,7 +226,7 @@ async fn preview_shows_the_feed_and_stores_nothing(pool: sqlx::PgPool) {
 #[sqlx::test(migrator = "lumen_store::MIGRATOR")]
 async fn preview_goes_through_the_ssrf_guard_and_is_rate_limited(pool: sqlx::PgPool) {
     let c = Client::new(pool, None);
-    let me = c.signup("me@example.com").await;
+    let me = c.signup("myself").await;
     for target in [
         "http://localhost:9/feed",
         "http://10.0.0.1/feed",
@@ -296,7 +296,7 @@ const OPML: &str = r#"<?xml version="1.0"?>
 #[sqlx::test(migrator = "lumen_store::MIGRATOR")]
 async fn opml_preview_marks_feeds_and_imports_only_the_chosen(pool: sqlx::PgPool) {
     let c = Client::new(pool, None);
-    let me = c.signup("me@example.com").await;
+    let me = c.signup("myself").await;
     let r = c
         .send(
             "POST",
@@ -443,7 +443,7 @@ async fn opml_preview_marks_feeds_and_imports_only_the_chosen(pool: sqlx::PgPool
 #[sqlx::test(migrator = "lumen_store::MIGRATOR")]
 async fn opml_from_an_address_is_capped(pool: sqlx::PgPool) {
     let c = Client::new(pool, None);
-    let me = c.signup("me@example.com").await;
+    let me = c.signup("myself").await;
     let server = MockServer::start().await;
     Mock::given(path("/subs.opml"))
         .respond_with(ResponseTemplate::new(200).set_body_string(OPML))
@@ -515,7 +515,7 @@ async fn opml_from_an_address_is_capped(pool: sqlx::PgPool) {
 #[sqlx::test(migrator = "lumen_store::MIGRATOR")]
 async fn export_options(pool: sqlx::PgPool) {
     let c = Client::new(pool, Some("https://hub.example".into()));
-    let me = c.signup("me@example.com").await;
+    let me = c.signup("myself").await;
     let folder = c
         .send(
             "POST",
@@ -608,7 +608,7 @@ async fn rsshub_catalogue_is_searched_and_cached(pool: sqlx::PgPool) {
         .mount(&hub)
         .await;
     let c = Client::new(pool, Some(hub.uri()));
-    let me = c.signup("me@example.com").await;
+    let me = c.signup("myself").await;
 
     let r = c.send("GET", "/api/v1/rsshub/routes", &me, None).await;
     assert_eq!(r.status, StatusCode::OK, "{:?}", r.body);
@@ -643,7 +643,7 @@ async fn rsshub_catalogue_is_searched_and_cached(pool: sqlx::PgPool) {
 #[sqlx::test(migrator = "lumen_store::MIGRATOR")]
 async fn rsshub_catalogue_needs_an_instance(pool: sqlx::PgPool) {
     let c = Client::new(pool, None);
-    let me = c.signup("me@example.com").await;
+    let me = c.signup("myself").await;
     let r = c.send("GET", "/api/v1/rsshub/routes", &me, None).await;
     assert_eq!(r.status, StatusCode::UNPROCESSABLE_ENTITY);
     assert_eq!(r.body["error"], "rsshub_disabled");
@@ -823,7 +823,7 @@ async fn rsshub_settings_saved_by_an_admin_apply_to_discovery(pool: sqlx::PgPool
 
     // No instance in the environment: discovery says so.
     let c = Client::new(pool, None);
-    let admin = c.signup("owner@example.com").await;
+    let admin = c.signup("owner").await;
     let r = c.send("GET", "/api/v1/rsshub/routes", &admin, None).await;
     assert_eq!(r.body["error"], "rsshub_disabled");
 

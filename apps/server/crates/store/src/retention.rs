@@ -170,8 +170,8 @@ mod tests {
     #[sqlx::test(migrator = "crate::MIGRATOR")]
     async fn only_old_read_unprotected_entries_go(pool: sqlx::PgPool) {
         let store = Store::from_pool(pool);
-        let a = user(&store, "a@example.com").await;
-        let b = user(&store, "b@example.com").await;
+        let a = user(&store, "alpha").await;
+        let b = user(&store, "bravo").await;
         let feed = store.upsert_feed("https://example.com/feed").await.unwrap();
         for u in [a.id, b.id] {
             store
@@ -275,7 +275,7 @@ mod tests {
     #[sqlx::test(migrator = "crate::MIGRATOR")]
     async fn newest_entries_and_references_are_kept(pool: sqlx::PgPool) {
         let store = Store::from_pool(pool);
-        let a = user(&store, "a@example.com").await;
+        let a = user(&store, "alpha").await;
         let feed = store.upsert_feed("https://example.com/feed").await.unwrap();
         store
             .subscribe(a.id, feed.id, &NewSubscription::default())

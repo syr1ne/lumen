@@ -91,74 +91,6 @@
         }
       }
     },
-    "/api/v1/account/email": {
-      "post": {
-        "tags": [
-          "account"
-        ],
-        "summary": "Change your sign-in email.",
-        "description": "Needs the current password. Other sessions stay signed in.",
-        "operationId": "change_email",
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/EmailChange"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/User"
-                }
-              }
-            }
-          },
-          "401": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
-          "409": {
-            "description": "Another account has this email",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
-          "429": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
     "/api/v1/account/export": {
       "get": {
         "tags": [
@@ -581,6 +513,74 @@
         }
       }
     },
+    "/api/v1/account/username": {
+      "post": {
+        "tags": [
+          "account"
+        ],
+        "summary": "Change your sign-in username.",
+        "description": "Needs the current password. Other sessions stay signed in.",
+        "operationId": "change_username",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UsernameChange"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/User"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Another account has this username",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/admin/image-cache/clear": {
       "post": {
         "tags": [
@@ -834,7 +834,7 @@
           {
             "name": "q",
             "in": "query",
-            "description": "Part of an email or name (case-insensitive).",
+            "description": "Part of a username or name (case-insensitive).",
             "required": false,
             "schema": {
               "type": "string"
@@ -1006,7 +1006,8 @@
         "tags": [
           "auth"
         ],
-        "summary": "Sign in with email and password.",
+        "summary": "Sign in with username and password.",
+        "description": "Failed guesses are limited per address and per username. The\nper-username limit doesn't apply to browsers and apps that have signed\nin to the account before (a known-device cookie, or `device_key` for\napps), so strangers guessing can't lock the owner out.",
         "operationId": "login",
         "requestBody": {
           "content": {
@@ -1131,7 +1132,7 @@
             }
           },
           "409": {
-            "description": "The email is taken",
+            "description": "The username is taken",
             "content": {
               "application/json": {
                 "schema": {
@@ -4431,22 +4432,6 @@
           }
         }
       },
-      "EmailChange": {
-        "type": "object",
-        "required": [
-          "email",
-          "password"
-        ],
-        "properties": {
-          "email": {
-            "type": "string"
-          },
-          "password": {
-            "type": "string",
-            "description": "The current password, to confirm it's you."
-          }
-        }
-      },
       "Entry": {
         "allOf": [
           {
@@ -4954,7 +4939,7 @@
       "ExportAccount": {
         "type": "object",
         "required": [
-          "email",
+          "username",
           "name",
           "created_at"
         ],
@@ -4963,10 +4948,10 @@
             "type": "string",
             "format": "date-time"
           },
-          "email": {
+          "name": {
             "type": "string"
           },
-          "name": {
+          "username": {
             "type": "string"
           }
         }
@@ -7917,10 +7902,17 @@
       "SignIn": {
         "type": "object",
         "required": [
-          "email",
+          "username",
           "password"
         ],
         "properties": {
+          "device_key": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Apps: the `device_key` an earlier sign-in to this account gave. A\nknown device isn't stopped by the lock that strangers' failed\nguesses put on the account. Browsers hold theirs in a cookie."
+          },
           "device_name": {
             "type": [
               "string",
@@ -7928,10 +7920,10 @@
             ],
             "description": "Set by the desktop and mobile apps: answer with a device token named\nthis instead of setting a cookie."
           },
-          "email": {
+          "password": {
             "type": "string"
           },
-          "password": {
+          "username": {
             "type": "string"
           }
         }
@@ -7939,7 +7931,7 @@
       "SignUp": {
         "type": "object",
         "required": [
-          "email",
+          "username",
           "password"
         ],
         "properties": {
@@ -7949,9 +7941,6 @@
               "null"
             ],
             "description": "Set by the desktop and mobile apps: answer with a device token named\nthis instead of setting a cookie."
-          },
-          "email": {
-            "type": "string"
           },
           "invite_code": {
             "type": [
@@ -7965,6 +7954,9 @@
           },
           "password": {
             "type": "string"
+          },
+          "username": {
+            "type": "string"
           }
         }
       },
@@ -7974,6 +7966,13 @@
           "user"
         ],
         "properties": {
+          "device_key": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Apps: this device's key for this account, to send with later\nsign-ins (`SignIn::device_key`). Browsers get a cookie instead."
+          },
           "token": {
             "type": [
               "string",
@@ -8424,7 +8423,7 @@
         "description": "An account, without its password hash.",
         "required": [
           "id",
-          "email",
+          "username",
           "name",
           "is_admin",
           "disabled",
@@ -8437,9 +8436,6 @@
           },
           "disabled": {
             "type": "boolean"
-          },
-          "email": {
-            "type": "string"
           },
           "id": {
             "type": "integer",
@@ -8456,6 +8452,9 @@
             "format": "date-time"
           },
           "name": {
+            "type": "string"
+          },
+          "username": {
             "type": "string"
           }
         }
@@ -8497,6 +8496,22 @@
               "boolean",
               "null"
             ]
+          }
+        }
+      },
+      "UsernameChange": {
+        "type": "object",
+        "required": [
+          "username",
+          "password"
+        ],
+        "properties": {
+          "password": {
+            "type": "string",
+            "description": "The current password, to confirm it's you."
+          },
+          "username": {
+            "type": "string"
           }
         }
       }

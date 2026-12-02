@@ -5,7 +5,7 @@ import { FEED_PORT } from "./global-setup";
 // toggles, and rebinding a key in Settings › Shortcuts. Signs in on its own.
 test.describe.configure({ mode: "serial" });
 
-const EMAIL = "admin@example.com";
+const USERNAME = "admin";
 const PASSWORD = "correct horse battery";
 const GAZETTE = `http://127.0.0.1:${FEED_PORT}/feed.xml`;
 const mod = process.platform === "darwin" ? "Meta" : "Control";
@@ -13,7 +13,7 @@ const mod = process.platform === "darwin" ? "Meta" : "Control";
 async function signIn(page: Page) {
   const meta = await (await page.request.get("/api/v1/meta")).json();
   const path = meta.setup_required ? "/api/v1/auth/signup" : "/api/v1/auth/login";
-  await page.request.post(path, { data: { email: EMAIL, password: PASSWORD } });
+  await page.request.post(path, { data: { username: USERNAME, password: PASSWORD } });
   const res = await page.request.post("/api/v1/subscriptions", { data: { url: GAZETTE } });
   expect([201, 409]).toContain(res.status());
   await expect(async () => {

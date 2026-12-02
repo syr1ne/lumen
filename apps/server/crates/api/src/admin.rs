@@ -19,7 +19,7 @@ use crate::{
 #[derive(Debug, Deserialize, IntoParams)]
 #[into_params(parameter_in = Query)]
 pub struct UserSearch {
-    /// Part of an email or name (case-insensitive).
+    /// Part of a username or name (case-insensitive).
     pub q: Option<String>,
 }
 
@@ -64,7 +64,7 @@ pub struct CreatedInvite {
     pub code: String,
 }
 
-/// Admin actions on accounts are logged with ids only: never an email, a
+/// Admin actions on accounts are logged with ids only: never a username, a
 /// name or a password.
 fn audit(admin: i64, user: i64, action: &'static str) {
     tracing::info!(admin, user, action, "admin changed an account");
@@ -172,6 +172,8 @@ pub async fn reset_password(
     // Your own reset keeps this session; anyone else is signed out.
     let keep = (id == me.id).then_some(me.session_id);
     s.store.delete_sessions(id, keep).await?;
+    // Devices that knew the old password aren't vouched for any more.
+    s.store.forget_devices(id, None).await?;
     audit(me.id, id, "reset_password");
     Ok(Json(PasswordReset { password }))
 }

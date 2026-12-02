@@ -158,6 +158,11 @@ impl Worker {
                 Ok(_) => {}
                 Err(e) => tracing::warn!(error = %e, "removing expired sessions failed"),
             }
+            match self.store.delete_stale_known_devices().await {
+                Ok(n) if n > 0 => tracing::info!(devices = n, "forgot long-unused known devices"),
+                Ok(_) => {}
+                Err(e) => tracing::warn!(error = %e, "forgetting unused known devices failed"),
+            }
             match self.store.delete_orphan_feeds().await {
                 Ok(n) if n > 0 => tracing::info!(feeds = n, "removed feeds nobody follows"),
                 Ok(_) => {}

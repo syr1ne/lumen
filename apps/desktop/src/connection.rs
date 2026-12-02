@@ -228,7 +228,12 @@ impl Connection {
         let sign_out = method == Method::POST && url.path() == LOGOUT;
         let mut body = req.body;
         if sign_in {
-            body = Some(with_device_name(body.as_deref(), device_name)?);
+            let key = self.store.get(&device_key_entry(&self.base));
+            body = Some(with_device_name(
+                body.as_deref(),
+                device_name,
+                key.as_deref(),
+            )?);
         }
         let mut builder = self.http.request(method.clone(), url);
         for (name, value) in &req.headers {
@@ -275,6 +280,15 @@ impl Connection {
             self.store.set(&origin(&self.base), &new_token)?;
             *self.token.write().await = Some(new_token);
             json["token"] = serde_json::Value::Null;
+            // This computer's known-device key for the account: kept (also
+            // after signing out) so a later sign-in isn't stopped by a lock
+            // strangers' guesses put on the account. Never shown to the page.
+            if let Some(key) = json.get("device_key").and_then(serde_json::Value::as_str)
+                && let Err(e) = self.store.set(&device_key_entry(&self.base), key)
+            {
+                tracing::warn!(error = %e, "couldn't save the device key");
+            }
+            json["device_key"] = serde_json::Value::Null;
             text = json.to_string();
             change = AuthChange::SignedIn;
         } else if sign_out {
@@ -428,13 +442,28 @@ pub fn origin(base: &url::Url) -> String {
     base.origin().ascii_serialization()
 }
 
-fn with_device_name(body: Option<&str>, device_name: &str) -> Result<String, String> {
+/// The keychain entry holding this computer's known-device key for a server.
+fn device_key_entry(base: &url::Url) -> String {
+    format!("{} device-key", origin(base))
+}
+
+/// The sign-in form as sent: with this computer's name and its known-device
+/// key (only the shell's own; the page can't supply one).
+fn with_device_name(
+    body: Option<&str>,
+    device_name: &str,
+    device_key: Option<&str>,
+) -> Result<String, String> {
     let mut json: serde_json::Value = serde_json::from_str(body.unwrap_or("{}"))
         .map_err(|_| "the sign-in form was malformed".to_string())?;
     let obj = json
         .as_object_mut()
         .ok_or("the sign-in form was malformed")?;
     obj.insert("device_name".into(), device_name.into());
+    match device_key {
+        Some(key) => obj.insert("device_key".into(), key.into()),
+        None => obj.remove("device_key"),
+    };
     Ok(json.to_string())
 }
 
@@ -563,7 +592,7 @@ mod tests {
                 req(
                     "POST",
                     "/api/v1/auth/login?x",
-                    Some(json!({"email": "a@b.c"})),
+                    Some(json!({"username": "alpha"})),
                 ),
                 "d",
             )
@@ -630,7 +659,7 @@ mod tests {
         Mock::given(method("POST"))
             .and(path("/api/v1/auth/login"))
             .and(body_partial_json(
-                json!({"device_name": device_name(), "email": "a@b.c"}),
+                json!({"device_name": device_name(), "username": "alpha"}),
             ))
             .respond_with(
                 ResponseTemplate::new(200)
@@ -643,7 +672,7 @@ mod tests {
                 req(
                     "POST",
                     "/api/v1/auth/login",
-                    Some(json!({"email": "a@b.c", "password": "x"})),
+                    Some(json!({"username": "alpha", "password": "x"})),
                 ),
                 &device_name(),
             )
@@ -659,6 +688,72 @@ mod tests {
             Some("lmn_secret")
         );
         assert!(conn.signed_in().await);
+    }
+
+    #[tokio::test]
+    async fn device_key_is_kept_out_of_the_page_and_sent_on_the_next_sign_in() {
+        let (server, conn, store) = setup().await;
+        // First sign-in: no key yet, and one the page made up isn't sent.
+        Mock::given(method("POST"))
+            .and(path("/api/v1/auth/login"))
+            .and(|r: &wiremock::Request| {
+                let b: serde_json::Value = serde_json::from_slice(&r.body).unwrap();
+                b.get("device_key").is_none()
+            })
+            .respond_with(ResponseTemplate::new(200).set_body_json(
+                json!({"user": {"id": 1}, "token": "lmn_one", "device_key": "lmd_key"}),
+            ))
+            .up_to_n_times(1)
+            .mount(&server)
+            .await;
+        let (resp, _) = conn
+            .request(
+                req(
+                    "POST",
+                    "/api/v1/auth/login",
+                    Some(json!({"username": "alpha", "password": "x", "device_key": "forged"})),
+                ),
+                &device_name(),
+            )
+            .await
+            .unwrap();
+        assert!(!resp.body.contains("lmd_key"));
+        let entry = device_key_entry(conn.base());
+        assert_eq!(store.get(&entry).as_deref(), Some("lmd_key"));
+
+        // Signing out keeps the device key.
+        Mock::given(method("POST"))
+            .and(path("/api/v1/auth/logout"))
+            .respond_with(ResponseTemplate::new(204))
+            .mount(&server)
+            .await;
+        conn.request(req("POST", "/api/v1/auth/logout", None), &device_name())
+            .await
+            .unwrap();
+        assert!(!conn.signed_in().await);
+        assert_eq!(store.get(&entry).as_deref(), Some("lmd_key"));
+
+        // The next sign-in sends it.
+        Mock::given(method("POST"))
+            .and(path("/api/v1/auth/login"))
+            .and(body_partial_json(json!({"device_key": "lmd_key"})))
+            .respond_with(ResponseTemplate::new(200).set_body_json(
+                json!({"user": {"id": 1}, "token": "lmn_two", "device_key": "lmd_key"}),
+            ))
+            .mount(&server)
+            .await;
+        let (_, change) = conn
+            .request(
+                req(
+                    "POST",
+                    "/api/v1/auth/login",
+                    Some(json!({"username": "alpha", "password": "x"})),
+                ),
+                &device_name(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(change, AuthChange::SignedIn);
     }
 
     #[tokio::test]

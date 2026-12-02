@@ -33,7 +33,7 @@ export default function Users() {
     placeholderData: (prev: Schemas["AdminUsers"] | undefined) => prev,
   }));
   const refresh = () => qc.invalidateQueries({ queryKey: ["admin", "users"] });
-  const who = (u: AdminUser) => u.name || u.email;
+  const who = (u: AdminUser) => u.name || u.username;
 
   const patch = async (u: AdminUser, body: { is_admin?: boolean; disabled?: boolean }, done: string) => {
     try {
@@ -172,7 +172,7 @@ export default function Users() {
             fallback={<li class="user-empty">{users.isLoading ? t("status.loading") : t("users.none")}</li>}
           >
             {(u) => (
-              <li class="user-row" data-testid="user-row" data-email={u.email}>
+              <li class="user-row" data-testid="user-row" data-username={u.username}>
                 <div class="user-text">
                   <strong>
                     {who(u)}
@@ -187,7 +187,7 @@ export default function Users() {
                     </Show>
                   </strong>
                   <Show when={u.name}>
-                    <small class="user-email">{u.email}</small>
+                    <small class="user-username">{u.username}</small>
                   </Show>
                   <small>
                     {t("users.feeds", { n: u.subscriptions })} ·{" "}

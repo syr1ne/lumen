@@ -46,7 +46,10 @@ export function SignIn() {
       clearCachedAccountData();
       await unwrap(
         api.POST("/api/v1/auth/login", {
-          body: { email: String(form.get("email")), password: String(form.get("password")) },
+          body: {
+            username: String(form.get("username")).trim(),
+            password: String(form.get("password")),
+          },
         }),
       );
       // The session cookie is set; load who we are.
@@ -62,8 +65,15 @@ export function SignIn() {
     <AuthCard title={t("auth.sign_in")}>
       <form class="stack" onSubmit={submit}>
         <label>
-          {t("auth.email")}
-          <input name="email" type="email" autocomplete="username" required />
+          {t("auth.username")}
+          <input
+            name="username"
+            autocomplete="username"
+            autocapitalize="none"
+            spellcheck={false}
+            maxLength={32}
+            required
+          />
         </label>
         <label>
           {t("auth.password")}
@@ -106,7 +116,7 @@ export function SignUp() {
       await unwrap(
         api.POST("/api/v1/auth/signup", {
           body: {
-            email: String(form.get("email")),
+            username: String(form.get("username")).trim(),
             password: String(form.get("password")),
             name: String(form.get("name") ?? ""),
             invite_code: invite || null,
@@ -137,10 +147,25 @@ export function SignUp() {
               {t("auth.name")}
               <input name="name" autocomplete="name" />
             </label>
-            <label>
-              {t("auth.email")}
-              <input name="email" type="email" autocomplete="username" required />
-            </label>
+            <div class="field">
+              <label>
+                {t("auth.username")}
+                <input
+                  name="username"
+                  autocomplete="username"
+                  autocapitalize="none"
+                  spellcheck={false}
+                  minLength={3}
+                  maxLength={32}
+                  pattern="[A-Za-z0-9._\-]{3,32}"
+                  required
+                  aria-describedby="username-rule"
+                />
+              </label>
+              <small class="muted" id="username-rule">
+                {t("auth.username_rule")}
+              </small>
+            </div>
             <div class="field">
               <label>
                 {t("auth.password")}

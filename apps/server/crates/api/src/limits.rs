@@ -19,12 +19,13 @@ use crate::{
     error::ApiError,
 };
 
-/// Failed sign-ins allowed per address (and per email + address) in the window.
+/// Failed sign-ins allowed per address, per username + address and per
+/// username + known device in the window.
 const LOGIN_FAILURES: u32 = 5;
-/// Failed sign-ins allowed per email from anywhere: looser, so a stranger
-/// can't lock someone out with a handful of tries, yet it still stops
-/// guessing from many addresses.
-const LOGIN_FAILURES_PER_EMAIL: u32 = LOGIN_FAILURES * 6;
+/// Failed sign-ins allowed per username from devices the account doesn't
+/// know: this stops guessing from many addresses. Devices that signed in to
+/// the account before skip it, so strangers can't lock the owner out.
+const LOGIN_FAILURES_PER_USERNAME: u32 = LOGIN_FAILURES * 6;
 const LOGIN_WINDOW: Duration = Duration::from_secs(15 * 60);
 /// Sign-ups allowed per address in the window.
 const SIGNUPS: u32 = 5;
@@ -49,8 +50,12 @@ const PUSH_TEST_WINDOW: Duration = Duration::from_secs(60);
 /// Most keys remembered; past this the oldest are dropped.
 const MAX_TRACKED: usize = 50_000;
 
+fn hex(bytes: &[u8]) -> String {
+    bytes.iter().map(|b| format!("{b:02x}")).collect()
+}
+
 /// A counter key: the kind plus a hash of the value, so keys have a fixed
-/// size however long the value (a client controls emails and addresses).
+/// size however long the value (a client controls usernames and addresses).
 fn key(kind: &str, value: &str) -> String {
     use sha2::{Digest, Sha256};
     let digest = Sha256::digest(value.as_bytes());
@@ -145,44 +150,96 @@ impl Default for RateLimits {
     }
 }
 
-/// A sign-in attempt that was let through; report its outcome.
+/// What vouches for a password attempt besides the password.
+#[derive(Debug, Clone, Copy)]
+pub enum Vouch<'a> {
+    /// Nothing: a sign-in from a browser or app the account doesn't know.
+    Stranger,
+    /// A known device's key hash (checked against the store first).
+    KnownDevice(&'a [u8]),
+    /// A signed-in session confirming its own password.
+    Session(i64),
+}
+
+/// A password attempt that was let through; report its outcome.
 pub struct LoginAttempt<'a> {
     limits: &'a RateLimits,
-    email_keys: [String; 2],
-    addr_key: String,
+    /// Cleared on success: the narrow counter this attempt was in.
+    narrow_key: String,
+    /// Wide counters this attempt was counted in; a success takes back its
+    /// own count there (and only that).
+    wide_keys: Vec<String>,
 }
 
 impl LoginAttempt<'_> {
-    /// A successful sign-in clears its email's failures and takes back the
-    /// attempt counted against its address.
+    /// A success clears the narrow counter (username + address, device or
+    /// session) and takes back its own count from the address and the
+    /// username. Other failures on the username stay: the owner signing in
+    /// mustn't give strangers a fresh round of guesses.
     pub fn succeeded(self) {
-        self.limits.login.forget(&self.email_keys);
-        self.limits.login.give_back(&self.addr_key);
+        self.limits
+            .login
+            .forget(std::slice::from_ref(&self.narrow_key));
+        for k in &self.wide_keys {
+            self.limits.login.give_back(k);
+        }
     }
 }
 
 impl RateLimits {
-    pub fn begin_login(&self, email: &str, addr: &str) -> Result<LoginAttempt<'_>, ApiError> {
-        let email = email.trim().to_lowercase();
-        let email_keys = [
-            key("email", &email),
-            key("email+addr", &format!("{email}|{addr}")),
-        ];
-        let addr_key = key("addr", addr);
-        let keys = [
-            (email_keys[0].clone(), LOGIN_FAILURES_PER_EMAIL),
-            (email_keys[1].clone(), LOGIN_FAILURES),
-            (addr_key.clone(), LOGIN_FAILURES * 4),
-        ];
+    /// Counts an account-password attempt for `username` from `addr`.
+    pub fn begin_login(
+        &self,
+        username: &str,
+        addr: &str,
+        vouch: Vouch<'_>,
+    ) -> Result<LoginAttempt<'_>, ApiError> {
+        let username = username.trim().to_lowercase();
+        let narrow_key = match vouch {
+            Vouch::Stranger => key("user+addr", &format!("{username}|{addr}")),
+            Vouch::KnownDevice(hash) => key("user+device", &format!("{username}|{}", hex(hash))),
+            Vouch::Session(id) => key("user+session", &format!("{username}|{id}")),
+        };
+        let mut wide = vec![(key("addr", addr), LOGIN_FAILURES * 4)];
+        if matches!(vouch, Vouch::Stranger) {
+            wide.push((key("user", &username), LOGIN_FAILURES_PER_USERNAME));
+        }
+        self.begin(
+            narrow_key,
+            wide,
+            "too many failed sign-ins; try again in a few minutes",
+        )
+    }
+
+    /// Counts a hidden-feeds password attempt. It has its own counters: a
+    /// sign-in with the account password must not reset them (the hidden
+    /// password exists to stop someone who knows that one).
+    pub fn begin_unlock(&self, user_id: i64, addr: &str) -> Result<LoginAttempt<'_>, ApiError> {
+        self.begin(
+            key("unlock+addr", &format!("{user_id}|{addr}")),
+            vec![(
+                key("unlock", &user_id.to_string()),
+                LOGIN_FAILURES_PER_USERNAME,
+            )],
+            "too many wrong passwords; try again in a few minutes",
+        )
+    }
+
+    fn begin(
+        &self,
+        narrow_key: String,
+        wide: Vec<(String, u32)>,
+        refusal: &'static str,
+    ) -> Result<LoginAttempt<'_>, ApiError> {
+        let mut keys = wide.clone();
+        keys.push((narrow_key.clone(), LOGIN_FAILURES));
         if !self.login.try_take(&keys) {
-            return Err(ApiError::too_many(
-                "too many failed sign-ins; try again in a few minutes",
-            ));
+            return Err(ApiError::too_many(refusal));
         }
         Ok(LoginAttempt {
             limits: self,
-            email_keys,
-            addr_key,
+            narrow_key,
+            wide_keys: wide.into_iter().map(|(k, _)| k).collect(),
         })
     }
 
@@ -280,16 +337,136 @@ mod tests {
     use super::*;
 
     #[test]
-    fn login_failures_lock_then_success_clears() {
+    fn login_failures_lock_per_address_then_success_clears() {
         let limits = RateLimits::default();
         for _ in 0..LOGIN_FAILURES {
-            drop(limits.begin_login("a@x.io", "1.2.3.4").unwrap());
+            drop(
+                limits
+                    .begin_login("alpha", "1.2.3.4", Vouch::Stranger)
+                    .unwrap(),
+            );
         }
-        assert!(limits.begin_login("a@x.io", "1.2.3.4").is_err());
+        assert!(
+            limits
+                .begin_login("alpha", "1.2.3.4", Vouch::Stranger)
+                .is_err()
+        );
         // Another address may still try the same account.
-        let attempt = limits.begin_login("A@x.io", "5.6.7.8").unwrap();
+        let attempt = limits
+            .begin_login("ALPHA", "5.6.7.8", Vouch::Stranger)
+            .unwrap();
         attempt.succeeded();
-        assert!(limits.begin_login("a@x.io", "5.6.7.8").is_ok());
+        assert!(
+            limits
+                .begin_login("alpha", "5.6.7.8", Vouch::Stranger)
+                .is_ok()
+        );
+    }
+
+    #[test]
+    fn strangers_cant_lock_out_a_known_device() {
+        let limits = RateLimits::default();
+        // Guessing from many addresses locks the username for strangers…
+        for i in 0..LOGIN_FAILURES_PER_USERNAME {
+            drop(
+                limits
+                    .begin_login("alpha", &format!("10.0.0.{i}"), Vouch::Stranger)
+                    .unwrap(),
+            );
+        }
+        assert!(
+            limits
+                .begin_login("alpha", "10.0.1.1", Vouch::Stranger)
+                .is_err()
+        );
+        assert!(
+            limits
+                .begin_login("bravo", "10.0.1.1", Vouch::Stranger)
+                .is_ok()
+        );
+        // …but not for the owner's devices or a signed-in session.
+        let owner = limits
+            .begin_login("alpha", "192.0.2.7", Vouch::KnownDevice(b"key"))
+            .unwrap();
+        owner.succeeded();
+        assert!(
+            limits
+                .begin_login("alpha", "192.0.2.7", Vouch::Session(9))
+                .is_ok()
+        );
+        // The owner signing in doesn't give strangers a fresh round.
+        assert!(
+            limits
+                .begin_login("alpha", "10.0.1.2", Vouch::Stranger)
+                .is_err()
+        );
+        // A known device still has its own narrow limit.
+        for _ in 0..LOGIN_FAILURES {
+            drop(
+                limits
+                    .begin_login("alpha", "192.0.2.8", Vouch::KnownDevice(b"other"))
+                    .unwrap(),
+            );
+        }
+        assert!(
+            limits
+                .begin_login("alpha", "192.0.2.9", Vouch::KnownDevice(b"other"))
+                .is_err()
+        );
+    }
+
+    #[test]
+    fn a_success_doesnt_use_up_a_guess() {
+        let limits = RateLimits::default();
+        for i in 0..LOGIN_FAILURES_PER_USERNAME * 2 {
+            limits
+                .begin_login("alpha", &format!("10.1.0.{i}"), Vouch::Stranger)
+                .unwrap()
+                .succeeded();
+        }
+        for i in 0..LOGIN_FAILURES_PER_USERNAME {
+            drop(
+                limits
+                    .begin_login("alpha", &format!("10.2.0.{i}"), Vouch::Stranger)
+                    .unwrap(),
+            );
+        }
+        assert!(
+            limits
+                .begin_login("alpha", "10.3.0.1", Vouch::Stranger)
+                .is_err()
+        );
+    }
+
+    #[test]
+    fn hidden_unlock_has_its_own_counters() {
+        let limits = RateLimits::default();
+        for _ in 0..LOGIN_FAILURES {
+            drop(limits.begin_unlock(1, "1.2.3.4").unwrap());
+        }
+        assert!(limits.begin_unlock(1, "1.2.3.4").is_err());
+        // Signing in with the account password doesn't reset them…
+        limits
+            .begin_login("alpha", "1.2.3.4", Vouch::Stranger)
+            .unwrap()
+            .succeeded();
+        assert!(limits.begin_unlock(1, "1.2.3.4").is_err());
+        // …and failed unlocks don't count against signing in.
+        assert!(
+            limits
+                .begin_login("alpha", "1.2.3.4", Vouch::Stranger)
+                .is_ok()
+        );
+        assert!(limits.begin_unlock(2, "1.2.3.4").is_ok());
+        // Across addresses, the account's unlock limit still holds.
+        for i in 0..LOGIN_FAILURES_PER_USERNAME {
+            drop(
+                limits
+                    .begin_unlock(3, &format!("10.0.0.{i}"))
+                    .unwrap_or_else(|_| panic!("attempt {i}")),
+            );
+        }
+        assert!(limits.begin_unlock(3, "10.9.9.9").is_err());
     }
 
     #[test]

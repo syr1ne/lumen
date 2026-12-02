@@ -80,13 +80,16 @@ One Cargo workspace, five crates, layered so each knows only the ones below:
   sandbox` (unless it sets its own, as the image proxy does) and `nosniff`.
 - Only SHA-256 hashes of session tokens and invite codes are stored. Passwords
   use Argon2id, a few hashes at a time server-wide (each takes 19 MiB).
-  Failed sign-ins are limited per address and per email, and sign-ups per
-  address.
+  Accounts sign in with a username (3 to 32 of `a-z 0-9 . _ -`,
+  case-insensitive; Lumen sends no mail). Failed sign-ins are limited per
+  address and per username, and sign-ups per address; browsers and apps
+  that signed in before (`known_devices`) skip the per-username lock, so
+  strangers can't lock the owner out ([ADR 0023](ADR/0023-usernames-and-known-devices.md)).
 - Accounts: the first one is the admin. After that, registration is open,
   invite-only (the default) or closed, as the admin sets. The last enabled
   admin can't be removed, demoted, disabled or delete their own account.
   Each account has a subscription cap (2000 by default; admin setting).
-- **Account changes** (`/api/v1/account/…`): changing the email, deleting
+- **Account changes** (`/api/v1/account/…`): changing the username, deleting
   the account and creating an API token ask for the password again (counted
   against the sign-in limits). API tokens are a third session kind
   (`token`, migration 0009): named bearer tokens with full access, shown
@@ -95,7 +98,7 @@ One Cargo workspace, five crates, layered so each knows only the ones below:
 - **Admin** (`/api/v1/admin/…`, `Admin` extractor): the user list (search,
   counts), make/remove admin, disable (ends the sessions), reset password
   (server-made, shown once), delete. Admin actions are logged with ids
-  only, never an email, a name or a password.
+  only, never a username, a name or a password.
 - **Fetch settings** (`lumen-api::fetch_settings`, `GET/PUT
   /admin/settings/fetch`): refresh bounds, user agent and timeout, RSSHub
   and its fallbacks, retention and the image cache. The environment gives

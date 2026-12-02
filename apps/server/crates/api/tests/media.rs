@@ -41,7 +41,7 @@ async fn env(pool: sqlx::PgPool) -> Env {
     );
     let user = store
         .create_user(NewUser {
-            email: "me@example.com".into(),
+            username: "myself".into(),
             name: String::new(),
             password_hash: "x".into(),
             invite_code_hash: None,

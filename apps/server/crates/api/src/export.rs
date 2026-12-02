@@ -34,7 +34,7 @@ pub const MAX_SAVED_ENTRIES: i64 = 50_000;
 
 #[derive(Debug, Serialize, ToSchema)]
 pub struct ExportAccount {
-    pub email: String,
+    pub username: String,
     pub name: String,
     pub created_at: DateTime<Utc>,
 }
@@ -116,7 +116,7 @@ pub async fn export(
         version: 3,
         exported_at: Utc::now(),
         account: ExportAccount {
-            email: user.email,
+            username: user.username,
             name: user.name,
             created_at: user.created_at,
         },

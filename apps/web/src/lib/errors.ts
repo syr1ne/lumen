@@ -10,7 +10,7 @@ const BY_CODE: Record<string, Key> = {
   bad_credentials: "error.bad_credentials",
   wrong_password: "account.wrong_password",
   rate_limited: "error.rate_limited",
-  email_taken: "error.email_taken",
+  username_taken: "error.username_taken",
   invalid_invite: "error.invalid_invite",
   already_subscribed: "error.already_subscribed",
   feed_limit: "error.feed_limit",

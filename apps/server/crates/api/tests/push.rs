@@ -101,26 +101,26 @@ impl Client {
         )
     }
 
-    async fn signup(&self, email: &str) -> String {
+    async fn signup(&self, username: &str) -> String {
         let (status, body, cookie) = self
             .send(
                 "POST",
                 "/api/v1/auth/signup",
                 None,
-                Some(json!({ "email": email, "password": "a long password" })),
+                Some(json!({ "username": username, "password": "a long password" })),
             )
             .await;
         assert_eq!(status, StatusCode::OK, "{body:?}");
         cookie.unwrap()
     }
 
-    async fn login(&self, email: &str) -> String {
+    async fn login(&self, username: &str) -> String {
         let (status, _, cookie) = self
             .send(
                 "POST",
                 "/api/v1/auth/login",
                 None,
-                Some(json!({ "email": email, "password": "a long password" })),
+                Some(json!({ "username": username, "password": "a long password" })),
             )
             .await;
         assert_eq!(status, StatusCode::OK);
@@ -128,7 +128,7 @@ impl Client {
     }
 
     async fn two_accounts(&self) -> (String, String) {
-        let me = self.signup("owner@example.com").await;
+        let me = self.signup("owner").await;
         let (status, _, _) = self
             .send(
                 "PUT",
@@ -138,7 +138,7 @@ impl Client {
             )
             .await;
         assert_eq!(status, StatusCode::OK);
-        let other = self.signup("other@example.com").await;
+        let other = self.signup("other").await;
         (me, other)
     }
 }
@@ -150,7 +150,7 @@ fn subscription(endpoint: &str) -> Value {
 #[sqlx::test(migrator = "lumen_store::MIGRATOR")]
 async fn key_is_made_once_and_never_shows_the_private_half(pool: sqlx::PgPool) {
     let c = Client::new(pool.clone(), Some(EndpointPolicy::Public)).await;
-    let me = c.signup("me@example.com").await;
+    let me = c.signup("myself").await;
     let (status, body, _) = c.send("GET", "/api/v1/push", Some(&me), None).await;
     assert_eq!(status, StatusCode::OK);
     let public = body["public_key"].as_str().unwrap().to_owned();
@@ -189,7 +189,7 @@ async fn key_is_made_once_and_never_shows_the_private_half(pool: sqlx::PgPool) {
 
     // Without push set up: no key, subscribing is refused.
     let off = Client::new(pool, None).await;
-    let me = off.login("me@example.com").await;
+    let me = off.login("myself").await;
     let (_, body, _) = off.send("GET", "/api/v1/push", Some(&me), None).await;
     assert!(body["public_key"].is_null());
     let (status, _, _) = off
@@ -291,7 +291,7 @@ async fn subscriptions_are_validated_and_scoped(pool: sqlx::PgPool) {
     .await;
     let (status, _, _) = c.send("POST", "/api/v1/auth/logout", Some(&me), None).await;
     assert_eq!(status, StatusCode::NO_CONTENT);
-    let me = c.login("owner@example.com").await;
+    let me = c.login("owner").await;
     let (_, list, _) = c.send("GET", "/api/v1/push", Some(&me), None).await;
     assert!(list["devices"].as_array().unwrap().is_empty());
 }
@@ -299,7 +299,7 @@ async fn subscriptions_are_validated_and_scoped(pool: sqlx::PgPool) {
 #[sqlx::test(migrator = "lumen_store::MIGRATOR")]
 async fn test_notification_reports_and_drops_expired(pool: sqlx::PgPool) {
     let c = Client::new(pool, Some(EndpointPolicy::AllowLocal)).await;
-    let me = c.signup("me@example.com").await;
+    let me = c.signup("myself").await;
     let server = MockServer::start().await;
     for (p, status) in [("/ok", 201), ("/gone", 410), ("/down", 500)] {
         Mock::given(method("POST"))
@@ -363,7 +363,7 @@ async fn test_notification_reports_and_drops_expired(pool: sqlx::PgPool) {
 #[sqlx::test(migrator = "lumen_store::MIGRATOR")]
 async fn automatic_pushes_are_rate_limited(pool: sqlx::PgPool) {
     let c = Client::new(pool, Some(EndpointPolicy::AllowLocal)).await;
-    let me = c.signup("me@example.com").await;
+    let me = c.signup("myself").await;
     let server = MockServer::start().await;
     Mock::given(method("POST"))
         .and(path("/ok"))

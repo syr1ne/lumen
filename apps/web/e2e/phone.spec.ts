@@ -7,11 +7,13 @@ import { expect, type Page, test } from "@playwright/test";
 // the E2E Gazette behind.
 test.describe.configure({ mode: "serial" });
 
-const EMAIL = "admin@example.com";
+const USERNAME = "admin";
 const PASSWORD = "correct horse battery";
 
 async function signIn(page: Page) {
-  const res = await page.request.post("/api/v1/auth/login", { data: { email: EMAIL, password: PASSWORD } });
+  const res = await page.request.post("/api/v1/auth/login", {
+    data: { username: USERNAME, password: PASSWORD },
+  });
   expect(res.ok()).toBe(true);
 }
 

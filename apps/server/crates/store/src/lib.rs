@@ -29,6 +29,7 @@ pub mod hidden;
 pub mod highlights;
 pub mod invites;
 pub mod jobs;
+pub mod known_devices;
 pub mod playback;
 pub mod preferences;
 pub mod push;
@@ -75,7 +76,7 @@ pub enum StoreError {
     /// The row does not exist, or it belongs to another user.
     #[error("not found")]
     NotFound,
-    /// A unique constraint was violated (for example a duplicate email).
+    /// A unique constraint was violated (for example a duplicate username).
     #[error("already exists: {0}")]
     Conflict(String),
     /// The request is well formed but not allowed by the data (for example a
@@ -247,10 +248,10 @@ pub(crate) mod test_support {
     use super::*;
 
     /// Creates a user directly, for tests that need an owner.
-    pub async fn user(store: &Store, email: &str) -> User {
+    pub async fn user(store: &Store, username: &str) -> User {
         store
             .create_user(NewUser {
-                email: email.to_owned(),
+                username: username.to_owned(),
                 name: String::new(),
                 password_hash: "x".to_owned(),
                 invite_code_hash: None,

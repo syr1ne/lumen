@@ -190,8 +190,8 @@ mod tests {
     #[sqlx::test(migrator = "crate::MIGRATOR")]
     async fn folders_hide_what_is_inside(pool: sqlx::PgPool) {
         let store = Store::from_pool(pool);
-        let u = user(&store, "a@example.com").await;
-        let other = user(&store, "b@example.com").await;
+        let u = user(&store, "alpha").await;
+        let other = user(&store, "bravo").await;
         let top = store.create_folder(u.id, None, "Top", None).await.unwrap();
         let child = store
             .create_folder(u.id, Some(top.id), "Child", None)
@@ -265,7 +265,7 @@ mod tests {
     #[sqlx::test(migrator = "crate::MIGRATOR")]
     async fn unlock_is_per_session_and_slides(pool: sqlx::PgPool) {
         let store = Store::from_pool(pool);
-        let u = user(&store, "a@example.com").await;
+        let u = user(&store, "alpha").await;
         let a = store
             .create_session(u.id, b"a", SessionKind::Browser, "", None, None)
             .await
@@ -322,7 +322,7 @@ mod tests {
     #[sqlx::test(migrator = "crate::MIGRATOR")]
     async fn separate_password(pool: sqlx::PgPool) {
         let store = Store::from_pool(pool);
-        let u = user(&store, "a@example.com").await;
+        let u = user(&store, "alpha").await;
         assert!(store.hidden_password_hash(u.id).await.unwrap().is_none());
         store
             .set_hidden_password_hash(u.id, Some("$argon2id$x"))

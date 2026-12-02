@@ -28,7 +28,7 @@ async fn retention_follows_the_live_setting(pool: sqlx::PgPool) {
     );
     let user = store
         .create_user(NewUser {
-            email: "me@example.com".into(),
+            username: "myself".into(),
             name: String::new(),
             password_hash: "x".into(),
             invite_code_hash: None,

@@ -158,7 +158,7 @@ pub async fn verify_password(password: String, hash: String) -> bool {
 }
 
 /// A real hash to verify against when an account doesn't exist, so a wrong
-/// email takes as long as a wrong password.
+/// username takes as long as a wrong password.
 pub async fn dummy_hash() -> String {
     static HASH: tokio::sync::OnceCell<String> = tokio::sync::OnceCell::const_new();
     HASH.get_or_init(|| async {
@@ -182,23 +182,26 @@ pub fn check_password(password: &str) -> ApiResult<()> {
     Ok(())
 }
 
-/// Validates and normalises an email address (trimmed; case is kept for
-/// display, comparisons are case-insensitive in the store).
-pub fn check_email(email: &str) -> ApiResult<String> {
-    let email = email.trim();
-    let ok = email.len() <= 254
-        && !email.contains(char::is_whitespace)
-        && email.split_once('@').is_some_and(|(local, domain)| {
-            !local.is_empty()
-                && !domain.contains('@')
-                && domain.contains('.')
-                && !domain.starts_with('.')
-                && !domain.ends_with('.')
-        });
+/// Usernames: 3 to 32 of these, compared case-insensitively (the store's
+/// unique index and check constraint say the same).
+pub const USERNAME_MIN: usize = 3;
+pub const USERNAME_MAX: usize = 32;
+
+/// Validates a username (trimmed; case is kept for display, comparisons
+/// are case-insensitive in the store).
+pub fn check_username(username: &str) -> ApiResult<String> {
+    let username = username.trim();
+    let ok = (USERNAME_MIN..=USERNAME_MAX).contains(&username.len())
+        && username
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-'));
     if !ok {
-        return Err(ApiError::invalid("enter a valid email address"));
+        return Err(ApiError::invalid(format!(
+            "a username is {USERNAME_MIN} to {USERNAME_MAX} letters, digits, dots, \
+             underscores or hyphens"
+        )));
     }
-    Ok(email.to_owned())
+    Ok(username.to_owned())
 }
 
 // ── Request inspection ──────────────────────────────────────────────────────
@@ -336,6 +339,42 @@ pub fn clear_cookie(s: &AppState, headers: &HeaderMap) -> HeaderValue {
         "{COOKIE}=; Path=/; HttpOnly; SameSite=Strict; Max-Age=0{secure}"
     ))
     .expect("static text")
+}
+
+/// How long a browser keeps its known-device key (browsers cap cookies at
+/// 400 days).
+pub const KNOWN_DEVICE_AGE: Duration = Duration::from_secs(400 * 24 * 60 * 60);
+
+/// The known-device cookie for one account. One per account, so a browser
+/// that signs in to two accounts stays known to both. It is only sent to
+/// the sign-in paths.
+fn device_cookie_name(user_id: i64) -> String {
+    format!("lumen_device_{user_id}")
+}
+
+/// The known-device key a browser holds for this account, if any.
+pub fn device_cookie_key(headers: &HeaderMap, user_id: i64) -> Option<&str> {
+    let name = device_cookie_name(user_id);
+    headers
+        .get_all(header::COOKIE)
+        .iter()
+        .filter_map(|v| v.to_str().ok())
+        .flat_map(|v| v.split(';'))
+        .find_map(|c| {
+            let (k, v) = c.trim().split_once('=')?;
+            (k == name).then_some(v)
+        })
+        .filter(|v| !v.is_empty())
+}
+
+pub fn device_cookie(s: &AppState, headers: &HeaderMap, user_id: i64, key: &str) -> HeaderValue {
+    let secure = if is_https(s, headers) { "; Secure" } else { "" };
+    let name = device_cookie_name(user_id);
+    let max_age = KNOWN_DEVICE_AGE.as_secs();
+    HeaderValue::from_str(&format!(
+        "{name}={key}; Path=/api/v1/auth; HttpOnly; SameSite=Strict; Max-Age={max_age}{secure}"
+    ))
+    .expect("the key is URL-safe")
 }
 
 /// Resolves the request's token to its account. The bearer token wins over
@@ -526,12 +565,21 @@ mod tests {
     }
 
     #[test]
-    fn email_and_password_rules() {
-        assert_eq!(check_email(" Me@Example.com ").unwrap(), "Me@Example.com");
+    fn username_and_password_rules() {
+        assert_eq!(check_username(" Me.Name_1-x ").unwrap(), "Me.Name_1-x");
+        assert_eq!(check_username("abc").unwrap(), "abc");
+        assert!(check_username(&"a".repeat(32)).is_ok());
         for bad in [
-            "", "me", "me@", "@x.io", "me@x", "me@.x", "a b@x.io", "a@b@x.io",
+            "",
+            "ab",
+            "a b c",
+            "me@example.com",
+            "名前です",
+            "tab\tname",
+            "semi;colon",
+            &"a".repeat(33),
         ] {
-            assert!(check_email(bad).is_err(), "{bad}");
+            assert!(check_username(bad).is_err(), "{bad}");
         }
         assert!(check_password("short").is_err());
         assert!(check_password("long enough pw").is_ok());

@@ -1,5 +1,5 @@
-// Settings → Account: profile, sign-in email and password, your data, and
-// leaving (sign out, delete the account). Changing the email or deleting the
+// Settings → Account: profile, username and password, your data, and
+// leaving (sign out, delete the account). Changing the username or deleting the
 // account asks for the password again.
 
 import { useNavigate } from "@solidjs/router";
@@ -58,16 +58,16 @@ function Profile() {
   );
 }
 
-function Email() {
+function Username() {
   const user = useUser();
   const qc = useQueryClient();
   const status = useFormStatus();
   return (
-    <section class="settings-section" aria-labelledby="email-h">
-      <h2 id="email-h">
-        {t("account.email")}
-        <span class="section-value" data-testid="current-email">
-          {user().email}
+    <section class="settings-section" aria-labelledby="username-h">
+      <h2 id="username-h">
+        {t("account.username")}
+        <span class="section-value" data-testid="current-username">
+          {user().username}
         </span>
       </h2>
       <form
@@ -80,18 +80,31 @@ function Email() {
             .run(async () => {
               await checked(
                 unwrap(
-                  api.POST("/api/v1/account/email", {
-                    body: { email: String(data.get("email")), password: String(data.get("password")) },
+                  api.POST("/api/v1/account/username", {
+                    body: {
+                      username: String(data.get("username")).trim(),
+                      password: String(data.get("password")),
+                    },
                   }),
                 ),
               );
               await qc.invalidateQueries({ queryKey: keys.session });
-            }, t("account.email_changed"))
+            }, t("account.username_changed"))
             .then((ok) => ok && form.reset());
         }}
       >
-        <FieldCell label={t("account.new_email")}>
-          <input name="email" type="email" autocomplete="email" required />
+        <FieldCell label={t("account.new_username")}>
+          <input
+            name="username"
+            autocomplete="username"
+            autocapitalize="none"
+            spellcheck={false}
+            minLength={3}
+            maxLength={32}
+            pattern="[A-Za-z0-9._\-]{3,32}"
+            title={t("auth.username_rule")}
+            required
+          />
         </FieldCell>
         <FieldCell label={t("settings.current_password")}>
           <input name="password" type="password" autocomplete="current-password" required />
@@ -99,7 +112,7 @@ function Email() {
         <FormStatus ok={status.ok()} error={status.error()} />
         <FormActions>
           <button class="cell primary" type="submit">
-            {t("account.change_email")}
+            {t("account.change_username")}
           </button>
         </FormActions>
       </form>
@@ -256,7 +269,7 @@ export function Account() {
   return (
     <div class="settings-grid">
       <Profile />
-      <Email />
+      <Username />
       <Password />
       <HiddenFeedsSettings />
       <YourData />

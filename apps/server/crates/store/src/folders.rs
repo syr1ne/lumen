@@ -644,7 +644,7 @@ mod tests {
     #[sqlx::test(migrator = "crate::MIGRATOR")]
     async fn folder_names_lose_control_characters(pool: sqlx::PgPool) {
         let store = Store::from_pool(pool);
-        let u = user(&store, "a@example.com").await;
+        let u = user(&store, "alpha").await;
         let f = store
             .create_folder(u.id, None, " News\n\t\u{1b}[31mToday\u{7} ", None)
             .await
@@ -669,7 +669,7 @@ mod tests {
     #[sqlx::test(migrator = "crate::MIGRATOR")]
     async fn tree_moves_and_cycles(pool: sqlx::PgPool) {
         let store = Store::from_pool(pool);
-        let u = user(&store, "a@example.com").await;
+        let u = user(&store, "alpha").await;
         let top = store.create_folder(u.id, None, "Top", None).await.unwrap();
         let mid = store
             .create_folder(u.id, Some(top.id), "Mid", None)
@@ -709,7 +709,7 @@ mod tests {
     #[sqlx::test(migrator = "crate::MIGRATOR")]
     async fn nesting_depth_is_capped(pool: sqlx::PgPool) {
         let store = Store::from_pool(pool);
-        let u = user(&store, "a@example.com").await;
+        let u = user(&store, "alpha").await;
         let mut parent = None;
         let mut first = None;
         for n in 0..MAX_FOLDER_DEPTH {
@@ -742,8 +742,8 @@ mod tests {
     #[sqlx::test(migrator = "crate::MIGRATOR")]
     async fn delete_cascades_and_frees_subscriptions(pool: sqlx::PgPool) {
         let store = Store::from_pool(pool);
-        let u = user(&store, "a@example.com").await;
-        let other = user(&store, "b@example.com").await;
+        let u = user(&store, "alpha").await;
+        let other = user(&store, "bravo").await;
         let top = store.create_folder(u.id, None, "Top", None).await.unwrap();
         let child = store
             .create_folder(u.id, Some(top.id), "Child", None)
@@ -774,8 +774,8 @@ mod tests {
     #[sqlx::test(migrator = "crate::MIGRATOR")]
     async fn settings_are_checked(pool: sqlx::PgPool) {
         let store = Store::from_pool(pool);
-        let u = user(&store, "a@example.com").await;
-        let other = user(&store, "b@example.com").await;
+        let u = user(&store, "alpha").await;
+        let other = user(&store, "bravo").await;
         let top = store.create_folder(u.id, None, "Top", None).await.unwrap();
         let set = FolderSettingsPatch {
             icon: Some(Some(" 🦀 ".into())),
@@ -834,7 +834,7 @@ mod tests {
     #[sqlx::test(migrator = "crate::MIGRATOR")]
     async fn folders_hold_one_category(pool: sqlx::PgPool) {
         let store = Store::from_pool(pool);
-        let u = user(&store, "a@example.com").await;
+        let u = user(&store, "alpha").await;
         let videos = store
             .create_folder(u.id, None, "Videos", Some(3))
             .await
@@ -950,7 +950,7 @@ mod tests {
     #[sqlx::test(migrator = "crate::MIGRATOR")]
     async fn folders_move_into_another_category(pool: sqlx::PgPool) {
         let store = Store::from_pool(pool);
-        let u = user(&store, "a@example.com").await;
+        let u = user(&store, "alpha").await;
         let news = store
             .create_folder(u.id, None, "News", Some(0))
             .await
@@ -1034,7 +1034,7 @@ mod tests {
                 "{parent:?} {category}"
             );
         }
-        let other = user(&store, "b@example.com").await;
+        let other = user(&store, "bravo").await;
         assert!(matches!(
             store
                 .move_folder_to_category(other.id, tech.id, None, 3, None)
@@ -1047,8 +1047,8 @@ mod tests {
     #[sqlx::test(migrator = "crate::MIGRATOR")]
     async fn delete_with_feeds_unsubscribes_the_subtree(pool: sqlx::PgPool) {
         let store = Store::from_pool(pool);
-        let u = user(&store, "a@example.com").await;
-        let other = user(&store, "b@example.com").await;
+        let u = user(&store, "alpha").await;
+        let other = user(&store, "bravo").await;
         let top = store.create_folder(u.id, None, "Top", None).await.unwrap();
         let child = store
             .create_folder(u.id, Some(top.id), "Child", None)

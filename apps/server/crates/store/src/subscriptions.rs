@@ -568,7 +568,7 @@ mod tests {
     #[sqlx::test(migrator = "crate::MIGRATOR")]
     async fn subscribing_hidden_is_hidden_from_the_start(pool: sqlx::PgPool) {
         let store = Store::from_pool(pool);
-        let a = user(&store, "a@example.com").await;
+        let a = user(&store, "alpha").await;
         let feed = store.upsert_feed("https://x.example/feed").await.unwrap();
         let other = store.upsert_feed("https://y.example/feed").await.unwrap();
         let hidden = store
@@ -588,8 +588,8 @@ mod tests {
     #[sqlx::test(migrator = "crate::MIGRATOR")]
     async fn subscribe_update_unsubscribe(pool: sqlx::PgPool) {
         let store = Store::from_pool(pool);
-        let a = user(&store, "a@example.com").await;
-        let b = user(&store, "b@example.com").await;
+        let a = user(&store, "alpha").await;
+        let b = user(&store, "bravo").await;
         let feed = store.upsert_feed("https://example.com/feed").await.unwrap();
 
         let sa = store
@@ -687,8 +687,8 @@ mod tests {
     #[sqlx::test(migrator = "crate::MIGRATOR")]
     async fn bulk_changes_are_scoped_and_all_or_nothing(pool: sqlx::PgPool) {
         let store = Store::from_pool(pool);
-        let a = user(&store, "a@example.com").await;
-        let b = user(&store, "b@example.com").await;
+        let a = user(&store, "alpha").await;
+        let b = user(&store, "bravo").await;
         let (a1, a2) = two_feeds(&store, a.id).await;
         let theirs = store
             .subscribe(b.id, a1.feed_id, &NewSubscription::default())
@@ -783,8 +783,8 @@ mod tests {
     #[sqlx::test(migrator = "crate::MIGRATOR")]
     async fn refresh_settings_combine_across_subscribers(pool: sqlx::PgPool) {
         let store = Store::from_pool(pool);
-        let a = user(&store, "a@example.com").await;
-        let b = user(&store, "b@example.com").await;
+        let a = user(&store, "alpha").await;
+        let b = user(&store, "bravo").await;
         let feed = store.upsert_feed("https://one.example/feed").await.unwrap();
         let sa = store
             .subscribe(a.id, feed.id, &NewSubscription::default())
@@ -872,7 +872,7 @@ mod tests {
     #[sqlx::test(migrator = "crate::MIGRATOR")]
     async fn shorter_intervals_pull_the_next_check_in(pool: sqlx::PgPool) {
         let store = Store::from_pool(pool);
-        let a = user(&store, "a@example.com").await;
+        let a = user(&store, "alpha").await;
         let (s1, _) = two_feeds(&store, a.id).await;
         let far = Utc::now() + chrono::Duration::days(1);
         store.record_not_modified(s1.feed_id, far).await.unwrap();
@@ -898,8 +898,8 @@ mod tests {
     #[sqlx::test(migrator = "crate::MIGRATOR")]
     async fn full_text_and_refreshable_feeds(pool: sqlx::PgPool) {
         let store = Store::from_pool(pool);
-        let a = user(&store, "a@example.com").await;
-        let b = user(&store, "b@example.com").await;
+        let a = user(&store, "alpha").await;
+        let b = user(&store, "bravo").await;
         let (s1, s2) = two_feeds(&store, a.id).await;
         assert!(!store.feed_wants_full_text(s1.feed_id).await.unwrap());
 
@@ -1000,7 +1000,7 @@ mod tests {
     #[sqlx::test(migrator = "crate::MIGRATOR")]
     async fn stats_count_the_last_thirty_days(pool: sqlx::PgPool) {
         let store = Store::from_pool(pool);
-        let a = user(&store, "a@example.com").await;
+        let a = user(&store, "alpha").await;
         let (s1, s2) = two_feeds(&store, a.id).await;
         let items: Vec<crate::NewEntry> = [1, 2, 40]
             .iter()
@@ -1019,7 +1019,7 @@ mod tests {
         let two = stats.iter().find(|x| x.subscription_id == s2.id).unwrap();
         assert_eq!(two.entries_30d, 0);
         assert!(two.latest_at.is_none());
-        let other = user(&store, "b@example.com").await;
+        let other = user(&store, "bravo").await;
         assert!(store.subscription_stats(other.id).await.unwrap().is_empty());
     }
 }

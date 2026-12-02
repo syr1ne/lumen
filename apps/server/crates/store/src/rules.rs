@@ -307,8 +307,8 @@ mod tests {
     #[sqlx::test(migrator = "crate::MIGRATOR")]
     async fn rule_crud_is_per_user_and_versioned(pool: sqlx::PgPool) {
         let store = Store::from_pool(pool);
-        let a = user(&store, "a@example.com").await.id;
-        let b = user(&store, "b@example.com").await.id;
+        let a = user(&store, "alpha").await.id;
+        let b = user(&store, "bravo").await.id;
 
         let first = store.create_rule(a, &input(" First ")).await.unwrap();
         assert_eq!(first.name, "First");
@@ -355,8 +355,8 @@ mod tests {
     #[sqlx::test(migrator = "crate::MIGRATOR")]
     async fn rule_scope_must_be_the_users(pool: sqlx::PgPool) {
         let store = Store::from_pool(pool);
-        let a = user(&store, "a@example.com").await.id;
-        let b = user(&store, "b@example.com").await.id;
+        let a = user(&store, "alpha").await.id;
+        let b = user(&store, "bravo").await.id;
         let folder = store.create_folder(a, None, "Tech", None).await.unwrap();
         let child = store
             .create_folder(a, Some(folder.id), "Rust", None)

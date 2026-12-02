@@ -281,7 +281,7 @@ mod tests {
         let feed = store.upsert_feed("https://example.com/feed").await.unwrap();
         assert!(store.due_feed_ids(10).await.unwrap().is_empty());
 
-        let u = user(&store, "a@example.com").await;
+        let u = user(&store, "alpha").await;
         store
             .subscribe(u.id, feed.id, &NewSubscription::default())
             .await

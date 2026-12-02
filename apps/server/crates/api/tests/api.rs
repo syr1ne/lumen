@@ -112,8 +112,8 @@ impl Client {
         }
     }
 
-    async fn signup(&self, email: &str, extra: Value) -> Reply {
-        let mut body = json!({ "email": email, "password": "a long password" });
+    async fn signup(&self, username: &str, extra: Value) -> Reply {
+        let mut body = json!({ "username": username, "password": "a long password" });
         body.as_object_mut()
             .unwrap()
             .extend(extra.as_object().unwrap().clone());
@@ -130,7 +130,7 @@ async fn setup_registration_and_invites(pool: sqlx::PgPool) {
     assert_eq!(meta.body["setup_required"], true);
 
     // The first account is the admin and gets a strict session cookie.
-    let admin = c.signup("admin@example.com", json!({})).await;
+    let admin = c.signup("admin", json!({})).await;
     assert_eq!(admin.status, StatusCode::OK, "{:?}", admin.body);
     assert_eq!(admin.body["user"]["is_admin"], true);
     let set_cookie = admin.set_cookie.unwrap();
@@ -141,7 +141,7 @@ async fn setup_registration_and_invites(pool: sqlx::PgPool) {
     // Default registration is invite-only.
     let meta = c.send("GET", "/api/v1/meta", None, None).await;
     assert_eq!(meta.body["registration"], "invite_only");
-    let denied = c.signup("b@example.com", json!({})).await;
+    let denied = c.signup("bravo", json!({})).await;
     assert_eq!(denied.status, StatusCode::FORBIDDEN);
 
     let invite = c
@@ -155,19 +155,13 @@ async fn setup_registration_and_invites(pool: sqlx::PgPool) {
     assert_eq!(invite.status, StatusCode::CREATED);
     let code = invite.body["code"].as_str().unwrap().to_owned();
 
-    let bad = c
-        .signup("b@example.com", json!({"invite_code": "nope"}))
-        .await;
+    let bad = c.signup("bravo", json!({"invite_code": "nope"})).await;
     assert_eq!(bad.status, StatusCode::FORBIDDEN);
     assert_eq!(bad.body["error"], "invalid_invite");
-    let b = c
-        .signup("b@example.com", json!({"invite_code": code}))
-        .await;
+    let b = c.signup("bravo", json!({"invite_code": code})).await;
     assert_eq!(b.status, StatusCode::OK);
     assert_eq!(b.body["user"]["is_admin"], false);
-    let reused = c
-        .signup("c@example.com", json!({"invite_code": code}))
-        .await;
+    let reused = c.signup("charlie", json!({"invite_code": code})).await;
     assert_eq!(reused.status, StatusCode::FORBIDDEN);
 
     // A non-admin can't reach admin routes.
@@ -187,21 +181,21 @@ async fn setup_registration_and_invites(pool: sqlx::PgPool) {
         )
         .await;
     assert_eq!(closed.status, StatusCode::OK);
-    let denied = c.signup("d@example.com", json!({})).await;
+    let denied = c.signup("delta", json!({})).await;
     assert_eq!(denied.status, StatusCode::FORBIDDEN);
 }
 
 #[sqlx::test(migrator = "lumen_store::MIGRATOR")]
 async fn sign_in_devices_and_sessions(pool: sqlx::PgPool) {
     let c = Client::new(pool);
-    c.signup("me@example.com", json!({})).await;
+    c.signup("myself", json!({})).await;
 
     let wrong = c
         .send(
             "POST",
             "/api/v1/auth/login",
             None,
-            Some(json!({"email": "me@example.com", "password": "wrong password"})),
+            Some(json!({"username": "myself", "password": "wrong password"})),
         )
         .await;
     assert_eq!(wrong.status, StatusCode::UNAUTHORIZED);
@@ -210,7 +204,7 @@ async fn sign_in_devices_and_sessions(pool: sqlx::PgPool) {
             "POST",
             "/api/v1/auth/login",
             None,
-            Some(json!({"email": "nobody@example.com", "password": "a long password"})),
+            Some(json!({"username": "nobody", "password": "a long password"})),
         )
         .await;
     assert_eq!(unknown.status, StatusCode::UNAUTHORIZED);
@@ -222,7 +216,7 @@ async fn sign_in_devices_and_sessions(pool: sqlx::PgPool) {
             "POST",
             "/api/v1/auth/login",
             None,
-            Some(json!({"email": "ME@example.com", "password": "a long password", "device_name": "Laptop"})),
+            Some(json!({"username": "MYSELF", "password": "a long password", "device_name": "Laptop"})),
         )
         .await;
     assert_eq!(device.status, StatusCode::OK);
@@ -232,7 +226,7 @@ async fn sign_in_devices_and_sessions(pool: sqlx::PgPool) {
         .send("GET", "/api/v1/auth/session", Some(&token), None)
         .await;
     assert_eq!(me.status, StatusCode::OK);
-    assert_eq!(me.body["user"]["email"], "me@example.com");
+    assert_eq!(me.body["user"]["username"], "myself");
 
     let sessions = c
         .send("GET", "/api/v1/account/sessions", Some(&token), None)
@@ -272,7 +266,7 @@ async fn sign_in_devices_and_sessions(pool: sqlx::PgPool) {
 #[sqlx::test(migrator = "lumen_store::MIGRATOR")]
 async fn csrf_blocks_cross_site_cookie_writes(pool: sqlx::PgPool) {
     let c = Client::new(pool);
-    let cookie = c.signup("me@example.com", json!({})).await.cookie.unwrap();
+    let cookie = c.signup("myself", json!({})).await.cookie.unwrap();
     let body = json!({"name": "News"});
 
     let cross = c
@@ -302,7 +296,7 @@ async fn csrf_blocks_cross_site_cookie_writes(pool: sqlx::PgPool) {
             "POST",
             "/api/v1/auth/login",
             None,
-            Some(json!({"email": "me@example.com", "password": "a long password"})),
+            Some(json!({"username": "myself", "password": "a long password"})),
             Some("cross-site"),
         )
         .await;
@@ -356,7 +350,7 @@ async fn walk_titles(c: &Client, me: &str, path: &str) -> Vec<String> {
 #[sqlx::test(migrator = "lumen_store::MIGRATOR")]
 async fn order_history_and_mark_read_bounds(pool: sqlx::PgPool) {
     let c = Client::new(pool);
-    let me = c.signup("me@example.com", json!({})).await.cookie.unwrap();
+    let me = c.signup("myself", json!({})).await.cookie.unwrap();
     let sub = c
         .send(
             "POST",
@@ -453,7 +447,7 @@ async fn order_history_and_mark_read_bounds(pool: sqlx::PgPool) {
 #[sqlx::test(migrator = "lumen_store::MIGRATOR")]
 async fn library_and_entries(pool: sqlx::PgPool) {
     let c = Client::new(pool);
-    let me = c.signup("me@example.com", json!({})).await.cookie.unwrap();
+    let me = c.signup("myself", json!({})).await.cookie.unwrap();
 
     let folder = c
         .send(
@@ -574,11 +568,7 @@ async fn library_and_entries(pool: sqlx::PgPool) {
         )
         .await;
     assert_eq!(invite_less.status, StatusCode::OK);
-    let other = c
-        .signup("other@example.com", json!({}))
-        .await
-        .cookie
-        .unwrap();
+    let other = c.signup("other", json!({})).await.cookie.unwrap();
     let hidden = c
         .send(
             "GET",
@@ -628,7 +618,7 @@ fn enc(value: &str) -> String {
 #[sqlx::test(migrator = "lumen_store::MIGRATOR")]
 async fn lists_carry_post_content_only_when_asked(pool: sqlx::PgPool) {
     let c = Client::new(pool);
-    let me = c.signup("me@example.com", json!({})).await.cookie.unwrap();
+    let me = c.signup("myself", json!({})).await.cookie.unwrap();
     let sub = c
         .send(
             "POST",
@@ -665,7 +655,7 @@ async fn lists_carry_post_content_only_when_asked(pool: sqlx::PgPool) {
 #[sqlx::test(migrator = "lumen_store::MIGRATOR")]
 async fn entry_search(pool: sqlx::PgPool) {
     let c = Client::new(pool);
-    let me = c.signup("me@example.com", json!({})).await.cookie.unwrap();
+    let me = c.signup("myself", json!({})).await.cookie.unwrap();
     let mut feeds = Vec::new();
     for url in ["https://a.example/feed", "https://b.example/feed"] {
         let sub = c
@@ -793,11 +783,7 @@ async fn entry_search(pool: sqlx::PgPool) {
         )
         .await;
     assert_eq!(open.status, StatusCode::OK);
-    let other = c
-        .signup("other@example.com", json!({}))
-        .await
-        .cookie
-        .unwrap();
+    let other = c.signup("other", json!({})).await.cookie.unwrap();
     let theirs = c
         .send("GET", "/api/v1/entries?q=rust", Some(&other), None)
         .await;
@@ -808,7 +794,7 @@ async fn entry_search(pool: sqlx::PgPool) {
 #[sqlx::test(migrator = "lumen_store::MIGRATOR")]
 async fn feed_cap_applies(pool: sqlx::PgPool) {
     let c = Client::new(pool);
-    let me = c.signup("me@example.com", json!({})).await.cookie.unwrap();
+    let me = c.signup("myself", json!({})).await.cookie.unwrap();
     c.send(
         "PUT",
         "/api/v1/admin/settings",
@@ -839,7 +825,7 @@ async fn feed_cap_applies(pool: sqlx::PgPool) {
 #[sqlx::test(migrator = "lumen_store::MIGRATOR")]
 async fn opml_round_trip(pool: sqlx::PgPool) {
     let c = Client::new(pool);
-    let me = c.signup("me@example.com", json!({})).await.cookie.unwrap();
+    let me = c.signup("myself", json!({})).await.cookie.unwrap();
     let opml = r#"<?xml version="1.0"?>
 <opml version="2.0" xmlns:lumen="https://lumen.app/opml"><head><title>x</title></head><body>
   <outline text="Tech">
@@ -933,11 +919,7 @@ async fn opml_round_trip(pool: sqlx::PgPool) {
 #[sqlx::test(migrator = "lumen_store::MIGRATOR")]
 async fn rsshub_routes_need_an_instance(pool: sqlx::PgPool) {
     let off = Client::new(pool.clone());
-    let me = off
-        .signup("me@example.com", json!({}))
-        .await
-        .cookie
-        .unwrap();
+    let me = off.signup("myself", json!({})).await.cookie.unwrap();
     let r = off
         .send(
             "POST",
@@ -978,7 +960,7 @@ async fn discovery_goes_through_the_ssrf_guard(pool: sqlx::PgPool) {
     use wiremock::{Mock, MockServer, ResponseTemplate, matchers::path};
 
     let c = Client::new(pool);
-    let me = c.signup("me@example.com", json!({})).await.cookie.unwrap();
+    let me = c.signup("myself", json!({})).await.cookie.unwrap();
     let server = MockServer::start().await;
     Mock::given(path("/"))
         .respond_with(ResponseTemplate::new(200).insert_header("content-type", "text/html").set_body_string(
@@ -1028,7 +1010,7 @@ async fn discovery_goes_through_the_ssrf_guard(pool: sqlx::PgPool) {
 #[sqlx::test(migrator = "lumen_store::MIGRATOR")]
 async fn errors_are_json_and_answers_carry_safe_headers(pool: sqlx::PgPool) {
     let c = Client::new(pool);
-    let me = c.signup("me@example.com", json!({})).await.cookie.unwrap();
+    let me = c.signup("myself", json!({})).await.cookie.unwrap();
 
     let raw = |method: &str, path: &str, auth: bool, ctype: Option<&str>, body: Vec<u8>| {
         let mut req = Request::builder()
@@ -1168,7 +1150,7 @@ async fn errors_are_json_and_answers_carry_safe_headers(pool: sqlx::PgPool) {
 async fn typed_names_lose_control_characters(pool: sqlx::PgPool) {
     let c = Client::new(pool);
     let r = c
-        .signup("me@example.com", json!({"name": " Ann\u{7}\u{1b}[31m \n"}))
+        .signup("myself", json!({"name": " Ann\u{7}\u{1b}[31m \n"}))
         .await;
     assert_eq!(r.body["user"]["name"], "Ann[31m");
     let me = r.cookie.unwrap();
@@ -1187,10 +1169,8 @@ async fn typed_names_lose_control_characters(pool: sqlx::PgPool) {
             "POST",
             "/api/v1/auth/login",
             None,
-            Some(
-                json!({"email": "me@example.com", "password": "a long password",
-                        "device_name": "Lap\u{8}top\u{85}"}),
-            ),
+            Some(json!({"username": "myself", "password": "a long password",
+                        "device_name": "Lap\u{8}top\u{85}"})),
         )
         .await;
     assert_eq!(r.status, StatusCode::OK);
@@ -1214,7 +1194,7 @@ async fn typed_names_lose_control_characters(pool: sqlx::PgPool) {
 #[sqlx::test(migrator = "lumen_store::MIGRATOR")]
 async fn opml_import_honours_the_cap_and_export_leaves_out_pages(pool: sqlx::PgPool) {
     let c = Client::new(pool);
-    let me = c.signup("me@example.com", json!({})).await.cookie.unwrap();
+    let me = c.signup("myself", json!({})).await.cookie.unwrap();
     c.send(
         "PUT",
         "/api/v1/admin/settings",
@@ -1258,13 +1238,7 @@ async fn opml_import_honours_the_cap_and_export_leaves_out_pages(pool: sqlx::PgP
         Some(json!({"max_feeds_per_user": 0})),
     )
     .await;
-    let user = c
-        .store
-        .user_by_email("me@example.com")
-        .await
-        .unwrap()
-        .unwrap()
-        .0;
+    let user = c.store.user_by_username("myself").await.unwrap().unwrap().0;
     let feed = c
         .store
         .upsert_scrape_feed(

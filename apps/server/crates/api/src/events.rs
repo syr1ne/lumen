@@ -219,7 +219,7 @@ mod tests {
         let store = Store::from_pool(pool);
         let user = store
             .create_user(lumen_store::NewUser {
-                email: "me@example.com".into(),
+                username: "myself".into(),
                 name: String::new(),
                 password_hash: "x".into(),
                 invite_code_hash: None,

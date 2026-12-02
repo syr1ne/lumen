@@ -66,8 +66,8 @@ mod tests {
     #[sqlx::test(migrator = "crate::MIGRATOR")]
     async fn only_the_users_saved_entries(pool: sqlx::PgPool) {
         let store = Store::from_pool(pool);
-        let a = user(&store, "a@example.com").await;
-        let b = user(&store, "b@example.com").await;
+        let a = user(&store, "alpha").await;
+        let b = user(&store, "bravo").await;
         let feed = store.upsert_feed("https://example.com/feed").await.unwrap();
         for u in [a.id, b.id] {
             store

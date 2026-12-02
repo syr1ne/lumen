@@ -18,7 +18,7 @@ interface SettingsSection {
 export const SETTINGS_SECTIONS: SettingsSection[] = [
   // Account
   { tab: "account", title: "settings.profile", keys: ["auth.name"] },
-  { tab: "account", title: "account.email", keys: ["account.new_email", "account.change_email"] },
+  { tab: "account", title: "account.username", keys: ["account.new_username", "account.change_username"] },
   {
     tab: "account",
     title: "settings.change_password",

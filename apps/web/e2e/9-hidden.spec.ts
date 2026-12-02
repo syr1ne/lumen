@@ -8,7 +8,7 @@ import { FEED_PORT } from "./global-setup";
 // locked for the specs after it.
 test.describe.configure({ mode: "serial" });
 
-const EMAIL = "admin@example.com";
+const USERNAME = "admin";
 const PASSWORD = "correct horse battery";
 const SEPARATE = "hidden things only";
 const BASE = `http://127.0.0.1:${FEED_PORT}`;
@@ -25,7 +25,7 @@ interface Sub {
 async function signIn(page: Page) {
   const meta = await (await page.request.get("/api/v1/meta")).json();
   const path = meta.setup_required ? "/api/v1/auth/signup" : "/api/v1/auth/login";
-  await page.request.post(path, { data: { email: EMAIL, password: PASSWORD } });
+  await page.request.post(path, { data: { username: USERNAME, password: PASSWORD } });
 }
 
 async function subs(page: Page, includeHidden = false): Promise<Sub[]> {

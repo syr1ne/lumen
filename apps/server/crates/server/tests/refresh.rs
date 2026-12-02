@@ -52,7 +52,7 @@ async fn setup(pool: sqlx::PgPool) -> Setup {
     let store = Store::from_pool(pool);
     let user = store
         .create_user(NewUser {
-            email: "me@example.com".into(),
+            username: "myself".into(),
             name: String::new(),
             password_hash: "x".into(),
             invite_code_hash: None,
@@ -422,7 +422,7 @@ async fn rules_act_for_their_owner_only(pool: sqlx::PgPool) {
     let other = s
         .store
         .create_user(NewUser {
-            email: "other@example.com".into(),
+            username: "other".into(),
             name: String::new(),
             password_hash: "x".into(),
             invite_code_hash: None,

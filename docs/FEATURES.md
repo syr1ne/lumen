@@ -14,7 +14,7 @@ phase).
 | Devices named from the user agent ("Chrome on macOS"), created and last used | ✅ | ✅ | |
 | API tokens for scripts (named, shown once, revocable; password re-auth) | ✅ | ✅ | |
 | Password change (signs out other sessions) | ✅ | ✅ | |
-| Change sign-in email, delete own account (password re-auth; not the last admin) | ✅ | ✅ | |
+| Change username, delete own account (password re-auth; not the last admin) | ✅ | ✅ | |
 | Admin: list (search, counts), disable, promote, delete, reset password (shown once) | ✅ | ✅ | |
 | Admin: refresh bounds, RSSHub and fallbacks, user agent, timeout, retention, image cache (live; environment gives defaults) | ✅ | ✅ | |
 | Admin: registration mode, feed cap, invites | ✅ | ✅ | |

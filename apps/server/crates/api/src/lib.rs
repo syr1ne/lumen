@@ -184,7 +184,7 @@ pub fn router(state: AppState) -> Router {
         .route("/account/password", post(account::change_password))
         .route("/account/sessions", get(account::sessions))
         .route("/account/sessions/{id}", delete(account::revoke_session))
-        .route("/account/email", post(account::change_email))
+        .route("/account/username", post(account::change_username))
         .route("/account/delete", post(account::delete_account))
         .route("/account/tokens", post(account::create_token))
         .route("/account/export", get(export::export))
@@ -356,7 +356,7 @@ async fn api_headers(
         meta::meta, meta::health,
         account::signup, account::login, account::logout, account::session,
         account::update_profile, account::change_password, account::sessions,
-        account::revoke_session, account::change_email, account::delete_account,
+        account::revoke_session, account::change_username, account::delete_account,
         account::create_token, export::export,
         hidden::hidden_status, hidden::unlock_hidden, hidden::lock_hidden,
         hidden::set_hidden_password,

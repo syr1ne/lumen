@@ -235,8 +235,8 @@ mod tests {
     #[sqlx::test(migrator = "crate::MIGRATOR")]
     async fn subscriptions_are_scoped_and_follow_their_session(pool: sqlx::PgPool) {
         let store = Store::from_pool(pool);
-        let a = user(&store, "a@example.com").await;
-        let b = user(&store, "b@example.com").await;
+        let a = user(&store, "alpha").await;
+        let b = user(&store, "bravo").await;
         let sa = session(&store, a.id, b"a1").await;
         let sa2 = session(&store, a.id, b"a2").await;
         let sb = session(&store, b.id, b"b1").await;
@@ -300,7 +300,7 @@ mod tests {
     #[sqlx::test(migrator = "crate::MIGRATOR")]
     async fn results_and_expired_subscriptions(pool: sqlx::PgPool) {
         let store = Store::from_pool(pool);
-        let a = user(&store, "a@example.com").await;
+        let a = user(&store, "alpha").await;
         let s = session(&store, a.id, b"a").await;
         let id = store
             .upsert_push_subscription(a.id, s, &sub("https://push.example/x"))

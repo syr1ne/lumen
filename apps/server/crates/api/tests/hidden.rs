@@ -80,14 +80,14 @@ impl Client {
         self.send("GET", path, auth, None).await
     }
 
-    async fn signup(&self, email: &str) -> String {
+    async fn signup(&self, username: &str) -> String {
         let req = Request::builder()
             .method("POST")
             .uri("/api/v1/auth/signup")
             .header("sec-fetch-site", "same-origin")
             .header(header::CONTENT_TYPE, "application/json")
             .body(Body::from(
-                json!({ "email": email, "password": PASSWORD }).to_string(),
+                json!({ "username": username, "password": PASSWORD }).to_string(),
             ))
             .unwrap();
         let resp = self.app.clone().oneshot(req).await.unwrap();
@@ -95,14 +95,14 @@ impl Client {
         cookie(resp.headers())
     }
 
-    async fn login(&self, email: &str) -> String {
+    async fn login(&self, username: &str) -> String {
         let req = Request::builder()
             .method("POST")
             .uri("/api/v1/auth/login")
             .header("sec-fetch-site", "same-origin")
             .header(header::CONTENT_TYPE, "application/json")
             .body(Body::from(
-                json!({ "email": email, "password": PASSWORD }).to_string(),
+                json!({ "username": username, "password": PASSWORD }).to_string(),
             ))
             .unwrap();
         let resp = self.app.clone().oneshot(req).await.unwrap();
@@ -174,7 +174,7 @@ fn sorted(mut v: Vec<i64>) -> Vec<i64> {
 #[sqlx::test(migrator = "lumen_store::MIGRATOR")]
 async fn unlock_lock_and_idle_expiry(pool: sqlx::PgPool) {
     let c = Client::new(pool);
-    let me = c.signup("me@example.com").await;
+    let me = c.signup("myself").await;
     let r = c.get("/api/v1/account/hidden", &me).await;
     assert_eq!(r.body["unlocked"], false);
     assert_eq!(r.body["separate_password"], false);
@@ -202,7 +202,7 @@ async fn unlock_lock_and_idle_expiry(pool: sqlx::PgPool) {
     assert_eq!(r.headers["cache-control"], "no-store");
 
     // Only this session: another sign-in of the same account is locked.
-    let other_session = c.login("me@example.com").await;
+    let other_session = c.login("myself").await;
     let r = c
         .get("/api/v1/library?include_hidden=true", &other_session)
         .await;
@@ -248,7 +248,7 @@ async fn unlock_lock_and_idle_expiry(pool: sqlx::PgPool) {
     // Signing out ends it with the session.
     c.unlock(&me, PASSWORD).await;
     c.send("POST", "/api/v1/auth/logout", &me, None).await;
-    let fresh = c.login("me@example.com").await;
+    let fresh = c.login("myself").await;
     assert_eq!(
         c.get("/api/v1/account/hidden", &fresh).await.body["unlocked"],
         false
@@ -258,7 +258,7 @@ async fn unlock_lock_and_idle_expiry(pool: sqlx::PgPool) {
 #[sqlx::test(migrator = "lumen_store::MIGRATOR")]
 async fn unlock_attempts_are_rate_limited(pool: sqlx::PgPool) {
     let c = Client::new(pool);
-    let me = c.signup("me@example.com").await;
+    let me = c.signup("myself").await;
     for _ in 0..5 {
         assert_eq!(
             c.unlock(&me, "wrong guess").await.status,
@@ -275,8 +275,8 @@ async fn unlock_attempts_are_rate_limited(pool: sqlx::PgPool) {
 #[sqlx::test(migrator = "lumen_store::MIGRATOR")]
 async fn separate_password_set_change_remove(pool: sqlx::PgPool) {
     let c = Client::new(pool);
-    let me = c.signup("me@example.com").await;
-    let other_session = c.login("me@example.com").await;
+    let me = c.signup("myself").await;
+    let other_session = c.login("myself").await;
     let set = |current: &str, new: Option<&str>| json!({ "current": current, "new": new });
 
     // Setting one needs the current password (the account's) and a long
@@ -370,7 +370,7 @@ async fn separate_password_set_change_remove(pool: sqlx::PgPool) {
 #[sqlx::test(migrator = "lumen_store::MIGRATOR")]
 async fn hidden_feeds_are_left_out_of_every_answer_while_locked(pool: sqlx::PgPool) {
     let c = Client::new(pool);
-    let me = c.signup("me@example.com").await;
+    let me = c.signup("myself").await;
     let shown = c
         .follow(&me, json!({"url": "https://shown.example/feed"}))
         .await;
@@ -669,7 +669,7 @@ async fn hidden_feeds_are_left_out_of_every_answer_while_locked(pool: sqlx::PgPo
 #[sqlx::test(migrator = "lumen_store::MIGRATOR")]
 async fn folders_hold_one_category(pool: sqlx::PgPool) {
     let c = Client::new(pool);
-    let me = c.signup("me@example.com").await;
+    let me = c.signup("myself").await;
     let r = c
         .send(
             "POST",
@@ -749,7 +749,7 @@ async fn folders_hold_one_category(pool: sqlx::PgPool) {
 #[sqlx::test(migrator = "lumen_store::MIGRATOR")]
 async fn locked_sessions_cant_reach_hidden_entries_by_id(pool: sqlx::PgPool) {
     let c = Client::new(pool);
-    let me = c.signup("me@example.com").await;
+    let me = c.signup("myself").await;
     let shown = c
         .follow(&me, json!({"url": "https://shown.example/feed"}))
         .await;

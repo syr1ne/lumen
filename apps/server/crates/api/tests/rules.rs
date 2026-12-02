@@ -76,14 +76,14 @@ impl Client {
     }
 
     /// Signs up; the first account opens registration so others can join.
-    async fn signup(&self, email: &str) -> String {
+    async fn signup(&self, username: &str) -> String {
         let req = Request::builder()
             .method("POST")
             .uri("/api/v1/auth/signup")
             .header("sec-fetch-site", "same-origin")
             .header(header::CONTENT_TYPE, "application/json")
             .body(Body::from(
-                json!({"email": email, "password": "a long password"}).to_string(),
+                json!({"username": username, "password": "a long password"}).to_string(),
             ))
             .unwrap();
         let resp = self.app.clone().oneshot(req).await.unwrap();
@@ -153,8 +153,8 @@ fn titles(page: &Value) -> Vec<String> {
 #[sqlx::test(migrator = "lumen_store::MIGRATOR")]
 async fn rule_crud_validation_and_ownership(pool: sqlx::PgPool) {
     let c = Client::new(pool);
-    let me = c.signup("me@example.com").await;
-    let other = c.signup("other@example.com").await;
+    let me = c.signup("myself").await;
+    let other = c.signup("other").await;
     let folder = c
         .post("/api/v1/folders", &me, json!({"name": "Tech"}))
         .await
@@ -300,8 +300,8 @@ async fn rule_crud_validation_and_ownership(pool: sqlx::PgPool) {
 #[sqlx::test(migrator = "lumen_store::MIGRATOR")]
 async fn rewrites_preview_run_and_hide(pool: sqlx::PgPool) {
     let c = Client::new(pool);
-    let me = c.signup("me@example.com").await;
-    let other = c.signup("other@example.com").await;
+    let me = c.signup("myself").await;
+    let other = c.signup("other").await;
     let feed = c.subscribe(&me, "example.com/feed.xml", None).await;
     assert_eq!(
         c.subscribe(&other, "example.com/feed.xml", None).await,
@@ -439,8 +439,8 @@ async fn rewrites_preview_run_and_hide(pool: sqlx::PgPool) {
 #[sqlx::test(migrator = "lumen_store::MIGRATOR")]
 async fn preview_counts_recent_entries_within_bounds(pool: sqlx::PgPool) {
     let c = Client::new(pool);
-    let me = c.signup("me@example.com").await;
-    let other = c.signup("other@example.com").await;
+    let me = c.signup("myself").await;
+    let other = c.signup("other").await;
     let folder = c
         .post("/api/v1/folders", &me, json!({"name": "Tech"}))
         .await
@@ -540,8 +540,8 @@ async fn preview_counts_recent_entries_within_bounds(pool: sqlx::PgPool) {
 #[sqlx::test(migrator = "lumen_store::MIGRATOR")]
 async fn import_and_export_rules(pool: sqlx::PgPool) {
     let c = Client::new(pool);
-    let me = c.signup("me@example.com").await;
-    let other = c.signup("other@example.com").await;
+    let me = c.signup("myself").await;
+    let other = c.signup("other").await;
     let folder = c
         .post("/api/v1/folders", &me, json!({"name": "Tech"}))
         .await
@@ -681,8 +681,8 @@ async fn import_and_export_rules(pool: sqlx::PgPool) {
 #[sqlx::test(migrator = "lumen_store::MIGRATOR")]
 async fn rules_choose_how_the_reader_opens_an_entry(pool: sqlx::PgPool) {
     let c = Client::new(pool);
-    let me = c.signup("me@example.com").await;
-    let other = c.signup("other@example.com").await;
+    let me = c.signup("myself").await;
+    let other = c.signup("other").await;
     let feed = c.subscribe(&me, "example.com/feed.xml", None).await;
     c.subscribe(&other, "example.com/feed.xml", None).await;
     let now = chrono::Utc::now();

@@ -42,26 +42,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/v1/account/email": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * Change your sign-in email.
-         * @description Needs the current password. Other sessions stay signed in.
-         */
-        post: operations["change_email"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/api/v1/account/export": {
         parameters: {
             query?: never;
@@ -263,6 +243,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/account/username": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Change your sign-in username.
+         * @description Needs the current password. Other sessions stay signed in.
+         */
+        post: operations["change_username"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/admin/image-cache/clear": {
         parameters: {
             query?: never;
@@ -421,7 +421,13 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Sign in with email and password. */
+        /**
+         * Sign in with username and password.
+         * @description Failed guesses are limited per address and per username. The
+         *     per-username limit doesn't apply to browsers and apps that have signed
+         *     in to the account before (a known-device cookie, or `device_key` for
+         *     apps), so strangers guessing can't lock the owner out.
+         */
         post: operations["login"];
         delete?: never;
         options?: never;
@@ -1681,11 +1687,6 @@ export interface components {
             /** @description A web page, feed URL, site name or `rsshub://` route. */
             input: string;
         };
-        EmailChange: {
-            email: string;
-            /** @description The current password, to confirm it's you. */
-            password: string;
-        };
         /** @description A full entry for the reader. */
         Entry: components["schemas"]["EntrySummary"] & {
             attachments: Record<string, never>[];
@@ -1828,8 +1829,8 @@ export interface components {
         ExportAccount: {
             /** Format: date-time */
             created_at: string;
-            email: string;
             name: string;
+            username: string;
         };
         FeedCandidate: {
             title?: string | null;
@@ -3065,12 +3066,18 @@ export interface components {
         };
         SignIn: {
             /**
+             * @description Apps: the `device_key` an earlier sign-in to this account gave. A
+             *     known device isn't stopped by the lock that strangers' failed
+             *     guesses put on the account. Browsers hold theirs in a cookie.
+             */
+            device_key?: string | null;
+            /**
              * @description Set by the desktop and mobile apps: answer with a device token named
              *     this instead of setting a cookie.
              */
             device_name?: string | null;
-            email: string;
             password: string;
+            username: string;
         };
         SignUp: {
             /**
@@ -3078,13 +3085,18 @@ export interface components {
              *     this instead of setting a cookie.
              */
             device_name?: string | null;
-            email: string;
             /** @description Required when registration is invite-only. */
             invite_code?: string | null;
             name?: string;
             password: string;
+            username: string;
         };
         SignedIn: {
+            /**
+             * @description Apps: this device's key for this account, to send with later
+             *     sign-ins (`SignIn::device_key`). Browsers get a cookie instead.
+             */
+            device_key?: string | null;
             /**
              * @description The bearer token, only for device sign-ins. Shown once; the server
              *     keeps only its hash.
@@ -3279,13 +3291,13 @@ export interface components {
             /** Format: date-time */
             created_at: string;
             disabled: boolean;
-            email: string;
             /** Format: int64 */
             id: number;
             is_admin: boolean;
             /** Format: date-time */
             last_login_at?: string | null;
             name: string;
+            username: string;
         };
         /** @description Every account, counted (the user list's header). */
         UserCounts: {
@@ -3299,6 +3311,11 @@ export interface components {
         UserPatch: {
             disabled?: boolean | null;
             is_admin?: boolean | null;
+        };
+        UsernameChange: {
+            /** @description The current password, to confirm it's you. */
+            password: string;
+            username: string;
         };
     };
     responses: never;
@@ -3361,62 +3378,6 @@ export interface operations {
                 };
             };
             /** @description The last admin can't delete their account */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorBody"];
-                };
-            };
-            429: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorBody"];
-                };
-            };
-        };
-    };
-    change_email: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["EmailChange"];
-            };
-        };
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["User"];
-                };
-            };
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorBody"];
-                };
-            };
-            /** @description Another account has this email */
-            409: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorBody"];
-                };
-            };
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -3797,6 +3758,62 @@ export interface operations {
             };
         };
     };
+    change_username: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UsernameChange"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["User"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Another account has this username */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
     clear_image_cache: {
         parameters: {
             query?: never;
@@ -4012,7 +4029,7 @@ export interface operations {
     list_users: {
         parameters: {
             query?: {
-                /** @description Part of an email or name (case-insensitive). */
+                /** @description Part of a username or name (case-insensitive). */
                 q?: string;
             };
             header?: never;
@@ -4260,7 +4277,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorBody"];
                 };
             };
-            /** @description The email is taken */
+            /** @description The username is taken */
             409: {
                 headers: {
                     [name: string]: unknown;

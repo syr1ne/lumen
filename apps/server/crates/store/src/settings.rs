@@ -90,7 +90,7 @@ mod tests {
             Some("closed".to_owned())
         );
 
-        let u = user(&store, "a@example.com").await;
+        let u = user(&store, "alpha").await;
         store
             .set_user_setting(u.id, "theme", &"dark")
             .await

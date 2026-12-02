@@ -1,4 +1,4 @@
-//! Accounts (email, deletion, API tokens, export) and administration (users,
+//! Accounts (username, deletion, API tokens, export) and administration (users,
 //! fetch settings, image cache) against a real Postgres database
 //! (`DATABASE_URL`; each test gets its own database).
 
@@ -97,12 +97,12 @@ impl Client {
         }
     }
 
-    async fn login(&self, email: &str, password: &str) -> Reply {
+    async fn login(&self, username: &str, password: &str) -> Reply {
         self.send(
             "POST",
             "/api/v1/auth/login",
             None,
-            Some(json!({ "email": email, "password": password })),
+            Some(json!({ "username": username, "password": password })),
         )
         .await
     }
@@ -115,7 +115,7 @@ impl Client {
                 "POST",
                 "/api/v1/auth/signup",
                 None,
-                Some(json!({ "email": "admin@example.com", "password": PASSWORD })),
+                Some(json!({ "username": "admin", "password": PASSWORD })),
             )
             .await;
         assert_eq!(r.status, StatusCode::OK, "{:?}", r.body);
@@ -132,13 +132,13 @@ impl Client {
         (cookie, r.body["user"]["id"].as_i64().unwrap())
     }
 
-    async fn user(&self, email: &str) -> (String, i64) {
+    async fn user(&self, username: &str) -> (String, i64) {
         let r = self
             .send(
                 "POST",
                 "/api/v1/auth/signup",
                 None,
-                Some(json!({ "email": email, "password": PASSWORD })),
+                Some(json!({ "username": username, "password": PASSWORD })),
             )
             .await;
         assert_eq!(r.status, StatusCode::OK, "{:?}", r.body);
@@ -150,7 +150,7 @@ impl Client {
 async fn admin_routes_need_an_admin(pool: sqlx::PgPool) {
     let c = Client::new(pool);
     let (admin, _) = c.admin().await;
-    let (alice, alice_id) = c.user("alice@example.com").await;
+    let (alice, alice_id) = c.user("alice").await;
     for (method, path, body) in [
         ("GET", "/api/v1/admin/users".to_owned(), None),
         ("GET", "/api/v1/admin/settings/fetch".to_owned(), None),
@@ -189,8 +189,8 @@ async fn admin_routes_need_an_admin(pool: sqlx::PgPool) {
 async fn admin_manages_users(pool: sqlx::PgPool) {
     let c = Client::new(pool);
     let (admin, admin_id) = c.admin().await;
-    let (alice, alice_id) = c.user("alice@example.com").await;
-    let (_bob, bob_id) = c.user("bob@example.com").await;
+    let (alice, alice_id) = c.user("alice").await;
+    let (_bob, bob_id) = c.user("bob").await;
 
     // List, search and counts.
     let r = c
@@ -274,7 +274,7 @@ async fn admin_manages_users(pool: sqlx::PgPool) {
         .await;
     assert_eq!(r.status, StatusCode::UNAUTHORIZED);
     assert_eq!(
-        c.login("alice@example.com", PASSWORD).await.status,
+        c.login("alice", PASSWORD).await.status,
         StatusCode::UNAUTHORIZED
     );
     c.send(
@@ -284,7 +284,7 @@ async fn admin_manages_users(pool: sqlx::PgPool) {
         Some(json!({ "disabled": false })),
     )
     .await;
-    let back = c.login("alice@example.com", PASSWORD).await;
+    let back = c.login("alice", PASSWORD).await;
     assert_eq!(back.status, StatusCode::OK);
     let alice = back.cookie.unwrap();
 
@@ -307,13 +307,10 @@ async fn admin_manages_users(pool: sqlx::PgPool) {
         StatusCode::UNAUTHORIZED
     );
     assert_eq!(
-        c.login("alice@example.com", PASSWORD).await.status,
+        c.login("alice", PASSWORD).await.status,
         StatusCode::UNAUTHORIZED
     );
-    assert_eq!(
-        c.login("alice@example.com", &new).await.status,
-        StatusCode::OK
-    );
+    assert_eq!(c.login("alice", &new).await.status, StatusCode::OK);
     // Admin's own session survives the admin's own changes.
     assert_eq!(
         c.send("GET", "/api/v1/auth/session", Some(&admin), None)
@@ -354,55 +351,53 @@ async fn admin_manages_users(pool: sqlx::PgPool) {
 }
 
 #[sqlx::test(migrator = "lumen_store::MIGRATOR")]
-async fn change_email(pool: sqlx::PgPool) {
+async fn change_username(pool: sqlx::PgPool) {
     let c = Client::new(pool);
     let (_admin, _) = c.admin().await;
-    let (alice, _) = c.user("alice@example.com").await;
-    let change = |email: &str, password: &str| json!({ "email": email, "password": password });
+    let (alice, _) = c.user("alice").await;
+    let change =
+        |username: &str, password: &str| json!({ "username": username, "password": password });
     let r = c
         .send(
             "POST",
-            "/api/v1/account/email",
+            "/api/v1/account/username",
             Some(&alice),
-            Some(change("new@example.com", "wrong password")),
+            Some(change("newname", "wrong password")),
         )
         .await;
     assert_eq!(r.status, StatusCode::UNAUTHORIZED);
     let r = c
         .send(
             "POST",
-            "/api/v1/account/email",
+            "/api/v1/account/username",
             Some(&alice),
-            Some(change("ADMIN@example.com", PASSWORD)),
+            Some(change("ADMIN", PASSWORD)),
         )
         .await;
     assert_eq!(r.status, StatusCode::CONFLICT);
-    assert_eq!(r.body["error"], "email_taken");
+    assert_eq!(r.body["error"], "username_taken");
     let r = c
         .send(
             "POST",
-            "/api/v1/account/email",
+            "/api/v1/account/username",
             Some(&alice),
-            Some(change("not an email", PASSWORD)),
+            Some(change("not a username", PASSWORD)),
         )
         .await;
     assert_eq!(r.status, StatusCode::UNPROCESSABLE_ENTITY);
     let r = c
         .send(
             "POST",
-            "/api/v1/account/email",
+            "/api/v1/account/username",
             Some(&alice),
-            Some(change(" new@example.com ", PASSWORD)),
+            Some(change(" newname ", PASSWORD)),
         )
         .await;
     assert_eq!(r.status, StatusCode::OK, "{:?}", r.body);
-    assert_eq!(r.body["email"], "new@example.com");
+    assert_eq!(r.body["username"], "newname");
+    assert_eq!(c.login("NewName", PASSWORD).await.status, StatusCode::OK);
     assert_eq!(
-        c.login("new@example.com", PASSWORD).await.status,
-        StatusCode::OK
-    );
-    assert_eq!(
-        c.login("alice@example.com", PASSWORD).await.status,
+        c.login("alice", PASSWORD).await.status,
         StatusCode::UNAUTHORIZED
     );
     // The session that made the change still works.
@@ -418,7 +413,7 @@ async fn change_email(pool: sqlx::PgPool) {
 async fn delete_own_account(pool: sqlx::PgPool) {
     let c = Client::new(pool);
     let (admin, admin_id) = c.admin().await;
-    let (alice, alice_id) = c.user("alice@example.com").await;
+    let (alice, alice_id) = c.user("alice").await;
     let delete = |password: &str| json!({ "password": password });
 
     // The only admin can't leave.
@@ -475,12 +470,12 @@ async fn delete_own_account(pool: sqlx::PgPool) {
     );
     assert!(c.store.subscriptions(alice_id).await.unwrap().is_empty());
     assert_eq!(
-        c.login("alice@example.com", PASSWORD).await.status,
+        c.login("alice", PASSWORD).await.status,
         StatusCode::UNAUTHORIZED
     );
 
     // With a second admin, the first may go.
-    let (_, bob_id) = c.user("bob@example.com").await;
+    let (_, bob_id) = c.user("bob").await;
     c.send(
         "PATCH",
         &format!("/api/v1/admin/users/{bob_id}"),
@@ -504,7 +499,7 @@ async fn delete_own_account(pool: sqlx::PgPool) {
 async fn api_tokens(pool: sqlx::PgPool) {
     let c = Client::new(pool);
     let (admin, _) = c.admin().await;
-    let (alice, _) = c.user("alice@example.com").await;
+    let (alice, _) = c.user("alice").await;
     let new = |name: &str, password: &str| json!({ "name": name, "password": password });
     let r = c
         .send(
@@ -544,7 +539,7 @@ async fn api_tokens(pool: sqlx::PgPool) {
         .send("GET", "/api/v1/auth/session", Some(&token), None)
         .await;
     assert_eq!(me.status, StatusCode::OK);
-    assert_eq!(me.body["user"]["email"], "alice@example.com");
+    assert_eq!(me.body["user"]["username"], "alice");
     let list = c
         .send("GET", "/api/v1/account/sessions", Some(&alice), None)
         .await;
@@ -592,7 +587,7 @@ async fn api_tokens(pool: sqlx::PgPool) {
 async fn export_is_scoped_and_limited(pool: sqlx::PgPool) {
     let c = Client::new(pool);
     let (admin, admin_id) = c.admin().await;
-    let (alice, alice_id) = c.user("alice@example.com").await;
+    let (alice, alice_id) = c.user("alice").await;
     let feed = c
         .store
         .upsert_feed("https://example.com/feed")
@@ -658,7 +653,7 @@ async fn export_is_scoped_and_limited(pool: sqlx::PgPool) {
     let b = &r.body;
     assert_eq!(b["format"], "lumen-export");
     assert_eq!(b["version"], 3);
-    assert_eq!(b["account"]["email"], "alice@example.com");
+    assert_eq!(b["account"]["username"], "alice");
     assert_eq!(b["subscriptions"].as_array().unwrap().len(), 1);
     assert!(
         b["subscriptions_opml"]

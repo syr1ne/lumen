@@ -68,14 +68,14 @@ impl Client {
         }
     }
 
-    async fn signup(&self, email: &str) -> String {
+    async fn signup(&self, username: &str) -> String {
         let req = Request::builder()
             .method("POST")
             .uri("/api/v1/auth/signup")
             .header("sec-fetch-site", "same-origin")
             .header(header::CONTENT_TYPE, "application/json")
             .body(Body::from(
-                json!({ "email": email, "password": "a long password" }).to_string(),
+                json!({ "username": username, "password": "a long password" }).to_string(),
             ))
             .unwrap();
         let resp = self.app.clone().oneshot(req).await.unwrap();
@@ -86,7 +86,7 @@ impl Client {
 
     /// An admin and a second account (registration opened).
     async fn two_users(&self) -> (String, String) {
-        let admin = self.signup("owner@example.com").await;
+        let admin = self.signup("owner").await;
         let r = self
             .send(
                 "PUT",
@@ -96,7 +96,7 @@ impl Client {
             )
             .await;
         assert_eq!(r.status, StatusCode::OK, "{:?}", r.body);
-        let other = self.signup("other@example.com").await;
+        let other = self.signup("other").await;
         (admin, other)
     }
 
@@ -260,7 +260,7 @@ async fn bulk_changes_are_scoped_and_capped(pool: sqlx::PgPool) {
 #[sqlx::test(migrator = "lumen_store::MIGRATOR")]
 async fn unsubscribe_then_restore_keeps_settings_and_state(pool: sqlx::PgPool) {
     let c = Client::new(pool);
-    let me = c.signup("me@example.com").await;
+    let me = c.signup("myself").await;
     let folder = c.folder_in(&me, "Tech", 1).await;
     let sub = c
         .follow(
@@ -576,7 +576,7 @@ async fn folder_settings_delete_and_restore(pool: sqlx::PgPool) {
 #[sqlx::test(migrator = "lumen_store::MIGRATOR")]
 async fn folder_delete_keeping_feeds_can_be_undone(pool: sqlx::PgPool) {
     let c = Client::new(pool);
-    let me = c.signup("me@example.com").await;
+    let me = c.signup("myself").await;
     let top = c.folder(&me, "Top", None).await;
     let sub = c
         .follow(&me, "https://a.example/feed", json!({"folder_id": top}))
@@ -909,7 +909,7 @@ async fn ids_from_another_account_reach_nothing(pool: sqlx::PgPool) {
 #[sqlx::test(migrator = "lumen_store::MIGRATOR")]
 async fn folders_and_feeds_move_between_categories(pool: sqlx::PgPool) {
     let c = Client::new(pool);
-    let me = c.signup("owner@example.com").await;
+    let me = c.signup("owner").await;
     let news = c.folder_in(&me, "News", 0).await;
     let tech = c.folder(&me, "Tech", Some(news)).await;
     let clips = c.folder_in(&me, "Clips", 3).await;

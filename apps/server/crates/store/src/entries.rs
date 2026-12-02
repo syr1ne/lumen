@@ -885,7 +885,7 @@ mod tests {
     }
 
     async fn setup(store: &Store) -> (i64, i64, i64) {
-        let a = user(store, "a@example.com").await;
+        let a = user(store, "alpha").await;
         let feed = store.upsert_feed("https://example.com/feed").await.unwrap();
         let sub = store
             .subscribe(a.id, feed.id, &NewSubscription::default())
@@ -1103,7 +1103,7 @@ mod tests {
     async fn state_is_per_user_and_scoped(pool: sqlx::PgPool) {
         let store = Store::from_pool(pool);
         let (a, feed, sub) = setup(&store).await;
-        let b = user(&store, "b@example.com").await.id;
+        let b = user(&store, "bravo").await.id;
         let ids = store
             .insert_entries(feed, &[item(1, Utc::now()), item(2, Utc::now())])
             .await
@@ -1182,7 +1182,7 @@ mod tests {
     async fn unread_lists_follow_only_the_users_read_state(pool: sqlx::PgPool) {
         let store = Store::from_pool(pool);
         let (a, feed, _) = setup(&store).await;
-        let b = user(&store, "b@example.com").await.id;
+        let b = user(&store, "bravo").await.id;
         store
             .subscribe(b, feed, &NewSubscription::default())
             .await
@@ -1702,7 +1702,7 @@ mod tests {
         assert_eq!(still_unread, vec![ids[2], ids[3], ids[4], ids[5]]);
 
         // Someone who can't see the entry gets no key for it.
-        let b = user(&store, "b@example.com").await.id;
+        let b = user(&store, "bravo").await.id;
         assert!(matches!(
             store.entry_key(b, ids[2]).await,
             Err(StoreError::NotFound)
@@ -1713,7 +1713,7 @@ mod tests {
     async fn history_lists_read_entries_most_recent_first(pool: sqlx::PgPool) {
         let store = Store::from_pool(pool);
         let (a, feed, _) = setup(&store).await;
-        let b = user(&store, "b@example.com").await.id;
+        let b = user(&store, "bravo").await.id;
         store
             .subscribe(b, feed, &NewSubscription::default())
             .await
@@ -1961,7 +1961,7 @@ mod tests {
     async fn search_follows_the_list(pool: sqlx::PgPool) {
         let store = Store::from_pool(pool);
         let (a, feed, _) = setup(&store).await;
-        let b = user(&store, "b@example.com").await.id;
+        let b = user(&store, "bravo").await.id;
         let folder = store.create_folder(a, None, "F", Some(2)).await.unwrap();
         let child = store
             .create_folder(a, Some(folder.id), "C", None)
@@ -2122,7 +2122,7 @@ mod tests {
     async fn rule_effects_and_hidden_entries(pool: sqlx::PgPool) {
         let store = Store::from_pool(pool);
         let (a, feed, sub) = setup(&store).await;
-        let b = user(&store, "b@example.com").await.id;
+        let b = user(&store, "bravo").await.id;
         store
             .subscribe(b, feed, &NewSubscription::default())
             .await
@@ -2230,7 +2230,7 @@ mod tests {
         assert_eq!(rest.len(), 1);
 
         // A stranger can't touch any of it; a can un-hide.
-        let c = user(&store, "c@example.com").await.id;
+        let c = user(&store, "charlie").await.id;
         assert!(
             store
                 .set_hidden(c, &ids, true, true)
