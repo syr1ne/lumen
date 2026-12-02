@@ -601,6 +601,40 @@ mod tests {
         }
     }
 
+    /// A proxy that decodes paths before routing would send these to the
+    /// server's sign-in and sign-out, which the shell (comparing the path
+    /// as written) wouldn't recognise: a sign-in's token would reach the
+    /// page, a sign-out would leave the token in use (lu-f9x).
+    #[tokio::test]
+    async fn escaped_sign_in_and_sign_out_never_leave_the_shell() {
+        let (server, conn, store) = setup().await;
+        store.set(&origin(conn.base()), "lmn_kept").unwrap();
+        let conn = Connection::new(conn.base().clone(), http_client(), store.clone());
+        Mock::given(wiremock::matchers::any())
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({"token": "lmn_secret"})))
+            .expect(0)
+            .mount(&server)
+            .await;
+        for p in [
+            "/api/v1/auth/%6cogin",
+            "/api/v1/auth/%6Cogin",
+            "/api/v1/auth/logi%6e",
+            "/api/v1/auth/%73ignup",
+            "/api/v1/%61uth/login",
+            "/api/v1/auth/logou%74",
+            "/api/v1/auth/logout%2F",
+            "/api/v1/auth/login%3Fx",
+        ] {
+            let form = Some(json!({"username": "alpha", "password": "pw"}));
+            assert!(
+                conn.request(req("POST", p, form), "d").await.is_err(),
+                "{p}"
+            );
+        }
+        assert!(conn.signed_in().await);
+        assert_eq!(store.get(&origin(conn.base())).as_deref(), Some("lmn_kept"));
+    }
+
     #[tokio::test]
     async fn sign_in_with_a_query_is_still_sign_in() {
         let (server, conn, store) = setup().await;
