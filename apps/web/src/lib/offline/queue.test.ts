@@ -380,6 +380,45 @@ describe("changes to hidden feeds' entries (ADR 0018)", () => {
     expect(storage.read()).toBeNull();
   });
 
+  it("sends what it held at once when hidden feeds were unlocked while it was sending (lu-7ir follow-up)", async () => {
+    const s = sessionServer([2]);
+    let answered: () => void = () => {};
+    const gate = new Promise<void>((resolve) => {
+      answered = resolve;
+    });
+    const send = s.send.getMockImplementation();
+    if (!send) throw new Error("no server");
+    s.send.mockImplementationOnce(async (ids, patch) => {
+      // The answer is the locked session's; it arrives after the unlock.
+      const answer = await send(ids, patch);
+      await gate;
+      return answer;
+    });
+    const { q, storage } = sessionQueue(s);
+    const done = q.enqueue([1, 2], { read: true }, { unlocked: true });
+    await vi.waitFor(() => expect(s.calls).toHaveLength(1));
+    // Unlocked mid-send: nothing is held yet, so this release finds nothing.
+    s.unlock();
+    q.release();
+    answered();
+    await done;
+    await q.settled();
+    expect(s.calls).toEqual([
+      { ids: [1, 2], patch: { read: true }, locked: true },
+      { ids: [2], patch: { read: true }, locked: false },
+    ]);
+    expect(storage.read()).toBeNull();
+  });
+
+  it("holds without sending again when nothing was unlocked meanwhile", async () => {
+    const s = sessionServer([2]);
+    const { q } = sessionQueue(s);
+    await q.enqueue([1, 2], { read: true }, { unlocked: true });
+    await q.settled();
+    expect(s.calls).toHaveLength(1);
+    expect(q.load().flatMap((c) => c.ids)).toEqual([2]);
+  });
+
   it("keeps it again when the session is still locked, and drops ids an unlocked one leaves out", async () => {
     const s = sessionServer([2], [3]);
     const { q, storage } = sessionQueue(s);

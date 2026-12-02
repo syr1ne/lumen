@@ -190,6 +190,8 @@ export class OfflineQueue {
   private retryTimer: unknown;
   private counter = 0;
   private stopped = false;
+  /** How many times hidden feeds were unlocked (`release`): a round sees one that came while it sent. */
+  private unlocks = 0;
   /** The changes, while the storage can't keep them (still sent from this page). */
   private memory: QueuedChange[] | undefined;
   private readonly waiters = new Map<
@@ -310,6 +312,7 @@ export class OfflineQueue {
 
   /** Hidden feeds were unlocked: held changes are sent now. */
   release(): void {
+    this.unlocks++;
     const changes = this.load();
     if (!changes.some((c) => c.held)) return;
     this.save(changes.map(({ held: _, ...c }) => c));
@@ -345,6 +348,7 @@ export class OfflineQueue {
   }
 
   private async round(): Promise<void> {
+    const unlocks = this.unlocks;
     const snapshot = this.load().filter((c) => !c.held);
     if (snapshot.length === 0) {
       this.blocked = undefined;
@@ -398,6 +402,7 @@ export class OfflineQueue {
         for (const src of done) this.settle(src, failed, left);
         this.settleAll("queued");
         if (verdict === "retry") this.scheduleRetry();
+        this.releaseIfUnlockedSince(unlocks, left);
         return;
       }
     }
@@ -412,6 +417,17 @@ export class OfflineQueue {
     this.retryDelay = MIN_RETRY;
     for (const id of sent) this.settle(id, failed, left);
     this.opts.onWaiting?.(waitingEntries(rest));
+    this.releaseIfUnlockedSince(unlocks, left);
+  }
+
+  /**
+   * Hidden feeds were unlocked while a round was sending: the release found
+   * nothing held then, so what the round held goes out now rather than at
+   * the next unlock. Only for an unlock during the round, so a session the
+   * page wrongly thinks unlocked can't make it send in a loop.
+   */
+  private releaseIfUnlockedSince(unlocks: number, left: readonly Batch[]): void {
+    if (left.length > 0 && this.unlocks !== unlocks && !this.stopped) this.release();
   }
 
   /** Tells a sent change's waiter how it went: refused, held for hidden feeds ("queued"), or sent. */
