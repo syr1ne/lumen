@@ -156,7 +156,9 @@ pub fn validate(cfg: &ScrapeConfig) -> Result<(), ScrapeError> {
 
 /// The page as text: the configured encoding, else the `Content-Type`
 /// charset, else a `<meta charset>` near the top, else UTF-8 (a byte order
-/// mark wins over all of them). Also used for full-text pages.
+/// mark wins over all of them). A `<meta>` that could be read as ASCII
+/// can't be right about UTF-16: such a page is read as UTF-8, as browsers
+/// do. Also used for full-text pages.
 pub(crate) fn decode(body: &[u8], content_type: Option<&str>, label: &str) -> String {
     let declared = (!label.trim().is_empty())
         .then(|| from_label(label))
@@ -169,7 +171,7 @@ pub(crate) fn decode(body: &[u8], content_type: Option<&str>, label: &str) -> St
             let end = rest
                 .find(|c: char| !(c.is_ascii_alphanumeric() || c == '-' || c == '_'))
                 .unwrap_or(rest.len());
-            from_label(&rest[..end])
+            from_label(&rest[..end]).map(encoding_rs::Encoding::output_encoding)
         })
         .unwrap_or(encoding_rs::UTF_8);
     declared.decode(body).0.into_owned()
@@ -523,6 +525,10 @@ mod tests {
         )
         .unwrap();
         assert_eq!(f.entries[0].title.as_deref(), Some("日本語"));
+        // A `<meta>` saying UTF-16 on a page it was read from as ASCII.
+        let page = "<meta charset=\"utf-16\"><li class='post'><a class='t' href='/a'>Café</a></li>";
+        let f = scrape(page.as_bytes(), None, "https://x.test", &cfg()).unwrap();
+        assert_eq!(f.entries[0].title.as_deref(), Some("Café"));
         assert_eq!(parse_date("March 5, 2026"), Some(1_772_668_800_000));
         assert_eq!(parse_date("05.03.2026"), Some(1_772_668_800_000));
         assert_eq!(parse_date("soon"), None);
