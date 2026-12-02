@@ -122,18 +122,13 @@ impl RuleCache {
             return Ok(set.clone());
         }
         let generation = self.0.generation.load(Ordering::SeqCst);
-        let rules = store
-            .enabled_rules(user_id)
-            .await?
-            .iter()
-            .filter_map(|r| {
-                compile_stored(r)
-                    .inspect_err(|e| {
-                        tracing::warn!(rule_id = r.id, error = %e, "skipping an invalid rule");
-                    })
-                    .ok()
-            })
-            .collect();
+        let stored = Arc::new(store.enabled_rules(user_id).await?);
+        let rules = {
+            let stored = stored.clone();
+            off_async(move || compile_enabled(&stored)).await
+        }
+        // The work never ran (the runtime is shutting down): do it here.
+        .unwrap_or_else(|_| compile_enabled(&stored));
         let set = Arc::new(UserRules { rules });
         let mut users = self.lock();
         if self.0.generation.load(Ordering::SeqCst) == generation {
@@ -154,6 +149,34 @@ impl RuleCache {
 
     fn lock(&self) -> std::sync::MutexGuard<'_, HashMap<i64, Arc<UserRules>>> {
         self.0.users.lock().unwrap_or_else(|e| e.into_inner())
+    }
+}
+
+/// Compiles a user's stored rules; rows that no longer compile are skipped
+/// with a warning.
+fn compile_enabled(stored: &[lumen_store::Rule]) -> Vec<CompiledRule> {
+    stored
+        .iter()
+        .filter_map(|r| {
+            compile_stored(r)
+                .inspect_err(|e| {
+                    tracing::warn!(rule_id = r.id, error = %e, "skipping an invalid rule");
+                })
+                .ok()
+        })
+        .collect()
+}
+
+/// Runs `work` on a blocking thread, so the async workers stay free.
+/// Compiling rules builds their regexes, which can take milliseconds each
+/// (one rule may hold 70, an account 200 rules). A panic is passed on; the
+/// error is the work never running (the runtime shutting down).
+pub(crate) async fn off_async<T: Send + 'static>(
+    work: impl FnOnce() -> T + Send + 'static,
+) -> Result<T, tokio::task::JoinError> {
+    match tokio::task::spawn_blocking(work).await {
+        Err(e) if e.is_panic() => std::panic::resume_unwind(e.into_panic()),
+        result => result,
     }
 }
 
@@ -554,27 +577,42 @@ pub struct RuleBody {
 }
 
 impl RuleBody {
-    fn into_input(self) -> ApiResult<RuleInput> {
-        validate(&self.name, &self.conditions, &self.actions)
-            .map_err(|e| ApiError::invalid(e.0))?;
-        if self.sort_order.is_some_and(|o| !o.is_finite()) {
+    /// Checks the rule (compiling its patterns off the async threads).
+    async fn into_input(self) -> ApiResult<RuleInput> {
+        let RuleBody {
+            name,
+            enabled,
+            trigger,
+            scope,
+            conditions,
+            actions,
+            sort_order,
+            updated_at,
+        } = self;
+        let (name, conditions, actions) = off_async(move || {
+            validate(&name, &conditions, &actions).map(|()| (name, conditions, actions))
+        })
+        .await
+        .map_err(ApiError::internal)?
+        .map_err(|e| ApiError::invalid(e.0))?;
+        if sort_order.is_some_and(|o| !o.is_finite()) {
             return Err(ApiError::invalid("sort_order must be a number"));
         }
-        let (scope_folder_id, scope_feed_id) = match self.scope {
+        let (scope_folder_id, scope_feed_id) = match scope {
             RuleScope::All => (None, None),
             RuleScope::Folder { id } => (Some(id), None),
             RuleScope::Feed { id } => (None, Some(id)),
         };
         Ok(RuleInput {
-            name: self.name,
-            enabled: self.enabled,
-            sort_order: self.sort_order,
-            trigger: self.trigger.as_str().to_owned(),
+            name,
+            enabled,
+            sort_order,
+            trigger: trigger.as_str().to_owned(),
             scope_folder_id,
             scope_feed_id,
-            conditions: serde_json::to_value(&self.conditions).map_err(ApiError::internal)?,
-            actions: serde_json::to_value(&self.actions).map_err(ApiError::internal)?,
-            version: self.updated_at,
+            conditions: serde_json::to_value(&conditions).map_err(ApiError::internal)?,
+            actions: serde_json::to_value(&actions).map_err(ApiError::internal)?,
+            version: updated_at,
         })
     }
 }
@@ -834,7 +872,7 @@ pub async fn create_rule(
     me: CurrentUser,
     Json(body): Json<RuleBody>,
 ) -> ApiResult<(StatusCode, Json<Rule>)> {
-    let input = body.into_input()?;
+    let input = body.into_input().await?;
     check_scope_visible(&s, &me, &input).await?;
     let rule = s.store.create_rule(me.id, &input).await?;
     s.rules.invalidate(me.id);
@@ -853,7 +891,7 @@ pub async fn update_rule(
     Path(id): Path<i64>,
     Json(body): Json<RuleBody>,
 ) -> ApiResult<Json<Rule>> {
-    let input = body.into_input()?;
+    let input = body.into_input().await?;
     visible_rule(&s, &me, id).await?;
     check_scope_visible(&s, &me, &input).await?;
     let rule = s.store.update_rule(me.id, id, &input).await?;
@@ -883,11 +921,19 @@ pub async fn test_rule(
     me: CurrentUser,
     Json(body): Json<RuleTest>,
 ) -> ApiResult<Json<RuleTestResult>> {
-    let rule = CompiledRule::preview(0, body.scope, &body.conditions, body.actions)
+    let RuleTest {
+        entry_id,
+        scope,
+        conditions,
+        actions,
+    } = body;
+    let rule = off_async(move || CompiledRule::preview(0, scope, &conditions, actions))
+        .await
+        .map_err(ApiError::internal)?
         .map_err(|e| ApiError::invalid(e.0))?;
     // The preview shows the entry's text: a hidden feed's only while unlocked.
-    ensure_entry_visible(&s, &me, body.entry_id).await?;
-    let mut entry = s.store.entry(me.id, body.entry_id).await?;
+    ensure_entry_visible(&s, &me, entry_id).await?;
+    let mut entry = s.store.entry(me.id, entry_id).await?;
     let src = s
         .store
         .rule_sources_for_feed(entry.summary.feed_id, &[me.id])
@@ -991,7 +1037,12 @@ pub async fn preview_rule(
             "limit must be 1 to {PREVIEW_MAX}"
         )));
     }
-    let rule = CompiledRule::preview(0, body.scope, &body.conditions, Vec::new())
+    let RulePreview {
+        scope, conditions, ..
+    } = body;
+    let rule = off_async(move || CompiledRule::preview(0, scope, &conditions, Vec::new()))
+        .await
+        .map_err(ApiError::internal)?
         .map_err(|e| ApiError::invalid(e.0))?;
     s.limits.take_rule_preview(me.id)?;
     let mut matched = 0;
@@ -1055,7 +1106,10 @@ async fn check_import(
         sort_order: None,
         updated_at: None,
     };
-    let input = body.into_input().map_err(|e| e.message().to_owned())?;
+    let input = body
+        .into_input()
+        .await
+        .map_err(|e| e.message().to_owned())?;
     let scope = match (input.scope_folder_id, input.scope_feed_id) {
         (Some(folder), _) => s.store.check_folder(user_id, Some(folder)).await,
         (None, Some(feed)) => s.store.check_feed(user_id, Some(feed)).await,
@@ -1152,7 +1206,10 @@ pub async fn run_rule(
     Path(id): Path<i64>,
 ) -> ApiResult<Json<RuleRun>> {
     let stored = visible_rule(&s, &me, id).await?;
-    let rule = compile_stored(&stored).map_err(|e| ApiError::invalid(e.0))?;
+    let rule = off_async(move || compile_stored(&stored))
+        .await
+        .map_err(ApiError::internal)?
+        .map_err(|e| ApiError::invalid(e.0))?;
     if !rule.actions.iter().any(Action::is_state) {
         return Err(ApiError::invalid(
             "this rule has no read, star, read later or hide action to apply",
@@ -1235,5 +1292,39 @@ pub fn evaluate_new(
         effects,
         notify,
         full_text,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Compiling rules (regexes) never runs on the async worker that asked:
+    /// on a single-threaded runtime it lands on another thread.
+    #[tokio::test(flavor = "current_thread")]
+    async fn rules_compile_off_the_async_threads() {
+        let caller = std::thread::current().id();
+        let (thread, compiled) = off_async(|| {
+            let rule = CompiledRule::preview(
+                0,
+                RuleScope::All,
+                &serde_json::from_value(serde_json::json!({
+                    "any": [[{"field": "entry_title", "op": "regex", "value": r"\w{10}"}]]
+                }))
+                .unwrap(),
+                Vec::new(),
+            );
+            (std::thread::current().id(), rule.is_ok())
+        })
+        .await
+        .unwrap();
+        assert_ne!(thread, caller);
+        assert!(compiled);
+    }
+
+    #[tokio::test]
+    #[should_panic(expected = "compiler bug")]
+    async fn a_panic_while_compiling_is_passed_on() {
+        let _ = off_async(|| panic!("compiler bug")).await;
     }
 }

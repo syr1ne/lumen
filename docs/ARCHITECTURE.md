@@ -376,7 +376,8 @@ never decides.
   and keeps its order, so keyset paging still works.
 - **Rules** belong to a user and run when a refresh stores new entries
   (`refresh.rs`): one pass per subscriber that has rules, with compiled
-  rules cached per user. Because entries are shared, rule effects are per
+  rules cached per user (rules are compiled, regexes and all, on a
+  blocking thread, never on the async workers). Because entries are shared, rule effects are per
   user: read, star, read later and hide write that user's `entry_states`
   (`hidden_at` keeps an entry out of timelines and counts but still opens by
   id); rewrites are applied when the entry is served to that user and are
