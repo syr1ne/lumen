@@ -944,17 +944,28 @@ async fn serve_image(
 /// The window only ever shows the bundled UI; anything else opens in the
 /// system browser.
 fn is_app_url(u: &url::Url) -> bool {
-    match u.scheme() {
-        "tauri" => u.host_str() == Some("localhost"),
-        "http" | "https" => {
-            u.host_str() == Some("tauri.localhost")
-                || (cfg!(debug_assertions)
-                    && u.host_str() == Some("localhost")
-                    && u.port() == Some(5173))
-        }
-        "about" => u.as_str() == "about:blank",
-        _ => false,
-    }
+    is_bundled_url(u, cfg!(target_os = "windows"))
+        || (cfg!(debug_assertions)
+            && u.scheme() == "http"
+            && u.host_str() == Some("localhost")
+            && u.port() == Some(5173))
+        || u.as_str() == "about:blank"
+}
+
+/// The bundled page's address exactly as Tauri serves it (`build_window`
+/// leaves `use_https_scheme` off): `http://tauri.localhost` on Windows,
+/// `tauri://localhost` on macOS and Linux; no port, no user.
+fn is_bundled_url(u: &url::Url, windows: bool) -> bool {
+    let (scheme, host) = if windows {
+        ("http", "tauri.localhost")
+    } else {
+        ("tauri", "localhost")
+    };
+    u.scheme() == scheme
+        && u.host_str() == Some(host)
+        && u.port().is_none()
+        && u.username().is_empty()
+        && u.password().is_none()
 }
 
 /// Hosts the page may frame: the CSP's `frame-src` (a test keeps the two in
@@ -1382,12 +1393,53 @@ mod tests {
     #[test]
     fn only_the_bundled_ui_loads_in_the_window() {
         let ok = |s: &str| is_app_url(&url::Url::parse(s).unwrap());
-        assert!(ok("tauri://localhost/index.html"));
-        assert!(ok("http://tauri.localhost/feed/3"));
+        let (here, elsewhere) = if cfg!(target_os = "windows") {
+            (
+                "http://tauri.localhost/feed/3",
+                "tauri://localhost/index.html",
+            )
+        } else {
+            (
+                "tauri://localhost/index.html",
+                "http://tauri.localhost/feed/3",
+            )
+        };
+        assert!(ok(here));
+        assert!(!ok(elsewhere));
+        assert!(ok("about:blank"));
         assert!(!ok("https://example.com/"));
         assert!(!ok("tauri://evil/"));
         assert!(!ok("file:///etc/passwd"));
         assert!(!ok("javascript:alert(1)"));
+    }
+
+    /// Only the platform's own form, without a port (lu-8iv).
+    #[test]
+    fn the_bundled_page_has_one_exact_address_per_platform() {
+        let bundled =
+            |s: &str, windows: bool| is_bundled_url(&url::Url::parse(s).unwrap(), windows);
+        assert!(bundled("http://tauri.localhost/", true));
+        assert!(bundled("http://tauri.localhost/settings?x=1#y", true));
+        assert!(bundled("http://tauri.localhost:80/", true));
+        assert!(bundled("tauri://localhost/", false));
+        assert!(bundled("tauri://localhost/index.html", false));
+        for (bad, windows) in [
+            ("http://tauri.localhost:8080/", true),
+            ("http://tauri.localhost:1/", true),
+            ("https://tauri.localhost/", true),
+            ("https://tauri.localhost:8443/", true),
+            ("tauri://localhost/", true),
+            ("http://user@tauri.localhost/", true),
+            ("http://evil.tauri.localhost/", true),
+            ("http://tauri.localhost/", false),
+            ("https://tauri.localhost/", false),
+            ("tauri://localhost:8080/", false),
+            ("tauri://user:pw@localhost/", false),
+            ("tauri://evil/", false),
+            ("http://localhost/", false),
+        ] {
+            assert!(!bundled(bad, windows), "{bad} (windows: {windows})");
+        }
     }
 
     #[test]
