@@ -328,12 +328,29 @@ pub fn export(doc: &OpmlDoc) -> String {
     let _ = write!(
         out,
         "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<opml version=\"2.0\" xmlns:lumen=\"https://lumen.app/opml\">\n  <head>\n    <title>{}</title>\n    <dateCreated>{}</dateCreated>\n  </head>\n  <body>\n",
-        escape(doc.title.as_deref().unwrap_or(DEFAULT_TITLE)),
+        xml_escape(doc.title.as_deref().unwrap_or(DEFAULT_TITLE)),
         chrono::Utc::now().to_rfc2822()
     );
     write_nodes(&mut out, &doc.root, 2);
     out.push_str("  </body>\n</opml>\n");
     out
+}
+
+/// `s` escaped for XML text and attribute values, without the characters
+/// XML 1.0 doesn't allow at all (control characters other than tab and
+/// line breaks, U+FFFE, U+FFFF): one of them in a title (a JSON Feed can
+/// carry any) would make strict readers refuse the whole file.
+fn xml_escape(s: &str) -> String {
+    let kept: String = s
+        .chars()
+        .filter(|&c| {
+            !matches!(
+                c,
+                '\u{0}'..='\u{8}' | '\u{b}' | '\u{c}' | '\u{e}'..='\u{1f}' | '\u{fffe}' | '\u{ffff}'
+            )
+        })
+        .collect();
+    escape(&kept).into_owned()
 }
 
 /// Write outlines at `depth` (two spaces per level).
@@ -342,14 +359,14 @@ fn write_nodes(out: &mut String, nodes: &[OpmlNode], depth: usize) {
     for n in nodes {
         match n {
             OpmlNode::Feed(f) => {
-                let title = escape(f.title.as_deref().unwrap_or(&f.xml_url));
+                let title = xml_escape(f.title.as_deref().unwrap_or(&f.xml_url));
                 let _ = write!(
                     out,
                     "{pad}<outline type=\"rss\" text=\"{title}\" title=\"{title}\" xmlUrl=\"{}\"",
-                    escape(f.xml_url.as_str())
+                    xml_escape(&f.xml_url)
                 );
                 if let Some(h) = &f.html_url {
-                    let _ = write!(out, " htmlUrl=\"{}\"", escape(h.as_str()));
+                    let _ = write!(out, " htmlUrl=\"{}\"", xml_escape(h));
                 }
                 if let Some(v) = f.view.filter(|v| *v != ViewType::Articles) {
                     let _ = write!(out, " lumen:view=\"{}\"", v.as_i64());
@@ -357,7 +374,7 @@ fn write_nodes(out: &mut String, nodes: &[OpmlNode], depth: usize) {
                 out.push_str("/>\n");
             }
             OpmlNode::Folder { name, children } => {
-                let name = escape(name.as_str());
+                let name = xml_escape(name);
                 if children.is_empty() {
                     let _ = writeln!(out, "{pad}<outline text=\"{name}\" title=\"{name}\"/>");
                     continue;
@@ -460,6 +477,31 @@ mod tests {
             f.view = None;
         }
         assert_eq!(back, expected);
+    }
+
+    #[test]
+    fn export_leaves_out_characters_xml_forbids() {
+        let doc = OpmlDoc {
+            title: Some("Mine\u{1}".into()),
+            root: vec![OpmlNode::Folder {
+                name: "Tech\u{b}".into(),
+                children: vec![feed(
+                    "https://a.example/rss",
+                    Some("Bell\u{7} & tab\t\u{fffe}"),
+                    None,
+                )],
+            }],
+        };
+        let xml = export(&doc);
+        assert!(
+            !xml.chars()
+                .any(|c| c.is_control() && !matches!(c, '\t' | '\n' | '\r') || c == '\u{fffe}'),
+            "{xml:?}"
+        );
+        assert!(xml.contains("Bell &amp; tab\t"), "{xml}");
+        let back = parse(&xml).unwrap();
+        assert_eq!(back.title.as_deref(), Some("Mine"));
+        assert!(matches!(&back.root[0], OpmlNode::Folder { name, .. } if name == "Tech"));
     }
 
     #[test]
