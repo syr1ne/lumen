@@ -46,8 +46,8 @@ Environment variables win.
 | `FETCH_PROXY` | `fetch_proxy` | none | Outbound proxy (resolves names itself, so only IP-literal SSRF checks apply through it). The usual `HTTP_PROXY`/`HTTPS_PROXY`/`ALL_PROXY` variables are ignored for feeds and pictures |
 | `FETCH_WORKERS` | `fetch_workers` | 16 | Feeds fetched at once |
 | `FETCH_PER_HOST` | `fetch_per_host` | 2 | Feeds fetched at once from one host |
-| `REFRESH_MIN_SECS` / `_DEFAULT_` / `_MAX_` | `refresh_min_secs` … | 600 / 1800 / 86400 | Refresh interval bounds |
-| `RETENTION_DAYS` | `retention_days` | 0 | Delete read entries older than this (0 keeps everything) |
+| `REFRESH_MIN_SECS` / `_DEFAULT_` / `_MAX_` | `refresh_min_secs` … | 600 / 1800 / 86400 | Refresh interval bounds (at least 60, at most 604800: a week) |
+| `RETENTION_DAYS` | `retention_days` | 0 | Delete read entries older than this (0 keeps everything; at most 36500) |
 | `LUMEN_DATA_DIR` | `data_dir` | none (`/var/lib/lumen` in the Docker image) | Where the server keeps files: so far only the image cache |
 | `IMAGE_CACHE_MB` | `image_cache_mb` | 1024 | Image proxy disk cache size: originals and thumbnails (0 turns it off) |
 | `IMAGE_CACHE_DIR` | `image_cache_dir` | `<data dir>/image-cache`, else `<temp>/lumen-image-cache` | Where that cache lives (a volume keeps it across restarts; the bundled compose file mounts one on the data directory) |

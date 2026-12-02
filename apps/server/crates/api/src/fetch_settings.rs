@@ -31,7 +31,8 @@ const KEY: &str = "fetch";
 pub const MAX_INTERVAL_SECS: i64 = 7 * 86_400;
 /// Most RSSHub fallback instances.
 pub const MAX_FALLBACKS: usize = 10;
-const MAX_RETENTION_DAYS: u32 = 36_500;
+/// Longest retention accepted (a hundred years).
+pub const MAX_RETENTION_DAYS: u32 = 36_500;
 const MAX_IMAGE_CACHE_MB: u32 = 1_000_000;
 
 /// How often feeds are checked: the automatic schedule stays within these,

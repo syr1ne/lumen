@@ -7,7 +7,8 @@
 use std::{net::SocketAddr, path::PathBuf};
 
 use lumen_api::fetch_settings::{
-    ImageCacheSize, Outbound, RefreshIntervals, Retention, ServerDefaults,
+    ImageCacheSize, MAX_INTERVAL_SECS, MAX_RETENTION_DAYS, Outbound, RefreshIntervals, Retention,
+    ServerDefaults,
 };
 use lumen_core::{FetchSettings, PrivateNetworks, RsshubInstance, RsshubSettings};
 use serde::Deserialize;
@@ -379,14 +380,25 @@ impl Config {
                 "FETCH_WORKERS and FETCH_PER_HOST must be at least 1".into(),
             ));
         }
+        // The bounds Settings › Server accepts: a longer one would make
+        // dormant feeds' next check overflow the calendar (a panic in the
+        // refresh) long before it made sense.
         if !(60 <= self.refresh_min_secs
             && self.refresh_min_secs <= self.refresh_default_secs
-            && self.refresh_default_secs <= self.refresh_max_secs)
+            && self.refresh_default_secs <= self.refresh_max_secs
+            && self.refresh_max_secs <= MAX_INTERVAL_SECS)
         {
             return Err(ConfigError::Invalid(
-                "refresh intervals need 60 <= REFRESH_MIN_SECS <= REFRESH_DEFAULT_SECS <= REFRESH_MAX_SECS"
+                "refresh intervals need 60 <= REFRESH_MIN_SECS <= REFRESH_DEFAULT_SECS <= REFRESH_MAX_SECS <= 604800 (7 days)"
                     .into(),
             ));
+        }
+        // As in Settings › Server; far more would make the cutoff date
+        // overflow and stop the upkeep loop.
+        if self.retention_days > MAX_RETENTION_DAYS {
+            return Err(ConfigError::Invalid(format!(
+                "RETENTION_DAYS must be at most {MAX_RETENTION_DAYS} (0 keeps everything)"
+            )));
         }
         if let Some(u) = &self.rsshub_url {
             // No credentials, query or fragment in the address: it is shown
@@ -666,12 +678,32 @@ mod tests {
             ("VAPID_PRIVATE_KEY", "not-a-key"),
             ("VAPID_SUBJECT", "admin@example.com"),
             ("DATABASE_MAX_CONNECTIONS", "0"),
+            // What Settings › Server refuses too.
+            ("RETENTION_DAYS", "36501"),
+            ("RETENTION_DAYS", "4000000000"),
+            ("REFRESH_MAX_SECS", "604801"),
+            ("REFRESH_MAX_SECS", "9223372036854775807"),
         ] {
             assert!(
                 Config::from_sources(None, env(&[("DATABASE_URL", "postgres://x"), bad])).is_err(),
                 "{bad:?}"
             );
         }
+    }
+
+    #[test]
+    fn the_longest_accepted_values_load() {
+        let c = Config::from_sources(
+            None,
+            env(&[
+                ("DATABASE_URL", "postgres://x"),
+                ("RETENTION_DAYS", "36500"),
+                ("REFRESH_MAX_SECS", "604800"),
+            ]),
+        )
+        .unwrap();
+        assert_eq!(c.server_defaults().retention.days, 36_500);
+        assert_eq!(c.server_defaults().refresh.max_secs, 604_800);
     }
 
     #[test]
