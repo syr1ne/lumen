@@ -5,7 +5,8 @@
 //
 // Nothing is shown differently: a prefetch only fills the cache, and the
 // usual freshness rules (staleTime) decide whether the list is fetched again
-// when it opens. Prefetching is skipped when it could cost more than it
+// when it opens. A stale list is fetched again from its first page only
+// (entriesQuery's `pages`), however many pages it held. Prefetching is skipped when it could cost more than it
 // saves: offline, with Save-Data or a 2G connection, in a background tab,
 // while scrolling, for hidden feeds, and beyond a few requests at once.
 

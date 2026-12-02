@@ -178,14 +178,24 @@ export const fetchEntry = (id: number) =>
  * A list of entries, page by page: what the timeline shows and what a
  * prefetch (features/layout/prefetch.ts) fills in ahead of a click. One
  * definition, so both use the same key and the same pages.
+ *
+ * Any refetch (opening a stale list again, a prefetch, an invalidation,
+ * Refresh) asks for the first page only and keeps just that one (`pages`;
+ * the query keeps the options last given, and query-core reads it on every
+ * refetch). By default an infinite query refetches every loaded page, one
+ * request after another: 40 for a list scrolled through 40 pages (lu-luh).
+ * The pages below load again on the way down.
  */
 export const entriesQuery = (f: TimelineFilter) =>
-  infiniteQueryOptions({
-    queryKey: keys.entries(f),
-    queryFn: ({ pageParam }) => fetchEntries(f, pageParam),
-    initialPageParam: undefined as string | undefined,
-    getNextPageParam: (last: EntryPage) => last.next_cursor ?? undefined,
-  });
+  Object.assign(
+    infiniteQueryOptions({
+      queryKey: keys.entries(f),
+      queryFn: ({ pageParam }) => fetchEntries(f, pageParam),
+      initialPageParam: undefined as string | undefined,
+      getNextPageParam: (last: EntryPage) => last.next_cursor ?? undefined,
+    }),
+    { pages: 1 },
+  );
 
 /** One entry with its text: the reader, quick look and prefetches. */
 export const entryQuery = (id: number) => ({ queryKey: keys.entry(id), queryFn: () => fetchEntry(id) });

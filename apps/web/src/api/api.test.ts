@@ -1,13 +1,15 @@
-import { type InfiniteData, QueryClient, QueryObserver } from "@tanstack/solid-query";
+import { type InfiniteData, InfiniteQueryObserver, QueryClient, QueryObserver } from "@tanstack/solid-query";
 import { describe, expect, it, vi } from "vitest";
 import { errorText } from "../lib/errors";
 import { ApiError, type EntryPage, type EntrySummary, type Library, setTransport } from "./client";
 import { connectLiveEvents, detailIds, targetsFor } from "./events";
 import {
+  entriesQuery,
   fetchEntries,
   keys,
   patchEntriesInCache,
   refreshFromTop,
+  refreshReading,
   rememberFeedTitle,
   setEntryState,
   withProvisionalTitles,
@@ -143,6 +145,64 @@ describe("refreshFromTop", () => {
     stop();
     expect(fetched).toEqual([undefined]);
     expect(qc.getQueryData<InfiniteData<EntryPage>>(key)?.pages).toHaveLength(1);
+  });
+});
+
+describe("refetching a list scrolled through many pages (lu-luh)", () => {
+  /** A list holding three pages, and the cursor each /entries request asked for. */
+  function threePages() {
+    const asked: (string | null)[] = [];
+    setTransport(async (req) => {
+      const url = new URL(req.url);
+      if (url.pathname.endsWith("/entries")) asked.push(url.searchParams.get("cursor"));
+      return Response.json({ entries: [entry(9, 10)], next_cursor: "e" });
+    });
+    const qc = new QueryClient();
+    qc.setQueryData<InfiniteData<EntryPage>>(keys.entries({}), {
+      pages: [
+        { entries: [entry(1, 10)], next_cursor: "b" },
+        { entries: [entry(2, 10)], next_cursor: "c" },
+        { entries: [entry(3, 10)], next_cursor: "d" },
+      ],
+      pageParams: [undefined, "b", "c"],
+    });
+    const pages = () => qc.getQueryData<InfiniteData<EntryPage>>(keys.entries({}))?.pages.length;
+    const settled = () => vi.waitFor(() => expect(qc.isFetching()).toBe(0));
+    return { qc, asked, pages, settled };
+  }
+
+  it("refreshing the list on screen asks for its first page only", async () => {
+    const { qc, asked, pages } = threePages();
+    const stop = new InfiniteQueryObserver(qc, { ...entriesQuery({}), staleTime: Infinity }).subscribe(
+      () => {},
+    );
+    await refreshReading(qc);
+    stop();
+    expect(asked).toEqual([null]);
+    expect(pages()).toBe(1);
+  });
+  it("opening a stale list again asks for its first page only", async () => {
+    const { qc, asked, pages, settled } = threePages();
+    const stop = new InfiniteQueryObserver(qc, entriesQuery({})).subscribe(() => {});
+    await settled();
+    stop();
+    expect(asked).toEqual([null]);
+    expect(pages()).toBe(1);
+  });
+  it("fetching a stale list ahead (prefetch) asks for its first page only", async () => {
+    const { qc, asked, pages } = threePages();
+    await qc.prefetchInfiniteQuery(entriesQuery({}));
+    expect(asked).toEqual([null]);
+    expect(pages()).toBe(1);
+  });
+  it("scrolling on still loads the next page after the last one", async () => {
+    const { qc, asked, pages } = threePages();
+    const observer = new InfiniteQueryObserver(qc, { ...entriesQuery({}), staleTime: Infinity });
+    const stop = observer.subscribe(() => {});
+    await observer.fetchNextPage();
+    stop();
+    expect(asked).toEqual(["d"]);
+    expect(pages()).toBe(4);
   });
 });
 

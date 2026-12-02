@@ -135,9 +135,11 @@ export function Timeline(props: {
   };
   const query = createInfiniteQuery(() => ({
     ...entriesQuery(props.state.filter()),
-    // A plain focus refetch fetches every page scrolled through, one after
-    // another, and shifts the list under the reader: see the focus listener.
+    // A refetch keeps the first page only (entriesQuery): on focus or back
+    // online it would shift the list under someone reading further down.
+    // See the focus listener; back online, only when shown from the top.
     refetchOnWindowFocus: false,
+    refetchOnReconnect: () => (scroller?.scrollTop ?? 0) < 1,
   }));
   const scope = () => props.state.scope();
   /** The category whose layout the list uses (a feed's or folder's own too). */
