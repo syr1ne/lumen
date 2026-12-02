@@ -26,10 +26,15 @@ pub struct SseParser {
     buffer: Vec<u8>,
     event: String,
     data: Vec<String>,
+    /// Bytes in `data` so far.
+    data_len: usize,
+    /// The message being read outgrew [`MAX_LINE`]: it is dropped.
+    oversized: bool,
 }
 
-/// Longest line kept: a server that never sends a newline can't grow the
-/// buffer without bound.
+/// Longest line kept, and longest message (its `data:` lines together): a
+/// server that never sends a newline, or never the blank line that ends a
+/// message, can't grow memory without bound.
 const MAX_LINE: usize = 1 << 20;
 
 impl SseParser {
@@ -42,7 +47,7 @@ impl SseParser {
             start += end + 1;
             let line = String::from_utf8_lossy(line.strip_suffix(b"\r").unwrap_or(line));
             if line.is_empty() {
-                if !self.data.is_empty() {
+                if !self.data.is_empty() && !self.oversized {
                     out.push(SseMessage {
                         event: if self.event.is_empty() {
                             "message".into()
@@ -54,6 +59,8 @@ impl SseParser {
                 }
                 self.event.clear();
                 self.data.clear();
+                self.data_len = 0;
+                self.oversized = false;
                 continue;
             }
             if line.starts_with(':') {
@@ -63,7 +70,15 @@ impl SseParser {
             let value = value.strip_prefix(' ').unwrap_or(value);
             match field {
                 "event" => self.event = value.to_owned(),
-                "data" => self.data.push(value.to_owned()),
+                "data" if !self.oversized => {
+                    self.data_len += value.len() + 1;
+                    if self.data_len > MAX_LINE {
+                        self.oversized = true;
+                        self.data = Vec::new();
+                    } else {
+                        self.data.push(value.to_owned());
+                    }
+                }
                 _ => {}
             }
         }
@@ -249,6 +264,28 @@ mod tests {
         assert!(p.buffer.len() <= MAX_LINE);
         // A line after the junk still parses.
         assert_eq!(p.push(b"\ndata: 1\n\n").len(), 1);
+    }
+
+    /// A message that never ends (no blank line) can't grow memory either:
+    /// it is dropped, and the next one parses.
+    #[test]
+    fn endless_messages_dont_grow_memory() {
+        let mut p = SseParser::default();
+        let line = format!("data: {}\n", "x".repeat(1000));
+        for _ in 0..5000 {
+            assert!(p.push(line.as_bytes()).is_empty());
+        }
+        let held: usize = p.data.iter().map(String::len).sum();
+        assert!(held <= MAX_LINE, "{held}");
+        assert!(p.push(b"\n").is_empty(), "the oversized message is dropped");
+        let got = p.push(b"event: x\ndata: 1\ndata: 2\n\n");
+        assert_eq!(
+            got,
+            vec![SseMessage {
+                event: "x".into(),
+                data: "1\n2".into()
+            }]
+        );
     }
 
     #[derive(Default)]
