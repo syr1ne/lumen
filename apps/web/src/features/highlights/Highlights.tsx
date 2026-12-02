@@ -4,15 +4,16 @@
 // toolbar or the keyboard starts here.
 
 import { createQuery, useQueryClient } from "@tanstack/solid-query";
-import { createEffect, createMemo, createSignal, lazy, on, Show } from "solid-js";
+import { createEffect, createMemo, createSignal, on, Show } from "solid-js";
 import type { Entry } from "../../api/client";
 import { toast, toastError } from "../../components/Toasts";
 import { t } from "../../i18n";
+import { lazyPart } from "../../lib/lazyPart";
 import { highlightColor } from "../../lib/prefs";
 import { provideCommand } from "../commands/handlers";
 import { createHighlight, entryHighlightsQuery, type HighlightBody, setEditing } from "./data";
 
-const Layer = lazy(() => import("./Layer"));
+const Layer = lazyPart(() => import("./Layer"));
 
 export interface HighlightActions {
   /** Highlights a selected range of the article (`note`: then edit its note). */

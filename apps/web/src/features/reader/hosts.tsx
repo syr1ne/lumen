@@ -1,13 +1,14 @@
 // The reader's windows, mounted once by the layout and loaded on first use:
 // quick look and the "open a link to another site?" question.
 
-import { lazy, Show } from "solid-js";
+import { Show } from "solid-js";
 import type { EntrySummary } from "../../api/client";
+import { lazyPart } from "../../lib/lazyPart";
 import { pendingLink } from "./links";
 import { quickLook } from "./peek";
 
-const QuickLook = lazy(() => import("./QuickLook"));
-const LinkWarning = lazy(() => import("./LinkWarning"));
+const QuickLook = lazyPart(() => import("./QuickLook"));
+const LinkWarning = lazyPart(() => import("./LinkWarning"));
 
 export function ReaderHosts(props: {
   entries: () => readonly EntrySummary[];

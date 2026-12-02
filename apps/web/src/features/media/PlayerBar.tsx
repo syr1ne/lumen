@@ -1,9 +1,10 @@
-import { createMemo, lazy, Show } from "solid-js";
+import { createMemo, Show } from "solid-js";
 import { Icon } from "../../components/Icon";
 import { t } from "../../i18n";
 import { WAVES } from "../../lib/boxyWave";
 import { createPresence } from "../../lib/boxyWave/solid";
 import { safeUrl } from "../../lib/html";
+import { lazyPart } from "../../lib/lazyPart";
 import { isPhone, skipBack, skipForward } from "../../lib/prefs";
 import { clock, retryWithoutThumb, thumbSrc } from "./media";
 import {
@@ -30,7 +31,7 @@ import {
 } from "./player";
 
 // The full-screen player: loaded when first opened.
-const ExpandedPlayer = lazy(() => import("./ExpandedPlayer"));
+const ExpandedPlayer = lazyPart(() => import("./ExpandedPlayer"));
 
 /** "1.25×", "2×". */
 export const rateLabel = (r: number) => `${Number(r.toFixed(2))}×`;

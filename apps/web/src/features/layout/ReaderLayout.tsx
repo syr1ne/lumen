@@ -5,7 +5,6 @@ import {
   createEffect,
   createMemo,
   createSignal,
-  lazy,
   on,
   onCleanup,
   onMount,
@@ -15,6 +14,7 @@ import { useFullLibrary } from "../../api/queries";
 import { MenuHost } from "../../components/Menu";
 import { boxyWave, WAVES, waveEnabled, waveTrigger } from "../../lib/boxyWave";
 import { swapWave } from "../../lib/boxyWave/solid";
+import { lazyPart } from "../../lib/lazyPart";
 import { isPhone, layout, sidebarHidden, sidebarSide } from "../../lib/prefs";
 import { installShortcuts, type Shortcut } from "../../lib/shortcuts";
 import { shortcutsFor } from "../commands/bindings";
@@ -52,25 +52,25 @@ import {
 import { VersionBanner } from "./VersionBanner";
 
 // Rarely open: loaded on first use.
-const FeedManager = lazy(() => import("../library/FeedManager"));
-const AddFeed = lazy(() => import("../discover/AddFeed"));
-const Discover = lazy(() => import("../discover/Discover"));
+const FeedManager = lazyPart(() => import("../library/FeedManager"));
+const AddFeed = lazyPart(() => import("../discover/AddFeed"));
+const Discover = lazyPart(() => import("../discover/Discover"));
 // The welcome hints, opened again from Settings › About.
-const WelcomeDialog = lazy(() => import("./Welcome").then((m) => ({ default: m.WelcomeDialog })));
+const WelcomeDialog = lazyPart(() => import("./Welcome").then((m) => ({ default: m.WelcomeDialog })));
 // The Highlights view takes the timeline's place.
-const HighlightsPane = lazy(() => import("../highlights/HighlightsPane"));
+const HighlightsPane = lazyPart(() => import("../highlights/HighlightsPane"));
 // The folder and feed dialogs and "Move to…": loaded the first time one
 // opens, then kept mounted (a closing dialog needs to be there to go).
-const NewFolderDialog = lazy(() =>
+const NewFolderDialog = lazyPart(() =>
   import("../library/LibraryDialogs").then((m) => ({ default: m.NewFolderDialog })),
 );
-const EditSubscriptionDialog = lazy(() =>
+const EditSubscriptionDialog = lazyPart(() =>
   import("../library/LibraryDialogs").then((m) => ({ default: m.EditSubscriptionDialog })),
 );
-const EditFolderDialog = lazy(() =>
+const EditFolderDialog = lazyPart(() =>
   import("../library/LibraryDialogs").then((m) => ({ default: m.EditFolderDialog })),
 );
-const MoveDialog = lazy(() => import("../library/MoveDialog").then((m) => ({ default: m.MoveDialog })));
+const MoveDialog = lazyPart(() => import("../library/MoveDialog").then((m) => ({ default: m.MoveDialog })));
 
 /**
  * Sidebar, timeline and reader. CSS picks the arrangement: three panes on

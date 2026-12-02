@@ -1,6 +1,6 @@
 import { Navigate, Route, Router, type RouteSectionProps, useLocation, useNavigate } from "@solidjs/router";
 import { QueryCache, QueryClient, QueryClientProvider } from "@tanstack/solid-query";
-import { createEffect, ErrorBoundary, lazy, onCleanup, onMount } from "solid-js";
+import { createEffect, ErrorBoundary, onCleanup, onMount } from "solid-js";
 import { ApiError } from "./api/client";
 import { type DeepLink, desktop, onShellEvent, shellLabels, type UpdateNotice } from "./api/desktop";
 import { keys } from "./api/queries";
@@ -19,11 +19,12 @@ import { ReaderLayout } from "./features/layout/ReaderLayout";
 import { READER_PATHS } from "./features/layout/state";
 import { setAddFeedInput, setAddFeedOpen } from "./features/layout/ui";
 import { locale, t } from "./i18n";
+import { lazyPart } from "./lib/lazyPart";
 
 const loadSettings = () => import("./features/settings/SettingsPage");
 // Settings and the library dialogs aren't needed for the first paint: they
 // load once the page is idle (and so are on the device for offline use).
-const SettingsPage = lazy(() => loadSettings().then((m) => ({ default: m.SettingsPage })));
+const SettingsPage = lazyPart(() => loadSettings().then((m) => ({ default: m.SettingsPage })));
 const LATER = [
   loadSettings,
   () => import("./features/library/LibraryDialogs"),

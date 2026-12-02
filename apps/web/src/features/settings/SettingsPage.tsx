@@ -13,7 +13,6 @@ import {
   createMemo,
   createSignal,
   For,
-  lazy,
   Match,
   on,
   onCleanup,
@@ -26,6 +25,7 @@ import { MenuHost } from "../../components/Menu";
 import { t } from "../../i18n";
 import { WAVES } from "../../lib/boxyWave";
 import { swapWave } from "../../lib/boxyWave/solid";
+import { lazyPart } from "../../lib/lazyPart";
 import { isPhone, reduceMotion, sidebarSide } from "../../lib/prefs";
 import { useUser } from "../auth/AuthGate";
 import { Account } from "./Account";
@@ -40,15 +40,15 @@ import { TABS } from "./tabs";
 const typing = (el: EventTarget | null) =>
   el instanceof HTMLElement && (el.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName));
 
-const Shortcuts = lazy(() => import("./Shortcuts"));
+const Shortcuts = lazyPart(() => import("./Shortcuts"));
 // The rule editor and its import/export: only opened to change rules.
-const RulesSettings = lazy(() => import("../rules/RulesSettings"));
+const RulesSettings = lazyPart(() => import("../rules/RulesSettings"));
 // Admin pages: only admins open them, and rarely.
-const ServerAdmin = lazy(() => import("./ServerAdmin"));
-const Users = lazy(() => import("./Users"));
-const About = lazy(() => import("./About"));
+const ServerAdmin = lazyPart(() => import("./ServerAdmin"));
+const Users = lazyPart(() => import("./Users"));
+const About = lazyPart(() => import("./About"));
 // Notification permission, push and its devices: rarely opened.
-const Notifications = lazy(() => import("./Notifications"));
+const Notifications = lazyPart(() => import("./Notifications"));
 
 /** Moved here from the list of sections, so Back returns to it in history. */
 type FromList = { fromList?: boolean } | null | undefined;

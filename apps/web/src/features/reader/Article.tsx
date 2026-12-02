@@ -11,7 +11,6 @@ import {
   createUniqueId,
   For,
   type JSX,
-  lazy,
   on,
   onCleanup,
   Show,
@@ -26,6 +25,7 @@ import { dateTime, t } from "../../i18n";
 import { WAVES } from "../../lib/boxyWave";
 import { createPresence } from "../../lib/boxyWave/solid";
 import { safeUrl } from "../../lib/html";
+import { lazyPart } from "../../lib/lazyPart";
 import { codeHighlight } from "../../lib/prefs";
 import { currentRules, highlightDom } from "../../lib/spotlight";
 import { type HighlightActions, Highlights } from "../highlights/Highlights";
@@ -66,9 +66,9 @@ import {
 import { guardLink } from "./links";
 
 // Loaded with the first transcript shown.
-const TranscriptView = lazy(() => import("../media/Transcript"));
+const TranscriptView = lazyPart(() => import("../media/Transcript"));
 // Loaded with the first text selection on the page.
-const SelectionBar = lazy(() => import("./SelectionBar"));
+const SelectionBar = lazyPart(() => import("./SelectionBar"));
 const [selecting, setSelecting] = createSignal(false);
 if (typeof document !== "undefined") {
   const first = () => {

@@ -3,17 +3,18 @@
 // Loaded the first time it opens.
 
 import { createQuery } from "@tanstack/solid-query";
-import { lazy, onCleanup, onMount, Show } from "solid-js";
+import { onCleanup, onMount, Show } from "solid-js";
 import { fetchEntry, keys } from "../../api/queries";
 import { Icon } from "../../components/Icon";
 import { modalOpened } from "../../components/modal";
 import { t } from "../../i18n";
 import { boxyWave, WAVES, waveTrigger } from "../../lib/boxyWave";
+import { lazyPart } from "../../lib/lazyPart";
 import { hasTranscript } from "./media";
 import { Artwork, PlayerExtras, Scrubber, Transport } from "./PlayerBar";
 import { episode, play, setExpanded } from "./player";
 
-const TranscriptView = lazy(() => import("./Transcript"));
+const TranscriptView = lazyPart(() => import("./Transcript"));
 
 export default function ExpandedPlayer(props: { onOpenEntry: (id: number) => void }) {
   let dialog: HTMLDialogElement | undefined;

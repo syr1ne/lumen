@@ -419,6 +419,7 @@
   "error.not_a_feed": "そのアドレスはフィードではありません。サイトのトップページから探してみてください。",
   "error.not_found": "見つかりません。",
   "error.offline": "オフラインです。この内容はまだこのデバイスに保存されていません。",
+  "error.part_unavailable": "Lumen のこの部分を読み込めませんでした。接続を確認して、もう一度お試しください。",
   "error.rate_limited": "試行回数が多すぎます。数分待ってから再試行してください。",
   "error.rsshub_blocked": "rsshub.app はフィードリーダーからのアクセスを拒否しています（{detail}）。独自の RSSHub インスタンスを使ってください。管理者が「設定 › サーバー › RSSHub」で追加できます。",
   "error.rsshub_disabled": "このサーバーには RSSHub インスタンスがないため、rsshub:// フィードは購読できません。",

@@ -419,6 +419,7 @@
   "error.not_a_feed": "That address isn't a feed. Try the site's home page to find its feeds.",
   "error.not_found": "It isn't there any more.",
   "error.offline": "You're offline, and this isn't saved on this device yet.",
+  "error.part_unavailable": "This part of Lumen couldn't load. Check the connection and try again.",
   "error.rate_limited": "Too many attempts. Wait a few minutes and try again.",
   "error.rsshub_blocked": "rsshub.app refuses feed readers ({detail}). Use your own RSSHub instance: an admin can add it under Settings › Server › RSSHub.",
   "error.rsshub_disabled": "This server has no RSSHub instance, so rsshub:// feeds can't be followed.",

@@ -419,6 +419,7 @@
   "error.not_a_feed": "该地址不是订阅源，请尝试输入网站首页来查找订阅源。",
   "error.not_found": "内容已不存在。",
   "error.offline": "你已离线，此内容尚未保存在本设备上。",
+  "error.part_unavailable": "Lumen 的这一部分无法加载。请检查网络连接后重试。",
   "error.rate_limited": "尝试次数过多，请几分钟后再试。",
   "error.rsshub_blocked": "rsshub.app 拒绝 RSS 阅读器访问（{detail}）。请使用自己的 RSSHub 实例：管理员可在“设置 › 服务器 › RSSHub”中添加。",
   "error.rsshub_disabled": "此服务器未配置 RSSHub 实例，无法订阅 rsshub:// 源。",

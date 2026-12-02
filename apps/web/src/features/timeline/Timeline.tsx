@@ -9,7 +9,6 @@ import {
   createSignal,
   For,
   type JSX,
-  lazy,
   on,
   onCleanup,
   onMount,
@@ -37,6 +36,7 @@ import { locale, t } from "../../i18n";
 import { WAVES } from "../../lib/boxyWave";
 import { createPresence, swapWave } from "../../lib/boxyWave/solid";
 import { errorText } from "../../lib/errors";
+import { lazyPart } from "../../lib/lazyPart";
 import {
   groupByDate,
   hoverDelayMs,
@@ -90,7 +90,7 @@ import {
 } from "./measure";
 
 // First-run hints: only new accounts see them.
-const WelcomePanel = lazy(() => import("../layout/Welcome").then((m) => ({ default: m.WelcomePanel })));
+const WelcomePanel = lazyPart(() => import("../layout/Welcome").then((m) => ({ default: m.WelcomePanel })));
 
 type Layout = CardLayout;
 
