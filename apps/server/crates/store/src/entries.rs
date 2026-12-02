@@ -461,23 +461,27 @@ impl Store {
     /// their timeline position. Returns the ids that were inserted, in feed
     /// order.
     ///
-    /// Most of a fetch is items stored before and unchanged: one query finds
-    /// them first and they are skipped, so a refresh writes (and locks) only
-    /// new and changed rows. Skipping them changes nothing, as the upsert
-    /// below would leave them alone too.
+    /// An item retention deleted (a tombstone with its guid or hash, see
+    /// [`crate::retention`]) isn't stored again while the feed lists it.
+    ///
+    /// Most of a fetch is items stored before and unchanged (or retired):
+    /// one query finds them first and they are skipped, so a refresh writes
+    /// (and locks) only new and changed rows. Skipping them changes nothing,
+    /// as the upsert below would leave them alone too.
     pub async fn insert_entries(
         &self,
         feed_id: i64,
         entries: &[NewEntry],
     ) -> StoreResult<Vec<i64>> {
-        let unchanged = self.unchanged_entries(feed_id, entries).await?;
+        let skip = self.entries_to_skip(feed_id, entries).await?;
+        self.keep_listed_tombstones(feed_id, entries).await?;
         let mut inserted = Vec::new();
-        if unchanged.len() == entries.len() {
+        if skip.len() == entries.len() {
             return Ok(inserted);
         }
         let mut tx = self.pool.begin().await?;
         for (i, entry) in entries.iter().enumerate() {
-            if unchanged.contains(&i) {
+            if skip.contains(&i) {
                 continue;
             }
             let row: Option<(i64, bool)> = sqlx::query_as(
@@ -488,6 +492,10 @@ impl Store {
                         LEAST(COALESCE($9, now()), now()), $10, $11, $12, $13, $14, $15, $16
                  WHERE NOT EXISTS (SELECT 1 FROM entries
                                    WHERE feed_id = $1 AND dedupe_hash = $3 AND guid <> $2)
+                   AND NOT (EXISTS (SELECT 1 FROM entry_tombstones
+                                    WHERE feed_id = $1 AND (guid = $2 OR dedupe_hash = $3))
+                            AND NOT EXISTS (SELECT 1 FROM entries
+                                            WHERE feed_id = $1 AND guid = $2))
                  ON CONFLICT (feed_id, guid) DO UPDATE SET
                     url = EXCLUDED.url, title = EXCLUDED.title, author = EXCLUDED.author,
                     summary = EXCLUDED.summary, content_html = EXCLUDED.content_html,
@@ -529,12 +537,13 @@ impl Store {
         Ok(inserted)
     }
 
-    /// Indexes of `entries` stored with the same guid and the same text,
-    /// media and author (the columns [`Store::insert_entries`] compares), so
-    /// storing them again would change nothing. An item whose guid comes
-    /// twice in the batch is never skipped: an earlier copy may rewrite the
-    /// row before it.
-    async fn unchanged_entries(
+    /// Indexes of `entries` that storing would leave alone: stored with the
+    /// same guid and the same text, media and author (the columns
+    /// [`Store::insert_entries`] compares), or not stored and retired (a
+    /// tombstone with their guid or hash). An item whose guid comes twice in
+    /// the batch is never skipped: an earlier copy may rewrite the row
+    /// before it.
+    async fn entries_to_skip(
         &self,
         feed_id: i64,
         entries: &[NewEntry],
@@ -555,15 +564,19 @@ impl Store {
         let same: Vec<i64> = sqlx::query_scalar(
             "SELECT t.n - 1 FROM unnest($2::text[], $3::text[], $4::text[], $5::text[],
                                         $6::text[], $7::text[], $8::jsonb[], $9::jsonb[],
-                                        $10::text[])
+                                        $10::text[], $11::text[])
                  WITH ORDINALITY AS t(guid, url, title, author, summary, content_html, media,
-                                      attachments, author_avatar, n)
-             JOIN entries e ON e.feed_id = $1 AND e.guid = t.guid
-             WHERE (e.url, e.title, e.author, e.summary, e.content_html, e.media,
-                    e.attachments, e.author_avatar)
-                   IS NOT DISTINCT FROM
-                   (t.url, t.title, t.author, t.summary, t.content_html, t.media,
-                    t.attachments, t.author_avatar)",
+                                      attachments, author_avatar, dedupe_hash, n)
+             LEFT JOIN entries e ON e.feed_id = $1 AND e.guid = t.guid
+             WHERE CASE WHEN e.id IS NOT NULL THEN
+                     (e.url, e.title, e.author, e.summary, e.content_html, e.media,
+                      e.attachments, e.author_avatar)
+                     IS NOT DISTINCT FROM
+                     (t.url, t.title, t.author, t.summary, t.content_html, t.media,
+                      t.attachments, t.author_avatar)
+                   ELSE EXISTS (SELECT 1 FROM entry_tombstones x WHERE x.feed_id = $1
+                                  AND (x.guid = t.guid OR x.dedupe_hash = t.dedupe_hash))
+                   END",
         )
         .bind(feed_id)
         .bind(entries.iter().map(|e| e.guid.as_str()).collect::<Vec<_>>())
@@ -575,6 +588,12 @@ impl Store {
         .bind(json(|e| &e.media))
         .bind(json(|e| &e.attachments))
         .bind(col(|e| &e.author_avatar))
+        .bind(
+            entries
+                .iter()
+                .map(|e| e.dedupe_hash.as_str())
+                .collect::<Vec<_>>(),
+        )
         .fetch_all(&self.pool)
         .await?;
         Ok(same

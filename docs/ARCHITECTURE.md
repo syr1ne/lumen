@@ -150,9 +150,16 @@ reclaimed after ten minutes.
   every minute and, when retention is on, runs it hourly
   (`lumen-store::retention`): an entry goes only when it is older than the
   cutoff, every subscriber read it (or a rule hid it), nobody starred it or
-  saved it for later, it isn't among its feed's newest 200 (so it can't come
-  back as new) and no other table has a foreign key pointing at it. It walks
-  one feed at a time in batches of 500, at most 50,000 per run.
+  saved it for later, it isn't among its feed's newest 200 and no other
+  table has a foreign key pointing at it. It walks one feed at a time in
+  batches of 500, at most 50,000 per run. Each deleted entry leaves a
+  tombstone (`entry_tombstones`, migration 0020: feed, guid, dedupe hash),
+  and a refresh doesn't store an item whose guid or hash has one, so a feed
+  that lists more than 200 items (a podcast's every episode) can't bring a
+  read one back as new. Full fetches that list a tombstoned item mark it
+  seen (at most daily); a tombstone goes once the feed's full fetches
+  haven't listed it for 30 days (a paused, failing or unchanged feed keeps
+  them), or with its feed.
 - **Image cache** (`lumen-api::image_cache`): 1 GB by default (0 turns it
   off), in `image-cache` under the data directory (`LUMEN_DATA_DIR`,
   `/var/lib/lumen` in the image) or `IMAGE_CACHE_DIR`. Proxied images and
