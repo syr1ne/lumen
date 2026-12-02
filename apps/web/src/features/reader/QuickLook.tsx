@@ -5,7 +5,7 @@
 // it opens.
 
 import { createQuery, useQueryClient } from "@tanstack/solid-query";
-import { createEffect, createMemo, createSignal, on, Show } from "solid-js";
+import { createEffect, createMemo, createSignal, on, Show, untrack } from "solid-js";
 import type { EntrySummary } from "../../api/client";
 import { fetchEntry, keys, setEntryState } from "../../api/queries";
 import { Dialog } from "../../components/Dialog";
@@ -16,6 +16,7 @@ import { errorText } from "../../lib/errors";
 import { textParagraph } from "../../lib/html";
 import { inlineStyles, markReadOnOpen } from "../../lib/prefs";
 import { prepareHtml } from "../media/article";
+import { columnWidthOf } from "../media/media";
 import { EntryFlagButtons } from "../timeline/EntryActions";
 import { Article } from "./Article";
 import { focusOwnsKey } from "./extras";
@@ -41,8 +42,10 @@ export default function QuickLook(props: {
   const html = createMemo(() => {
     const e = query.data;
     if (!e) return "";
+    // Pictures as copies no narrower than the dialog (see Reader.tsx).
     return prepareHtml(e.content_html ?? (e.summary ? textParagraph(e.summary) : ""), {
       inlineStyles: inlineStyles(),
+      columnWidth: untrack(() => columnWidthOf(scroller())),
     });
   });
   const close = () => setQuickLook(undefined);

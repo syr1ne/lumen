@@ -5,7 +5,7 @@ import { WAVES } from "../../lib/boxyWave";
 import { createPresence } from "../../lib/boxyWave/solid";
 import { safeUrl } from "../../lib/html";
 import { isPhone, skipBack, skipForward } from "../../lib/prefs";
-import { clock, imageSrc } from "./media";
+import { clock, retryWithoutThumb, thumbSrc } from "./media";
 import {
   buffering,
   duration,
@@ -151,18 +151,23 @@ export function PlayerExtras() {
   );
 }
 
-/** Artwork (or a placeholder), for the bar and the full-screen player. */
-export function Artwork(props: { src?: string | undefined; class: string }) {
+/**
+ * Artwork (or a placeholder), for the bar and the full-screen player: a
+ * thumbnail `size` CSS pixels wide, not the feed's original (often a
+ * 3000-pixel square).
+ */
+export function Artwork(props: { src?: string | undefined; class: string; size: number }) {
   return (
     <span class={props.class} aria-hidden="true">
       <Show when={props.src} fallback={<Icon name="audio" />}>
         {(src) => (
           <img
-            src={imageSrc(src())}
+            src={thumbSrc(src(), props.size)}
             alt=""
+            decoding="async"
             referrerpolicy="no-referrer"
             onError={(e) => {
-              e.currentTarget.style.visibility = "hidden";
+              if (!retryWithoutThumb(e.currentTarget, src())) e.currentTarget.style.visibility = "hidden";
             }}
           />
         )}
@@ -170,6 +175,9 @@ export function Artwork(props: { src?: string | undefined; class: string }) {
     </span>
   );
 }
+
+/** The bar's artwork size (CSS px): `.player-art` is one cell square (`--cell`, 44-48 px). */
+const BAR_ART = 48;
 
 /** The podcast player, docked under the panes while an episode is loaded. */
 /**
@@ -191,7 +199,7 @@ function MiniBar(props: {
       style={{ "--pct": `${pct().toFixed(2)}%` }}
     >
       <button type="button" class="player-info" title={t("player.expand")} onClick={() => setExpanded(true)}>
-        <Artwork src={props.episode.image} class="player-art" />
+        <Artwork src={props.episode.image} class="player-art" size={BAR_ART} />
         <span class="player-text">
           <span class="player-title">{props.episode.title}</span>
           <span class="player-feed">
@@ -250,7 +258,7 @@ export function PlayerBar(props: { onOpenEntry: (id: number) => void }) {
                 title={t("player.open_episode")}
                 onClick={() => props.onOpenEntry(ep().entryId)}
               >
-                <Artwork src={ep().image} class="player-art" />
+                <Artwork src={ep().image} class="player-art" size={BAR_ART} />
                 <span class="player-text">
                   <span class="player-title">{ep().title}</span>
                   <span class="player-feed">

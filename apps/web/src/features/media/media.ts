@@ -353,6 +353,46 @@ export function viewSrc(url: string, width = viewWidth(screenWidthPx())): string
   return proxiedSrc(url, width);
 }
 
+/** Device pixels per CSS pixel (1 where the browser doesn't say). */
+const pixelRatio = () =>
+  typeof devicePixelRatio === "number" && devicePixelRatio > 0 ? devicePixelRatio : 1;
+
+/**
+ * The address of a picture shown at most `cssWidth` pixels wide in a
+ * reading column (the article's text, its picture grid): a copy at least
+ * that many device pixels wide, a thumbnail width up to the largest and a
+ * lightbox width above it. It lays out as the original would (the server
+ * never enlarges a picture; one that wouldn't get smaller comes back as it
+ * is), for a fraction of the bytes and of the decoding. The original
+ * beyond the largest copy, and without server thumbnails.
+ */
+export function columnSrc(url: string, cssWidth: number): string {
+  const px = Math.ceil(Math.max(1, cssWidth) * pixelRatio());
+  if (px <= MAX_THUMB_WIDTH) return thumbSrc(url, cssWidth);
+  return px > MAX_VIEW_WIDTH ? imageSrc(url) : viewSrc(url, viewWidth(px));
+}
+
+/**
+ * How wide a reading column is, in CSS pixels, for its pictures' copies:
+ * the element's width once it is laid out, else the window's (a column is
+ * never wider).
+ */
+export function columnWidthOf(el: Element | undefined): number {
+  return el?.clientWidth || (typeof innerWidth === "number" && innerWidth > 0 ? innerWidth : MAX_THUMB_WIDTH);
+}
+
+/**
+ * How wide each of the reader's picture grid tiles is (misc.css
+ * `.reader-gallery`): the column for one picture, half for two, else as
+ * many columns of at least 160 px (4 px apart) as fit. Gaps are left in:
+ * a little wider is still sharp.
+ */
+export function galleryTileWidth(count: number, column: number): number {
+  if (count <= 1) return column;
+  if (count === 2) return column / 2;
+  return column / Math.max(1, Math.floor((column + 4) / 164));
+}
+
 /**
  * What the lightbox shows while a picture loads: the feed's own preview,
  * else the low-resolution copy grid tiles showed (usually in the browser's

@@ -15,6 +15,7 @@ import {
   on,
   onCleanup,
   Show,
+  untrack,
 } from "solid-js";
 import type { Entry, Folder } from "../../api/client";
 import { keys, setEntryState, transcriptQuery, useLibrary } from "../../api/queries";
@@ -37,11 +38,16 @@ import {
   audioOf,
   bodyHasVideo,
   clock,
+  columnSrc,
+  columnWidthOf,
+  galleryTileWidth,
   hasTranscript,
   imageSrc,
   isDirectVideo,
   readerGallery,
+  retryWithoutThumb,
   thumbnailOf,
+  thumbSrc,
   videoOf,
 } from "../media/media";
 import { ensurePlayback, playbackOf, resumeAt } from "../media/playback";
@@ -221,7 +227,12 @@ export function Article(props: ArticleProps) {
           </button>
         </p>
       </Show>
-      <EntryMedia entry={props.entry} bodyHtml={props.html} pictures={picturesEntry()} />
+      <EntryMedia
+        entry={props.entry}
+        bodyHtml={props.html}
+        pictures={picturesEntry()}
+        columnWidth={() => columnWidthOf(body())}
+      />
       <p class="article-byline label">
         <Show when={props.entry.author}>
           {(author) => (
@@ -542,7 +553,13 @@ function Attachments(props: { entry: Entry }) {
  * A video player above the text (unless the article already has one), or
  * the episode's header: artwork, facts, and Play / Resume.
  */
-export function EntryMedia(props: { entry: Entry; bodyHtml: string; pictures: boolean }) {
+export function EntryMedia(props: {
+  entry: Entry;
+  bodyHtml: string;
+  pictures: boolean;
+  /** The reading column's width (CSS px), which the picture grid's copies are sized by. */
+  columnWidth?: () => number;
+}) {
   const qc = useQueryClient();
   // Pictures that fail to load are left out (by address, so another entry's
   // aren't): the grid shows the rest at their count's layout.
@@ -550,6 +567,9 @@ export function EntryMedia(props: { entry: Entry; bodyHtml: string; pictures: bo
   const gallery = createMemo(() =>
     readerGallery(props.entry, props.bodyHtml, props.pictures).filter((m) => !broken().has(m.url)),
   );
+  /** How wide each picture of the grid is: its copies are that wide, not originals. */
+  const tileWidth = () =>
+    galleryTileWidth(gallery().length, props.columnWidth?.() ?? columnWidthOf(undefined));
   const video = () => (bodyHasVideo(props.bodyHtml) ? undefined : videoOf(props.entry));
   const audio = () => audioOf(props.entry);
   return (
@@ -622,12 +642,16 @@ export function EntryMedia(props: { entry: Entry; bodyHtml: string; pictures: bo
                 }
               >
                 <img
-                  src={imageSrc(m.preview_url ?? m.url)}
+                  src={columnSrc(m.preview_url ?? m.url, untrack(tileWidth))}
                   alt=""
                   loading="lazy"
+                  decoding="async"
                   referrerpolicy="no-referrer"
                   style={m.width && m.height ? { "aspect-ratio": `${m.width} / ${m.height}` } : undefined}
-                  onError={() => setBroken(new Set([...broken(), m.url]))}
+                  onError={(e) =>
+                    retryWithoutThumb(e.currentTarget, m.preview_url ?? m.url) ||
+                    setBroken(new Set([...broken(), m.url]))
+                  }
                 />
               </button>
             )}
@@ -657,11 +681,12 @@ function EpisodeCard(props: { entry: Entry; duration?: number | undefined; onPla
         {(src) => (
           <img
             class="episode-art"
-            src={imageSrc(src())}
+            src={thumbSrc(src(), 112)}
             alt=""
+            decoding="async"
             referrerpolicy="no-referrer"
             onError={(e) => {
-              e.currentTarget.style.display = "none";
+              if (!retryWithoutThumb(e.currentTarget, src())) e.currentTarget.style.display = "none";
             }}
           />
         )}

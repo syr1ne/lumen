@@ -80,7 +80,7 @@ export default function ExpandedPlayer(props: { onOpenEntry: (id: number) => voi
             </header>
             <div class="xp-body" classList={{ "with-transcript": withTranscript() }}>
               <div class="xp-main">
-                <Artwork src={ep().image} class="xp-art" />
+                <Artwork src={ep().image} class="xp-art" size={320} />
                 <h2 class="xp-title">{ep().title}</h2>
                 <p class="xp-feed label">{ep().feedTitle}</p>
                 <Scrubber />

@@ -5,7 +5,7 @@
 import { safeUrl } from "../../lib/html";
 import { openExternal } from "../reader/links";
 import { openLightbox, type Slide } from "./gallery";
-import { embedUrl, imageSrc, serverYoutubeEmbed, thumbSrc } from "./media";
+import { columnSrc, embedUrl, imageSrc, serverYoutubeEmbed, thumbSrc } from "./media";
 
 /** Matches the server's sanitiser (lumen-core `IFRAME_SANDBOX`), for HTML stored before it. */
 const IFRAME_SANDBOX = "allow-scripts allow-same-origin allow-popups allow-presentation";
@@ -17,21 +17,28 @@ const IFRAME_SANDBOX = "allow-scripts allow-same-origin allow-popups allow-prese
  * happens in an inert template, so nothing loads from the original
  * addresses first. `inlineStyles: false` drops the feed's own styles.
  * `thumbWidth` (CSS px) loads pictures as server thumbnails that wide,
- * enough for a card's column; the lightbox still opens the original.
+ * enough for a card's column; `columnWidth` (CSS px), as copies at least
+ * as wide as the reader's column (`columnSrc`), so they lay out as the
+ * originals would. The lightbox still opens the original.
  */
 export function prepareHtml(
   html: string,
-  opts: { inlineStyles?: boolean; thumbWidth?: number } = {},
+  opts: { inlineStyles?: boolean; thumbWidth?: number; columnWidth?: number } = {},
 ): string {
   if (!html || typeof document === "undefined") return html;
   const tpl = document.createElement("template");
   tpl.innerHTML = html;
   const root = tpl.content;
+  const sized = (url: string) => {
+    if (opts.thumbWidth) return thumbSrc(url, opts.thumbWidth);
+    if (opts.columnWidth) return columnSrc(url, opts.columnWidth);
+    return imageSrc(url);
+  };
   for (const img of root.querySelectorAll("img")) {
     // A picture given only by `srcset` would load straight from its site.
     const original = img.getAttribute("src") ?? firstCandidate(img.getAttribute("srcset"));
     if (original) {
-      const src = opts.thumbWidth ? thumbSrc(original, opts.thumbWidth) : imageSrc(original);
+      const src = sized(original);
       if (src !== original) {
         img.dataset.src = original;
         img.removeAttribute("srcset");
@@ -39,16 +46,17 @@ export function prepareHtml(
       }
       // A thumbnail the server can't make falls back to the picture itself
       // (installImageFallback).
-      if (opts.thumbWidth && src !== imageSrc(original)) img.dataset.thumbOf = original;
+      if (src !== imageSrc(original)) img.dataset.thumbOf = original;
     }
     img.setAttribute("loading", "lazy");
     img.setAttribute("decoding", "async");
     img.setAttribute("referrerpolicy", "no-referrer");
   }
-  // `<picture>` sources would load directly; the `<img>` inside is enough.
+  // `<picture>` sources would load directly (the original, not the copy
+  // asked for); the `<img>` inside is enough.
   for (const source of root.querySelectorAll("picture source")) {
     const set = firstCandidate(source.getAttribute("srcset"));
-    if (set && imageSrc(set) !== set) source.remove();
+    if (set && sized(set) !== set) source.remove();
   }
   // A video's poster is a picture too.
   for (const video of root.querySelectorAll("video[poster]")) {

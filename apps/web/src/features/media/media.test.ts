@@ -8,7 +8,9 @@ import {
   audioOf,
   bodyHasVideo,
   clock,
+  columnSrc,
   embedUrl,
+  galleryTileWidth,
   hasTranscript,
   hasVideoOrGif,
   imageSrc,
@@ -193,6 +195,72 @@ describe("thumbnails through the server", () => {
     expect(retryWithoutThumb(img, "https://cdn.example/a.jpg")).toBe(true);
     expect(img.getAttribute("src")).toBe("https://cdn.example/a.jpg");
     expect(retryWithoutThumb(img, "https://cdn.example/a.jpg")).toBe(false);
+  });
+});
+
+describe("pictures in the reading column (lu-x7j)", () => {
+  const url = "https://cdn.example/big.jpg";
+  const copy = (w: number) => `/api/v1/proxy/image?url=${encodeURIComponent(url)}&w=${w}`;
+  const withRatio = (dpr: number, run: () => void) => {
+    const was = globalThis.devicePixelRatio;
+    Object.defineProperty(globalThis, "devicePixelRatio", { value: dpr, configurable: true });
+    try {
+      run();
+    } finally {
+      Object.defineProperty(globalThis, "devicePixelRatio", { value: was, configurable: true });
+    }
+  };
+
+  it("asks for a copy at least as wide as the column, never the original", () => {
+    withRatio(1, () => {
+      // A 720-pixel column: the 960 thumbnail.
+      expect(columnSrc(url, 720)).toBe(copy(960));
+      // Wider than the largest thumbnail: a lightbox-sized copy, still no narrower.
+      expect(columnSrc(url, 1600)).toBe(copy(1920));
+    });
+    withRatio(2, () => {
+      expect(columnSrc(url, 720)).toBe(copy(1920));
+      expect(columnSrc(url, 300)).toBe(copy(640));
+      // Wider than any copy: the original.
+      expect(columnSrc(url, 2000)).toBe(url);
+    });
+    try {
+      setThumbsViaServer(false);
+      expect(columnSrc(url, 720)).toBe(url);
+    } finally {
+      setThumbsViaServer(true);
+    }
+  });
+
+  it("sizes the reader's picture grid tiles as misc.css lays them out", () => {
+    expect(galleryTileWidth(1, 720)).toBe(720);
+    expect(galleryTileWidth(2, 720)).toBe(360);
+    // auto-fill, at least 160 px, 4 px apart: four across 720.
+    expect(galleryTileWidth(4, 720)).toBe(180);
+    expect(galleryTileWidth(3, 500)).toBeCloseTo(166.7, 1);
+    expect(galleryTileWidth(4, 100)).toBe(100);
+  });
+
+  it("loads the article's pictures as copies; the lightbox keeps the original", () => {
+    withRatio(1, () => {
+      const out = prepareHtml(
+        `<p><img src="${url}" srcset="${url} 1x, https://cdn.example/big2.jpg 2x"></p>` +
+          `<picture><source srcset="https://cdn.example/b.webp" type="image/webp"><img src="https://cdn.example/b.jpg"></picture>`,
+        { columnWidth: 720 },
+      );
+      const doc = new DOMParser().parseFromString(out, "text/html");
+      const [img, inPicture] = Array.from(doc.querySelectorAll("img"));
+      expect(img?.getAttribute("src")).toBe(copy(960));
+      expect(img?.hasAttribute("srcset")).toBe(false);
+      expect(img?.getAttribute("decoding")).toBe("async");
+      // The lightbox opens this; a copy the server can't make falls back to it.
+      expect(img?.dataset.src).toBe(url);
+      expect(img?.dataset.thumbOf).toBe(url);
+      // The source would load the original instead of the copy.
+      expect(doc.querySelector("source")).toBeNull();
+      expect(inPicture?.getAttribute("src")).toContain("&w=960");
+      if (img) expect(articleSlides(doc.body, img)[0]?.src).toBe(url);
+    });
   });
 });
 
