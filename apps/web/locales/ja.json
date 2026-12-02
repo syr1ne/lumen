@@ -345,7 +345,7 @@
   "desktop.update_found": "バージョン {version} が利用できます。",
   "desktop.updates": "アップデート",
   "desktop.version": "バージョン {version}",
-  "devices.app_on": "Lumen for {os}",
+  "devices.app_on": "{os} の Lumen",
   "devices.browser_on": "{os} の {browser}",
   "devices.revoke": "無効にする",
   "devices.revoke_confirm": "「{name}」を無効にしますか？これを使っているものは動かなくなります。",
