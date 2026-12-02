@@ -14,7 +14,8 @@ use crate::{
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ResolvedInput {
     /// The URL to fetch. For RSSHub routes it is on the primary instance and
-    /// carries no access key (safe to show).
+    /// carries no access key (safe to show); without an instance, it is the
+    /// `rsshub://` address.
     pub url: String,
     /// The RSSHub route, when the input was (or mapped to) one.
     pub route: Option<String>,
@@ -62,8 +63,13 @@ impl From<DiscoverError> for SourceError {
 
 /// Resolve input: profile addresses on popular sites without RSS map to the
 /// site's own feed or an RSSHub route (see [`sites`]), and `rsshub://`
-/// routes point at the primary instance.
-pub fn resolve_input(input: &str, rsshub: &RsshubSettings) -> Result<ResolvedInput, SourceError> {
+/// routes point at the primary instance. With an instance (`rsshub`), an
+/// address on it, a fallback or the public instance is its route too
+/// ([`rsshub::route_of_url`]), so the instances are tried in turn.
+pub fn resolve_input(
+    input: &str,
+    rsshub: Option<&RsshubSettings>,
+) -> Result<ResolvedInput, SourceError> {
     let mapped = match sites::map(input) {
         Some(SiteFeed::Unsupported { site }) => {
             return Err(SourceError::Unsupported(SiteFeed::unsupported_message(
@@ -74,9 +80,14 @@ pub fn resolve_input(input: &str, rsshub: &RsshubSettings) -> Result<ResolvedInp
         None => None,
     };
     let input = mapped.as_deref().unwrap_or(input);
-    Ok(match rsshub::parse_shorthand(input) {
+    let route = rsshub::parse_shorthand(input)
+        .or_else(|| rsshub.and_then(|s| rsshub::route_of_url(input, s)));
+    Ok(match route {
         Some(route) => ResolvedInput {
-            url: rsshub::route_url(&rsshub.url, &route),
+            url: match rsshub {
+                Some(s) => rsshub::route_url(&s.url, &route),
+                None => format!("rsshub://{route}"),
+            },
             route: Some(route),
         },
         None => ResolvedInput {
@@ -86,17 +97,20 @@ pub fn resolve_input(input: &str, rsshub: &RsshubSettings) -> Result<ResolvedInp
     })
 }
 
-/// Feeds for any input: an `rsshub://` route as is, a popular-site profile
-/// as its mapped feed, anything else by [`discover::discover`].
+/// Feeds for any input: an `rsshub://` route (or an address on an RSSHub
+/// instance) as its route, a popular-site profile as its mapped feed,
+/// anything else by [`discover::discover`].
 pub async fn discover_input(
     fetcher: &Fetcher,
     input: &str,
-    rsshub: &RsshubSettings,
+    rsshub: Option<&RsshubSettings>,
 ) -> Result<Vec<Candidate>, SourceError> {
-    if rsshub::parse_shorthand(input).is_some() {
+    if rsshub::parse_shorthand(input).is_some()
+        || rsshub.is_some_and(|s| rsshub::route_of_url(input, s).is_some())
+    {
         let resolved = resolve_input(input, rsshub)?;
         return Ok(vec![Candidate {
-            url: input.trim().into(),
+            url: resolved.stored_url(),
             title: Some(resolved.url),
         }]);
     }
@@ -125,17 +139,22 @@ pub struct FetchedFeed {
 
 /// Fetch and parse a feed unconditionally (preview). RSSHub routes try the
 /// primary instance, then the fallbacks, and a failure is explained (X and
-/// Instagram need credentials on the instance). Parsing runs on a blocking
-/// thread.
+/// Instagram need credentials on the instance). Without an instance, routes
+/// are refused. Parsing runs on a blocking thread.
 pub async fn fetch_feed(
     fetcher: &Fetcher,
     input: &str,
-    rsshub: &RsshubSettings,
+    rsshub: Option<&RsshubSettings>,
 ) -> Result<FetchedFeed, SourceError> {
     let resolved = resolve_input(input, rsshub)?;
-    let candidates = match &resolved.route {
-        Some(r) => rsshub::candidate_urls(rsshub, r),
-        None => vec![discover::normalize_input(&resolved.url)?.to_string()],
+    let candidates = match (&resolved.route, rsshub) {
+        (Some(r), Some(s)) => rsshub::candidate_urls(s, r),
+        (Some(_), None) => {
+            return Err(SourceError::InvalidInput(
+                "this server has no RSSHub instance, so rsshub:// feeds can't be followed".into(),
+            ));
+        }
+        (None, _) => vec![discover::normalize_input(&resolved.url)?.to_string()],
     };
     let mut last_err = None;
     for url in candidates {
@@ -175,10 +194,10 @@ pub async fn fetch_feed(
             }
         }
     }
-    Err(match (last_err, &resolved.route) {
-        (Some(e), Some(r)) => SourceError::Rsshub(sites::rsshub_failure(r, &rsshub.url, &e)),
-        (Some(e), None) => SourceError::Fetch(e),
-        (None, _) => SourceError::InvalidInput("nothing to fetch".into()),
+    Err(match (last_err, &resolved.route, rsshub) {
+        (Some(e), Some(r), Some(s)) => SourceError::Rsshub(sites::rsshub_failure(r, &s.url, &e)),
+        (Some(e), _, _) => SourceError::Fetch(e),
+        (None, _, _) => SourceError::InvalidInput("nothing to fetch".into()),
     })
 }
 
@@ -193,21 +212,59 @@ mod tests {
             key: Some("secret".into()),
             fallbacks: vec![],
         };
-        let r = resolve_input("https://x.com/NASA", &hub).unwrap();
+        let r = resolve_input("https://x.com/NASA", Some(&hub)).unwrap();
         assert_eq!(r.route.as_deref(), Some("twitter/user/NASA"));
         assert_eq!(r.url, "https://hub.test/twitter/user/NASA", "no key");
         assert_eq!(r.stored_url(), "rsshub://twitter/user/NASA");
 
-        let r = resolve_input("  https://blog.example/feed ", &hub).unwrap();
+        let r = resolve_input("  https://blog.example/feed ", Some(&hub)).unwrap();
         assert_eq!(
             (r.url.as_str(), r.route),
             ("https://blog.example/feed", None)
         );
 
-        let r = resolve_input("https://www.reddit.com/r/rust/", &hub).unwrap();
+        let r = resolve_input("https://www.reddit.com/r/rust/", Some(&hub)).unwrap();
         assert_eq!(r.stored_url(), "https://www.reddit.com/r/rust/.rss");
 
-        let err = resolve_input("https://www.facebook.com/nasa", &hub).unwrap_err();
+        let err = resolve_input("https://www.facebook.com/nasa", Some(&hub)).unwrap_err();
         assert!(err.to_string().contains("Facebook can't be followed"));
+    }
+
+    /// An address on an RSSHub instance (lu-1z4) is its route, so the
+    /// configured instance and fallbacks serve it, not the one in the address.
+    #[test]
+    fn instance_addresses_resolve_to_routes() {
+        let hub = RsshubSettings {
+            url: "https://hub.test/rsshub".into(),
+            key: Some("secret".into()),
+            fallbacks: vec![],
+        };
+        let r = resolve_input(
+            "https://rsshub.app/picnob.info/user/xlisa_olivex",
+            Some(&hub),
+        )
+        .unwrap();
+        assert_eq!(r.stored_url(), "rsshub://picnob.info/user/xlisa_olivex");
+        assert_eq!(
+            r.url,
+            "https://hub.test/rsshub/picnob.info/user/xlisa_olivex"
+        );
+        let r = resolve_input(
+            "https://hub.test/rsshub/github/issue/a/b?limit=5&key=secret",
+            Some(&hub),
+        )
+        .unwrap();
+        assert_eq!(r.stored_url(), "rsshub://github/issue/a/b?limit=5");
+
+        // Without an instance, the address is fetched as it is.
+        let r = resolve_input("https://rsshub.app/picnob.info/user/xlisa_olivex", None).unwrap();
+        assert_eq!(
+            (r.url.as_str(), r.route),
+            ("https://rsshub.app/picnob.info/user/xlisa_olivex", None)
+        );
+        assert_eq!(
+            resolve_input("rsshub://a/b", None).unwrap().url,
+            "rsshub://a/b"
+        );
     }
 }

@@ -862,3 +862,97 @@ async fn rsshub_settings_saved_by_an_admin_apply_to_discovery(pool: sqlx::PgPool
     assert_eq!(r.body["url"], "rsshub://x/feed");
     assert_eq!(r.body["title"], "Mock News");
 }
+
+/// An address pasted from an RSSHub instance is followed as its route
+/// (lu-1z4), so the configured instance (and its fallbacks) serve it; the
+/// route's query stays, a key in the address doesn't.
+#[sqlx::test(migrator = "lumen_store::MIGRATOR")]
+async fn rsshub_instance_addresses_are_followed_as_routes(pool: sqlx::PgPool) {
+    let hub = MockServer::start().await;
+    Mock::given(path("/hub/picnob.info/user/someone"))
+        .and(query_param("limit", "5"))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .insert_header("content-type", "application/rss+xml")
+                .set_body_string(RSS),
+        )
+        .mount(&hub)
+        .await;
+    let pasted = format!(
+        "{}/hub/picnob.info/user/someone?limit=5&key=mine",
+        hub.uri()
+    );
+
+    // No instance: the address is fetched as it is.
+    let c = Client::new(pool, None);
+    let me = c.signup("hub_user").await;
+    let r = c
+        .send(
+            "POST",
+            "/api/v1/discover/preview",
+            &me,
+            Some(json!({"url": pasted})),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::OK, "{:?}", r.body);
+    assert_eq!(r.body["url"], pasted);
+
+    // The admin sets an instance up (mounted under a path).
+    let instance = json!({"url": format!("{}/hub/", hub.uri()), "key": "k", "fallbacks": []});
+    let r = c
+        .send(
+            "PUT",
+            "/api/v1/admin/settings/fetch",
+            &me,
+            Some(json!({ "rsshub": instance })),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::OK, "{:?}", r.body);
+    let r = c
+        .send(
+            "POST",
+            "/api/v1/discover",
+            &me,
+            Some(json!({"input": pasted})),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::OK, "{:?}", r.body);
+    assert_eq!(
+        r.body[0]["url"],
+        "rsshub://picnob.info/user/someone?limit=5"
+    );
+    let r = c
+        .send(
+            "POST",
+            "/api/v1/discover/preview",
+            &me,
+            Some(json!({"url": pasted})),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::OK, "{:?}", r.body);
+    assert_eq!(r.body["url"], "rsshub://picnob.info/user/someone?limit=5");
+    assert_eq!(r.body["title"], "Mock News");
+    let r = c
+        .send(
+            "POST",
+            "/api/v1/subscriptions",
+            &me,
+            Some(json!({"url": pasted})),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::CREATED, "{:?}", r.body);
+    assert_eq!(
+        c.subs(&me).await[0]["url"],
+        "rsshub://picnob.info/user/someone?limit=5"
+    );
+    // The instance was asked with its own key, not the pasted one.
+    let keys: Vec<String> = hub
+        .received_requests()
+        .await
+        .unwrap()
+        .iter()
+        .filter_map(|r| r.url.query_pairs().find(|(k, _)| k == "key"))
+        .map(|(_, v)| v.into_owned())
+        .collect();
+    assert!(keys.iter().any(|k| k == "k"), "{keys:?}");
+}

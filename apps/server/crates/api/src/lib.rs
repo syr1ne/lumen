@@ -163,10 +163,11 @@ impl AppState {
         Ok(())
     }
 
-    /// RSSHub settings for resolving input; an unusable placeholder when no
-    /// instance is configured (`rsshub://` input is refused before use).
-    pub fn rsshub(&self) -> RsshubSettings {
-        self.live.get().rsshub.clone().unwrap_or_default()
+    /// RSSHub settings for resolving input; `None` when no instance is
+    /// configured (`rsshub://` input is refused, instance addresses are
+    /// plain addresses).
+    pub fn rsshub(&self) -> Option<RsshubSettings> {
+        self.live.get().rsshub.clone()
     }
 
     /// Whether `rsshub://` feeds work now (an instance is configured).

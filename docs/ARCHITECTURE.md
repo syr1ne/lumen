@@ -241,6 +241,11 @@ a per-account limit of 30 lookups, previews and downloads a minute.
   fetches one (RSSHub fallbacks included) and returns its title, site,
   entry count, posts per week, suggested view, latest entries and whether
   you follow it.
+- When the server has an RSSHub instance, an address on it, on a fallback
+  (under its path, if it is mounted under one) or on `rsshub.app` is taken
+  as its route (`rsshub://<route>`, the query kept without `key` or
+  `code`), so the configured instances serve it in turn. Without an
+  instance, such an address is an ordinary feed address.
 - `GET /rsshub/routes` searches the RSSHub instance's catalogue
   (`/api/namespace`), downloaded on first use and kept in memory for six
   hours per instance; one download runs at a time and a failure is

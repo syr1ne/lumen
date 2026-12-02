@@ -117,7 +117,7 @@ pub async fn preview(
     }
     let url = feed_address(&s, input)?;
     s.limits.take_fetch(me.id)?;
-    let fetched = fetch_feed(&s.fetcher, &url, &s.rsshub())
+    let fetched = fetch_feed(&s.fetcher, &url, s.rsshub().as_ref())
         .await
         .map_err(source_error)?;
     let parsed = fetched.parsed;

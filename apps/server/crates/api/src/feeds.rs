@@ -106,9 +106,10 @@ pub(crate) fn rsshub_settings(s: &AppState) -> ApiResult<RsshubSettings> {
 
 /// The address to store for what the user typed: popular-site profiles map
 /// to their feed, `rsshub://` routes stay routes (only when the server has an
-/// RSSHub instance), anything else must be an `http(s)` URL.
+/// RSSHub instance) and so do addresses on an RSSHub instance (when it has
+/// one), anything else must be an `http(s)` URL.
 pub fn feed_address(s: &AppState, input: &str) -> ApiResult<String> {
-    let resolved = resolve_input(input, &s.rsshub()).map_err(source_error)?;
+    let resolved = resolve_input(input, s.rsshub().as_ref()).map_err(source_error)?;
     if resolved.route.is_some() {
         rsshub_settings(s)?;
         return Ok(resolved.stored_url());
@@ -135,7 +136,7 @@ pub async fn discover(
     if rsshub::parse_shorthand(input).is_some() {
         rsshub_settings(&s)?;
     }
-    let candidates = discover_input(&s.fetcher, input, &s.rsshub())
+    let candidates = discover_input(&s.fetcher, input, s.rsshub().as_ref())
         .await
         .map_err(source_error)?;
     Ok(Json(

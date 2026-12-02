@@ -104,13 +104,13 @@ async fn popular_sites_map_to_feeds_and_explain_refusals() {
     let f = fetcher();
 
     // Discovery offers the route instead of scraping the sign-in wall.
-    let found = discover_input(&f, "https://x.com/NASA", &hub)
+    let found = discover_input(&f, "https://x.com/NASA", Some(&hub))
         .await
         .unwrap();
     assert_eq!(found.len(), 1);
     assert_eq!(found[0].url, "rsshub://twitter/user/NASA");
 
-    let err = fetch_feed(&f, "https://x.com/NASA", &hub)
+    let err = fetch_feed(&f, "https://x.com/NASA", Some(&hub))
         .await
         .unwrap_err();
     assert!(matches!(err, SourceError::Rsshub(_)));
@@ -119,20 +119,20 @@ async fn popular_sites_map_to_feeds_and_explain_refusals() {
     assert!(err.contains("404"), "{err}");
 
     // A working route fetches, and is stored by route.
-    let feed = fetch_feed(&f, "https://www.threads.net/@zuck", &hub)
+    let feed = fetch_feed(&f, "https://www.threads.net/@zuck", Some(&hub))
         .await
         .unwrap();
     assert_eq!(feed.input.stored_url(), "rsshub://threads/zuck");
     assert_eq!(feed.parsed.entries.len(), 1);
 
-    let err = discover_input(&f, "https://www.facebook.com/nasa", &hub)
+    let err = discover_input(&f, "https://www.facebook.com/nasa", Some(&hub))
         .await
         .unwrap_err()
         .to_string();
     assert!(err.contains("Facebook can't be followed"), "{err}");
 
     // The shorthand itself is offered as is, titled with its URL.
-    let found = discover_input(&f, "rsshub://threads/zuck", &hub)
+    let found = discover_input(&f, "rsshub://threads/zuck", Some(&hub))
         .await
         .unwrap();
     assert_eq!(found[0].url, "rsshub://threads/zuck");
@@ -165,12 +165,53 @@ async fn rsshub_falls_back_and_sends_keys() {
             key: Some("k 2".into()),
         }],
     };
-    let feed = fetch_feed(&fetcher(), "rsshub://github/x", &hub)
+    let feed = fetch_feed(&fetcher(), "rsshub://github/x", Some(&hub))
         .await
         .unwrap();
     assert_eq!(feed.parsed.title.as_deref(), Some("Mock"));
     // The resolved URL is for display: no key in it.
     assert_eq!(feed.input.url, format!("{}/github/x", primary.uri()));
+}
+
+/// An address pasted from an instance is its route (lu-1z4): the configured
+/// instances serve it in turn, with their own keys, the query kept.
+#[tokio::test]
+async fn instance_addresses_use_the_configured_instances() {
+    let primary = MockServer::start().await;
+    let fallback = MockServer::start().await;
+    // Once as the primary instance, once as a plain address.
+    Mock::given(path("/hub/github/x"))
+        .respond_with(ResponseTemplate::new(503))
+        .expect(2)
+        .mount(&primary)
+        .await;
+    Mock::given(path("/github/x"))
+        .and(query_param("limit", "2"))
+        .and(query_param("key", "k2"))
+        .respond_with(ResponseTemplate::new(200).set_body_string(rss(&[("1", "One")])))
+        .expect(1)
+        .mount(&fallback)
+        .await;
+    let hub = RsshubSettings {
+        url: format!("{}/hub", primary.uri()),
+        key: None,
+        fallbacks: vec![RsshubInstance {
+            url: fallback.uri(),
+            key: Some("k2".into()),
+        }],
+    };
+    let f = fetcher();
+    let pasted = format!("{}/hub/github/x?limit=2&key=old", primary.uri());
+    let found = discover_input(&f, &pasted, Some(&hub)).await.unwrap();
+    assert_eq!(found.len(), 1);
+    assert_eq!(found[0].url, "rsshub://github/x?limit=2");
+    let feed = fetch_feed(&f, &pasted, Some(&hub)).await.unwrap();
+    assert_eq!(feed.input.stored_url(), "rsshub://github/x?limit=2");
+    assert_eq!(feed.parsed.entries.len(), 1);
+
+    // Without an instance, the address is a plain feed address.
+    let err = fetch_feed(&f, &pasted, None).await.unwrap_err();
+    assert!(matches!(err, SourceError::Fetch(_)), "{err:?}");
 }
 
 #[tokio::test]
@@ -187,9 +228,9 @@ async fn rsshub_instances_on_the_private_network_stay_reachable() {
         url: server.uri(),
         ..Default::default()
     };
-    assert!(fetch_feed(&f, "rsshub://a/b", &hub).await.is_err());
+    assert!(fetch_feed(&f, "rsshub://a/b", Some(&hub)).await.is_err());
     guard.set_rsshub_instances(hub.instance_urls());
-    assert!(fetch_feed(&f, "rsshub://a/b", &hub).await.is_ok());
+    assert!(fetch_feed(&f, "rsshub://a/b", Some(&hub)).await.is_ok());
 }
 
 #[tokio::test]
@@ -273,7 +314,7 @@ async fn rsshub_explains_what_was_not_found() {
         url: server.uri(),
         ..Default::default()
     };
-    let err = fetch_feed(&fetcher(), "rsshub://instagram/user/nobody_zz", &hub)
+    let err = fetch_feed(&fetcher(), "rsshub://instagram/user/nobody_zz", Some(&hub))
         .await
         .unwrap_err();
     let SourceError::Rsshub(f) = err else {
