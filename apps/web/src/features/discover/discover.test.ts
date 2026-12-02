@@ -10,6 +10,7 @@ import {
   isSearchWord,
   matchingUrls,
   type OpmlPreviewFeed,
+  opmlText,
   routeDocsUrl,
   withUrls,
 } from "./logic";
@@ -118,5 +119,40 @@ describe("OPML import preview", () => {
     expect(folderMatches(news, "news")).toBe(true);
     expect(folderMatches(news, "c")).toBe(true);
     expect(folderMatches(news, "zzz")).toBe(false);
+  });
+});
+
+describe("OPML files", () => {
+  const doc = (decl: string) =>
+    `${decl}<opml version="2.0"><body><outline text="Café" xmlUrl="https://a.example/rss"/></body></opml>`;
+  const latin1 = (text: string) => Uint8Array.from(text, (ch) => ch.charCodeAt(0));
+  const utf16 = (text: string, le: boolean) => {
+    const out = [le ? 0xff : 0xfe, le ? 0xfe : 0xff];
+    for (const ch of text) {
+      const u = ch.charCodeAt(0);
+      out.push(...(le ? [u & 0xff, u >> 8] : [u >> 8, u & 0xff]));
+    }
+    return Uint8Array.from(out);
+  };
+  const utf8 = (text: string) => new TextEncoder().encode(text);
+
+  it("are read in the encoding they declare", () => {
+    const want = doc("");
+    expect(opmlText(latin1(doc('<?xml version="1.0" encoding="ISO-8859-1"?>')))).toContain('text="Café"');
+    expect(opmlText(latin1(doc("<?xml version='1.0' encoding='windows-1252'?>\n")))).toContain("Café");
+    expect(opmlText(utf16(doc('<?xml version="1.0" encoding="UTF-16"?>'), true))).toContain(want);
+    expect(opmlText(utf16(doc(""), false))).toBe(want);
+  });
+
+  it("are UTF-8 otherwise", () => {
+    expect(opmlText(utf8(doc("")))).toBe(doc(""));
+    expect(opmlText(Uint8Array.from([0xef, 0xbb, 0xbf, ...utf8(doc(""))]))).toBe(doc(""));
+    // Wrong about UTF-16 (the declaration was read as ASCII), or unknown.
+    for (const decl of [
+      '<?xml version="1.0" encoding="UTF-16"?>',
+      '<?xml version="1.0" encoding="klingon"?>',
+    ]) {
+      expect(opmlText(utf8(doc(decl)))).toBe(doc(decl));
+    }
   });
 });
