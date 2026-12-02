@@ -1044,11 +1044,15 @@ impl ImageLoader {
         max_bytes: usize,
         timeout: Duration,
     ) -> Result<(String, Bytes), LoadError> {
+        // Refused on its declared type before its body is read.
         let img = self
             .fetcher
-            .get(url, max_bytes, Some(timeout))
+            .get_of_type(url, max_bytes, Some(timeout), allowed_image_type)
             .await
-            .map_err(LoadError::Fetch)?;
+            .map_err(|e| match e {
+                FetchError::UnwantedType { .. } => LoadError::NotAnImage,
+                e => LoadError::Fetch(e),
+            })?;
         let content_type = img
             .content_type
             .as_deref()
@@ -1424,6 +1428,37 @@ mod tests {
             loader.original(&format!("{}/big.jpg", origin.uri())).await,
             Err(LoadError::Fetch(FetchError::TooLarge { .. }))
         ));
+    }
+
+    /// Something other than an image is refused on its declared type,
+    /// before its body is read: a large one isn't fetched again for a
+    /// thumbnail (up to 256 MB) only to be refused then.
+    #[tokio::test]
+    async fn large_non_images_are_refused_before_their_body() {
+        use lumen_core::{FetchSettings, Guard, PrivateNetworks};
+        use wiremock::{Mock, MockServer, ResponseTemplate, matchers::path};
+
+        let origin = MockServer::start().await;
+        Mock::given(path("/page"))
+            .respond_with(
+                ResponseTemplate::new(200)
+                    .insert_header("content-type", "text/html")
+                    .set_body_bytes(vec![b' '; MAX_IMAGE_BYTES + 1024]),
+            )
+            .expect(1)
+            .mount(&origin)
+            .await;
+        let guard = Guard::new(PrivateNetworks::Block, ["127.0.0.1"]);
+        let fetcher = Fetcher::new(&FetchSettings::default(), guard).unwrap();
+        let loader = ImageLoader::new(ImageCache::new(None), fetcher);
+        assert!(matches!(
+            loader
+                .thumbnail(&format!("{}/page", origin.uri()), 320)
+                .await,
+            Err(LoadError::NotAnImage)
+        ));
+        // `expect(1)`: not fetched again as a large original.
+        origin.verify().await;
     }
 
     /// The low-resolution copy a tile asks for first brings the sharp

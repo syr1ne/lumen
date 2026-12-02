@@ -335,3 +335,57 @@ async fn full_text_reads_the_pages_charset() {
         assert!(!article.contains('\u{fffd}'), "{page}: {article}");
     }
 }
+
+/// A response of a type the caller doesn't want is refused on its headers:
+/// its body is never read (this one never ends).
+#[tokio::test]
+async fn unwanted_types_are_refused_before_the_body() {
+    use std::time::Duration;
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    tokio::spawn(async move {
+        while let Ok((mut conn, _)) = listener.accept().await {
+            tokio::spawn(async move {
+                let mut buf = [0u8; 4096];
+                let _ = conn.read(&mut buf).await;
+                let head = if buf.starts_with(b"GET /image") {
+                    "image/png"
+                } else {
+                    "text/html"
+                };
+                let head = format!(
+                    "HTTP/1.1 200 OK\r\ncontent-type: {head}\r\ncontent-length: 1000000\r\n\r\n"
+                );
+                let _ = conn.write_all(head.as_bytes()).await;
+                tokio::time::sleep(Duration::from_secs(30)).await;
+            });
+        }
+    });
+    let image = |t: &str| t.starts_with("image/");
+    let started = std::time::Instant::now();
+    let r = fetcher()
+        .get_of_type(
+            &format!("http://{addr}/page"),
+            2 * 1024 * 1024,
+            Some(Duration::from_secs(5)),
+            image,
+        )
+        .await;
+    assert!(
+        matches!(&r, Err(FetchError::UnwantedType { content_type: Some(t) }) if t == "text/html"),
+        "{r:?}"
+    );
+    assert!(started.elapsed() < Duration::from_secs(2));
+    // A wanted type is read as usual (and this body never comes).
+    let r = fetcher()
+        .get_of_type(
+            &format!("http://{addr}/image"),
+            2 * 1024 * 1024,
+            Some(Duration::from_millis(500)),
+            image,
+        )
+        .await;
+    assert!(matches!(r, Err(FetchError::Request(_))), "{r:?}");
+}

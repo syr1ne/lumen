@@ -99,6 +99,13 @@ pub enum FetchError {
         /// The limit that was exceeded, in MB.
         limit_mb: usize,
     },
+    /// The response's `Content-Type` isn't one the caller asked for
+    /// ([`Fetcher::get_of_type`]); its body was never read.
+    #[error("unexpected content type")]
+    UnwantedType {
+        /// The `Content-Type` the server sent, if any.
+        content_type: Option<String>,
+    },
     /// Anything else: a refused address, DNS, TLS, timeouts, bad URLs.
     #[error("{0}")]
     Request(String),
@@ -170,6 +177,9 @@ struct RequestOptions<'a> {
     timeout: Option<Duration>,
     /// Keep the first `max_bytes` of a longer body instead of failing.
     truncate: bool,
+    /// Refuse a response whose `Content-Type` (a missing one included)
+    /// this rejects, before reading its body.
+    wanted_type: Option<fn(&str) -> bool>,
 }
 
 impl Fetcher {
@@ -252,6 +262,7 @@ impl Fetcher {
                 max_bytes: MAX_BODY_BYTES,
                 timeout: None,
                 truncate: false,
+                wanted_type: None,
             },
         )
         .await
@@ -273,6 +284,7 @@ impl Fetcher {
                 max_bytes,
                 timeout: None,
                 truncate: false,
+                wanted_type: None,
             },
         )
         .await
@@ -287,6 +299,30 @@ impl Fetcher {
         max_bytes: usize,
         timeout: Option<Duration>,
     ) -> Result<Fetched, FetchError> {
+        self.get_with(url, max_bytes, timeout, None).await
+    }
+
+    /// [`Fetcher::get`], refusing a response whose `Content-Type` `wanted`
+    /// rejects (or that has none) with [`FetchError::UnwantedType`] before
+    /// any of its body is read: an image proxy needn't download a large
+    /// page to learn that it isn't a picture.
+    pub async fn get_of_type(
+        &self,
+        url: &str,
+        max_bytes: usize,
+        timeout: Option<Duration>,
+        wanted: fn(&str) -> bool,
+    ) -> Result<Fetched, FetchError> {
+        self.get_with(url, max_bytes, timeout, Some(wanted)).await
+    }
+
+    async fn get_with(
+        &self,
+        url: &str,
+        max_bytes: usize,
+        timeout: Option<Duration>,
+        wanted_type: Option<fn(&str) -> bool>,
+    ) -> Result<Fetched, FetchError> {
         let outcome = self
             .request(
                 url,
@@ -296,6 +332,7 @@ impl Fetcher {
                     max_bytes,
                     timeout,
                     truncate: false,
+                    wanted_type,
                 },
             )
             .await?;
@@ -323,6 +360,7 @@ impl Fetcher {
                     max_bytes,
                     timeout: None,
                     truncate: true,
+                    wanted_type: None,
                 },
             )
             .await?
@@ -436,14 +474,20 @@ impl Fetcher {
                 detail,
             });
         }
-        let final_url = resp.url().to_string();
-        let body = read_body(resp, opts.max_bytes, opts.truncate).await?;
         let header_str = |h: header::HeaderName| {
             headers
                 .get(h)
                 .and_then(|v| v.to_str().ok())
                 .map(String::from)
         };
+        if let Some(wanted) = opts.wanted_type {
+            let content_type = header_str(header::CONTENT_TYPE);
+            if !content_type.as_deref().is_some_and(wanted) {
+                return Err(FetchError::UnwantedType { content_type });
+            }
+        }
+        let final_url = resp.url().to_string();
+        let body = read_body(resp, opts.max_bytes, opts.truncate).await?;
         Ok(FetchOutcome::Fetched(Fetched {
             body,
             moved_permanently_to: (hops > 0 && all_permanent).then(|| final_url.clone()),
