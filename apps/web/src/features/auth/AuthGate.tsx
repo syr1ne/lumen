@@ -25,7 +25,7 @@ import { pullPrefs, startPrefSync } from "../../lib/prefsync";
 import { hiddenUnlocked } from "../hidden/lock";
 import { refreshHiddenStatus, startHidden } from "../hidden/state";
 import { noteArrival } from "../layout/ui";
-import { onPlaybackChanged, setPlaybackAccount } from "../media/playback";
+import { onPlaybackChanged, playbackSignedIn, setPlaybackAccount } from "../media/playback";
 import { episode, stop } from "../media/player";
 import { whileSignedIn } from "./account";
 
@@ -124,14 +124,19 @@ function Live(props: { user: number }) {
     onWorkerNavigate(navigate);
     onCleanup(() => onWorkerNavigate(undefined));
   });
-  // What sends as this account: its read / star changes and its preferences.
+  // What sends as this account: its read / star changes, its preferences
+  // and its podcast positions.
   // When another tab changes the account they stop at once, before the
   // session is checked again (and this restarts for the new account).
   onMount(() =>
     onCleanup(
       whileSignedIn(
         props.user,
-        [() => startPrefSync(props.user), () => startStateQueue(props.user, () => void refreshReading(qc))],
+        [
+          () => startPrefSync(props.user),
+          () => startStateQueue(props.user, () => void refreshReading(qc)),
+          () => playbackSignedIn(props.user),
+        ],
         () => {
           stop({ save: false });
           void qc.invalidateQueries({ queryKey: keys.session });

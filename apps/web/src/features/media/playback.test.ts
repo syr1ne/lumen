@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { setTransport } from "../../api/client";
 import { readPref, writePref } from "../../lib/storage";
+import { whileSignedIn } from "../auth/account";
 import {
   ensurePlayback,
   isNearEnd,
@@ -8,6 +9,7 @@ import {
   newer,
   type PlaybackState,
   playbackOf,
+  playbackSignedIn,
   resetPlaybackForTests,
   resumeAt,
   SaveThrottle,
@@ -186,6 +188,31 @@ describe("sync", () => {
     setPlaybackAccount(1);
     expect(playbackOf(5)).toMatchObject({ position: 90, dirty: true });
     sent.length = 0;
+    await ensurePlayback();
+    expect(sent[0]).toMatchObject({ method: "PUT", url: "/api/v1/entries/5/playback" });
+  });
+
+  it("sends nothing more of an account's once another tab signs in as someone else", async () => {
+    online = false;
+    await savePlayback(5, { position: 90, completed: false });
+    online = true;
+    sent.length = 0;
+    const stop = whileSignedIn(1, [() => playbackSignedIn(1)], () => {});
+    // Another tab signs in as account 2: the cookie is now theirs, though
+    // this tab hasn't checked its session yet.
+    window.dispatchEvent(
+      new StorageEvent("storage", { key: "lumen-account", newValue: JSON.stringify({ user: 2, at: 1 }) }),
+    );
+    // The connection comes back: account 1's unsent save stays on this device.
+    window.dispatchEvent(new Event("online"));
+    await savePlayback(6, { position: 30, completed: false });
+    await ensurePlayback();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(sent).toEqual([]);
+    expect(readPref("device.playback.1")).toHaveProperty("5");
+    stop();
+    // Account 1 signs in again: it goes out then.
+    setPlaybackAccount(1);
     await ensurePlayback();
     expect(sent[0]).toMatchObject({ method: "PUT", url: "/api/v1/entries/5/playback" });
   });

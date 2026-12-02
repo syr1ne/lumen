@@ -139,6 +139,20 @@ export function setPlaybackAccount(user: number | undefined): void {
   if (wanted) void ensurePlayback();
 }
 
+/**
+ * Keeps `user` the account whose positions are shown and sent until the
+ * returned function is called (`whileSignedIn` calls it as soon as another
+ * tab signs out or in as someone else): from then on nothing of theirs is
+ * sent, even when the connection comes back before the session is checked
+ * again, since the cookie may already be the next account's.
+ */
+export function playbackSignedIn(user: number): () => void {
+  setPlaybackAccount(user);
+  return () => {
+    if (owner === user) setPlaybackAccount(undefined);
+  };
+}
+
 function writeCache(map: ReadonlyMap<number, PlaybackState>): void {
   if (owner === undefined) return;
   const newest = [...map.entries()].sort((a, b) => b[1].updatedAt - a[1].updatedAt).slice(0, CACHE_MAX);

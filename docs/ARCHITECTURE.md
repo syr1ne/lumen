@@ -426,7 +426,8 @@ an old position back over another device's), and keeps a device copy per account
 unsent saves go out when the network is back, only to that account
 (`features/media/playback.ts`). When the signed-in account changes (sign-out,
 or another account signing in, here or in another tab: `features/auth/account.ts`
-tells the other tabs) the player stops without saving.
+tells the other tabs) the player stops without saving, and the old account's
+unsent saves stay on the device until it signs in again.
 
 ### Highlights
 
