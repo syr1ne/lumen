@@ -34,3 +34,32 @@ export function watchAccount(user: number, changed: () => void): () => void {
   window.addEventListener("storage", onStorage);
   return () => window.removeEventListener("storage", onStorage);
 }
+
+/**
+ * Runs what sends as the signed-in account `user` (the queue of read and
+ * star changes, preferences sync) until the returned function is called,
+ * or until another tab signs out or in as someone else: then it stops at
+ * once, before `changed` (which checks the session again), so a retry, the
+ * connection coming back or the live stream can't send this account's
+ * changes under the next account's cookie meanwhile.
+ */
+export function whileSignedIn(
+  user: number,
+  starts: readonly (() => () => void)[],
+  changed: () => void,
+): () => void {
+  let stops: (() => void)[] | undefined = starts.map((start) => start());
+  const stopAll = () => {
+    const running = stops;
+    stops = undefined;
+    for (const stop of running ?? []) stop();
+  };
+  const unwatch = watchAccount(user, () => {
+    stopAll();
+    changed();
+  });
+  return () => {
+    unwatch();
+    stopAll();
+  };
+}

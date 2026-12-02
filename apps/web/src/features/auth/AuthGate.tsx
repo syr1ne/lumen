@@ -27,7 +27,7 @@ import { refreshHiddenStatus, startHidden } from "../hidden/state";
 import { noteArrival } from "../layout/ui";
 import { onPlaybackChanged, setPlaybackAccount } from "../media/playback";
 import { episode, stop } from "../media/player";
-import { watchAccount } from "./account";
+import { whileSignedIn } from "./account";
 
 const UserContext = createContext<() => User>();
 
@@ -89,15 +89,6 @@ function Live(props: { user: number }) {
     stop({ save: false });
     setPlaybackAccount(undefined);
   });
-  onMount(() =>
-    onCleanup(
-      watchAccount(props.user, () => {
-        stop({ save: false });
-        void qc.invalidateQueries({ queryKey: keys.session });
-      }),
-    ),
-  );
-  onMount(() => onCleanup(startPrefSync(props.user)));
   // Hidden feeds: locked when the app starts (unless this tab unlocked
   // them), locked again after ten idle minutes.
   onMount(() => onCleanup(startHidden(qc)));
@@ -132,8 +123,22 @@ function Live(props: { user: number }) {
     claimCache(props.user);
     onWorkerNavigate(navigate);
     onCleanup(() => onWorkerNavigate(undefined));
-    onCleanup(startStateQueue(props.user, () => void refreshReading(qc)));
   });
+  // What sends as this account: its read / star changes and its preferences.
+  // When another tab changes the account they stop at once, before the
+  // session is checked again (and this restarts for the new account).
+  onMount(() =>
+    onCleanup(
+      whileSignedIn(
+        props.user,
+        [() => startPrefSync(props.user), () => startStateQueue(props.user, () => void refreshReading(qc))],
+        () => {
+          stop({ save: false });
+          void qc.invalidateQueries({ queryKey: keys.session });
+        },
+      ),
+    ),
+  );
   createEffect(on(liveConnected, (up) => up && flushStateQueue(), { defer: true }));
   // Changes to hidden feeds' entries that went out after they locked.
   createEffect(on(hiddenUnlocked, (unlocked) => unlocked && releaseHeldStateChanges()));
