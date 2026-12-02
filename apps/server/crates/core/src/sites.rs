@@ -9,7 +9,7 @@
 
 use url::Url;
 
-use crate::fetch::FetchError;
+use crate::{fetch::FetchError, rsshub};
 
 /// What a site address maps to.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -74,6 +74,8 @@ pub enum RsshubFailureKind {
     NeedsSetup,
     /// Anything else: the site refused or failed, RSSHub is down or slow.
     Unavailable,
+    /// The public instance refused a feed reader ([`rsshub_blocked`]).
+    Blocked,
 }
 
 /// RSSHub couldn't serve a route: what kind of failure, RSSHub's own short
@@ -109,6 +111,13 @@ fn tidy_detail(detail: &str) -> String {
     }
 }
 
+/// Whether `error` is the public instance's refusal of feed readers: a bare
+/// 403 (its firewall's page, not RSSHub's error page) from an address on it.
+pub fn rsshub_blocked(url: &str, error: &FetchError) -> bool {
+    matches!(error, FetchError::Status { status, detail: None, .. } if status.as_u16() == 403)
+        && rsshub::is_public_instance(url)
+}
+
 /// Explains why RSSHub couldn't serve `route` from `instance`.
 pub fn rsshub_failure(route: &str, instance: &str, error: &FetchError) -> RsshubFailure {
     let (status, said) = match error {
@@ -121,7 +130,9 @@ pub fn rsshub_failure(route: &str, instance: &str, error: &FetchError) -> Rsshub
     // RSSHub answers 503 when the site it asked answered 404.
     let site_404 =
         said_.contains("status code 404") || said_.ends_with(": 404") || said_.contains(": 404 ");
-    let kind = if said_.starts_with("ConfigNotFoundError") {
+    let kind = if rsshub_blocked(instance, error) {
+        RsshubFailureKind::Blocked
+    } else if said_.starts_with("ConfigNotFoundError") {
         RsshubFailureKind::NeedsSetup
     } else if said_.starts_with("NotFoundError") || site_404 {
         RsshubFailureKind::NotFound
@@ -135,6 +146,10 @@ pub fn rsshub_failure(route: &str, instance: &str, error: &FetchError) -> Rsshub
     };
     let detail = said.map_or_else(|| error.to_string(), tidy_detail);
     let message = match (kind, site) {
+        (RsshubFailureKind::Blocked, _) => format!(
+            "The public RSSHub instance ({instance}) refuses feed readers ({detail}). Set up \
+             your own RSSHub instance and add it under Settings › Server › RSSHub."
+        ),
         (RsshubFailureKind::NotFound, _) => format!(
             "RSSHub ({instance}) couldn't find this ({detail}). Check the username, channel or \
              address and try again."
@@ -505,6 +520,23 @@ mod tests {
             &FetchError::Request("timed out".into()),
         );
         assert_eq!(f.kind, RsshubFailureKind::Unavailable);
+        // The public instance's firewall refuses feed readers (lu-tdu).
+        for route in ["instagram/user/x", "picnob.info/user/x", ""] {
+            let f = rsshub_failure(route, hub, &status(403, None));
+            assert_eq!(f.kind, RsshubFailureKind::Blocked, "{route}");
+            assert_eq!(f.detail, "HTTP 403 Forbidden");
+            assert!(f.message.contains("your own RSSHub instance"), "{f}");
+        }
+        // Not when RSSHub itself explains, or on another instance.
+        let f = rsshub_failure(
+            "x/y",
+            hub,
+            &status(403, Some("Error: Authentication failed. Access denied.")),
+        );
+        assert_eq!(f.kind, RsshubFailureKind::Unavailable);
+        let f = rsshub_failure("x/y", "https://hub.test", &status(403, None));
+        assert_eq!(f.kind, RsshubFailureKind::Unavailable);
+        assert!(!rsshub_blocked("https://rsshub.app/x", &status(503, None)));
         assert_eq!(route_site("instagram/user/x"), Some(("Instagram", true)));
         assert_eq!(route_site("github/repos/x"), None);
     }

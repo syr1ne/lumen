@@ -142,8 +142,16 @@ pub struct RouteSearch {
 #[error("{0}")]
 pub struct CatalogueError(String);
 
-/// The public instance.
+/// The public instance. It refuses feed readers (its firewall answers 403).
 pub const PUBLIC_INSTANCE: &str = "https://rsshub.app";
+
+/// Whether `url` is on the public instance.
+pub fn is_public_instance(url: &str) -> bool {
+    url::Url::parse(url.trim())
+        .ok()
+        .and_then(|u| u.host_str().map(|h| h.eq_ignore_ascii_case("rsshub.app")))
+        .unwrap_or(false)
+}
 
 /// The route of an address on an RSSHub instance, the public one or one of
 /// `s`'s (under its path, when it is mounted under one):
@@ -613,6 +621,8 @@ mod tests {
         assert_eq!(route("https://docs.rsshub.app/routes/x"), None);
         assert_eq!(route("https://blog.example/feed"), None);
         assert_eq!(route("rsshub://a/b"), None);
+        assert!(is_public_instance("https://rsshub.app/a"));
+        assert!(!is_public_instance("https://hub.test/a"));
     }
 
     #[test]

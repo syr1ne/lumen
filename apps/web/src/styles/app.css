@@ -233,6 +233,8 @@ legend {
 .form-error {
   color: var(--danger);
   margin: 0;
+  /* A server's reason goes on a line of its own (errorText). */
+  white-space: pre-line;
 }
 .form-ok {
   color: var(--ok);

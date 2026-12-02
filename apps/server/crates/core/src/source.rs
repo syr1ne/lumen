@@ -139,25 +139,33 @@ pub struct FetchedFeed {
 
 /// Fetch and parse a feed unconditionally (preview). RSSHub routes try the
 /// primary instance, then the fallbacks, and a failure is explained (X and
-/// Instagram need credentials on the instance). Without an instance, routes
-/// are refused. Parsing runs on a blocking thread.
+/// Instagram need credentials on the instance, the public instance refuses
+/// feed readers). Without an instance, routes are refused. Parsing runs on
+/// a blocking thread.
 pub async fn fetch_feed(
     fetcher: &Fetcher,
     input: &str,
     rsshub: Option<&RsshubSettings>,
 ) -> Result<FetchedFeed, SourceError> {
     let resolved = resolve_input(input, rsshub)?;
-    let candidates = match (&resolved.route, rsshub) {
-        (Some(r), Some(s)) => rsshub::candidate_urls(s, r),
+    // Each URL with the instance it is on (for explaining a failure).
+    let candidates: Vec<(String, String)> = match (&resolved.route, rsshub) {
+        (Some(r), Some(s)) => rsshub::candidate_urls(s, r)
+            .into_iter()
+            .zip(s.instance_urls().map(String::from))
+            .collect(),
         (Some(_), None) => {
             return Err(SourceError::InvalidInput(
                 "this server has no RSSHub instance, so rsshub:// feeds can't be followed".into(),
             ));
         }
-        (None, _) => vec![discover::normalize_input(&resolved.url)?.to_string()],
+        (None, _) => {
+            let url = discover::normalize_input(&resolved.url)?.to_string();
+            vec![(url.clone(), url)]
+        }
     };
-    let mut last_err = None;
-    for url in candidates {
+    let mut last_err: Option<(FetchError, String)> = None;
+    for (url, instance) in candidates {
         match fetcher.fetch(&url, &Validators::default()).await {
             Ok(FetchOutcome::Fetched(fetched)) => {
                 // Parsing a large feed is CPU work: off the async threads.
@@ -188,16 +196,22 @@ pub async fn fetch_feed(
                         }
                     )
                 };
-                if !last_err.as_ref().is_some_and(explained) || explained(&e) {
-                    last_err = Some(e);
+                if !last_err.as_ref().is_some_and(|(e, _)| explained(e)) || explained(&e) {
+                    last_err = Some((e, instance));
                 }
             }
         }
     }
-    Err(match (last_err, &resolved.route, rsshub) {
-        (Some(e), Some(r), Some(s)) => SourceError::Rsshub(sites::rsshub_failure(r, &s.url, &e)),
-        (Some(e), _, _) => SourceError::Fetch(e),
-        (None, _, _) => SourceError::InvalidInput("nothing to fetch".into()),
+    Err(match (last_err, &resolved.route) {
+        (Some((e, instance)), Some(r)) => {
+            SourceError::Rsshub(sites::rsshub_failure(r, &instance, &e))
+        }
+        // An address on the public instance, followed as a plain feed.
+        (Some((e, url)), None) if sites::rsshub_blocked(&url, &e) => {
+            SourceError::Rsshub(sites::rsshub_failure("", rsshub::PUBLIC_INSTANCE, &e))
+        }
+        (Some((e, _)), None) => SourceError::Fetch(e),
+        (None, _) => SourceError::InvalidInput("nothing to fetch".into()),
     })
 }
 

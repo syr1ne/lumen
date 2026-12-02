@@ -152,9 +152,13 @@ reclaimed after ten minutes.
   - **`rsshub://` feeds** use the configured instance; without one, they're
     refused. RSSHub's error page is read for its reason, and adding a feed
     answers 422 `rsshub_not_found` (no such account or page),
-    `rsshub_needs_setup` (the route needs a key or cookie on the instance)
-    or `rsshub_failed` (anything else), with RSSHub's own message as the
-    detail.
+    `rsshub_needs_setup` (the route needs a key or cookie on the instance),
+    `rsshub_blocked` (a bare 403 from `rsshub.app`, which refuses feed
+    readers; also for a plain `rsshub.app` address) or `rsshub_failed`
+    (anything else), with RSSHub's own message as the detail, naming the
+    instance that failed. Any other failed fetch is `fetch_failed`, with
+    the status and reason in the message; the web client shows that
+    reason (at most 200 characters) under its own sentence.
   - **Page-to-feed feeds** (`scrape://…`, ADR 0016) fetch their page (at
     most 5 MB) and run their CSS selectors on a blocking thread instead of
     the feed parser; everything after that is the same.

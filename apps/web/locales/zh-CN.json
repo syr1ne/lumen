@@ -420,6 +420,7 @@
   "error.not_found": "内容已不存在。",
   "error.offline": "你已离线，此内容尚未保存在本设备上。",
   "error.rate_limited": "尝试次数过多，请几分钟后再试。",
+  "error.rsshub_blocked": "rsshub.app 拒绝 RSS 阅读器访问（{detail}）。请使用自己的 RSSHub 实例：管理员可在“设置 › 服务器 › RSSHub”中添加。",
   "error.rsshub_disabled": "此服务器未配置 RSSHub 实例，无法订阅 rsshub:// 源。",
   "error.rsshub_not_found": "RSSHub 找不到该内容（{detail}）。请检查用户名或链接后重试。",
   "error.rsshub_needs_setup": "你的 RSSHub 实例尚未为此网站配置（{detail}）。需要该网站的凭据或设置，具体见 RSSHub 文档中该路由的页面。",

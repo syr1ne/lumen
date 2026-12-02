@@ -84,6 +84,7 @@ pub(crate) fn source_error(e: SourceError) -> ApiError {
                 RsshubFailureKind::NotFound => "rsshub_not_found",
                 RsshubFailureKind::NeedsSetup => "rsshub_needs_setup",
                 RsshubFailureKind::Unavailable => "rsshub_failed",
+                RsshubFailureKind::Blocked => "rsshub_blocked",
             };
             ApiError::new(StatusCode::UNPROCESSABLE_ENTITY, code, f.detail)
         }

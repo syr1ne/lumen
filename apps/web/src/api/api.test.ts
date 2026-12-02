@@ -1,5 +1,6 @@
 import { type InfiniteData, InfiniteQueryObserver, QueryClient, QueryObserver } from "@tanstack/solid-query";
 import { describe, expect, it, vi } from "vitest";
+import { t } from "../i18n";
 import { errorText } from "../lib/errors";
 import { ApiError, type EntryPage, type EntrySummary, type Library, setTransport } from "./client";
 import { connectLiveEvents, detailIds, targetsFor } from "./events";
@@ -468,6 +469,19 @@ describe("errorText", () => {
     expect(errorText(new ApiError(422, "rsshub_needs_setup", "HTTP 403 Forbidden"))).toMatch(/isn't set up/);
     expect(errorText(new ApiError(422, "rsshub_failed", "Failed to fetch thread data"))).toMatch(
       /try again later/,
+    );
+  });
+  it("shows why an address couldn't be fetched under the generic line (lu-tdu)", () => {
+    const text = errorText(new ApiError(422, "fetch_failed", "couldn't fetch it: HTTP 403 Forbidden"));
+    expect(text).toBe(`${t("error.fetch_failed")}\nHTTP 403 Forbidden`);
+    const long = errorText(
+      new ApiError(422, "fetch_failed", `couldn't fetch it: HTTP 503: ${"x".repeat(500)}`),
+    );
+    expect(long.split("\n")[1]).toHaveLength(200);
+    expect(long.endsWith("…")).toBe(true);
+    expect(errorText(new ApiError(422, "fetch_failed", ""))).toBe(t("error.fetch_failed"));
+    expect(errorText(new ApiError(422, "rsshub_blocked", "HTTP 403 Forbidden"))).toMatch(
+      /rsshub\.app refuses feed readers \(HTTP 403 Forbidden\).*your own RSSHub instance/,
     );
   });
 });
