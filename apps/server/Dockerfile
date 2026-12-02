@@ -5,12 +5,25 @@
 # named context "web":
 #
 #   docker build --build-context web=apps/web -t lumen-server apps/server
+#
+# Rust compiles on half the CPUs the build gets (rounded up), so building on a
+# laptop doesn't run it flat out. For all of them (e.g. a release runner):
+#   --build-arg CARGO_BUILD_JOBS=0   (0 = every CPU, or give a number)
 
 ARG RUST_VERSION=1.100.0
 FROM rust:${RUST_VERSION}-alpine AS chef
+ARG CARGO_BUILD_JOBS=
+# Picks the job count for the cargo command it runs.
+RUN printf '%s\n' '#!/bin/sh' \
+      'n="${CARGO_BUILD_JOBS:-}"' \
+      'if [ -z "$n" ]; then n=$(( ($(nproc) + 1) / 2 )); fi' \
+      'if [ "$n" = 0 ]; then n=$(nproc); fi' \
+      'export CARGO_BUILD_JOBS="$n"' \
+      'echo "cargo: $n of $(nproc) CPUs" >&2' \
+      'exec "$@"' > /usr/local/bin/half-cpus && chmod +x /usr/local/bin/half-cpus
 # musl-dev: static libc; perl, make, cmake: building aws-lc (TLS).
 RUN apk add --no-cache musl-dev perl make cmake \
- && cargo install cargo-chef --locked --version 0.1.78
+ && half-cpus cargo install cargo-chef --locked --version 0.1.78
 WORKDIR /src
 
 FROM chef AS planner
@@ -18,10 +31,11 @@ COPY . .
 RUN cargo chef prepare --recipe-path recipe.json
 
 FROM chef AS builder
+ARG CARGO_BUILD_JOBS=
 COPY --from=planner /src/recipe.json recipe.json
-RUN cargo chef cook --release --locked --recipe-path recipe.json -p lumen-server
+RUN half-cpus cargo chef cook --release --locked --recipe-path recipe.json -p lumen-server
 COPY . .
-RUN cargo build --release --locked -p lumen-server \
+RUN half-cpus cargo build --release --locked -p lumen-server \
  && cp target/release/lumen-server /lumen-server \
  && mkdir /lumen-data
 
