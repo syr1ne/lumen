@@ -168,7 +168,9 @@ ${[1, 2]
 </channel></rss>`;
 
 // A YouTube-like channel with enough videos for several rows of tiles
-// (9-videos-grid.spec.ts).
+// (9-videos-grid.spec.ts). Each has a video to play: the Videos grid shows
+// only entries with one (or a GIF), not a thumbnail alone (eff5994, and
+// the server's with_videos since 34afb1d).
 const CHANNEL = `<?xml version="1.0"?>
 <feed xmlns="http://www.w3.org/2005/Atom" xmlns:media="http://search.yahoo.com/mrss/">
   <title>E2E Channel</title><link rel="alternate" href="${BASE}/"/>
@@ -177,7 +179,8 @@ ${Array.from({ length: 24 }, (_, i) => i + 1)
     (n) => `  <entry><id>chan${n}</id><title>Channel video ${n} with a title long enough to wrap</title>
     <link rel="alternate" href="${BASE}/chan${n}"/>
     <published>${new Date(Date.UTC(2026, 10, 24, 12) - n * 3_600_000).toISOString()}</published>
-    <media:group><media:thumbnail url="${BASE}/p1.png" width="480" height="360"/></media:group></entry>`,
+    <media:group><media:content url="${BASE}/clip.mp4" type="video/mp4" medium="video"/>
+      <media:thumbnail url="${BASE}/p1.png" width="480" height="360"/></media:group></entry>`,
   )
   .join("\n")}
 </feed>`;
