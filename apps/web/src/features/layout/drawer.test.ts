@@ -21,6 +21,7 @@ describe("the phone's drawer", () => {
         <section class="timeline"><button id="feeds">Feeds</button></section>
         <section class="reader"></section>
         <dialog class="palette"></dialog>
+        <nav class="reading-bar" data-own-inert=""></nav>
       </div>`;
     return document.querySelector(".reader-layout") as HTMLElement;
   };
@@ -44,6 +45,8 @@ describe("the phone's drawer", () => {
     expect(inert(".sidebar")).toBe(false);
     // A dialog kept mounted can open over the drawer (Edit feed from a row's menu).
     expect(inert(".palette")).toBe(false);
+    // The reading bar sets its own (ReadingBar.tsx): left to it.
+    expect(inert(".reading-bar")).toBe(false);
 
     setOpen(false);
     expect(inert(".timeline")).toBe(false);

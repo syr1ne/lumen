@@ -5,9 +5,14 @@
 // Escape closes it (Sidebar.tsx).
 
 import { type Accessor, createEffect, on, onCleanup } from "solid-js";
+import { isPhone } from "../../lib/prefs";
+import { drawerOpen } from "./ui";
 
 const FOCUSABLE =
   "a[href], button:not(:disabled), input:not(:disabled), select, [tabindex]:not([tabindex='-1'])";
+
+/** The phone's drawer is open over the layout. */
+export const drawerCovers = (): boolean => isPhone() && drawerOpen();
 
 /**
  * Makes `root`'s `.sidebar` child modal while `open`. Its dialogs, and what
@@ -43,6 +48,9 @@ export function drawerModal(root: HTMLElement, open: Accessor<boolean>): void {
             // Dialogs kept mounted (the palette, Edit feed): opened from
             // the drawer, they come up over it and must work.
             el.tagName !== "DIALOG" &&
+            // Parts that set their own `inert` (the reading bar, also while
+            // slid away) add `drawerCovers()` to it: the two never disagree.
+            !el.hasAttribute("data-own-inert") &&
             !el.hasAttribute("inert"),
         );
         for (const el of made) el.setAttribute("inert", "");

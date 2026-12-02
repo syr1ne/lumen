@@ -14,6 +14,7 @@ import { t } from "../../i18n";
 import { safeUrl } from "../../lib/html";
 import { READER_SIZE, readerSize, setReaderSize, setTheme, theme } from "../../lib/prefs";
 import type { Command } from "../commands/commands";
+import { drawerCovers } from "../layout/drawer";
 import type { ReaderState } from "../layout/state";
 import { listOnScreen } from "../media/gallery";
 import { copyMenu } from "./actions";
@@ -147,8 +148,10 @@ export function ReadingBar(props: { state: ReaderState; commands: Accessor<Comma
       class="bottom-bar reading-bar"
       aria-label={t("layout.actions")}
       data-hidden={readingBarHidden() ? "" : undefined}
-      // Out of the way (and out of the tab order) while it's slid away.
-      inert={readingBarHidden() || undefined}
+      // Out of the way (and out of the tab order) while it's slid away, and
+      // under the phone's drawer (which leaves this one's inert to it).
+      inert={readingBarHidden() || drawerCovers() || undefined}
+      data-own-inert=""
     >
       <Cell icon="back" label={t("action.back")} onClick={() => props.state.close()} />
       <Cell
