@@ -339,7 +339,11 @@ impl Store {
         let Some(parent) = parent else {
             return Ok(());
         };
-        // Someone else's folder is not found (by the update that follows).
+        // Someone else's folder is not found, before anything about it
+        // (its subfolders' depth) can show in an answer.
+        if self.folder_category(user_id, Some(id)).await?.is_none() {
+            return Err(StoreError::NotFound);
+        }
         self.check_folder(user_id, parent).await?;
         if let Some(parent) = parent {
             self.check_parent(user_id, id, parent, category).await?;
@@ -1078,6 +1082,29 @@ mod tests {
                 .update_folder(u.id, a.id, None, Some(parent), None)
                 .await,
             Err(StoreError::Invalid(_))
+        ));
+        // Someone else's subtree is not found, not "too deep": the answer
+        // says nothing about their folders.
+        let other = user(&store, "bravo").await;
+        let theirs = store
+            .create_folder(other.id, None, "T", None)
+            .await
+            .unwrap();
+        store
+            .create_folder(other.id, Some(theirs.id), "U", None)
+            .await
+            .unwrap();
+        assert!(matches!(
+            store
+                .update_folder(u.id, theirs.id, None, Some(parent), None)
+                .await,
+            Err(StoreError::NotFound)
+        ));
+        assert!(matches!(
+            store
+                .move_folder_to_category(u.id, theirs.id, parent, 0, None)
+                .await,
+            Err(StoreError::NotFound)
         ));
         assert!(first.is_some());
     }
