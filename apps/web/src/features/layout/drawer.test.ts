@@ -20,6 +20,7 @@ describe("the phone's drawer", () => {
         <button class="drawer-scrim" tabindex="-1" aria-hidden="true"></button>
         <section class="timeline"><button id="feeds">Feeds</button></section>
         <section class="reader"></section>
+        <dialog class="palette"></dialog>
       </div>`;
     return document.querySelector(".reader-layout") as HTMLElement;
   };
@@ -41,6 +42,8 @@ describe("the phone's drawer", () => {
     // The scrim closes it with a tap; the drawer itself stays usable.
     expect(inert(".drawer-scrim")).toBe(false);
     expect(inert(".sidebar")).toBe(false);
+    // A dialog kept mounted can open over the drawer (Edit feed from a row's menu).
+    expect(inert(".palette")).toBe(false);
 
     setOpen(false);
     expect(inert(".timeline")).toBe(false);

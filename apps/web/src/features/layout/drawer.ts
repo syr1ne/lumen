@@ -10,8 +10,8 @@ const FOCUSABLE =
   "a[href], button:not(:disabled), input:not(:disabled), select, [tabindex]:not([tabindex='-1'])";
 
 /**
- * Makes `root`'s `.sidebar` child modal while `open`. What `root` gains while
- * it is open (a menu or a dialog opened from the drawer) stays usable.
+ * Makes `root`'s `.sidebar` child modal while `open`. Its dialogs, and what
+ * `root` gains while it is open (a menu opened from the drawer), stay usable.
  */
 export function drawerModal(root: HTMLElement, open: Accessor<boolean>): void {
   let opener: HTMLElement | null = null;
@@ -40,6 +40,9 @@ export function drawerModal(root: HTMLElement, open: Accessor<boolean>): void {
             el instanceof HTMLElement &&
             el !== drawer &&
             !el.classList.contains("drawer-scrim") &&
+            // Dialogs kept mounted (the palette, Edit feed): opened from
+            // the drawer, they come up over it and must work.
+            el.tagName !== "DIALOG" &&
             !el.hasAttribute("inert"),
         );
         for (const el of made) el.setAttribute("inert", "");
