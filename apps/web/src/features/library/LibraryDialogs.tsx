@@ -2,7 +2,14 @@ import { useLocation, useNavigate } from "@solidjs/router";
 import { useQueryClient } from "@tanstack/solid-query";
 import { createEffect, createMemo, createSignal, For, on, Show } from "solid-js";
 import { api, type Folder, type Library, type Subscription, unwrap } from "../../api/client";
-import { keys, markRead, useFullLibrary, useLibrary } from "../../api/queries";
+import {
+  dropFeedsFromLists,
+  keys,
+  markRead,
+  refreshLists,
+  useFullLibrary,
+  useLibrary,
+} from "../../api/queries";
 import { confirmAction } from "../../components/Confirm";
 import { Dialog } from "../../components/Dialog";
 import { FormStatus } from "../../components/FormStatus";
@@ -383,6 +390,8 @@ export function EditSubscriptionDialog() {
   // category chosen decides which folders it can go into.
   const [folder, setFolder] = createSignal<number | null>(null);
   const [category, setCategory] = createSignal(0);
+  /** The feed's own Hide (a feed in a hidden folder is hidden by the folder too). */
+  const [hide, setHide] = createSignal(false);
   createEffect(
     on(subId, () => {
       const s = sub();
@@ -390,6 +399,7 @@ export function EditSubscriptionDialog() {
       setError(undefined);
       setFolder(s?.folder_id ?? null);
       setCategory(s?.view_type ?? 0);
+      setHide(s?.hidden ?? false);
     }),
   );
   /** A hidden feed may go into hidden folders too; other feeds only into shown ones. */
@@ -409,6 +419,12 @@ export function EditSubscriptionDialog() {
     if (!s || busy()) return;
     const form = new FormData(e.currentTarget as HTMLFormElement);
     const title = String(form.get("title") ?? "").trim();
+    const hidden = hide();
+    // Shown again: out of a hidden folder too, or the folder keeps it hidden
+    // (as the menus' Show again does).
+    const chosen = folderValue(form, "folder");
+    const folderId =
+      !hidden && chosen != null && library.data && isHiddenFolder(library.data, chosen) ? null : chosen;
     setBusy(true);
     setError(undefined);
     try {
@@ -417,7 +433,8 @@ export function EditSubscriptionDialog() {
           params: { path: { id: s.id } },
           body: {
             title: title || null,
-            folder_id: folderValue(form, "folder"),
+            folder_id: folderId,
+            hidden,
             view_type: Number(form.get("category")),
             refresh_interval_secs: numberOrNull(form, "interval"),
             paused: form.get("paused") === "on",
@@ -426,10 +443,18 @@ export function EditSubscriptionDialog() {
           },
         }),
       );
-      await Promise.all([
-        qc.invalidateQueries({ queryKey: keys.library }),
-        qc.invalidateQueries({ queryKey: keys.allEntries }),
-      ]);
+      // Hidden or shown: it leaves the lists of the other side at once. The
+      // list on screen keeps its place (refreshLists).
+      if (hidden !== s.hidden) dropFeedsFromLists(qc, new Set([s.feed_id]), (f) => !!f.hidden !== hidden);
+      await Promise.all([qc.invalidateQueries({ queryKey: keys.library }), refreshLists(qc)]);
+      if (hidden !== s.hidden) {
+        const name = title || s.title;
+        toast({ title: hidden ? t("hidden.feed_hidden", { name }) : t("hidden.feed_shown", { name }) });
+        // Just hidden while open outside the Hidden tab: back to the tab.
+        if (hidden && location.pathname === `/feed/${s.feed_id}`) navigate(tabPath(currentTab()));
+        // Shown again while open in the Hidden tab: it isn't there any more.
+        if (!hidden && location.pathname === `/hidden/feed/${s.feed_id}`) navigate("/hidden");
+      }
       close();
     } catch (err) {
       setError(errorText(err));
@@ -490,6 +515,13 @@ export function EditSubscriptionDialog() {
               <input type="checkbox" name="paused" checked={s().paused} />
               {t("feed.pause_refreshing")}
             </label>
+            <label class="check">
+              <input type="checkbox" checked={hide()} onChange={(e) => setHide(e.currentTarget.checked)} />
+              <span>
+                {t("hidden.hide")}
+                <small class="muted"> · {t("hidden.hide_hint")}</small>
+              </span>
+            </label>
             <FormStatus error={error()} />
             <div class="row">
               <button class="button primary" type="submit" disabled={busy()}>
@@ -505,7 +537,7 @@ export function EditSubscriptionDialog() {
                 class="button"
                 type="button"
                 onClick={() =>
-                  void markRead(qc, { scope: "feed", id: s().feed_id }, new Date().toISOString())
+                  void markRead(qc, { scope: "feed", id: s().feed_id })
                     .then((n) => toast({ title: t("library.marked_read", { n }) }))
                     .catch((err) => setError(errorText(err)))
                 }
@@ -662,10 +694,7 @@ export function EditFolderDialog() {
           },
         }),
       );
-      await Promise.all([
-        qc.invalidateQueries({ queryKey: keys.library }),
-        qc.invalidateQueries({ queryKey: keys.allEntries }),
-      ]);
+      await Promise.all([qc.invalidateQueries({ queryKey: keys.library }), refreshLists(qc)]);
       close();
     } catch (err) {
       setError(errorText(err));

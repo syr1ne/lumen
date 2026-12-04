@@ -2,9 +2,10 @@
 // actions) is loaded the first time something opens.
 
 import { useQueryClient } from "@tanstack/solid-query";
-import { createSignal, lazy, Show } from "solid-js";
+import { createSignal, Show } from "solid-js";
 import type { EntrySummary } from "../../api/client";
 import { setEntryState } from "../../api/queries";
+import { lazyPart } from "../../lib/lazyPart";
 import { markReadOnOpen } from "../../lib/prefs";
 import { imagesOf, videoOf } from "./media";
 
@@ -92,6 +93,8 @@ let listEntries: () => readonly EntrySummary[] = () => [];
 export function setLightboxList(fn: () => readonly EntrySummary[]): void {
   listEntries = fn;
 }
+/** The list on screen, in order (the phone reader's Previous / Next). */
+export const listOnScreen = (): readonly EntrySummary[] => listEntries();
 
 /** A slide's entry as the list on screen has it (its star and read-later state follow changes). */
 export function slideEntry(id: number | undefined): EntrySummary | undefined {
@@ -112,7 +115,7 @@ export function openStream(entry: EntrySummary, kind: "pictures" | "videos"): bo
   return true;
 }
 
-const Lightbox = lazy(() => import("./Lightbox"));
+const Lightbox = lazyPart(() => import("./Lightbox"));
 
 /** Mounts the viewer while something is open; each slide marks its entry read. */
 export function LightboxHost(props: { onOpenEntry: (id: number) => void }) {

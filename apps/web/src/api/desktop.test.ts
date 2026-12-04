@@ -4,8 +4,9 @@ import { QueryClient } from "@tanstack/solid-query";
 import { emit } from "@tauri-apps/api/event";
 import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { saveBlob } from "../lib/save";
-import { desktop, exportName } from "./desktop";
+import { saveAccountExport, saveBlob } from "../lib/save";
+import { ApiError } from "./client";
+import { type DeepLink, desktop, exportName, listenDeepLinks } from "./desktop";
 import { connectLiveEvents } from "./events";
 import { keys } from "./queries";
 import { defaultTransport, isDesktop, setShellServer, shellServerOrigin } from "./transport";
@@ -60,6 +61,39 @@ describe("inside the desktop shell", () => {
     expect(seen[1]).toContain('"unread":"{count} unread"');
   });
 
+  it("listens for deep links before taking the ones that came first", async () => {
+    // From take_deep_links on, the shell sends links as events: one sent
+    // before the listener is in place would be lost.
+    const order: string[] = [];
+    mockIPC((cmd) => {
+      order.push(cmd);
+      if (cmd === "take_deep_links") return [{ kind: "entry", id: 7 }];
+      if (cmd === "plugin:event|listen") return 1;
+      return null;
+    });
+    const followed: DeepLink[] = [];
+    const stop = listenDeepLinks((link) => followed.push(link));
+    await vi.waitFor(() => expect(followed).toEqual([{ kind: "entry", id: 7 }]));
+    const listen = order.indexOf("plugin:event|listen");
+    expect(listen).toBeGreaterThanOrEqual(0);
+    expect(order.indexOf("take_deep_links")).toBeGreaterThan(listen);
+    stop();
+  });
+
+  it("leaves deep links with the shell when it stops before asking", async () => {
+    const order: string[] = [];
+    mockIPC((cmd) => {
+      order.push(cmd);
+      if (cmd === "take_deep_links") return [{ kind: "entry", id: 7 }];
+      return 1;
+    });
+    const followed: DeepLink[] = [];
+    listenDeepLinks((link) => followed.push(link))();
+    await vi.waitFor(() => expect(order).toContain("plugin:event|unlisten"));
+    expect(order).not.toContain("take_deep_links");
+    expect(followed).toEqual([]);
+  });
+
   it("takes live events from the shell instead of EventSource", async () => {
     mockIPC(() => null, { shouldMockEvents: true });
     const qc = new QueryClient();
@@ -96,5 +130,38 @@ describe("inside the desktop shell", () => {
       w.__TAURI_INTERNALS__ = before;
     }
     expect(exportName("Résumé 1/2.json")).toBe("R-sum--1-2.json");
+  });
+
+  it("has the shell stream the account's data to Downloads (lu-9cp)", async () => {
+    const calls: unknown[] = [];
+    mockIPC((cmd, args) => {
+      calls.push([cmd, args]);
+      if (cmd === "export_data") return "/Users/me/Downloads/lumen-export-2026-12-02.json";
+      return null;
+    });
+    await saveAccountExport(true);
+    // No api_request: its answers are capped below what an export can be.
+    expect(calls).toEqual([["export_data", { includeHidden: true }]]);
+  });
+
+  it("passes the server's refusal of an export on as an ApiError", async () => {
+    mockIPC((cmd) => {
+      if (cmd === "export_data")
+        throw {
+          status: 429,
+          error: "rate_limited",
+          message: "you exported your data several times this hour",
+        };
+      return null;
+    });
+    const err = await saveAccountExport(false).catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(ApiError);
+    expect(err).toMatchObject({ status: 429, code: "rate_limited" });
+    clearMocks();
+    mockIPC((cmd) => {
+      if (cmd === "export_data") throw "the file is too large to save";
+      return null;
+    });
+    await expect(saveAccountExport(false)).rejects.toThrow("too large");
   });
 });

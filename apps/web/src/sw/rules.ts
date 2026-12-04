@@ -73,6 +73,38 @@ export function routeFor(method: string, pathname: string, mode: string, search 
   return "pass";
 }
 
+/** The content types a build file may have, by its extension. */
+const BUILD_FILE_TYPES: Readonly<Record<string, RegExp>> = {
+  js: /^(text|application)\/javascript$/,
+  mjs: /^(text|application)\/javascript$/,
+  css: /^text\/css$/,
+  woff2: /^(font\/woff2|application\/font-woff2)$/,
+  woff: /^(font\/woff|application\/font-woff)$/,
+  ttf: /^(font\/ttf|font\/sfnt|application\/x-font-ttf)$/,
+  otf: /^(font\/otf|font\/sfnt|application\/x-font-otf)$/,
+  svg: /^image\/svg\+xml$/,
+  png: /^image\/png$/,
+  jpg: /^image\/jpeg$/,
+  jpeg: /^image\/jpeg$/,
+  gif: /^image\/gif$/,
+  webp: /^image\/webp$/,
+  avif: /^image\/avif$/,
+  ico: /^image\/(x-icon|vnd\.microsoft\.icon)$/,
+};
+
+/**
+ * Whether an answer to a build file's address is that file, worth keeping:
+ * a 200 of the type its extension names. Not the app shell an older server
+ * answers in place of a chunk that is gone (kept under the chunk's address,
+ * it would be refused as a script on every later load).
+ */
+export function isBuildFile(pathname: string, response: Response): boolean {
+  if (response.status !== 200) return false;
+  const ext = pathname.slice(pathname.lastIndexOf(".") + 1).toLowerCase();
+  const type = (response.headers.get("content-type") ?? "").split(";")[0]?.trim().toLowerCase() ?? "";
+  return BUILD_FILE_TYPES[ext]?.test(type) ?? false;
+}
+
 /** Answers that mean the server (or the proxy before it) is down: use the cache. */
 export function isServerDown(status: number): boolean {
   return status === 502 || status === 503 || status === 504;

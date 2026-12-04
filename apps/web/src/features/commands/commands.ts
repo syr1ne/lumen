@@ -11,7 +11,7 @@ import {
   type Subscription,
   unwrap,
 } from "../../api/client";
-import { type EntryFlag, keys, refreshReading, toggleEntryFlag } from "../../api/queries";
+import { dropFeedsFromLists, type EntryFlag, keys, refreshReading, toggleEntryFlag } from "../../api/queries";
 import { confirmAction } from "../../components/Confirm";
 import { toast, toastError } from "../../components/Toasts";
 import { t } from "../../i18n";
@@ -276,6 +276,7 @@ export function useCommands(state: ReaderState, timeline: () => TimelineHandle |
         if (!(await confirmAction(t("feed.unsubscribe_confirm", { name: sub.title }), t("feed.unsubscribe"))))
           return;
         await unwrap(api.DELETE("/api/v1/subscriptions/{id}", { params: { path: { id: sub.id } } }));
+        dropFeedsFromLists(qc, new Set([sub.feed_id]));
         await refreshReading(qc);
       } else {
         const folder = library()?.folders.find((f) => f.id === row.id);

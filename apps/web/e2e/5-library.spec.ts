@@ -5,7 +5,7 @@ import { FEED_PORT } from "./global-setup";
 // the earlier specs (their feeds are reused); works on its own too.
 test.describe.configure({ mode: "serial" });
 
-const EMAIL = "admin@example.com";
+const USERNAME = "admin";
 const PASSWORD = "correct horse battery";
 const BASE = `http://127.0.0.1:${FEED_PORT}`;
 
@@ -22,7 +22,7 @@ interface Sub {
 async function signIn(page: Page) {
   const meta = await (await page.request.get("/api/v1/meta")).json();
   const path = meta.setup_required ? "/api/v1/auth/signup" : "/api/v1/auth/login";
-  await page.request.post(path, { data: { email: EMAIL, password: PASSWORD } });
+  await page.request.post(path, { data: { username: USERNAME, password: PASSWORD } });
 }
 
 async function subs(page: Page): Promise<Sub[]> {
@@ -71,7 +71,9 @@ test("the feed manager moves two feeds into a folder at once", async ({ page }) 
   // The folder column shows it too.
   await manager.getByRole("searchbox", { name: "Filter by name, address or folder" }).fill("bulk e2e");
   await expect(manager.getByText("2 of", { exact: false })).toBeVisible();
-  await manager.getByRole("button", { name: "Close" }).click();
+  // The dialog's own Close (the "Moved" toast, shown inside the dialog,
+  // has one too).
+  await manager.locator(".dialog-head").getByRole("button", { name: "Close" }).click();
   await expect(manager).toBeHidden();
 });
 

@@ -154,3 +154,128 @@ async fn youtube_embed_page(pool: sqlx::PgPool) {
     assert_eq!(shell.headers()[header::REFERRER_POLICY], "no-referrer");
     std::fs::remove_dir_all(&dir).ok();
 }
+
+/// The web client's files: hashed build files are kept for a year, the
+/// shell is revalidated, and a missing file is a 404, never the shell (in
+/// place of an older build's lazy chunk it would be refused as a script).
+#[sqlx::test(migrator = "lumen_store::MIGRATOR")]
+async fn web_files_and_their_caching(pool: sqlx::PgPool) {
+    let dir = std::env::temp_dir().join(format!("lumen-web-files-{}", std::process::id()));
+    std::fs::create_dir_all(dir.join("assets")).unwrap();
+    std::fs::write(
+        dir.join("index.html"),
+        "<!doctype html><title>Lumen</title>",
+    )
+    .unwrap();
+    std::fs::write(dir.join("assets/index-AbC123.js"), "export {};").unwrap();
+    std::fs::write(dir.join("sw.js"), "self;").unwrap();
+    let app = app(state(pool), Some(&dir));
+    let get = |uri: &str| {
+        let app = app.clone();
+        let req = Request::get(uri).body(Body::empty()).unwrap();
+        async move { app.oneshot(req).await.unwrap() }
+    };
+
+    let chunk = get("/assets/index-AbC123.js").await;
+    assert_eq!(chunk.status(), StatusCode::OK);
+    assert_eq!(chunk.headers()[header::CONTENT_TYPE], "text/javascript");
+    assert_eq!(
+        chunk.headers()[header::CACHE_CONTROL],
+        "public, max-age=31536000, immutable"
+    );
+    // Revalidated (a reload in some browsers): still kept for a year.
+    let modified = chunk.headers()[header::LAST_MODIFIED].clone();
+    let again = app
+        .clone()
+        .oneshot(
+            Request::get("/assets/index-AbC123.js")
+                .header(header::IF_MODIFIED_SINCE, modified)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(again.status(), StatusCode::NOT_MODIFIED);
+    assert_eq!(
+        again.headers()[header::CACHE_CONTROL],
+        "public, max-age=31536000, immutable"
+    );
+
+    // The shell, on its own address and on the client's routes.
+    for uri in ["/", "/index.html", "/timeline/all", "/settings/account"] {
+        let page = get(uri).await;
+        assert_eq!(page.status(), StatusCode::OK, "{uri}");
+        assert!(
+            page.headers()[header::CONTENT_TYPE]
+                .to_str()
+                .unwrap()
+                .starts_with("text/html"),
+            "{uri}"
+        );
+        assert_eq!(page.headers()[header::CACHE_CONTROL], "no-cache", "{uri}");
+    }
+    let worker = get("/sw.js").await;
+    assert_eq!(worker.status(), StatusCode::OK);
+    assert_eq!(worker.headers()[header::CACHE_CONTROL], "no-cache");
+
+    // A route may hold a dot (a search, a legacy bookmark): navigating to
+    // it loads the shell, whichever way the browser says it navigates.
+    let navigate = |uri: &str, name: &'static str, value: &'static str| {
+        let app = app.clone();
+        let req = Request::get(uri)
+            .header(name, value)
+            .body(Body::empty())
+            .unwrap();
+        async move { app.oneshot(req).await.unwrap() }
+    };
+    for (name, value) in [
+        ("sec-fetch-mode", "navigate"),
+        ("accept", "text/html,application/xhtml+xml,*/*;q=0.8"),
+    ] {
+        let page = navigate("/search/node.js", name, value).await;
+        assert_eq!(page.status(), StatusCode::OK, "{name}");
+        assert_eq!(page.headers()[header::CACHE_CONTROL], "no-cache", "{name}");
+        let body = page.into_body().collect().await.unwrap().to_bytes();
+        assert!(String::from_utf8_lossy(&body).contains("<title>Lumen</title>"));
+    }
+    // A script asking with an HTML-accepting `Accept` is still no navigation.
+    let script = app
+        .clone()
+        .oneshot(
+            Request::get("/search/node.js")
+                .header("sec-fetch-mode", "no-cors")
+                .header(header::ACCEPT, "text/html")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(script.status(), StatusCode::NOT_FOUND);
+    // Nothing under /assets/ is a route, even navigated to.
+    for (name, value) in [("accept", "text/html"), ("sec-fetch-mode", "navigate")] {
+        let resp = navigate("/assets/x.js", name, value).await;
+        assert_eq!(resp.status(), StatusCode::NOT_FOUND, "{name}");
+    }
+
+    // Missing files, fetched (no navigation): an older build's chunk,
+    // anything under /assets/, and any address with an extension.
+    for uri in [
+        "/assets/Settings-Old999.js",
+        "/assets/index-Old999.css",
+        "/assets/nothing",
+        "/missing.js",
+        "/favicon.png",
+        "/feeds/robots.txt",
+    ] {
+        let resp = get(uri).await;
+        assert_eq!(resp.status(), StatusCode::NOT_FOUND, "{uri}");
+        assert_ne!(
+            resp.headers()[header::CACHE_CONTROL],
+            "public, max-age=31536000, immutable",
+            "{uri}"
+        );
+        let body = resp.into_body().collect().await.unwrap().to_bytes();
+        assert!(!String::from_utf8_lossy(&body).contains("Lumen"), "{uri}");
+    }
+    std::fs::remove_dir_all(&dir).ok();
+}

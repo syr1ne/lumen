@@ -302,8 +302,8 @@ mod tests {
     use crate::{NewEntry, NewSubscription, test_support::user};
 
     async fn setup(store: &Store) -> (i64, i64, i64, Vec<i64>) {
-        let a = user(store, "a@example.com").await.id;
-        let b = user(store, "b@example.com").await.id;
+        let a = user(store, "alpha").await.id;
+        let b = user(store, "bravo").await.id;
         let feed = store.upsert_feed("https://example.com/feed").await.unwrap();
         store
             .subscribe(a, feed.id, &NewSubscription::default())
@@ -618,6 +618,7 @@ mod tests {
                 .unwrap();
         store.unsubscribe(a, sub).await.unwrap();
         // Nobody follows the feed, but a highlight keeps it and the entry.
+        crate::test_support::age_feeds(&store).await;
         assert_eq!(store.delete_orphan_feeds().await.unwrap(), 0);
         let entry = store.entry(a, ids[0]).await.unwrap();
         assert_eq!(entry.summary.subscription_id, None);
@@ -636,7 +637,7 @@ mod tests {
         use crate::{EntryStatePatch, retention::KEEP_PER_FEED};
 
         let store = Store::from_pool(pool);
-        let a = user(&store, "a@example.com").await.id;
+        let a = user(&store, "alpha").await.id;
         let feed = store.upsert_feed("https://example.com/feed").await.unwrap();
         store
             .subscribe(a, feed.id, &NewSubscription::default())

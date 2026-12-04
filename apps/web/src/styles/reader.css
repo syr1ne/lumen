@@ -564,6 +564,9 @@
   [data-printing] .article-body :is(img, video, pre, blockquote, figure) {
     break-inside: avoid;
   }
+  [data-printing] .article-body .table-scroll {
+    overflow: visible;
+  }
   [data-printing] .article-body :is(h2, h3) {
     break-after: avoid;
   }
@@ -577,4 +580,13 @@
   .reader-tools .tool-group .icon-button {
     width: var(--cell);
   }
+}
+
+/* A post without a title: its first words stand in, smaller (Article.tsx). */
+.article-title[data-untitled] {
+  font-size: calc(var(--title-size, 34px) * 0.62);
+  font-weight: 600;
+  line-height: 1.3;
+  letter-spacing: 0;
+  text-wrap: pretty;
 }

@@ -8,7 +8,7 @@ import { Icon } from "../../components/Icon";
 import { t } from "../../i18n";
 import { copyLink } from "../media/share";
 
-/** A wrong current password reads as such, not as "wrong email or password". */
+/** A wrong current password reads as such, not as "wrong username or password". */
 export function wrongPassword(e: unknown): unknown {
   return e instanceof ApiError && e.code === "bad_credentials"
     ? new ApiError(422, "wrong_password", t("account.wrong_password"))

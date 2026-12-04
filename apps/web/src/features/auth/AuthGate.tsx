@@ -19,13 +19,15 @@ import { Spinner } from "../../components/Spinner";
 import { toast } from "../../components/Toasts";
 import { t } from "../../i18n";
 import { showSystemNotification } from "../../lib/notify";
-import { flushStateQueue, startStateQueue } from "../../lib/offline/sync";
+import { flushStateQueue, releaseHeldStateChanges, startStateQueue } from "../../lib/offline/sync";
 import { claimCache, onWorkerNavigate } from "../../lib/offline/worker";
 import { pullPrefs, startPrefSync } from "../../lib/prefsync";
+import { hiddenUnlocked } from "../hidden/lock";
 import { refreshHiddenStatus, startHidden } from "../hidden/state";
 import { noteArrival } from "../layout/ui";
-import { onPlaybackChanged } from "../media/playback";
-import { episode } from "../media/player";
+import { onPlaybackChanged, playbackSignedIn, setPlaybackAccount } from "../media/playback";
+import { episode, stop } from "../media/player";
+import { whileSignedIn } from "./account";
 
 const UserContext = createContext<() => User>();
 
@@ -79,7 +81,14 @@ export function AuthGate(props: { children: JSX.Element }) {
 function Live(props: { user: number }) {
   const qc = useQueryClient();
   const navigate = useNavigate();
-  onMount(() => onCleanup(startPrefSync(props.user)));
+  // Podcast positions are this account's; the episode playing is too. When
+  // the account changes (signed out, or another one in, here or in another
+  // tab) it stops without saving: a save would reach the wrong account.
+  setPlaybackAccount(props.user);
+  onCleanup(() => {
+    stop({ save: false });
+    setPlaybackAccount(undefined);
+  });
   // Hidden feeds: locked when the app starts (unless this tab unlocked
   // them), locked again after ten idle minutes.
   onMount(() => onCleanup(startHidden(qc)));
@@ -114,8 +123,29 @@ function Live(props: { user: number }) {
     claimCache(props.user);
     onWorkerNavigate(navigate);
     onCleanup(() => onWorkerNavigate(undefined));
-    onCleanup(startStateQueue(props.user, () => void refreshReading(qc)));
   });
+  // What sends as this account: its read / star changes, its preferences
+  // and its podcast positions.
+  // When another tab changes the account they stop at once, before the
+  // session is checked again (and this restarts for the new account).
+  onMount(() =>
+    onCleanup(
+      whileSignedIn(
+        props.user,
+        [
+          () => startPrefSync(props.user),
+          () => startStateQueue(props.user, () => void refreshReading(qc)),
+          () => playbackSignedIn(props.user),
+        ],
+        () => {
+          stop({ save: false });
+          void qc.invalidateQueries({ queryKey: keys.session });
+        },
+      ),
+    ),
+  );
   createEffect(on(liveConnected, (up) => up && flushStateQueue(), { defer: true }));
+  // Changes to hidden feeds' entries that went out after they locked.
+  createEffect(on(hiddenUnlocked, (unlocked) => unlocked && releaseHeldStateChanges()));
   return null;
 }

@@ -1,6 +1,6 @@
 import { clearMocks, mockConvertFileSrc, mockIPC } from "@tauri-apps/api/mocks";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
-import { setShellServer } from "../../api/transport";
+import { setShellImageKey, setShellServer } from "../../api/transport";
 import { escapeHtml, safeUrl, textParagraph } from "../../lib/html";
 import { setProxyImages, setThumbsViaServer } from "../../lib/prefs";
 import { articleSlides, prepareHtml } from "./article";
@@ -8,8 +8,11 @@ import {
   audioOf,
   bodyHasVideo,
   clock,
+  columnSrc,
   embedUrl,
+  galleryTileWidth,
   hasTranscript,
+  hasVideoOrGif,
   imageSrc,
   installImageFallback,
   isDirectVideo,
@@ -18,9 +21,11 @@ import {
   lowThumbSrc,
   PENDING_RETRY_MS,
   PENDING_TRIES,
+  previewSrc,
   proxiedSrc,
   proxyBase,
   readerGallery,
+  readingColumnWidth,
   retryWithoutThumb,
   serverYoutubeEmbed,
   snapWidth,
@@ -28,6 +33,8 @@ import {
   thumbSrc,
   videoDurationOf,
   videoOf,
+  viewSrc,
+  viewWidth,
   youtubeId,
   youtubeStart,
 } from "./media";
@@ -136,12 +143,157 @@ describe("thumbnails through the server", () => {
     }
   });
 
+  it("shows the lightbox a screen-sized copy, unless turned off", () => {
+    expect(viewWidth(0)).toBe(1280);
+    expect(viewWidth(1280)).toBe(1280);
+    expect(viewWidth(1281)).toBe(1920);
+    expect(viewWidth(2800)).toBe(3840);
+    expect(viewWidth(10_000)).toBe(3840);
+    const dpr = globalThis.devicePixelRatio;
+    const width = globalThis.innerWidth;
+    try {
+      // 1400 CSS pixels at 2x: 2800 device pixels, the 3840 copy.
+      Object.defineProperty(globalThis, "devicePixelRatio", { value: 2, configurable: true });
+      Object.defineProperty(globalThis, "innerWidth", { value: 1400, configurable: true });
+      const url = "https://www.nasa.gov/wp-content/uploads/2026/11/iss075e0274930orig.jpg";
+      expect(viewSrc(url)).toBe(`/api/v1/proxy/image?url=${encodeURIComponent(url)}&w=3840`);
+      // A phone: 390 at 3x.
+      Object.defineProperty(globalThis, "devicePixelRatio", { value: 3, configurable: true });
+      Object.defineProperty(globalThis, "innerWidth", { value: 390, configurable: true });
+      expect(viewSrc(url)).toContain("&w=1280");
+      expect(viewSrc(url, 1920)).toContain("&w=1920");
+      expect(viewSrc("data:image/png;base64,AAAA")).toBe("data:image/png;base64,AAAA");
+      // Without server thumbnails: the original, as before.
+      setThumbsViaServer(false);
+      expect(viewSrc(url)).toBe(url);
+      setProxyImages(true);
+      expect(viewSrc(url)).toBe(`/api/v1/proxy/image?url=${encodeURIComponent(url)}`);
+    } finally {
+      setThumbsViaServer(true);
+      setProxyImages(false);
+      Object.defineProperty(globalThis, "devicePixelRatio", { value: dpr, configurable: true });
+      Object.defineProperty(globalThis, "innerWidth", { value: width, configurable: true });
+    }
+  });
+
+  it("previews a picture with the feed's preview, else the grid's low copy", () => {
+    const src = "https://cdn.example/a.jpg";
+    expect(previewSrc({ src, preview: "https://cdn.example/a_s.jpg" })).toBe("https://cdn.example/a_s.jpg");
+    expect(previewSrc({ src })).toBe(lowThumbSrc(src));
+    expect(previewSrc({ src: "data:image/png;base64,AAAA" })).toBeUndefined();
+    try {
+      // Never the original as its own preview.
+      setThumbsViaServer(false);
+      expect(previewSrc({ src })).toBeUndefined();
+    } finally {
+      setThumbsViaServer(true);
+    }
+  });
+
   it("falls back to the picture itself once when a thumbnail fails", () => {
     const img = document.createElement("img");
     img.src = thumbSrc("https://cdn.example/a.jpg", 200);
     expect(retryWithoutThumb(img, "https://cdn.example/a.jpg")).toBe(true);
     expect(img.getAttribute("src")).toBe("https://cdn.example/a.jpg");
     expect(retryWithoutThumb(img, "https://cdn.example/a.jpg")).toBe(false);
+  });
+});
+
+describe("pictures in the reading column (lu-x7j)", () => {
+  const url = "https://cdn.example/big.jpg";
+  const copy = (w: number) => `/api/v1/proxy/image?url=${encodeURIComponent(url)}&w=${w}`;
+  const withRatio = (dpr: number, run: () => void) => {
+    const was = globalThis.devicePixelRatio;
+    Object.defineProperty(globalThis, "devicePixelRatio", { value: dpr, configurable: true });
+    try {
+      run();
+    } finally {
+      Object.defineProperty(globalThis, "devicePixelRatio", { value: was, configurable: true });
+    }
+  };
+
+  it("asks for a copy at least as wide as the column, never the original", () => {
+    withRatio(1, () => {
+      // A 720-pixel column: the 960 thumbnail.
+      expect(columnSrc(url, 720)).toBe(copy(960));
+      // Wider than the largest thumbnail: a lightbox-sized copy, still no narrower.
+      expect(columnSrc(url, 1600)).toBe(copy(1920));
+    });
+    withRatio(2, () => {
+      expect(columnSrc(url, 720)).toBe(copy(1920));
+      expect(columnSrc(url, 300)).toBe(copy(640));
+      // Wider than any copy: the original.
+      expect(columnSrc(url, 2000)).toBe(url);
+    });
+    try {
+      setThumbsViaServer(false);
+      expect(columnSrc(url, 720)).toBe(url);
+    } finally {
+      setThumbsViaServer(true);
+    }
+  });
+
+  it("measures the column before the article's text is laid out, never the window (lu-x7j follow-up)", () => {
+    const wide = Object.getOwnPropertyDescriptor(window, "innerWidth");
+    Object.defineProperty(window, "innerWidth", { value: 1920, configurable: true });
+    // jsdom lays nothing out: the article's text, measured where it would be, is 640 wide.
+    const width = vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockImplementation(function (
+      this: HTMLElement,
+    ) {
+      return this.classList.contains("article-body") ? 640 : 0;
+    });
+    try {
+      const pane = document.createElement("div");
+      document.body.append(pane);
+      // The pane is there, the article's text not yet: a hidden copy of its frame, then gone.
+      expect(readingColumnWidth(undefined, pane)).toBe(640);
+      expect(pane.childElementCount).toBe(0);
+      // Laid out: its own width.
+      const body = document.createElement("div");
+      body.className = "article-body";
+      expect(readingColumnWidth(body, pane)).toBe(640);
+      // Nothing to measure yet: the default column at most, not 1920.
+      width.mockReturnValue(0);
+      expect(readingColumnWidth(undefined, undefined)).toBe(720);
+      withRatio(1, () => {
+        expect(columnSrc(url, readingColumnWidth(undefined, pane))).toBe(copy(960));
+      });
+      pane.remove();
+    } finally {
+      width.mockRestore();
+      if (wide) Object.defineProperty(window, "innerWidth", wide);
+    }
+  });
+
+  it("sizes the reader's picture grid tiles as misc.css lays them out", () => {
+    expect(galleryTileWidth(1, 720)).toBe(720);
+    expect(galleryTileWidth(2, 720)).toBe(360);
+    // auto-fill, at least 160 px, 4 px apart: four across 720.
+    expect(galleryTileWidth(4, 720)).toBe(180);
+    expect(galleryTileWidth(3, 500)).toBeCloseTo(166.7, 1);
+    expect(galleryTileWidth(4, 100)).toBe(100);
+  });
+
+  it("loads the article's pictures as copies; the lightbox keeps the original", () => {
+    withRatio(1, () => {
+      const out = prepareHtml(
+        `<p><img src="${url}" srcset="${url} 1x, https://cdn.example/big2.jpg 2x"></p>` +
+          `<picture><source srcset="https://cdn.example/b.webp" type="image/webp"><img src="https://cdn.example/b.jpg"></picture>`,
+        { columnWidth: 720 },
+      );
+      const doc = new DOMParser().parseFromString(out, "text/html");
+      const [img, inPicture] = Array.from(doc.querySelectorAll("img"));
+      expect(img?.getAttribute("src")).toBe(copy(960));
+      expect(img?.hasAttribute("srcset")).toBe(false);
+      expect(img?.getAttribute("decoding")).toBe("async");
+      // The lightbox opens this; a copy the server can't make falls back to it.
+      expect(img?.dataset.src).toBe(url);
+      expect(img?.dataset.thumbOf).toBe(url);
+      // The source would load the original instead of the copy.
+      expect(doc.querySelector("source")).toBeNull();
+      expect(inPicture?.getAttribute("src")).toContain("&w=960");
+      if (img) expect(articleSlides(doc.body, img)[0]?.src).toBe(url);
+    });
   });
 });
 
@@ -214,6 +366,25 @@ describe("prepareHtml", () => {
     } finally {
       setProxyImages(false);
     }
+  });
+  it("loads frames when scrolled to, and only the metadata of videos and audio (lu-73u)", () => {
+    const out = prepareHtml(
+      '<iframe src="https://www.youtube.com/embed/x"></iframe><iframe src="https://maps.example/embed"></iframe>' +
+        '<video src="https://cdn.example/v.mp4" preload="auto"></video><video src="https://cdn.example/w.mp4"></video>' +
+        '<audio src="https://cdn.example/a.mp3" preload="auto"></audio><audio src="https://cdn.example/b.mp3" preload="none"></audio>',
+    );
+    const doc = new DOMParser().parseFromString(out, "text/html");
+    expect([...doc.querySelectorAll("iframe")].map((f) => f.getAttribute("loading"))).toEqual([
+      "lazy",
+      "lazy",
+    ]);
+    expect([...doc.querySelectorAll("video, audio")].map((m) => m.getAttribute("preload"))).toEqual([
+      "metadata",
+      "metadata",
+      "metadata",
+      // Already lighter: kept.
+      "none",
+    ]);
   });
   it("leaves images alone without the proxy", () => {
     const out = prepareHtml('<img src="https://img.example/a.jpg">');
@@ -305,6 +476,38 @@ describe("article pictures", () => {
   });
 });
 
+describe("hasVideoOrGif", () => {
+  const entry = (url: string, media: object[]) =>
+    ({ url, media }) as unknown as Parameters<typeof hasVideoOrGif>[0];
+  it("is true for videos: a player link, a video item, a file", () => {
+    expect(hasVideoOrGif(entry("https://www.youtube.com/watch?v=dQw4w9WgXcQ", []))).toBe(true);
+    expect(
+      hasVideoOrGif(entry("https://x.example/a", [{ kind: "video", url: "https://v.example/c.mp4" }])),
+    ).toBe(true);
+    expect(
+      hasVideoOrGif(
+        entry("https://x.example/a", [{ kind: "video", url: "https://v.example/c", mime: "video/webm" }]),
+      ),
+    ).toBe(true);
+  });
+  it("is true for GIFs, by type or extension", () => {
+    expect(
+      hasVideoOrGif(entry("https://x.example/a", [{ kind: "image", url: "https://i.example/a.gif?w=1" }])),
+    ).toBe(true);
+    expect(
+      hasVideoOrGif(
+        entry("https://x.example/a", [{ kind: "image", url: "https://i.example/a", mime: "image/gif" }]),
+      ),
+    ).toBe(true);
+  });
+  it("is false for articles and still pictures", () => {
+    expect(hasVideoOrGif(entry("https://www.theverge.com/story", []))).toBe(false);
+    expect(
+      hasVideoOrGif(entry("https://x.example/a", [{ kind: "image", url: "https://i.example/a.jpg" }])),
+    ).toBe(false);
+  });
+});
+
 describe("readerGallery", () => {
   const e = {
     media: [
@@ -319,6 +522,17 @@ describe("readerGallery", () => {
     expect(readerGallery(e, '<img src="https://i.example/b-small.jpg">', false).map((m) => m.url)).toEqual([
       "https://i.example/a.jpg",
     ]);
+  });
+  it("knows a picture in the text by its address without the query", () => {
+    const verge = {
+      media: [{ kind: "image", url: "https://i.example/car.jpg?quality=90&strip=all" }],
+    } as unknown as Parameters<typeof readerGallery>[0];
+    // The HTML escapes `&`, and the text may ask for another size.
+    expect(
+      readerGallery(verge, '<img src="https://i.example/car.jpg?quality=90&amp;strip=all">', false),
+    ).toEqual([]);
+    expect(readerGallery(verge, '<img src="https://i.example/car.jpg?w=1200">', false)).toEqual([]);
+    expect(readerGallery(verge, '<img src="https://i.example/other.jpg">', false)).toHaveLength(1);
   });
   it("shows every picture of a Pictures entry", () => {
     expect(readerGallery(e, '<img src="https://i.example/a.jpg">', true)).toHaveLength(2);
@@ -459,6 +673,22 @@ describe("in the desktop app", () => {
     expect(proxiedSrc(pic)).toBe(`http://lumen-image.localhost/?url=${enc}`);
   });
 
+  it("carries the shell's key, which frames in the page don't have (lu-c21)", async () => {
+    const { desktop: shell } = await import("../../api/desktop");
+    mockIPC((cmd) => (cmd === "desktop_state" ? { server_url: null, image_key: "k3y" } : null));
+    mockConvertFileSrc("macos");
+    try {
+      await shell.state();
+      expect(proxiedSrc(pic, 320)).toBe(`lumen-image://localhost/?url=${enc}&w=320&k=k3y`);
+      expect(new URL(thumbSrc(pic, 100), location.href).searchParams.get("k")).toBe("k3y");
+      // Browsers' addresses never carry it.
+      clearMocks();
+      expect(proxiedSrc(pic)).toBe(`/api/v1/proxy/image?url=${enc}`);
+    } finally {
+      setShellImageKey(null);
+    }
+  });
+
   it("knows Windows by its user agent when Tauri can't say", () => {
     mockIPC(() => null);
     expect(proxyBase()).toBe("lumen-image://localhost/");
@@ -499,6 +729,52 @@ describe("in the desktop app", () => {
     expect(imageSrc("data:image/png;base64,AAAA")).toBe("data:image/png;base64,AAAA");
     setProxyImages(true);
     expect(imageSrc(pic)).toBe(`lumen-image://localhost/?url=${enc}`);
+  });
+
+  it("loads plain-http pictures through the shell everywhere, with its key (lu-463)", async () => {
+    const { desktop: shell } = await import("../../api/desktop");
+    mockIPC((cmd) => (cmd === "desktop_state" ? { server_url: null, image_key: "k3y" } : null));
+    mockConvertFileSrc("macos");
+    const old = "http://old.example/pics/a.jpg?s=1&t=2";
+    /** Where a picture address leads: the scheme's root, the picture and the key. */
+    const target = (src: string | null | undefined) => {
+      const u = new URL(src ?? "", location.href);
+      return [`${u.protocol}//${u.host}${u.pathname}`, u.searchParams.get("url"), u.searchParams.get("k")];
+    };
+    const viaShell = ["lumen-image://localhost/", old, "k3y"];
+    try {
+      await shell.state();
+      for (const thumbs of [true, false]) {
+        setThumbsViaServer(thumbs);
+        // Tiles, cards, avatars and favicons; the reader's column and grid; the lightbox.
+        for (const src of [
+          thumbSrc(old, 36),
+          lowThumbSrc(old),
+          columnSrc(old, 600),
+          columnSrc(old, 5000),
+          viewSrc(old),
+          previewSrc({ src: "https://cdn.example/a.jpg", preview: old }),
+          imageSrc(old),
+        ])
+          expect(target(src), `${src} (thumbnails ${thumbs})`).toEqual(viaShell);
+        // Feed HTML (the reader, Quick Look, social cards); the lightbox opens the original.
+        const block = document.createElement("div");
+        const feed = `<p><img src="${escapeHtml(old)}" srcset="${escapeHtml(old)} 2x"></p>`;
+        block.innerHTML = prepareHtml(feed, { columnWidth: 600 });
+        const img = block.querySelector("img");
+        expect(target(img?.getAttribute("src"))).toEqual(viaShell);
+        expect(img?.hasAttribute("srcset")).toBe(false);
+        expect(articleSlides(block).map((s) => s.src)).toEqual([old]);
+        // Pictures that never went through the server still don't.
+        for (const kept of ["data:image/png;base64,AAAA", "blob:tauri://localhost/1234"]) {
+          for (const src of [thumbSrc(kept, 36), columnSrc(kept, 600), viewSrc(kept), imageSrc(kept)])
+            expect(src).toBe(kept);
+        }
+      }
+      expect(imageSrc("https://cdn.example/a.jpg")).toBe("https://cdn.example/a.jpg");
+    } finally {
+      setShellImageKey(null);
+    }
   });
 
   /** A tile: its own error handler tries the picture without the thumbnail, then gives up. */

@@ -91,74 +91,6 @@
         }
       }
     },
-    "/api/v1/account/email": {
-      "post": {
-        "tags": [
-          "account"
-        ],
-        "summary": "Change your sign-in email.",
-        "description": "Needs the current password. Other sessions stay signed in.",
-        "operationId": "change_email",
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/EmailChange"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/User"
-                }
-              }
-            }
-          },
-          "401": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
-          "409": {
-            "description": "Another account has this email",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
-          "429": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
     "/api/v1/account/export": {
       "get": {
         "tags": [
@@ -581,6 +513,74 @@
         }
       }
     },
+    "/api/v1/account/username": {
+      "post": {
+        "tags": [
+          "account"
+        ],
+        "summary": "Change your sign-in username.",
+        "description": "Needs the current password. Other sessions stay signed in.",
+        "operationId": "change_username",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UsernameChange"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/User"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Another account has this username",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/admin/image-cache/clear": {
       "post": {
         "tags": [
@@ -834,7 +834,7 @@
           {
             "name": "q",
             "in": "query",
-            "description": "Part of an email or name (case-insensitive).",
+            "description": "Part of a username or name (case-insensitive).",
             "required": false,
             "schema": {
               "type": "string"
@@ -1006,7 +1006,8 @@
         "tags": [
           "auth"
         ],
-        "summary": "Sign in with email and password.",
+        "summary": "Sign in with username and password.",
+        "description": "Failed guesses are limited per address and per username. The\nper-username limit doesn't apply to browsers and apps that have signed\nin to the account before (a known-device cookie, or `device_key` for\napps), so strangers guessing can't lock the owner out.",
         "operationId": "login",
         "requestBody": {
           "content": {
@@ -1131,7 +1132,7 @@
             }
           },
           "409": {
-            "description": "The email is taken",
+            "description": "The username is taken",
             "content": {
               "application/json": {
                 "schema": {
@@ -1314,6 +1315,24 @@
             "name": "with_pictures",
             "in": "query",
             "description": "Only entries with a picture to show: an image, or a video with a\nposter (any media item with a `preview_url`). The Pictures layout\nasks for this; entries it couldn't draw are left out.",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          },
+          {
+            "name": "with_videos",
+            "in": "query",
+            "description": "Only entries with a video or a GIF: a video item, a GIF (by MIME\ntype or a `.gif` / `.gifv` address), or a YouTube, Vimeo or\nBilibili link as the entry's address or a media item's. The Videos\ngrid asks for this. Unread counts still count every entry.",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          },
+          {
+            "name": "no_shorts",
+            "in": "query",
+            "description": "Leave out YouTube Shorts (addresses with `youtube.com/shorts/`).",
             "required": false,
             "schema": {
               "type": "boolean"
@@ -1560,7 +1579,7 @@
         "tags": [
           "entries"
         ],
-        "summary": "Fetch the original page of an entry and keep its article text. The result\nis stored on the (shared) entry, so it is fetched once for everyone.",
+        "summary": "Fetch the original page of an entry and keep its article text. The result\nis stored on the (shared) entry, so it is fetched once for everyone.\nFetches count against a per-account limit shared with transcripts (one\nalready stored doesn't).",
         "operationId": "full_text",
         "parameters": [
           {
@@ -1594,6 +1613,16 @@
           },
           "422": {
             "description": "No link, the page couldn't be fetched, or no article was found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many fetched this minute; `Retry-After` says when to try again",
             "content": {
               "application/json": {
                 "schema": {
@@ -1808,7 +1837,7 @@
         "tags": [
           "entries"
         ],
-        "summary": "The transcript an episode links to (`<podcast:transcript>`), parsed.",
+        "summary": "The transcript an episode links to (`<podcast:transcript>`), parsed.\nEach one fetched counts against the full-text limit.",
         "operationId": "transcript",
         "parameters": [
           {
@@ -1849,6 +1878,16 @@
                 }
               }
             }
+          },
+          "429": {
+            "description": "Too many fetched this minute; `Retry-After` says when to try again",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
           }
         }
       }
@@ -1858,7 +1897,7 @@
         "tags": [
           "events"
         ],
-        "summary": "The signed-in user's live events (Server-Sent Events). Each SSE `event:`\nname matches the JSON `type`.",
+        "summary": "The signed-in user's live events (Server-Sent Events). Each SSE `event:`\nname matches the JSON `type`. An account has at most 16 open at once\n(every tab and device holds one); more are refused until one closes.",
         "operationId": "events",
         "responses": {
           "200": {
@@ -1867,6 +1906,16 @@
               "text/event-stream": {
                 "schema": {
                   "$ref": "#/components/schemas/Event"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "The account has as many streams open as it may; `Retry-After` says when to try again",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
                 }
               }
             }
@@ -1958,7 +2007,7 @@
           "library"
         ],
         "summary": "Delete a folder and its subfolders.",
-        "description": "Subscriptions inside move to the top level, or are unsubscribed with\n`?unsubscribe=true`. Undo with `POST /api/v1/folders/restore` (and\n`POST /api/v1/subscriptions/restore` for unsubscribed feeds).",
+        "description": "Subscriptions inside move to the top level (hidden ones stay hidden),\nor are unsubscribed with `?unsubscribe=true`. Undo with `POST /api/v1/folders/restore` (and\n`POST /api/v1/subscriptions/restore` for unsubscribed feeds).",
         "operationId": "delete_folder",
         "parameters": [
           {
@@ -2608,7 +2657,8 @@
         "tags": [
           "entries"
         ],
-        "summary": "Load an image through the server: for `http:` images on an `https:`\npage, and for people who don't want image hosts to see their address.\nSigned-in only; raster images only; at most 12 MB. With `w`, a resized\ncopy for grid tiles and cards (of originals up to 256 MB), kept in the\ndisk cache and cacheable for a year; one not made within 1.5 s is\nanswered with a transparent 1×1 PNG marked `X-Lumen-Pending` and\n`no-store` while it goes on being made (ask again shortly). With `download`, the image comes as a file to save (the lightbox's\ndownload button).",
+        "summary": "Load an image through the server: for `http:` images on an `https:`\npage, and for people who don't want image hosts to see their address.\nSigned-in only; raster images only; at most 12 MB. With `w`, a resized\ncopy for grid tiles and cards (of originals up to 256 MB), kept in the\ndisk cache and cacheable for a year; one not made within 1.5 s is\nanswered with a transparent 1×1 PNG marked `X-Lumen-Pending` and\n`no-store` while it goes on being made (ask again shortly). With\n`download`, the original comes as a file to save (the lightbox's\ndownload button), up to 64 MB.",
+        "description": "Per account, pictures fetched from their hosts are limited to a\ngenerous number a minute (those in the cache, and copies already being\nmade, don't count), and only two originals over 12 MB download at once:\na thumbnail of a third answers \"pending\" until one has finished.",
         "operationId": "image",
         "parameters": [
           {
@@ -2632,7 +2682,7 @@
           {
             "name": "w",
             "in": "query",
-            "description": "A thumbnail at most this many pixels wide instead of the original\n(rounded up to 160, 320, 480, 640, 960 or 1280). Larger pictures are\ndownscaled and re-encoded (JPEG, or lossless WebP when transparent);\nsmaller ones, GIFs, animations and formats the server doesn't decode\ncome as they are. Ignored with `download`.",
+            "description": "A thumbnail at most this many pixels wide instead of the original\n(rounded up to 160, 320, 480, 640, 960 or 1280 for grids, or 1920,\n2560 or 3840 for the lightbox's screen-sized copy). Larger pictures are\ndownscaled and re-encoded (JPEG, or lossless WebP when transparent);\nsmaller ones (but for the lightbox's widths, heavy ones are encoded\nagain at their own width when that halves them), GIFs, animations\nand formats the server doesn't decode come as they are. Ignored with\n`download`.",
             "required": false,
             "schema": {
               "type": "integer",
@@ -2659,6 +2709,16 @@
             }
           },
           "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many pictures fetched this minute, or (`download`) too many large ones downloading; `Retry-After` says when to try again",
             "content": {
               "application/json": {
                 "schema": {
@@ -2970,6 +3030,7 @@
           "rules"
         ],
         "summary": "Your rules, in the order they run.",
+        "description": "While hidden feeds are locked, rules scoped to a hidden feed or folder\nare left out (they still run).",
         "operationId": "list_rules",
         "responses": {
           "200": {
@@ -3029,7 +3090,7 @@
         "tags": [
           "rules"
         ],
-        "summary": "Your rules as a file to keep or share (`lumen-rules.json`): what\n`POST /api/v1/rules/import` takes.",
+        "summary": "Your rules as a file to keep or share (`lumen-rules.json`): what\n`POST /api/v1/rules/import` takes. Without the ones scoped to hidden\nfeeds or folders while they are locked.",
         "operationId": "export_rules",
         "responses": {
           "200": {
@@ -3093,7 +3154,7 @@
           "rules"
         ],
         "summary": "Count how many of your recent entries conditions match.",
-        "description": "For the rule editor's \"matches N of the last M entries\" while you edit:\nlooks at your newest entries in the scope (500 by default, at most\n1,000), and returns the count and the newest few matches. Nothing is\nsaved. Limited to 60 previews a minute per account.",
+        "description": "For the rule editor's \"matches N of the last M entries\" while you edit:\nlooks at your newest entries in the scope (500 by default, at most\n1,000), and returns the count and the newest few matches. Nothing is\nsaved. Limited to 60 previews a minute per account, with the one-entry\ntests (`POST /api/v1/rules/test`); one that doesn't compile counts too.",
         "operationId": "preview_rule",
         "requestBody": {
           "content": {
@@ -3142,6 +3203,7 @@
           "rules"
         ],
         "summary": "Try conditions (and rewrites) on one entry without saving anything.",
+        "description": "Counts against the same per-account limit as previews (60 a minute).",
         "operationId": "test_rule",
         "requestBody": {
           "content": {
@@ -3173,6 +3235,15 @@
             }
           },
           "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "429": {
             "content": {
               "application/json": {
                 "schema": {
@@ -4430,22 +4501,6 @@
           }
         }
       },
-      "EmailChange": {
-        "type": "object",
-        "required": [
-          "email",
-          "password"
-        ],
-        "properties": {
-          "email": {
-            "type": "string"
-          },
-          "password": {
-            "type": "string",
-            "description": "The current password, to confirm it's you."
-          }
-        }
-      },
       "Entry": {
         "allOf": [
           {
@@ -4538,6 +4593,14 @@
               "null"
             ],
             "description": "Pass as `cursor` for the next page (older ones, newer ones when\noldest first); absent on the last page."
+          },
+          "stored_up_to": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "On the first page (no `cursor`): the list's mark, a number that\ngrows as refreshes store entries (in the order they commit, not a\ntime). Pass it as `stored_up_to` to `POST /entries/mark-read` so\nentries stored after this page loaded stay unread; an\n`entries_added` event with a higher `stored_seq` brought entries\nthis list doesn't show yet. Absent on later pages."
           }
         }
       },
@@ -4679,6 +4742,7 @@
             "required": [
               "feed_id",
               "count",
+              "stored_seq",
               "type"
             ],
             "properties": {
@@ -4689,6 +4753,11 @@
               "feed_id": {
                 "type": "integer",
                 "format": "int64"
+              },
+              "stored_seq": {
+                "type": "integer",
+                "format": "int64",
+                "description": "The number they were stored with: a list whose first page's\n`stored_up_to` is lower doesn't show them yet."
               },
               "type": {
                 "type": "string",
@@ -4953,7 +5022,7 @@
       "ExportAccount": {
         "type": "object",
         "required": [
-          "email",
+          "username",
           "name",
           "created_at"
         ],
@@ -4962,10 +5031,10 @@
             "type": "string",
             "format": "date-time"
           },
-          "email": {
+          "name": {
             "type": "string"
           },
-          "name": {
+          "username": {
             "type": "string"
           }
         }
@@ -5992,13 +6061,21 @@
           "scope": {
             "$ref": "#/components/schemas/MarkReadKind"
           },
+          "stored_up_to": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Only entries the list could show: its first page's `stored_up_to`,\nso entries stored since it loaded stay unread."
+          },
           "until": {
             "type": [
               "string",
               "null"
             ],
             "format": "date-time",
-            "description": "Only entries up to this time: pass when the list was loaded, so\nentries that arrived since stay unread."
+            "description": "Only entries stored up to this time. Older clients' bound (when the\nlist was loaded); `stored_up_to` is exact, as the time an entry was\nstored is when its refresh began, which can be before a list that\ndidn't show it loaded."
           }
         }
       },
@@ -7480,7 +7557,7 @@
           },
           "matched": {
             "type": "integer",
-            "description": "Entries the rule matched and changed.",
+            "description": "Of those, the entries the rule matched (its actions applied to each,\nincluding ones already read, starred or saved).",
             "minimum": 0
           }
         }
@@ -7916,10 +7993,17 @@
       "SignIn": {
         "type": "object",
         "required": [
-          "email",
+          "username",
           "password"
         ],
         "properties": {
+          "device_key": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Apps: the `device_key` an earlier sign-in to this account gave. A\nknown device isn't stopped by the lock that strangers' failed\nguesses put on the account. Browsers hold theirs in a cookie."
+          },
           "device_name": {
             "type": [
               "string",
@@ -7927,10 +8011,10 @@
             ],
             "description": "Set by the desktop and mobile apps: answer with a device token named\nthis instead of setting a cookie."
           },
-          "email": {
+          "password": {
             "type": "string"
           },
-          "password": {
+          "username": {
             "type": "string"
           }
         }
@@ -7938,7 +8022,7 @@
       "SignUp": {
         "type": "object",
         "required": [
-          "email",
+          "username",
           "password"
         ],
         "properties": {
@@ -7948,9 +8032,6 @@
               "null"
             ],
             "description": "Set by the desktop and mobile apps: answer with a device token named\nthis instead of setting a cookie."
-          },
-          "email": {
-            "type": "string"
           },
           "invite_code": {
             "type": [
@@ -7964,6 +8045,9 @@
           },
           "password": {
             "type": "string"
+          },
+          "username": {
+            "type": "string"
           }
         }
       },
@@ -7973,6 +8057,13 @@
           "user"
         ],
         "properties": {
+          "device_key": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Apps: this device's key for this account, to send with later\nsign-ins (`SignIn::device_key`). Browsers get a cookie instead."
+          },
           "token": {
             "type": [
               "string",
@@ -8028,9 +8119,14 @@
       "StateChanged": {
         "type": "object",
         "required": [
-          "ids"
+          "ids",
+          "hidden_locked"
         ],
         "properties": {
+          "hidden_locked": {
+            "type": "boolean",
+            "description": "Hidden feeds are locked for this session, so their entries were left\nout too (with the rest it can't see; which ones isn't said). A\nclient that made the change while they were unlocked keeps the ids\nleft out and sends them again once they are."
+          },
           "ids": {
             "type": "array",
             "items": {
@@ -8423,7 +8519,7 @@
         "description": "An account, without its password hash.",
         "required": [
           "id",
-          "email",
+          "username",
           "name",
           "is_admin",
           "disabled",
@@ -8436,9 +8532,6 @@
           },
           "disabled": {
             "type": "boolean"
-          },
-          "email": {
-            "type": "string"
           },
           "id": {
             "type": "integer",
@@ -8455,6 +8548,9 @@
             "format": "date-time"
           },
           "name": {
+            "type": "string"
+          },
+          "username": {
             "type": "string"
           }
         }
@@ -8498,6 +8594,22 @@
             ]
           }
         }
+      },
+      "UsernameChange": {
+        "type": "object",
+        "required": [
+          "username",
+          "password"
+        ],
+        "properties": {
+          "password": {
+            "type": "string",
+            "description": "The current password, to confirm it's you."
+          },
+          "username": {
+            "type": "string"
+          }
+        }
       }
     },
     "securitySchemes": {
@@ -8508,7 +8620,8 @@
       "session": {
         "type": "apiKey",
         "in": "cookie",
-        "name": "lumen_session"
+        "name": "lumen_session",
+        "description": "The browser session. Served over https it is called `__Host-lumen_session` (`lumen_session` from before is still accepted)."
       }
     }
   },

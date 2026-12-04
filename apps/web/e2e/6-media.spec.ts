@@ -6,16 +6,16 @@ import { FEED_PORT } from "./global-setup";
 // its own too.
 test.describe.configure({ mode: "serial" });
 
-const EMAIL = "admin@example.com";
+const USERNAME = "admin";
 const PASSWORD = "correct horse battery";
 const BASE = `http://127.0.0.1:${FEED_PORT}`;
 
 async function signIn(page: Page) {
   const meta = await (await page.request.get("/api/v1/meta")).json();
   if (meta.setup_required) {
-    await page.request.post("/api/v1/auth/signup", { data: { email: EMAIL, password: PASSWORD } });
+    await page.request.post("/api/v1/auth/signup", { data: { username: USERNAME, password: PASSWORD } });
   } else {
-    await page.request.post("/api/v1/auth/login", { data: { email: EMAIL, password: PASSWORD } });
+    await page.request.post("/api/v1/auth/login", { data: { username: USERNAME, password: PASSWORD } });
   }
 }
 

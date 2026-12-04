@@ -27,7 +27,7 @@ use crate::{
     events::Event,
     hidden::require_unlocked,
     jobs,
-    library::{feed_limit_error, load_library, normalize_feed_url},
+    library::{custom_title, feed_limit_error, load_library, normalize_feed_url},
     settings::ServerSettings,
 };
 
@@ -84,6 +84,7 @@ pub(crate) fn source_error(e: SourceError) -> ApiError {
                 RsshubFailureKind::NotFound => "rsshub_not_found",
                 RsshubFailureKind::NeedsSetup => "rsshub_needs_setup",
                 RsshubFailureKind::Unavailable => "rsshub_failed",
+                RsshubFailureKind::Blocked => "rsshub_blocked",
             };
             ApiError::new(StatusCode::UNPROCESSABLE_ENTITY, code, f.detail)
         }
@@ -106,9 +107,13 @@ pub(crate) fn rsshub_settings(s: &AppState) -> ApiResult<RsshubSettings> {
 
 /// The address to store for what the user typed: popular-site profiles map
 /// to their feed, `rsshub://` routes stay routes (only when the server has an
-/// RSSHub instance), anything else must be an `http(s)` URL.
+/// RSSHub instance) and so do addresses on an RSSHub instance (when it has
+/// one), anything else must be an `http(s)` URL.
 pub fn feed_address(s: &AppState, input: &str) -> ApiResult<String> {
-    let resolved = resolve_input(input, &s.rsshub()).map_err(source_error)?;
+    // `feed://…` (OPML files from some readers, links on some sites) is
+    // the web address it wraps.
+    let input = lumen_core::discover::without_feed_scheme(input);
+    let resolved = resolve_input(input, s.rsshub().as_ref()).map_err(source_error)?;
     if resolved.route.is_some() {
         rsshub_settings(s)?;
         return Ok(resolved.stored_url());
@@ -135,7 +140,7 @@ pub async fn discover(
     if rsshub::parse_shorthand(input).is_some() {
         rsshub_settings(&s)?;
     }
-    let candidates = discover_input(&s.fetcher, input, &s.rsshub())
+    let candidates = discover_input(&s.fetcher, input, s.rsshub().as_ref())
         .await
         .map_err(source_error)?;
     Ok(Json(
@@ -209,39 +214,52 @@ pub async fn import_opml_selected(
 async fn import_doc(s: &AppState, me: &CurrentUser, doc: OpmlDoc) -> ApiResult<ImportReport> {
     let user_id = me.id;
     let mut report = ImportReport::default();
-    let hidden = if me.hidden_unlocked {
-        HashSet::new()
-    } else {
-        s.store.hidden_folder_ids(user_id).await?
-    };
     let mut made: HashMap<(Vec<String>, i16), i64> = HashMap::new();
     // The feed cap, read once rather than twice per feed.
     let mut cap = FeedCap {
         max: ServerSettings::load(s).await?.max_feeds_per_user,
         count: s.store.subscription_count(user_id).await?,
     };
-    let mut stack: Vec<(Vec<OpmlNode>, Vec<String>)> = vec![(doc.root, Vec::new())];
-    while let Some((nodes, path)) = stack.pop() {
-        for node in nodes {
-            match node {
-                OpmlNode::Folder { name, children } => {
-                    let mut inner = path.clone();
-                    inner.push(name);
-                    stack.push((children, inner));
-                }
-                OpmlNode::Feed(feed) => {
-                    let view = feed
-                        .view
-                        .map_or(0, |v| i16::try_from(v.as_i64()).unwrap_or(0));
-                    let folder = import_folder(s, user_id, &path, view, &hidden, &mut made).await?;
-                    match import_feed(s, user_id, folder, &feed, view, &mut cap).await {
-                        Ok(true) => report.added += 1,
-                        Ok(false) => report.existing += 1,
-                        Err(e) => report.failed.push(ImportFailure {
-                            url: feed.xml_url.clone(),
-                            reason: e,
-                        }),
+    // In document order, depth first: folders are made, and feeds placed,
+    // in the file's order, and a feed listed twice goes where it is first
+    // (as the preview says).
+    let mut stack: Vec<(std::vec::IntoIter<OpmlNode>, Vec<String>)> =
+        vec![(doc.root.into_iter(), Vec::new())];
+    while let Some((nodes, path)) = stack.last_mut() {
+        let Some(node) = nodes.next() else {
+            stack.pop();
+            continue;
+        };
+        match node {
+            OpmlNode::Folder { name, children } => {
+                let mut inner = path.clone();
+                inner.push(name);
+                stack.push((children.into_iter(), inner));
+            }
+            OpmlNode::Feed(feed) => {
+                let view = feed
+                    .view
+                    .map_or(0, |v| i16::try_from(v.as_i64()).unwrap_or(0));
+                // Checked before anything is stored, so a refused feed
+                // leaves no folder and no unfollowed feed row behind.
+                let result = match check_import(s, user_id, &feed, &cap).await {
+                    Ok(Some(url)) => {
+                        let folder = import_folder(s, me, path, view, &mut made).await?;
+                        let title = seed_title(&feed);
+                        import_feed(s, user_id, folder, &url, title, view, &mut cap).await
                     }
+                    Ok(None) => Ok(false),
+                    Err(e) => Err(e),
+                };
+                match result {
+                    Ok(true) => report.added += 1,
+                    // A hidden feed counts here even while locked,
+                    // as `POST /subscriptions` answers 409 (ADR 0018).
+                    Ok(false) => report.existing += 1,
+                    Err(e) => report.failed.push(ImportFailure {
+                        url: feed.xml_url.clone(),
+                        reason: e,
+                    }),
                 }
             }
         }
@@ -251,13 +269,13 @@ async fn import_doc(s: &AppState, me: &CurrentUser, doc: OpmlDoc) -> ApiResult<I
 }
 
 /// The folder at `path` (names from the top) in `category`, made where
-/// missing. A folder this session can't see is never reused.
+/// missing. A folder this session can't see is never reused (one of its
+/// own is made, and found again by the next import).
 async fn import_folder(
     s: &AppState,
-    user_id: i64,
+    me: &CurrentUser,
     path: &[String],
     category: i16,
-    hidden: &HashSet<i64>,
     made: &mut HashMap<(Vec<String>, i16), i64>,
 ) -> ApiResult<Option<i64>> {
     let mut parent = None;
@@ -267,21 +285,28 @@ async fn import_folder(
             parent = Some(id);
             continue;
         }
-        let name = &path[depth - 1];
-        let mut folder = s
+        let name = import_folder_name(&path[depth - 1]);
+        let folder = s
             .store
-            .ensure_folder(user_id, parent, name, category)
+            .ensure_folder(me.id, parent, &name, category, me.hidden_unlocked)
             .await?;
-        if hidden.contains(&folder.id) {
-            folder = s
-                .store
-                .create_folder(user_id, parent, name, Some(category))
-                .await?;
-        }
         made.insert(key, folder.id);
         parent = Some(folder.id);
     }
     Ok(parent)
+}
+
+/// A folder name from a file as the store takes it (without control
+/// characters, at most 200 characters), "Untitled" when nothing is left:
+/// a name the store refuses would stop the whole import halfway.
+fn import_folder_name(raw: &str) -> String {
+    let cleaned: String = raw.chars().filter(|c| !c.is_control()).collect();
+    let name: String = cleaned.trim().chars().take(200).collect();
+    if name.trim().is_empty() {
+        "Untitled".to_owned()
+    } else {
+        name
+    }
 }
 
 #[derive(Debug, Deserialize, ToSchema)]
@@ -444,32 +469,70 @@ struct FeedCap {
     count: i64,
 }
 
-/// Subscribes to one OPML feed. `Ok(false)` when already subscribed;
-/// `Err` carries the reason shown in the report.
+/// Whether one OPML feed can be added, without storing anything: its
+/// address (`Ok(Some)`), `Ok(None)` when already subscribed, or `Err` with
+/// the reason shown in the report (an unusable address, the feed cap).
+async fn check_import(
+    s: &AppState,
+    user_id: i64,
+    feed: &OpmlFeed,
+    cap: &FeedCap,
+) -> Result<Option<String>, String> {
+    let url = feed_address(s, &feed.xml_url).map_err(|e| message(&e))?;
+    if let Some(row) = s
+        .store
+        .feed_by_url(&url)
+        .await
+        .map_err(|e| message(&e.into()))?
+        && s.store
+            .subscription_for_feed(user_id, row.id)
+            .await
+            .map_err(|e| message(&e.into()))?
+            .is_some()
+    {
+        return Ok(None);
+    }
+    if cap.max > 0 && cap.count >= i64::from(cap.max) {
+        return Err(message(&feed_limit_error(cap.max)));
+    }
+    Ok(Some(url))
+}
+
+/// The name an OPML outline gives its feed, to show until the feed is
+/// fetched (lu-12n): trimmed, at most 300 characters, and none when it is
+/// only the address (exports name untitled feeds by their URL).
+fn seed_title(feed: &OpmlFeed) -> Option<String> {
+    feed.title
+        .as_deref()
+        .filter(|t| t.trim() != feed.xml_url)
+        .and_then(custom_title)
+}
+
+/// Subscribes to one OPML feed that [`check_import`] accepted (`url` is its
+/// address); a feed with no name yet takes `title` until it is fetched.
+/// `Ok(false)` when already subscribed after all; `Err` carries the reason
+/// shown in the report.
 async fn import_feed(
     s: &AppState,
     user_id: i64,
     folder_id: Option<i64>,
-    feed: &OpmlFeed,
+    url: &str,
+    title: Option<String>,
     view: i16,
     cap: &mut FeedCap,
 ) -> Result<bool, String> {
-    let url = feed_address(s, &feed.xml_url).map_err(|e| message(&e))?;
     let row = s
         .store
-        .upsert_feed(&url)
+        .upsert_feed(url)
         .await
         .map_err(|e| message(&e.into()))?;
-    if s.store
-        .subscription_for_feed(user_id, row.id)
-        .await
-        .map_err(|e| message(&e.into()))?
-        .is_some()
+    if row.title.is_none()
+        && let Some(title) = title
     {
-        return Ok(false);
-    }
-    if cap.max > 0 && cap.count >= i64::from(cap.max) {
-        return Err(message(&feed_limit_error(cap.max)));
+        s.store
+            .seed_feed_title(row.id, &title)
+            .await
+            .map_err(|e| message(&e.into()))?;
     }
     match s
         .store

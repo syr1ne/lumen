@@ -42,26 +42,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/v1/account/email": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * Change your sign-in email.
-         * @description Needs the current password. Other sessions stay signed in.
-         */
-        post: operations["change_email"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/api/v1/account/export": {
         parameters: {
             query?: never;
@@ -263,6 +243,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/account/username": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Change your sign-in username.
+         * @description Needs the current password. Other sessions stay signed in.
+         */
+        post: operations["change_username"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/admin/image-cache/clear": {
         parameters: {
             query?: never;
@@ -421,7 +421,13 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Sign in with email and password. */
+        /**
+         * Sign in with username and password.
+         * @description Failed guesses are limited per address and per username. The
+         *     per-username limit doesn't apply to browsers and apps that have signed
+         *     in to the account before (a known-device cookie, or `device_key` for
+         *     apps), so strangers guessing can't lock the owner out.
+         */
         post: operations["login"];
         delete?: never;
         options?: never;
@@ -622,6 +628,8 @@ export interface paths {
         /**
          * Fetch the original page of an entry and keep its article text. The result
          *     is stored on the (shared) entry, so it is fetched once for everyone.
+         *     Fetches count against a per-account limit shared with transcripts (one
+         *     already stored doesn't).
          */
         post: operations["full_text"];
         delete?: never;
@@ -691,7 +699,10 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** The transcript an episode links to (`<podcast:transcript>`), parsed. */
+        /**
+         * The transcript an episode links to (`<podcast:transcript>`), parsed.
+         *     Each one fetched counts against the full-text limit.
+         */
         get: operations["transcript"];
         put?: never;
         post?: never;
@@ -710,7 +721,8 @@ export interface paths {
         };
         /**
          * The signed-in user's live events (Server-Sent Events). Each SSE `event:`
-         *     name matches the JSON `type`.
+         *     name matches the JSON `type`. An account has at most 16 open at once
+         *     (every tab and device holds one); more are refused until one closes.
          */
         get: operations["events"];
         put?: never;
@@ -771,8 +783,8 @@ export interface paths {
         post?: never;
         /**
          * Delete a folder and its subfolders.
-         * @description Subscriptions inside move to the top level, or are unsubscribed with
-         *     `?unsubscribe=true`. Undo with `POST /api/v1/folders/restore` (and
+         * @description Subscriptions inside move to the top level (hidden ones stay hidden),
+         *     or are unsubscribed with `?unsubscribe=true`. Undo with `POST /api/v1/folders/restore` (and
          *     `POST /api/v1/subscriptions/restore` for unsubscribed feeds).
          */
         delete: operations["delete_folder"];
@@ -999,8 +1011,13 @@ export interface paths {
          *     copy for grid tiles and cards (of originals up to 256 MB), kept in the
          *     disk cache and cacheable for a year; one not made within 1.5 s is
          *     answered with a transparent 1×1 PNG marked `X-Lumen-Pending` and
-         *     `no-store` while it goes on being made (ask again shortly). With `download`, the image comes as a file to save (the lightbox's
-         *     download button).
+         *     `no-store` while it goes on being made (ask again shortly). With
+         *     `download`, the original comes as a file to save (the lightbox's
+         *     download button), up to 64 MB.
+         * @description Per account, pictures fetched from their hosts are limited to a
+         *     generous number a minute (those in the cache, and copies already being
+         *     made, don't count), and only two originals over 12 MB download at once:
+         *     a thumbnail of a third answers "pending" until one has finished.
          */
         get: operations["image"];
         put?: never;
@@ -1163,7 +1180,11 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Your rules, in the order they run. */
+        /**
+         * Your rules, in the order they run.
+         * @description While hidden feeds are locked, rules scoped to a hidden feed or folder
+         *     are left out (they still run).
+         */
         get: operations["list_rules"];
         put?: never;
         /**
@@ -1186,7 +1207,8 @@ export interface paths {
         };
         /**
          * Your rules as a file to keep or share (`lumen-rules.json`): what
-         *     `POST /api/v1/rules/import` takes.
+         *     `POST /api/v1/rules/import` takes. Without the ones scoped to hidden
+         *     feeds or folders while they are locked.
          */
         get: operations["export_rules"];
         put?: never;
@@ -1234,7 +1256,8 @@ export interface paths {
          * @description For the rule editor's "matches N of the last M entries" while you edit:
          *     looks at your newest entries in the scope (500 by default, at most
          *     1,000), and returns the count and the newest few matches. Nothing is
-         *     saved. Limited to 60 previews a minute per account.
+         *     saved. Limited to 60 previews a minute per account, with the one-entry
+         *     tests (`POST /api/v1/rules/test`); one that doesn't compile counts too.
          */
         post: operations["preview_rule"];
         delete?: never;
@@ -1252,7 +1275,10 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Try conditions (and rewrites) on one entry without saving anything. */
+        /**
+         * Try conditions (and rewrites) on one entry without saving anything.
+         * @description Counts against the same per-account limit as previews (60 a minute).
+         */
         post: operations["test_rule"];
         delete?: never;
         options?: never;
@@ -1675,11 +1701,6 @@ export interface components {
             /** @description A web page, feed URL, site name or `rsshub://` route. */
             input: string;
         };
-        EmailChange: {
-            email: string;
-            /** @description The current password, to confirm it's you. */
-            password: string;
-        };
         /** @description A full entry for the reader. */
         Entry: components["schemas"]["EntrySummary"] & {
             attachments: Record<string, never>[];
@@ -1704,6 +1725,16 @@ export interface components {
              *     oldest first); absent on the last page.
              */
             next_cursor?: string | null;
+            /**
+             * Format: int64
+             * @description On the first page (no `cursor`): the list's mark, a number that
+             *     grows as refreshes store entries (in the order they commit, not a
+             *     time). Pass it as `stored_up_to` to `POST /entries/mark-read` so
+             *     entries stored after this page loaded stay unread; an
+             *     `entries_added` event with a higher `stored_seq` brought entries
+             *     this list doesn't show yet. Absent on later pages.
+             */
+            stored_up_to?: number | null;
         };
         /** @description An entry as listed in the timeline, with the user's state. */
         EntrySummary: {
@@ -1758,6 +1789,12 @@ export interface components {
             count: number;
             /** Format: int64 */
             feed_id: number;
+            /**
+             * Format: int64
+             * @description The number they were stored with: a list whose first page's
+             *     `stored_up_to` is lower doesn't show them yet.
+             */
+            stored_seq: number;
             /** @enum {string} */
             type: "entries_added";
         } | {
@@ -1822,8 +1859,8 @@ export interface components {
         ExportAccount: {
             /** Format: date-time */
             created_at: string;
-            email: string;
             name: string;
+            username: string;
         };
         FeedCandidate: {
             title?: string | null;
@@ -2251,9 +2288,17 @@ export interface components {
             older_than?: number | null;
             scope: components["schemas"]["MarkReadKind"];
             /**
+             * Format: int64
+             * @description Only entries the list could show: its first page's `stored_up_to`,
+             *     so entries stored since it loaded stay unread.
+             */
+            stored_up_to?: number | null;
+            /**
              * Format: date-time
-             * @description Only entries up to this time: pass when the list was loaded, so
-             *     entries that arrived since stay unread.
+             * @description Only entries stored up to this time. Older clients' bound (when the
+             *     list was loaded); `stored_up_to` is exact, as the time an entry was
+             *     stored is when its refresh began, which can be before a list that
+             *     didn't show it loaded.
              */
             until?: string | null;
         };
@@ -2870,7 +2915,10 @@ export interface components {
         RuleRun: {
             /** @description Entries looked at (newest first, at most 5,000). */
             checked: number;
-            /** @description Entries the rule matched and changed. */
+            /**
+             * @description Of those, the entries the rule matched (its actions applied to each,
+             *     including ones already read, starred or saved).
+             */
             matched: number;
         };
         /** @description Which of the user's subscriptions a rule looks at. */
@@ -3059,12 +3107,18 @@ export interface components {
         };
         SignIn: {
             /**
+             * @description Apps: the `device_key` an earlier sign-in to this account gave. A
+             *     known device isn't stopped by the lock that strangers' failed
+             *     guesses put on the account. Browsers hold theirs in a cookie.
+             */
+            device_key?: string | null;
+            /**
              * @description Set by the desktop and mobile apps: answer with a device token named
              *     this instead of setting a cookie.
              */
             device_name?: string | null;
-            email: string;
             password: string;
+            username: string;
         };
         SignUp: {
             /**
@@ -3072,13 +3126,18 @@ export interface components {
              *     this instead of setting a cookie.
              */
             device_name?: string | null;
-            email: string;
             /** @description Required when registration is invite-only. */
             invite_code?: string | null;
             name?: string;
             password: string;
+            username: string;
         };
         SignedIn: {
+            /**
+             * @description Apps: this device's key for this account, to send with later
+             *     sign-ins (`SignIn::device_key`). Browsers get a cookie instead.
+             */
+            device_key?: string | null;
             /**
              * @description The bearer token, only for device sign-ins. Shown once; the server
              *     keeps only its hash.
@@ -3098,6 +3157,13 @@ export interface components {
             starred?: boolean | null;
         };
         StateChanged: {
+            /**
+             * @description Hidden feeds are locked for this session, so their entries were left
+             *     out too (with the rest it can't see; which ones isn't said). A
+             *     client that made the change while they were unlocked keeps the ids
+             *     left out and sends them again once they are.
+             */
+            hidden_locked: boolean;
             /** @description The entries that changed; ids the user can't see are left out. */
             ids: number[];
         };
@@ -3273,13 +3339,13 @@ export interface components {
             /** Format: date-time */
             created_at: string;
             disabled: boolean;
-            email: string;
             /** Format: int64 */
             id: number;
             is_admin: boolean;
             /** Format: date-time */
             last_login_at?: string | null;
             name: string;
+            username: string;
         };
         /** @description Every account, counted (the user list's header). */
         UserCounts: {
@@ -3293,6 +3359,11 @@ export interface components {
         UserPatch: {
             disabled?: boolean | null;
             is_admin?: boolean | null;
+        };
+        UsernameChange: {
+            /** @description The current password, to confirm it's you. */
+            password: string;
+            username: string;
         };
     };
     responses: never;
@@ -3355,62 +3426,6 @@ export interface operations {
                 };
             };
             /** @description The last admin can't delete their account */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorBody"];
-                };
-            };
-            429: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorBody"];
-                };
-            };
-        };
-    };
-    change_email: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["EmailChange"];
-            };
-        };
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["User"];
-                };
-            };
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorBody"];
-                };
-            };
-            /** @description Another account has this email */
-            409: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorBody"];
-                };
-            };
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -3791,6 +3806,62 @@ export interface operations {
             };
         };
     };
+    change_username: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UsernameChange"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["User"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Another account has this username */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
     clear_image_cache: {
         parameters: {
             query?: never;
@@ -4006,7 +4077,7 @@ export interface operations {
     list_users: {
         parameters: {
             query?: {
-                /** @description Part of an email or name (case-insensitive). */
+                /** @description Part of a username or name (case-insensitive). */
                 q?: string;
             };
             header?: never;
@@ -4254,7 +4325,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorBody"];
                 };
             };
-            /** @description The email is taken */
+            /** @description The username is taken */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -4380,6 +4451,15 @@ export interface operations {
                  *     asks for this; entries it couldn't draw are left out.
                  */
                 with_pictures?: boolean;
+                /**
+                 * @description Only entries with a video or a GIF: a video item, a GIF (by MIME
+                 *     type or a `.gif` / `.gifv` address), or a YouTube, Vimeo or
+                 *     Bilibili link as the entry's address or a media item's. The Videos
+                 *     grid asks for this. Unread counts still count every entry.
+                 */
+                with_videos?: boolean;
+                /** @description Leave out YouTube Shorts (addresses with `youtube.com/shorts/`). */
+                no_shorts?: boolean;
                 /**
                  * @description Fill in `inline_html`, the content of Social-view entries, for a
                  *     list that shows posts whole (the Social layout). Without it,
@@ -4579,6 +4659,15 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorBody"];
                 };
             };
+            /** @description Too many fetched this minute; `Retry-After` says when to try again */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
         };
     };
     entry_highlights: {
@@ -4757,6 +4846,15 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorBody"];
                 };
             };
+            /** @description Too many fetched this minute; `Retry-After` says when to try again */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
         };
     };
     events: {
@@ -4775,6 +4873,15 @@ export interface operations {
                 };
                 content: {
                     "text/event-stream": components["schemas"]["Event"];
+                };
+            };
+            /** @description The account has as many streams open as it may; `Retry-After` says when to try again */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
                 };
             };
         };
@@ -5325,10 +5432,13 @@ export interface operations {
                 download?: boolean;
                 /**
                  * @description A thumbnail at most this many pixels wide instead of the original
-                 *     (rounded up to 160, 320, 480, 640, 960 or 1280). Larger pictures are
+                 *     (rounded up to 160, 320, 480, 640, 960 or 1280 for grids, or 1920,
+                 *     2560 or 3840 for the lightbox's screen-sized copy). Larger pictures are
                  *     downscaled and re-encoded (JPEG, or lossless WebP when transparent);
-                 *     smaller ones, GIFs, animations and formats the server doesn't decode
-                 *     come as they are. Ignored with `download`.
+                 *     smaller ones (but for the lightbox's widths, heavy ones are encoded
+                 *     again at their own width when that halves them), GIFs, animations
+                 *     and formats the server doesn't decode come as they are. Ignored with
+                 *     `download`.
                  */
                 w?: number;
             };
@@ -5357,6 +5467,15 @@ export interface operations {
                 };
             };
             422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Too many pictures fetched this minute, or (`download`) too many large ones downloading; `Retry-After` says when to try again */
+            429: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -5760,6 +5879,14 @@ export interface operations {
                 };
             };
             422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            429: {
                 headers: {
                     [name: string]: unknown;
                 };

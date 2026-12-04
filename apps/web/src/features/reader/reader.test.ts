@@ -253,6 +253,21 @@ describe("reader helpers", () => {
     expect(prepareHtml('<p style="color: red">x</p>', { inlineStyles: false })).not.toContain("style=");
   });
 
+  it("boxes a feed's tables so a wide one scrolls on its own, not the whole reader", () => {
+    const box = document.createElement("div");
+    box.innerHTML = prepareHtml(
+      "<table><tr><td><table><tr><td>inner</td></tr></table></td></tr></table><p>after</p>",
+    );
+    const outer = box.querySelector("table");
+    expect(outer?.parentElement?.className).toBe("table-scroll");
+    // A table inside a table isn't boxed again.
+    expect(box.querySelectorAll(".table-scroll")).toHaveLength(1);
+    expect(box.textContent).toBe("innerafter");
+    // Rendered again (a re-render of prepared HTML): still one box.
+    box.innerHTML = prepareHtml(box.innerHTML);
+    expect(box.querySelectorAll(".table-scroll")).toHaveLength(1);
+  });
+
   it("loads a card's pictures as thumbnails, keeping the original for the lightbox", () => {
     const url = "https://cdn.example/a.jpg";
     const box = document.createElement("div");

@@ -142,6 +142,55 @@ pub struct RouteSearch {
 #[error("{0}")]
 pub struct CatalogueError(String);
 
+/// The public instance. It refuses feed readers (its firewall answers 403).
+pub const PUBLIC_INSTANCE: &str = "https://rsshub.app";
+
+/// Whether `url` is on the public instance.
+pub fn is_public_instance(url: &str) -> bool {
+    url::Url::parse(url.trim())
+        .ok()
+        .and_then(|u| u.host_str().map(|h| h.eq_ignore_ascii_case("rsshub.app")))
+        .unwrap_or(false)
+}
+
+/// The route of an address on an RSSHub instance, the public one or one of
+/// `s`'s (under its path, when it is mounted under one):
+/// `https://rsshub.app/github/issue/a/b?limit=5` → `github/issue/a/b?limit=5`.
+/// The query stays, without an access `key` or `code` (the instance's own
+/// key is added when fetching). `None` for any other address and for an
+/// instance's home page.
+pub fn route_of_url(input: &str, s: &RsshubSettings) -> Option<String> {
+    let u = url::Url::parse(input.trim()).ok()?;
+    if !matches!(u.scheme(), "http" | "https") {
+        return None;
+    }
+    let host = u.host_str()?;
+    s.instance_urls()
+        .chain([PUBLIC_INSTANCE])
+        .find_map(|base| {
+            let b = url::Url::parse(base.trim()).ok()?;
+            if !b.host_str()?.eq_ignore_ascii_case(host) || b.port() != u.port() {
+                return None;
+            }
+            let rest = u.path().strip_prefix(b.path().trim_end_matches('/'))?;
+            let route = rest.strip_prefix('/')?.trim_start_matches('/');
+            (!route.is_empty()).then_some(route)
+        })
+        .map(|route| {
+            let query: Vec<&str> = u
+                .query()
+                .unwrap_or("")
+                .split('&')
+                .filter(|p| !p.is_empty() && !matches!(p.split('=').next(), Some("key" | "code")))
+                .collect();
+            if query.is_empty() {
+                route.to_string()
+            } else {
+                format!("{route}?{}", query.join("&"))
+            }
+        })
+}
+
 /// If `input` is an `rsshub://` URL, return the route path (without leading slash).
 pub fn parse_shorthand(input: &str) -> Option<String> {
     let rest = input.trim().strip_prefix("rsshub://")?;
@@ -531,6 +580,49 @@ mod tests {
             candidate_urls(&s, "x/y"),
             vec!["https://one.test/x/y?key=k1", "https://two.test/x/y"]
         );
+    }
+
+    #[test]
+    fn instance_addresses_become_routes() {
+        let s = RsshubSettings {
+            url: "https://hub.test".into(),
+            key: Some("k".into()),
+            fallbacks: vec![RsshubInstance {
+                url: "http://10.0.0.2:1200/rsshub/".into(),
+                key: None,
+            }],
+        };
+        let route = |u: &str| route_of_url(u, &s);
+        // The public instance, whatever the configured one is.
+        assert_eq!(
+            route(" https://rsshub.app/picnob.info/user/xlisa_olivex ").as_deref(),
+            Some("picnob.info/user/xlisa_olivex")
+        );
+        assert_eq!(
+            route("http://RSSHub.app/github/issue/a/b?limit=5&key=x&code=y").as_deref(),
+            Some("github/issue/a/b?limit=5")
+        );
+        assert_eq!(route("https://hub.test/x/y?key=k").as_deref(), Some("x/y"));
+        // A fallback mounted under a path, on its port.
+        assert_eq!(
+            route("http://10.0.0.2:1200/rsshub/a/b#top").as_deref(),
+            Some("a/b")
+        );
+        assert_eq!(route("http://10.0.0.2:1200/a/b"), None, "outside its path");
+        assert_eq!(
+            route("http://10.0.0.2:1201/rsshub/a/b"),
+            None,
+            "another port"
+        );
+        assert_eq!(route("http://10.0.0.2:1200/rsshubx/a"), None);
+        // Home pages and other sites stay addresses.
+        assert_eq!(route("https://rsshub.app/"), None);
+        assert_eq!(route("http://10.0.0.2:1200/rsshub"), None);
+        assert_eq!(route("https://docs.rsshub.app/routes/x"), None);
+        assert_eq!(route("https://blog.example/feed"), None);
+        assert_eq!(route("rsshub://a/b"), None);
+        assert!(is_public_instance("https://rsshub.app/a"));
+        assert!(!is_public_instance("https://hub.test/a"));
     }
 
     #[test]

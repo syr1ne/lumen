@@ -5,12 +5,17 @@
 import { createQuery } from "@tanstack/solid-query";
 import { t } from "../i18n";
 import { keys } from "./queries";
-import { isDesktop, setShellServer, shellInvoke } from "./transport";
+import { isDesktop, setShellImageKey, setShellServer, shellInvoke } from "./transport";
 
 interface DesktopState {
   version: string;
   os: string;
   server_url: string | null;
+  /**
+   * A saved server the shell won't use (plain `http://` to another
+   * computer, saved by an older version) and why (`needs_https`).
+   */
+  refused_server?: { url: string; reason: string } | null;
   signed_in: boolean;
   close_to_tray: boolean;
   start_at_login: boolean;
@@ -19,6 +24,8 @@ interface DesktopState {
   /** System notifications for rules' "notify me" while in the background. */
   notifications: boolean;
   can_update: boolean;
+  /** The key the shell's `lumen-image:` addresses carry. */
+  image_key: string;
 }
 
 export type DeepLink = { kind: "subscribe"; url: string } | { kind: "entry"; id: number };
@@ -97,6 +104,7 @@ export const desktop = {
   state: () =>
     invoke<DesktopState>("desktop_state").then((s) => {
       setShellServer(s.server_url);
+      setShellImageKey(s.image_key);
       return s;
     }),
   /** Checks the server and remembers it; returns its meta document. */
@@ -123,6 +131,19 @@ export const desktop = {
     invoke<string>("save_export", new Uint8Array(await blob.arrayBuffer()), {
       headers: { "x-lumen-file-name": exportName(name) },
     }),
+  /**
+   * "Download your data": the shell fetches the account's export and
+   * streams it to Downloads (it can be larger than what `api_request`
+   * passes on). Returns the file's path; rejects with the server's
+   * `{ status, error, message }` when it refuses.
+   */
+  exportData: (includeHidden: boolean) => invoke<string>("export_data", { includeHidden }),
+  /**
+   * Saves a picture's original (the lightbox's Download button) to
+   * Downloads: the shell fetches it through the server's image proxy and
+   * checks it is a picture. Returns the file's path.
+   */
+  saveImage: (url: string) => invoke<string>("save_image", { url }),
   checkUpdate: () => invoke<{ version: string; notes: string | null } | null>("check_update"),
   installUpdate: () => invoke<void>("install_update"),
 };
@@ -133,6 +154,29 @@ export async function onShellEvent<T>(name: string, handler: (payload: T) => voi
   return listen<T>(name, (e) => handler(e.payload));
 }
 
+/**
+ * Follows the `feed:` and `lumen://` links the shell hands the page: once
+ * the listener is in place, it takes the ones that arrived earlier. Asking
+ * first would lose a link that arrives in between: from that call on the
+ * shell sends links as events, and nothing would be listening yet. Returns
+ * a function that stops (a page that stops before it asked leaves the
+ * links with the shell).
+ */
+export function listenDeepLinks(follow: (link: DeepLink) => void): () => void {
+  let stopped = false;
+  const listening = onShellEvent<DeepLink>("lumen://deeplink", follow);
+  void listening
+    .then(() => (stopped ? [] : desktop.takeDeepLinks()))
+    .then((links) => {
+      for (const link of links) follow(link);
+    })
+    .catch(() => {});
+  return () => {
+    stopped = true;
+    void listening.then((stop) => stop()).catch(() => {});
+  };
+}
+
 /** The shell's state (desktop only). */
 export function useDesktopState() {
   return createQuery(() => ({
@@ -141,6 +185,16 @@ export function useDesktopState() {
     enabled: isDesktop(),
     staleTime: Number.POSITIVE_INFINITY,
   }));
+}
+
+/**
+ * Why the shell refused a server address, in the app's language: its own
+ * text for an `http://` address on another computer, else the shell's
+ * (English) reason inside a translated sentence.
+ */
+export function connectError(e: unknown): string {
+  const reason = shellMessage(e);
+  return reason === "needs_https" ? t("connect.needs_https") : t("connect.failed", { detail: reason });
 }
 
 /** The shell rejects with a plain (English) message; shown inside a translated sentence. */

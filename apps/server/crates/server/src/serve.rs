@@ -5,7 +5,11 @@ use std::{future::Future, net::SocketAddr, sync::Arc};
 
 use axum::{
     Router,
-    http::{HeaderName, HeaderValue, header},
+    extract::Request,
+    handler::HandlerWithoutStateExt,
+    http::{HeaderMap, HeaderName, HeaderValue, StatusCode, header},
+    middleware::{self, Next},
+    response::{IntoResponse, Response},
 };
 use lumen_api::{ApiConfig, AppState, events::Events};
 use lumen_core::{Fetcher, Guard};
@@ -78,15 +82,12 @@ pub fn app(state: AppState, web_dir: Option<&std::path::Path>) -> Router {
         HeaderValue::from_static("no-store"),
     ));
     let app = match web_dir {
-        Some(dir) => {
-            // Unknown paths serve index.html so client-side routes load.
-            let web = ServeDir::new(dir).fallback(ServeFile::new(dir.join("index.html")));
-            api.fallback_service(web)
-                .layer(SetResponseHeaderLayer::if_not_present(
-                    header::CONTENT_SECURITY_POLICY,
-                    HeaderValue::from_static(WEB_CSP),
-                ))
-        }
+        Some(dir) => api
+            .fallback_service(web(dir))
+            .layer(SetResponseHeaderLayer::if_not_present(
+                header::CONTENT_SECURITY_POLICY,
+                HeaderValue::from_static(WEB_CSP),
+            )),
         None => api,
     };
     app.layer(SetResponseHeaderLayer::overriding(
@@ -105,6 +106,74 @@ pub fn app(state: AppState, web_dir: Option<&std::path::Path>) -> Router {
     // framed and pass a referrer on, so it sets its own headers
     // (`lumen_api::embed`).
     .merge(lumen_api::embed::router())
+}
+
+/// The web client: the build's files, and index.html for the client's
+/// routes.
+fn web(dir: &std::path::Path) -> Router {
+    let index = ServeFile::new(dir.join("index.html"));
+    // A missing file is a 404, never index.html: in place of an older
+    // build's lazy chunk (after an upgrade) it would be refused as a script.
+    let shell = move |req: Request| async move {
+        if is_missing_file(req.uri().path(), req.headers()) {
+            return StatusCode::NOT_FOUND.into_response();
+        }
+        let mut index = index;
+        match index.try_call(req).await {
+            Ok(page) => page.into_response(),
+            Err(_) => StatusCode::INTERNAL_SERVER_ERROR.into_response(),
+        }
+    };
+    Router::new()
+        .fallback_service(ServeDir::new(dir).fallback(shell.into_service()))
+        .layer(middleware::from_fn(web_cache_control))
+}
+
+/// Whether a request ServeDir found no file for is a missing file (a 404)
+/// rather than one of the client's routes (index.html): always under
+/// `/assets/`; elsewhere a path with an extension, unless the browser is
+/// navigating to it (routes may hold dots: `/search/node.js`, legacy
+/// bookmarks, feed titles).
+fn is_missing_file(path: &str, headers: &HeaderMap) -> bool {
+    if path.starts_with("/assets/") {
+        return true;
+    }
+    let has_extension = path
+        .rsplit('/')
+        .next()
+        .is_some_and(|name| std::path::Path::new(name).extension().is_some());
+    has_extension && !is_navigation(headers)
+}
+
+/// A page load: `Sec-Fetch-Mode: navigate`, or, from a browser that doesn't
+/// send it, an `Accept` that asks for HTML.
+fn is_navigation(headers: &HeaderMap) -> bool {
+    match headers.get("sec-fetch-mode") {
+        Some(mode) => mode == "navigate",
+        None => headers
+            .get(header::ACCEPT)
+            .and_then(|accept| accept.to_str().ok())
+            .is_some_and(|accept| accept.contains("text/html")),
+    }
+}
+
+/// Build files (`/assets/`) have content-hashed names: kept for a year.
+/// Everything else (index.html and the client's routes, `sw.js`, the
+/// favicon, 404s) is revalidated, so an upgrade's shell is used at once.
+async fn web_cache_control(req: Request, next: Next) -> Response {
+    let build_file = req.uri().path().starts_with("/assets/");
+    let mut res = next.run(req).await;
+    let kept =
+        build_file && (res.status().is_success() || res.status() == StatusCode::NOT_MODIFIED);
+    res.headers_mut().insert(
+        header::CACHE_CONTROL,
+        HeaderValue::from_static(if kept {
+            "public, max-age=31536000, immutable"
+        } else {
+            "no-cache"
+        }),
+    );
+    res
 }
 
 /// The image cache's directory, created now; `None` (no cache, with a
@@ -131,6 +200,16 @@ pub async fn serve(
     config: Arc<Config>,
     shutdown: impl Future<Output = ()> + Send + 'static,
 ) -> Result<(), BoxError> {
+    if config.trust_proxy && config.trusted_proxies.is_empty() {
+        // Any client that reaches the port from a private network (the LAN,
+        // or Docker's own proxy for a published port) could set its own
+        // forwarded headers.
+        tracing::warn!(
+            "LUMEN_TRUST_PROXY is on without LUMEN_TRUSTED_PROXIES: forwarded headers \
+             are believed from any loopback or private address; set \
+             LUMEN_TRUSTED_PROXIES to your reverse proxy's address"
+        );
+    }
     let store = connect(&config).await?;
     let guard = guard(&config);
     guard.set_multi_user(store.user_count().await? > 1);
@@ -144,6 +223,7 @@ pub async fn serve(
         ApiConfig {
             public_url: config.public_url.clone(),
             trust_proxy: config.trust_proxy,
+            trusted_proxies: config.trusted_proxies()?,
             rsshub: config.rsshub(),
             defaults: config.server_defaults(),
             image_cache_dir: image_cache_dir(&config),
@@ -177,6 +257,7 @@ pub async fn serve(
         }),
         wakeup,
         concurrency: config.fetch_workers,
+        shutdown_grace: crate::worker::SHUTDOWN_GRACE,
         id: format!(
             "{}:{}",
             std::env::var("HOSTNAME").unwrap_or_else(|_| "lumen".into()),
@@ -187,12 +268,15 @@ pub async fn serve(
     let upkeep = tokio::spawn(crate::upkeep::run(state.clone(), stop_rx.clone()));
     let background = tokio::spawn(worker.run(stop_rx));
 
-    // At shutdown, end the SSE streams first: open streams would otherwise
-    // keep graceful shutdown waiting forever.
+    // At shutdown, the worker stops claiming jobs while HTTP drains (and
+    // finishes or hands back the running ones); the SSE streams end first:
+    // open streams would otherwise keep graceful shutdown waiting forever.
     let shutdown = {
         let events = state.events.clone();
+        let stop_tx = stop_tx.clone();
         async move {
             shutdown.await;
+            let _ = stop_tx.send(true);
             events.close();
         }
     };

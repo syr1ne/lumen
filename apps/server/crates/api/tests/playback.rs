@@ -83,13 +83,13 @@ impl Client {
         )
     }
 
-    async fn signup(&self, email: &str) -> (String, i64) {
+    async fn signup(&self, username: &str) -> (String, i64) {
         let (status, body, cookie) = self
             .send(
                 "POST",
                 "/api/v1/auth/signup",
                 None,
-                Some(json!({ "email": email, "password": "a long password" })),
+                Some(json!({ "username": username, "password": "a long password" })),
             )
             .await;
         assert_eq!(status, StatusCode::OK, "{body:?}");
@@ -98,7 +98,7 @@ impl Client {
 
     /// Two accounts; the first follows a podcast with two episodes.
     async fn setup(&self) -> (String, i64, String, Vec<i64>) {
-        let (me, me_id) = self.signup("owner@example.com").await;
+        let (me, me_id) = self.signup("owner").await;
         let (status, _, _) = self
             .send(
                 "PUT",
@@ -108,7 +108,7 @@ impl Client {
             )
             .await;
         assert_eq!(status, StatusCode::OK);
-        let (other, _) = self.signup("other@example.com").await;
+        let (other, _) = self.signup("other").await;
         let feed = self
             .store
             .upsert_feed("https://pod.example/feed")

@@ -8,6 +8,7 @@ import { createSignal, For, Show } from "solid-js";
 import { api, type Schemas, unwrap } from "../../api/client";
 import { keys } from "../../api/queries";
 import { confirmAction } from "../../components/Confirm";
+import { focusAfterRemoval } from "../../components/focus";
 import { Icon } from "../../components/Icon";
 import { type MenuEntry, openMenu } from "../../components/Menu";
 import { toast, toastError } from "../../components/Toasts";
@@ -33,7 +34,7 @@ export default function Users() {
     placeholderData: (prev: Schemas["AdminUsers"] | undefined) => prev,
   }));
   const refresh = () => qc.invalidateQueries({ queryKey: ["admin", "users"] });
-  const who = (u: AdminUser) => u.name || u.email;
+  const who = (u: AdminUser) => u.name || u.username;
 
   const patch = async (u: AdminUser, body: { is_admin?: boolean; disabled?: boolean }, done: string) => {
     try {
@@ -111,6 +112,10 @@ export default function Users() {
         disabled: self,
         run: () =>
           void (async () => {
+            // The menu has given the focus back to the row's button: once
+            // the row is gone, on to the next one's.
+            const from = document.activeElement;
+            if (from instanceof HTMLElement) focusAfterRemoval(from, "li");
             if (!(await confirmAction(t("users.delete_confirm", { who: who(u) }), t("users.delete")))) return;
             try {
               await unwrap(api.DELETE("/api/v1/admin/users/{id}", { params: { path: { id: u.id } } }));
@@ -172,7 +177,7 @@ export default function Users() {
             fallback={<li class="user-empty">{users.isLoading ? t("status.loading") : t("users.none")}</li>}
           >
             {(u) => (
-              <li class="user-row" data-testid="user-row" data-email={u.email}>
+              <li class="user-row" data-testid="user-row" data-username={u.username}>
                 <div class="user-text">
                   <strong>
                     {who(u)}
@@ -187,7 +192,7 @@ export default function Users() {
                     </Show>
                   </strong>
                   <Show when={u.name}>
-                    <small class="user-email">{u.email}</small>
+                    <small class="user-username">{u.username}</small>
                   </Show>
                   <small>
                     {t("users.feeds", { n: u.subscriptions })} ·{" "}

@@ -19,7 +19,7 @@ use crate::{
 #[derive(Debug, Deserialize, IntoParams)]
 #[into_params(parameter_in = Query)]
 pub struct UserSearch {
-    /// Part of an email or name (case-insensitive).
+    /// Part of a username or name (case-insensitive).
     pub q: Option<String>,
 }
 
@@ -64,7 +64,7 @@ pub struct CreatedInvite {
     pub code: String,
 }
 
-/// Admin actions on accounts are logged with ids only: never an email, a
+/// Admin actions on accounts are logged with ids only: never a username, a
 /// name or a password.
 fn audit(admin: i64, user: i64, action: &'static str) {
     tracing::info!(admin, user, action, "admin changed an account");
@@ -104,24 +104,26 @@ pub async fn update_user(
     Path(id): Path<i64>,
     Json(patch): Json<UserPatch>,
 ) -> ApiResult<Json<User>> {
-    let mut user = s.store.user(id).await?;
+    let user = s.store.user(id).await?;
     if patch.disabled == Some(true) && id == me.id {
         return Err(ApiError::invalid("you can't disable your own account"));
     }
-    if let Some(disabled) = patch.disabled.filter(|d| *d != user.disabled) {
-        user = s
-            .store
-            .set_user_disabled(id, disabled)
-            .await
-            .map_err(last_admin)?;
+    // Only what changes, and all of it in one transaction: a refused part
+    // (the last admin) leaves the account exactly as it was.
+    let disabled = patch.disabled.filter(|d| *d != user.disabled);
+    let is_admin = patch.is_admin.filter(|a| *a != user.is_admin);
+    if disabled.is_none() && is_admin.is_none() {
+        return Ok(Json(user));
+    }
+    let user = s
+        .store
+        .update_user_flags(id, disabled, is_admin)
+        .await
+        .map_err(last_admin)?;
+    if let Some(disabled) = disabled {
         audit(me.id, id, if disabled { "disable" } else { "enable" });
     }
-    if let Some(is_admin) = patch.is_admin.filter(|a| *a != user.is_admin) {
-        user = s
-            .store
-            .set_user_admin(id, is_admin)
-            .await
-            .map_err(last_admin)?;
+    if let Some(is_admin) = is_admin {
         audit(
             me.id,
             id,
@@ -172,6 +174,8 @@ pub async fn reset_password(
     // Your own reset keeps this session; anyone else is signed out.
     let keep = (id == me.id).then_some(me.session_id);
     s.store.delete_sessions(id, keep).await?;
+    // Devices that knew the old password aren't vouched for any more.
+    s.store.forget_devices(id, None).await?;
     audit(me.id, id, "reset_password");
     Ok(Json(PasswordReset { password }))
 }

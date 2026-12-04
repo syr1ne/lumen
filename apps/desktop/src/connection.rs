@@ -8,6 +8,8 @@
 //!   moved to the keychain and blanked before the page sees the body.
 //! - Signing out, or a 401 `unauthorized` on a request that carried the
 //!   token (revoked elsewhere), forgets the token.
+//! - Nothing goes to a server over plain `http://` on another computer (an
+//!   address an older version saved): no token, no password (lu-2ly).
 
 use std::{collections::HashMap, sync::Arc, time::Duration};
 
@@ -15,13 +17,16 @@ use reqwest::{Client, Method, StatusCode, header};
 use serde::{Deserialize, Serialize};
 use tokio::sync::RwLock;
 
-use crate::keychain::TokenStore;
+use crate::{config, keychain::TokenStore};
 
 /// Largest response passed to the page.
 const MAX_BODY: usize = 32 * 1024 * 1024;
 
 /// How long the shell's own calls (unread count, OPML export) may take.
 const GET_TIMEOUT: Duration = Duration::from_secs(30);
+/// For files the shell saves (a picture's original, up to 64 MB), and for
+/// the account's data export to start arriving.
+const FILE_TIMEOUT: Duration = Duration::from_secs(300);
 
 const LOGIN: &str = "/api/v1/auth/login";
 const SIGNUP: &str = "/api/v1/auth/signup";
@@ -53,6 +58,9 @@ pub enum AuthChange {
 
 pub struct Connection {
     base: url::Url,
+    /// `https://`, or plain `http://` to this computer
+    /// ([`config::is_secure`]). Otherwise nothing is sent.
+    secure: bool,
     http: Client,
     store: Arc<dyn TokenStore>,
     token: RwLock<Option<String>>,
@@ -152,9 +160,16 @@ fn token_rejected(status: StatusCode, body: &str) -> bool {
 
 impl Connection {
     pub fn new(base: url::Url, http: Client, store: Arc<dyn TokenStore>) -> Self {
-        let token = store.get(&origin(&base));
+        let secure = config::is_secure(&base);
+        // The keychain entry stays where it is; it just isn't used.
+        let token = if secure {
+            store.get(&origin(&base))
+        } else {
+            None
+        };
         Self {
             base,
+            secure,
             http,
             store,
             token: RwLock::new(token),
@@ -172,7 +187,9 @@ impl Connection {
 
     pub async fn forget_token(&self) {
         *self.token.write().await = None;
-        self.store.delete(&origin(&self.base));
+        if self.secure {
+            self.store.delete(&origin(&self.base));
+        }
     }
 
     /// Forgets `rejected` if it is still the token in use. A request that
@@ -201,6 +218,9 @@ impl Connection {
     }
 
     async fn bearer(&self) -> Option<String> {
+        if !self.secure {
+            return None;
+        }
         self.token.read().await.clone()
     }
 
@@ -210,6 +230,9 @@ impl Connection {
         req: ShellRequest,
         device_name: &str,
     ) -> Result<(ShellResponse, AuthChange), String> {
+        if !self.secure {
+            return Err(config::NEEDS_HTTPS.into());
+        }
         if !allowed_path(&req.path) {
             return Err("the app only talks to /api/v1 on your server".into());
         }
@@ -225,8 +248,20 @@ impl Connection {
         let sign_in = is_sign_in(&method, url.path());
         let sign_out = method == Method::POST && url.path() == LOGOUT;
         let mut body = req.body;
+        // The account signing in: the server knows devices per account, so
+        // the keychain keeps one key per server and username.
+        let key_entry = if sign_in {
+            sign_in_username(body.as_deref()).map(|u| device_key_entry(&self.base, &u))
+        } else {
+            None
+        };
         if sign_in {
-            body = Some(with_device_name(body.as_deref(), device_name)?);
+            let key = key_entry.as_deref().and_then(|e| self.store.get(e));
+            body = Some(with_device_name(
+                body.as_deref(),
+                device_name,
+                key.as_deref(),
+            )?);
         }
         let mut builder = self.http.request(method.clone(), url);
         for (name, value) in &req.headers {
@@ -273,6 +308,16 @@ impl Connection {
             self.store.set(&origin(&self.base), &new_token)?;
             *self.token.write().await = Some(new_token);
             json["token"] = serde_json::Value::Null;
+            // This computer's known-device key for the account: kept (also
+            // after signing out) so a later sign-in isn't stopped by a lock
+            // strangers' guesses put on the account. Never shown to the page.
+            if let Some(key) = json.get("device_key").and_then(serde_json::Value::as_str)
+                && let Some(entry) = &key_entry
+                && let Err(e) = self.store.set(entry, key)
+            {
+                tracing::warn!(error = %e, "couldn't save the device key");
+            }
+            json["device_key"] = serde_json::Value::Null;
             text = json.to_string();
             change = AuthChange::SignedIn;
         } else if sign_out {
@@ -307,6 +352,26 @@ impl Connection {
             .send()
             .await
             .map_err(|e| without_url(&e))
+    }
+
+    /// `GET` a file (a picture's original to save) with the token: a longer
+    /// timeout than [`Self::get`], for large files. A 401 that rejects the
+    /// token signs out.
+    pub async fn get_file(&self, path: &str) -> Result<reqwest::Response, String> {
+        let url = api_url(&self.base, path)?;
+        self.send_authed(self.http.get(url).timeout(FILE_TIMEOUT))
+            .await
+    }
+
+    /// `GET` a large file to stream to disk (the account's data): the server
+    /// has up to [`FILE_TIMEOUT`] to start answering, and the body has no
+    /// overall limit (the caller reads it with a stall timeout). A 401 that
+    /// rejects the token signs out.
+    pub async fn get_download(&self, path: &str) -> Result<reqwest::Response, String> {
+        let url = api_url(&self.base, path)?;
+        tokio::time::timeout(FILE_TIMEOUT, self.send_authed(self.http.get(url)))
+            .await
+            .map_err(|_| "the server took too long to answer".to_string())?
     }
 
     /// `POST` JSON to an API path with the token (the tray's "Refresh all").
@@ -394,7 +459,7 @@ impl Connection {
 
 /// Reads a body of at most `max` bytes, without holding more than that in
 /// memory if the server sends more.
-async fn read_capped(mut resp: reqwest::Response, max: usize) -> Result<Vec<u8>, String> {
+pub async fn read_capped(mut resp: reqwest::Response, max: usize) -> Result<Vec<u8>, String> {
     if resp.content_length().is_some_and(|n| n > max as u64) {
         return Err("the server's answer is too large".into());
     }
@@ -417,13 +482,40 @@ pub fn origin(base: &url::Url) -> String {
     base.origin().ascii_serialization()
 }
 
-fn with_device_name(body: Option<&str>, device_name: &str) -> Result<String, String> {
+/// The keychain entry holding this computer's known-device key for one
+/// account on a server (usernames compare case-insensitively).
+fn device_key_entry(base: &url::Url, username: &str) -> String {
+    format!(
+        "{} device-key {}",
+        origin(base),
+        username.trim().to_lowercase()
+    )
+}
+
+/// The username a sign-in or sign-up form names, if any.
+fn sign_in_username(body: Option<&str>) -> Option<String> {
+    let json: serde_json::Value = serde_json::from_str(body?).ok()?;
+    let name = json.get("username")?.as_str()?.trim();
+    (!name.is_empty()).then(|| name.to_owned())
+}
+
+/// The sign-in form as sent: with this computer's name and its known-device
+/// key (only the shell's own; the page can't supply one).
+fn with_device_name(
+    body: Option<&str>,
+    device_name: &str,
+    device_key: Option<&str>,
+) -> Result<String, String> {
     let mut json: serde_json::Value = serde_json::from_str(body.unwrap_or("{}"))
         .map_err(|_| "the sign-in form was malformed".to_string())?;
     let obj = json
         .as_object_mut()
         .ok_or("the sign-in form was malformed")?;
     obj.insert("device_name".into(), device_name.into());
+    match device_key {
+        Some(key) => obj.insert("device_key".into(), key.into()),
+        None => obj.remove("device_key"),
+    };
     Ok(json.to_string())
 }
 
@@ -529,6 +621,40 @@ mod tests {
         }
     }
 
+    /// A proxy that decodes paths before routing would send these to the
+    /// server's sign-in and sign-out, which the shell (comparing the path
+    /// as written) wouldn't recognise: a sign-in's token would reach the
+    /// page, a sign-out would leave the token in use (lu-f9x).
+    #[tokio::test]
+    async fn escaped_sign_in_and_sign_out_never_leave_the_shell() {
+        let (server, conn, store) = setup().await;
+        store.set(&origin(conn.base()), "lmn_kept").unwrap();
+        let conn = Connection::new(conn.base().clone(), http_client(), store.clone());
+        Mock::given(wiremock::matchers::any())
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({"token": "lmn_secret"})))
+            .expect(0)
+            .mount(&server)
+            .await;
+        for p in [
+            "/api/v1/auth/%6cogin",
+            "/api/v1/auth/%6Cogin",
+            "/api/v1/auth/logi%6e",
+            "/api/v1/auth/%73ignup",
+            "/api/v1/%61uth/login",
+            "/api/v1/auth/logou%74",
+            "/api/v1/auth/logout%2F",
+            "/api/v1/auth/login%3Fx",
+        ] {
+            let form = Some(json!({"username": "alpha", "password": "pw"}));
+            assert!(
+                conn.request(req("POST", p, form), "d").await.is_err(),
+                "{p}"
+            );
+        }
+        assert!(conn.signed_in().await);
+        assert_eq!(store.get(&origin(conn.base())).as_deref(), Some("lmn_kept"));
+    }
+
     #[tokio::test]
     async fn sign_in_with_a_query_is_still_sign_in() {
         let (server, conn, store) = setup().await;
@@ -552,7 +678,7 @@ mod tests {
                 req(
                     "POST",
                     "/api/v1/auth/login?x",
-                    Some(json!({"email": "a@b.c"})),
+                    Some(json!({"username": "alpha"})),
                 ),
                 "d",
             )
@@ -619,7 +745,7 @@ mod tests {
         Mock::given(method("POST"))
             .and(path("/api/v1/auth/login"))
             .and(body_partial_json(
-                json!({"device_name": device_name(), "email": "a@b.c"}),
+                json!({"device_name": device_name(), "username": "alpha"}),
             ))
             .respond_with(
                 ResponseTemplate::new(200)
@@ -632,7 +758,7 @@ mod tests {
                 req(
                     "POST",
                     "/api/v1/auth/login",
-                    Some(json!({"email": "a@b.c", "password": "x"})),
+                    Some(json!({"username": "alpha", "password": "x"})),
                 ),
                 &device_name(),
             )
@@ -648,6 +774,107 @@ mod tests {
             Some("lmn_secret")
         );
         assert!(conn.signed_in().await);
+    }
+
+    #[tokio::test]
+    async fn device_key_is_kept_out_of_the_page_and_sent_on_the_next_sign_in() {
+        let (server, conn, store) = setup().await;
+        // First sign-in: no key yet, and one the page made up isn't sent.
+        Mock::given(method("POST"))
+            .and(path("/api/v1/auth/login"))
+            .and(|r: &wiremock::Request| {
+                let b: serde_json::Value = serde_json::from_slice(&r.body).unwrap();
+                b.get("device_key").is_none()
+            })
+            .respond_with(ResponseTemplate::new(200).set_body_json(
+                json!({"user": {"id": 1}, "token": "lmn_one", "device_key": "lmd_key"}),
+            ))
+            .up_to_n_times(1)
+            .mount(&server)
+            .await;
+        let (resp, _) = conn
+            .request(
+                req(
+                    "POST",
+                    "/api/v1/auth/login",
+                    Some(json!({"username": "alpha", "password": "x", "device_key": "forged"})),
+                ),
+                &device_name(),
+            )
+            .await
+            .unwrap();
+        assert!(!resp.body.contains("lmd_key"));
+        let entry = device_key_entry(conn.base(), "alpha");
+        assert_eq!(store.get(&entry).as_deref(), Some("lmd_key"));
+
+        // Signing out keeps the device key.
+        Mock::given(method("POST"))
+            .and(path("/api/v1/auth/logout"))
+            .respond_with(ResponseTemplate::new(204))
+            .mount(&server)
+            .await;
+        conn.request(req("POST", "/api/v1/auth/logout", None), &device_name())
+            .await
+            .unwrap();
+        assert!(!conn.signed_in().await);
+        assert_eq!(store.get(&entry).as_deref(), Some("lmd_key"));
+
+        // The next sign-in sends it.
+        Mock::given(method("POST"))
+            .and(path("/api/v1/auth/login"))
+            .and(body_partial_json(json!({"device_key": "lmd_key"})))
+            .respond_with(ResponseTemplate::new(200).set_body_json(
+                json!({"user": {"id": 1}, "token": "lmn_two", "device_key": "lmd_key"}),
+            ))
+            .mount(&server)
+            .await;
+        let (_, change) = conn
+            .request(
+                req(
+                    "POST",
+                    "/api/v1/auth/login",
+                    Some(json!({"username": "ALPHA", "password": "x"})),
+                ),
+                &device_name(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(change, AuthChange::SignedIn);
+
+        // Another account on the same server gets none of alpha's key.
+        server.reset().await;
+        Mock::given(method("POST"))
+            .and(path("/api/v1/auth/login"))
+            .and(|r: &wiremock::Request| {
+                let b: serde_json::Value = serde_json::from_slice(&r.body).unwrap();
+                b.get("device_key").is_none() && b["username"] == "bravo"
+            })
+            .respond_with(ResponseTemplate::new(200).set_body_json(
+                json!({"user": {"id": 2}, "token": "lmn_b", "device_key": "lmd_bravo"}),
+            ))
+            .expect(1)
+            .mount(&server)
+            .await;
+        let (_, change) = conn
+            .request(
+                req(
+                    "POST",
+                    "/api/v1/auth/login",
+                    Some(json!({"username": "bravo", "password": "x"})),
+                ),
+                &device_name(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(change, AuthChange::SignedIn);
+        // Both keys are kept, each for its own account.
+        assert_eq!(store.get(&entry).as_deref(), Some("lmd_key"));
+        assert_eq!(
+            store
+                .get(&device_key_entry(conn.base(), "Bravo"))
+                .as_deref(),
+            Some("lmd_bravo")
+        );
     }
 
     #[tokio::test]
@@ -799,6 +1026,87 @@ mod tests {
                 .await
                 .is_err()
         );
+    }
+
+    /// A client that finds `host` at the mock server, whatever its name.
+    fn client_resolving(host: &str, server: &MockServer) -> Client {
+        Client::builder()
+            .resolve(host, *server.address())
+            .redirect(reqwest::redirect::Policy::none())
+            .build()
+            .unwrap()
+    }
+
+    /// An address an older version saved over plain `http://` on the LAN:
+    /// the token in the keychain is neither sent nor deleted, and neither
+    /// is a password (lu-2ly).
+    #[tokio::test]
+    async fn nothing_goes_to_a_plain_http_lan_server() {
+        let server = MockServer::start().await;
+        Mock::given(wiremock::matchers::any())
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({"subscriptions": []})))
+            .expect(0)
+            .mount(&server)
+            .await;
+        let base =
+            url::Url::parse(&format!("http://nas.lan:{}/", server.address().port())).unwrap();
+        let store = Arc::new(MemoryStore::default());
+        store.set(&origin(&base), "lmn_saved").unwrap();
+        let conn = Connection::new(
+            base.clone(),
+            client_resolving("nas.lan", &server),
+            store.clone(),
+        );
+        assert!(!conn.signed_in().await);
+        for request in [
+            req("GET", "/api/v1/library", None),
+            req(
+                "POST",
+                "/api/v1/auth/login",
+                Some(json!({"username": "alpha", "password": "x"})),
+            ),
+        ] {
+            assert_eq!(
+                conn.request(request, "d").await.unwrap_err(),
+                config::NEEDS_HTTPS
+            );
+        }
+        assert!(conn.unread_total().await.is_err());
+        assert!(conn.open_events().await.is_err());
+        assert!(conn.get("/api/v1/library").await.is_err());
+        assert!(conn.get_file("/api/v1/proxy/image?url=x").await.is_err());
+        assert!(conn.get_download("/api/v1/account/export").await.is_err());
+        assert!(conn.refresh_all().await.is_err());
+        conn.forget_token().await;
+        assert_eq!(store.get(&origin(&base)).as_deref(), Some("lmn_saved"));
+    }
+
+    /// A server on this computer may still use plain `http://`.
+    #[tokio::test]
+    async fn plain_http_on_this_computer_still_works() {
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path("/api/v1/library"))
+            .and(header("authorization", "Bearer lmn_kept"))
+            .respond_with(
+                ResponseTemplate::new(200)
+                    .set_body_json(json!({"subscriptions": [{"unread_count": 2}]})),
+            )
+            .expect(2)
+            .mount(&server)
+            .await;
+        let base =
+            url::Url::parse(&format!("http://localhost:{}/", server.address().port())).unwrap();
+        let store = Arc::new(MemoryStore::default());
+        store.set(&origin(&base), "lmn_kept").unwrap();
+        let conn = Connection::new(base, client_resolving("localhost", &server), store);
+        assert!(conn.signed_in().await);
+        let (resp, _) = conn
+            .request(req("GET", "/api/v1/library", None), "d")
+            .await
+            .unwrap();
+        assert_eq!(resp.status, 200);
+        assert_eq!(conn.unread_total().await.unwrap(), 2);
     }
 
     #[tokio::test]

@@ -60,8 +60,15 @@ function RulesSettings() {
     );
     await qc.invalidateQueries({ queryKey: keys.rules });
     if (r.created.length > 0) toast({ title: t("rules.imported", { n: r.created.length }) });
-    setReport(r.errors.length > 0 ? { rules: list, errors: r.errors } : undefined);
-    if (r.errors.length === 0) status.succeed(t("rules.imported", { n: r.created.length }));
+    // Once the valid rules are in (skipInvalid), the server still lists the
+    // invalid ones; offering "Import the valid rules" again would import
+    // them a second time.
+    if (r.errors.length > 0 && !skipInvalid) {
+      setReport({ rules: list, errors: r.errors });
+    } else {
+      setReport(undefined);
+      status.succeed(t("rules.imported", { n: r.created.length }));
+    }
   };
   const importText = async (text: string) => {
     setReport(undefined);

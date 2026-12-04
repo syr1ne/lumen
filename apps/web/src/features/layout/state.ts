@@ -14,9 +14,16 @@ import type { Library } from "../../api/client";
 import type { MarkReadScope, TimelineFilter } from "../../api/queries";
 import { useFullLibrary } from "../../api/queries";
 import { t } from "../../i18n";
-import { type SortOrder, sortOrder, unreadOnly } from "../../lib/prefs";
+import { type SortOrder, showShorts, sortOrder, unreadOnly } from "../../lib/prefs";
 import { scopeFolderSetting } from "../library/tree";
-import { CATEGORY, CATEGORY_KEYS, type Collection, isWideCategory, type Tab } from "./categories";
+import {
+  CATEGORY,
+  CATEGORY_KEYS,
+  type Collection,
+  isWideCategory,
+  showsAsList,
+  type Tab,
+} from "./categories";
 import { isTab, rememberSpot, savedTab, saveTab } from "./memory";
 
 export type Scope =
@@ -104,7 +111,8 @@ function scopeFilter(s: Scope, unread: boolean, oldest: boolean): TimelineFilter
  * 0013): unread-only doesn't apply to results, which keep newest first
  * (legacy hid the sort while searching). The Pictures layout lists only
  * entries it can draw; the server filters, so pages stay full and the
- * counts agree.
+ * counts agree. So does the Videos grid (not its list): entries with a
+ * video or a GIF, and Shorts only when asked for (lu-21i).
  */
 export function listFilter(
   s: Scope,
@@ -117,6 +125,8 @@ export function listFilter(
     : scopeFilter(s, unread, effectiveOrder(s, library) === "oldest");
   const view = scopeView(s, library);
   if (view === CATEGORY.pictures) return { ...base, pictures: true };
+  if (view === CATEGORY.videos && !showsAsList(view))
+    return { ...base, videos: true, ...(!showShorts() && { noShorts: true }) };
   // Only Social cards show the whole post; other lists leave it out (it's
   // most of a list's weight). Keyed on the category, not the layout toggle,
   // so switching Social to a list and back doesn't refetch it.

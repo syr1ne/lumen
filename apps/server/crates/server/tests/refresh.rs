@@ -52,7 +52,7 @@ async fn setup(pool: sqlx::PgPool) -> Setup {
     let store = Store::from_pool(pool);
     let user = store
         .create_user(NewUser {
-            email: "me@example.com".into(),
+            username: "myself".into(),
             name: String::new(),
             password_hash: "x".into(),
             invite_code_hash: None,
@@ -117,11 +117,18 @@ async fn fetch_store_notify_then_not_modified(pool: sqlx::PgPool) {
 
     let outcome = s.refresher.refresh(feed.id).await.unwrap();
     assert_eq!(outcome, Outcome::Updated { new_entries: 2 });
+    // Numbered as stored: a list loaded now shows them (lu-82n).
+    let all = EntryQuery {
+        limit: 10,
+        ..Default::default()
+    };
+    let (_, mark) = s.store.entries_with_mark(s.user, &all).await.unwrap();
     assert_eq!(
         events.next().await,
         Some(Event::EntriesAdded {
             feed_id: feed.id,
-            count: 2
+            count: 2,
+            stored_seq: mark,
         })
     );
 
@@ -157,6 +164,104 @@ async fn fetch_store_notify_then_not_modified(pool: sqlx::PgPool) {
         s.refresher.refresh(feed.id).await.unwrap(),
         Outcome::NotModified
     );
+}
+
+#[sqlx::test(migrator = "lumen_store::MIGRATOR")]
+async fn items_without_guid_link_or_title_are_stored_once(pool: sqlx::PgPool) {
+    let s = setup(pool).await;
+    let server = MockServer::start().await;
+    // No validators, so every refresh reads the whole document again.
+    Mock::given(method("GET"))
+        .and(path("/feed.xml"))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .insert_header("content-type", "application/rss+xml")
+                .set_body_string(
+                    r#"<rss version="2.0"><channel><title>Status</title>
+<item><description>Power is back on.</description></item>
+<item><description>Power is out.</description></item>
+</channel></rss>"#,
+                ),
+        )
+        .mount(&server)
+        .await;
+    let feed = s
+        .store
+        .upsert_feed(&format!("{}/feed.xml", server.uri()))
+        .await
+        .unwrap();
+    s.store
+        .subscribe(s.user, feed.id, &NewSubscription::default())
+        .await
+        .unwrap();
+    assert_eq!(
+        s.refresher.refresh(feed.id).await.unwrap(),
+        Outcome::Updated { new_entries: 2 }
+    );
+    assert_eq!(
+        s.refresher.refresh(feed.id).await.unwrap(),
+        Outcome::Updated { new_entries: 0 }
+    );
+    let entries = s
+        .store
+        .entries(
+            s.user,
+            &EntryQuery {
+                limit: 10,
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(entries.len(), 2);
+}
+
+/// lu-i8c: two posts with their own guids, no link and the same title are
+/// two entries, not one; each is still stored once.
+#[sqlx::test(migrator = "lumen_store::MIGRATOR")]
+async fn link_less_posts_with_the_same_title_are_kept_apart(pool: sqlx::PgPool) {
+    let s = setup(pool).await;
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/feed.xml"))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .insert_header("content-type", "application/rss+xml")
+                .set_body_string(
+                    r#"<rss version="2.0"><channel><title>Status</title>
+<item><guid isPermaLink="false">s-2</guid><title>Status update</title>
+  <description>Power is back on.</description></item>
+<item><guid isPermaLink="false">s-1</guid><title>Status update</title>
+  <description>Power is out.</description></item>
+</channel></rss>"#,
+                ),
+        )
+        .mount(&server)
+        .await;
+    let feed = s
+        .store
+        .upsert_feed(&format!("{}/feed.xml", server.uri()))
+        .await
+        .unwrap();
+    s.store
+        .subscribe(s.user, feed.id, &NewSubscription::default())
+        .await
+        .unwrap();
+    assert_eq!(
+        s.refresher.refresh(feed.id).await.unwrap(),
+        Outcome::Updated { new_entries: 2 }
+    );
+    assert_eq!(
+        s.refresher.refresh(feed.id).await.unwrap(),
+        Outcome::Updated { new_entries: 0 }
+    );
+    let mut summaries: Vec<String> = listed(&s)
+        .await
+        .into_iter()
+        .filter_map(|e| e.summary)
+        .collect();
+    summaries.sort();
+    assert_eq!(summaries, ["Power is back on.", "Power is out."]);
 }
 
 #[sqlx::test(migrator = "lumen_store::MIGRATOR")]
@@ -343,6 +448,7 @@ async fn scheduler_queues_due_feeds_once(pool: sqlx::PgPool) {
         wakeup: Arc::new(Notify::new()),
         concurrency: 2,
         id: "test".into(),
+        shutdown_grace: std::time::Duration::from_secs(1),
     };
     assert_eq!(worker.schedule_due().await.unwrap(), 1);
     // Already queued: not queued twice.
@@ -372,7 +478,7 @@ async fn rules_act_for_their_owner_only(pool: sqlx::PgPool) {
     let other = s
         .store
         .create_user(NewUser {
-            email: "other@example.com".into(),
+            username: "other".into(),
             name: String::new(),
             password_hash: "x".into(),
             invite_code_hash: None,
@@ -432,7 +538,8 @@ async fn rules_act_for_their_owner_only(pool: sqlx::PgPool) {
         mine.next().await,
         Some(Event::EntriesAdded {
             feed_id: feed.id,
-            count: 1
+            count: 1,
+            stored_seq: 1,
         })
     );
     match mine.next().await {
@@ -448,7 +555,8 @@ async fn rules_act_for_their_owner_only(pool: sqlx::PgPool) {
         theirs.next().await,
         Some(Event::EntriesAdded {
             feed_id: feed.id,
-            count: 2
+            count: 2,
+            stored_seq: 1,
         })
     );
 
@@ -1122,4 +1230,525 @@ async fn new_pictures_get_their_thumbnails_made(pool: sqlx::PgPool) {
     // The original fetched for it isn't kept.
     assert!(cache.get(&picture).await.is_none());
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// A `new_entry` rule on `feed_id` for entries titled `title`.
+fn arrival_rule(feed_id: i64, title: &str, actions: serde_json::Value) -> RuleInput {
+    RuleInput {
+        name: title.into(),
+        enabled: true,
+        sort_order: None,
+        trigger: "new_entry".into(),
+        scope_folder_id: None,
+        scope_feed_id: Some(feed_id),
+        conditions: json!({"any": [[{"field": "entry_title", "op": "eq", "value": title}]]}),
+        actions,
+        version: None,
+    }
+}
+
+/// A subscribed feed serving [`RSS`], whose subscriber wants full text and
+/// has a rule that marks "Second" read and notifies about it.
+async fn feed_with_arrival_work(s: &Setup, server: &MockServer) -> i64 {
+    Mock::given(method("GET"))
+        .and(path("/feed.xml"))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .insert_header("content-type", "application/rss+xml")
+                .set_body_string(RSS),
+        )
+        .mount(server)
+        .await;
+    let feed = s
+        .store
+        .upsert_feed(&format!("{}/feed.xml", server.uri()))
+        .await
+        .unwrap();
+    let sub = s
+        .store
+        .subscribe(s.user, feed.id, &NewSubscription::default())
+        .await
+        .unwrap();
+    s.store
+        .update_subscription(
+            s.user,
+            sub.id,
+            &lumen_store::SubscriptionPatch {
+                full_text: Some(Some(true)),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+    s.store
+        .create_rule(
+            s.user,
+            &arrival_rule(
+                feed.id,
+                "second",
+                json!([{"type": "mark_read"}, {"type": "notify"}]),
+            ),
+        )
+        .await
+        .unwrap();
+    feed.id
+}
+
+/// Makes writes to `table` fail (those matching `when`), until
+/// [`allow_writes`].
+async fn refuse_writes(store: &Store, table: &str, when: &str) {
+    sqlx::query(
+        "CREATE OR REPLACE FUNCTION refuse_write() RETURNS trigger LANGUAGE plpgsql
+         AS $$ BEGIN RAISE EXCEPTION 'injected failure'; END $$",
+    )
+    .execute(store.pool())
+    .await
+    .unwrap();
+    sqlx::query(sqlx::AssertSqlSafe(format!(
+        "CREATE TRIGGER refuse_write BEFORE INSERT OR UPDATE ON {table}
+         FOR EACH ROW WHEN ({when}) EXECUTE FUNCTION refuse_write()"
+    )))
+    .execute(store.pool())
+    .await
+    .unwrap();
+}
+
+async fn allow_writes(store: &Store, table: &str) {
+    sqlx::query(sqlx::AssertSqlSafe(format!(
+        "DROP TRIGGER refuse_write ON {table}"
+    )))
+    .execute(store.pool())
+    .await
+    .unwrap();
+}
+
+/// The user's entries, newest first.
+async fn listed(s: &Setup) -> Vec<lumen_store::EntrySummary> {
+    s.store
+        .entries(
+            s.user,
+            &EntryQuery {
+                limit: 10,
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap()
+}
+
+/// What the event stream has right now (nothing within 200 ms: `None`).
+async fn next_event(events: &mut (impl futures::Stream<Item = Event> + Unpin)) -> Option<Event> {
+    tokio::time::timeout(std::time::Duration::from_millis(200), events.next())
+        .await
+        .ok()
+        .flatten()
+}
+
+#[sqlx::test(migrator = "lumen_store::MIGRATOR")]
+async fn a_failure_after_storing_entries_still_runs_rules_once(pool: sqlx::PgPool) {
+    let s = setup(pool).await;
+    let server = MockServer::start().await;
+    let feed = feed_with_arrival_work(&s, &server).await;
+    let mut events = Box::pin(s.events.stream(s.user));
+
+    // Recording the fetch (after the entries are stored) fails.
+    refuse_writes(&s.store, "feeds", "NEW.last_success_at IS NOT NULL").await;
+    assert_eq!(
+        s.refresher.refresh(feed).await.unwrap(),
+        Outcome::Updated { new_entries: 2 }
+    );
+    // The rule ran, both full texts were queued and subscribers were told.
+    let entries = listed(&s).await;
+    assert_eq!(entries.len(), 2);
+    assert!(entries[0].read_at.is_some(), "\"Second\" was marked read");
+    assert!(entries[1].read_at.is_none());
+    assert_eq!(s.store.job_count().await.unwrap(), 2);
+    assert_eq!(
+        next_event(&mut events).await,
+        Some(Event::EntriesAdded {
+            feed_id: feed,
+            count: 2,
+            stored_seq: 1,
+        })
+    );
+    assert!(matches!(
+        next_event(&mut events).await,
+        Some(Event::Notify { title, feed_title, .. })
+            if title.as_deref() == Some("Second") && feed_title == "Example Feed"
+    ));
+    assert_eq!(
+        next_event(&mut events).await,
+        Some(Event::FeedUpdated { feed_id: feed })
+    );
+    assert_eq!(next_event(&mut events).await, None);
+
+    // The next refresh records the fetch; nothing happens twice.
+    allow_writes(&s.store, "feeds").await;
+    assert_eq!(
+        s.refresher.refresh(feed).await.unwrap(),
+        Outcome::Updated { new_entries: 0 }
+    );
+    assert!(s.store.feed(feed).await.unwrap().last_success_at.is_some());
+    assert_eq!(next_event(&mut events).await, None);
+    assert_eq!(s.store.job_count().await.unwrap(), 2);
+}
+
+#[sqlx::test(migrator = "lumen_store::MIGRATOR")]
+async fn entries_are_stored_with_their_rule_actions_or_not_at_all(pool: sqlx::PgPool) {
+    let s = setup(pool).await;
+    let server = MockServer::start().await;
+    let feed = feed_with_arrival_work(&s, &server).await;
+    let mut events = Box::pin(s.events.stream(s.user));
+
+    // Writing the rule's action fails (as a stopped process would leave
+    // it): the refresh fails and stores nothing, so the entries are still
+    // new next time.
+    refuse_writes(&s.store, "entry_states", "true").await;
+    assert!(s.refresher.refresh(feed).await.is_err());
+    assert!(listed(&s).await.is_empty());
+    assert_eq!(s.store.job_count().await.unwrap(), 0);
+    assert_eq!(next_event(&mut events).await, None);
+
+    allow_writes(&s.store, "entry_states").await;
+    assert_eq!(
+        s.refresher.refresh(feed).await.unwrap(),
+        Outcome::Updated { new_entries: 2 }
+    );
+    let entries = listed(&s).await;
+    assert_eq!(entries.len(), 2);
+    assert!(entries[0].read_at.is_some(), "\"Second\" was marked read");
+    assert_eq!(s.store.job_count().await.unwrap(), 2);
+    assert_eq!(
+        next_event(&mut events).await,
+        Some(Event::EntriesAdded {
+            feed_id: feed,
+            count: 2,
+            stored_seq: 1,
+        })
+    );
+    assert!(matches!(
+        next_event(&mut events).await,
+        Some(Event::Notify { .. })
+    ));
+    assert_eq!(next_event(&mut events).await, None);
+}
+
+/// Polls `check` every 50 ms until it holds (at most `secs` seconds).
+async fn eventually<F, Fut>(secs: u64, mut check: F) -> bool
+where
+    F: FnMut() -> Fut,
+    Fut: std::future::Future<Output = bool>,
+{
+    let until = tokio::time::Instant::now() + std::time::Duration::from_secs(secs);
+    while tokio::time::Instant::now() < until {
+        if check().await {
+            return true;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
+    false
+}
+
+/// `(feed_id, attempts, locked)` of every queued job.
+async fn jobs(store: &Store) -> Vec<(i64, i32, bool)> {
+    sqlx::query_as(
+        "SELECT (payload->>'feed_id')::BIGINT, attempts, locked_by IS NOT NULL
+         FROM jobs ORDER BY id",
+    )
+    .fetch_all(store.pool())
+    .await
+    .unwrap()
+}
+
+#[sqlx::test(migrator = "lumen_store::MIGRATOR")]
+async fn a_slow_host_leaves_worker_slots_to_other_hosts(pool: sqlx::PgPool) {
+    let s = setup(pool).await;
+    let server = MockServer::start().await;
+    // The mock server's host answers after 20 s (2 fetches at once from it).
+    Mock::given(method("GET"))
+        .and(path("/slow.xml"))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .insert_header("content-type", "application/rss+xml")
+                .set_body_string(RSS)
+                .set_delay(std::time::Duration::from_secs(20)),
+        )
+        .mount(&server)
+        .await;
+    let mut slow = Vec::new();
+    for n in 0..6 {
+        let feed = s
+            .store
+            .upsert_feed(&format!("{}/slow.xml?n={n}", server.uri()))
+            .await
+            .unwrap();
+        s.store
+            .subscribe(s.user, feed.id, &NewSubscription::default())
+            .await
+            .unwrap();
+        lumen_api::jobs::enqueue_refresh_job(&s.store, feed.id)
+            .await
+            .unwrap();
+        slow.push(feed.id);
+    }
+    // Another host's feed, queued last (it fails at once: no such host).
+    let other = s
+        .store
+        .upsert_feed("http://other.invalid/feed.xml")
+        .await
+        .unwrap();
+    s.store
+        .subscribe(s.user, other.id, &NewSubscription::default())
+        .await
+        .unwrap();
+    lumen_api::jobs::enqueue_refresh_job(&s.store, other.id)
+        .await
+        .unwrap();
+
+    // Five slots: the slow host gets four (two fetching, two waiting); the
+    // fifth job for it goes back to the queue and the other host's runs.
+    let worker = Arc::new(Worker {
+        store: s.store.clone(),
+        refresher: s.refresher.clone(),
+        wakeup: Arc::new(Notify::new()),
+        concurrency: 5,
+        id: "test".into(),
+        shutdown_grace: std::time::Duration::from_secs(1),
+    });
+    let (stop, stopped) = tokio::sync::watch::channel(false);
+    let running = tokio::spawn(worker.run(stopped));
+    let store = s.store.clone();
+    assert!(
+        eventually(15, || async {
+            // Fetched, and its job done.
+            store.feed(other.id).await.unwrap().last_error.is_some()
+                && !jobs(&store).await.iter().any(|j| j.0 == other.id)
+        })
+        .await,
+        "the other host's feed was never fetched"
+    );
+    let queued = jobs(&s.store).await;
+    // The slow host's jobs: at most four held; the turned-away ones wait
+    // without using an attempt.
+    assert_eq!(queued.len(), 6, "{queued:?}");
+    assert!(queued.iter().filter(|j| j.2).count() <= 4, "{queued:?}");
+    assert!(
+        queued.iter().filter(|j| !j.2).all(|j| j.1 == 0),
+        "{queued:?}"
+    );
+    for id in slow {
+        assert_eq!(s.store.feed(id).await.unwrap().error_count, 0);
+    }
+    let _ = stop.send(true);
+    running.abort();
+}
+
+#[sqlx::test(migrator = "lumen_store::MIGRATOR")]
+async fn shutdown_finishes_or_hands_back_running_jobs(pool: sqlx::PgPool) {
+    let s = setup(pool).await;
+    let server = MockServer::start().await;
+    for (p, secs) in [("/quick.xml", 0), ("/stuck.xml", 25)] {
+        Mock::given(method("GET"))
+            .and(path(p))
+            .respond_with(
+                ResponseTemplate::new(200)
+                    .insert_header("content-type", "application/rss+xml")
+                    .set_body_string(RSS)
+                    .set_delay(std::time::Duration::from_millis(300 + secs * 1000)),
+            )
+            .mount(&server)
+            .await;
+    }
+    let mut feeds = Vec::new();
+    for p in ["/quick.xml", "/stuck.xml"] {
+        let feed = s
+            .store
+            .upsert_feed(&format!("{}{p}", server.uri()))
+            .await
+            .unwrap();
+        s.store
+            .subscribe(s.user, feed.id, &NewSubscription::default())
+            .await
+            .unwrap();
+        lumen_api::jobs::enqueue_refresh_job(&s.store, feed.id)
+            .await
+            .unwrap();
+        feeds.push(feed.id);
+    }
+    let worker = Arc::new(Worker {
+        store: s.store.clone(),
+        refresher: s.refresher.clone(),
+        wakeup: Arc::new(Notify::new()),
+        concurrency: 4,
+        id: "test".into(),
+        shutdown_grace: std::time::Duration::from_secs(1),
+    });
+    let (stop, stopped) = tokio::sync::watch::channel(false);
+    let running = tokio::spawn(worker.run(stopped));
+    let store = s.store.clone();
+    assert!(
+        eventually(5, || async {
+            jobs(&store).await.iter().filter(|j| j.2).count() == 2
+        })
+        .await
+    );
+
+    // Shutdown waits (at most the grace period) for running jobs: the quick
+    // one finishes, the stuck one is stopped and handed back.
+    stop.send(true).unwrap();
+    tokio::time::timeout(std::time::Duration::from_secs(5), running)
+        .await
+        .expect("the worker stops within its grace period")
+        .unwrap();
+    assert_eq!(
+        s.store.feed(feeds[0]).await.unwrap().title.as_deref(),
+        Some("Example Feed")
+    );
+    assert_eq!(jobs(&s.store).await, vec![(feeds[1], 0, false)]);
+    // Claimable at once, not after the stale timeout.
+    let next = s
+        .store
+        .claim_jobs("next", 10, std::time::Duration::from_secs(600))
+        .await
+        .unwrap();
+    assert_eq!(next.len(), 1);
+    assert_eq!(next[0].attempts, 1);
+}
+
+#[sqlx::test(migrator = "lumen_store::MIGRATOR")]
+async fn a_finished_job_frees_its_slot_at_once(pool: sqlx::PgPool) {
+    let s = setup(pool).await;
+    // Jobs that end at once (an unknown kind fails and waits a minute).
+    for n in 0..3 {
+        s.store
+            .enqueue_job("no_such_kind", &json!({ "n": n }), None, None)
+            .await
+            .unwrap();
+    }
+    let worker = Arc::new(Worker {
+        store: s.store.clone(),
+        refresher: s.refresher.clone(),
+        wakeup: Arc::new(Notify::new()),
+        concurrency: 1,
+        id: "test".into(),
+        shutdown_grace: std::time::Duration::from_secs(1),
+    });
+    let (stop, stopped) = tokio::sync::watch::channel(false);
+    let running = tokio::spawn(worker.run(stopped));
+    let store = s.store.clone();
+    // One slot: each job runs as soon as the one before ends, not a poll
+    // (5 s) later.
+    let all_ran = eventually(3, || async {
+        sqlx::query_scalar::<_, i64>("SELECT count(*) FROM jobs WHERE last_error IS NOT NULL")
+            .fetch_one(store.pool())
+            .await
+            .unwrap()
+            == 3
+    })
+    .await;
+    let _ = stop.send(true);
+    running.await.unwrap();
+    assert!(all_ran, "the slot waited for the next poll");
+}
+
+#[sqlx::test(migrator = "lumen_store::MIGRATOR")]
+async fn each_person_who_asks_for_a_refetch_hears_how_it_went(pool: sqlx::PgPool) {
+    let s = setup(pool).await;
+    let other = s
+        .store
+        .create_user(NewUser {
+            username: "someone".into(),
+            name: String::new(),
+            password_hash: "x".into(),
+            invite_code_hash: None,
+            first_only: false,
+        })
+        .await
+        .unwrap()
+        .id;
+    let feed = s
+        .store
+        .upsert_feed("https://example.com/feed")
+        .await
+        .unwrap();
+    let guard = Guard::new(PrivateNetworks::Block, [""; 0]);
+    let state = lumen_api::AppState::new(
+        s.store.clone(),
+        lumen_api::ApiConfig::default(),
+        Fetcher::new(&FetchSettings::default(), guard.clone()).unwrap(),
+        guard,
+        s.events.clone(),
+        Arc::new(Notify::new()),
+    );
+    // Two people ask before the first re-fetch runs: each is told.
+    for user in [s.user, other, s.user] {
+        lumen_api::jobs::enqueue_refetch(&state, feed.id, user)
+            .await
+            .unwrap();
+    }
+    let report_to: Vec<i64> =
+        sqlx::query_scalar("SELECT (payload->>'report_to')::BIGINT FROM jobs ORDER BY id")
+            .fetch_all(s.store.pool())
+            .await
+            .unwrap();
+    assert_eq!(report_to, [s.user, other]);
+}
+
+#[sqlx::test(migrator = "lumen_store::MIGRATOR")]
+async fn housekeeping_first_runs_before_its_period(pool: sqlx::PgPool) {
+    let s = setup(pool).await;
+    let session = s
+        .store
+        .create_session(
+            s.user,
+            b"token",
+            lumen_store::SessionKind::Browser,
+            "",
+            None,
+            Some(std::time::Duration::from_secs(3600)),
+        )
+        .await
+        .unwrap();
+    sqlx::query("UPDATE sessions SET expires_at = now() - interval '1 minute' WHERE id = $1")
+        .bind(session.id)
+        .execute(s.store.pool())
+        .await
+        .unwrap();
+    let worker = Arc::new(Worker {
+        store: s.store.clone(),
+        refresher: s.refresher.clone(),
+        wakeup: Arc::new(Notify::new()),
+        concurrency: 1,
+        id: "test".into(),
+        shutdown_grace: std::time::Duration::from_secs(1),
+    });
+    let (stop, stopped) = tokio::sync::watch::channel(false);
+    let sweeping = tokio::spawn({
+        let worker = worker.clone();
+        async move {
+            worker
+                .housekeeping_every(
+                    std::time::Duration::from_millis(50),
+                    std::time::Duration::from_secs(3600),
+                    stopped,
+                )
+                .await;
+        }
+    });
+    // The first sweep comes after `first`, not after the hour.
+    let store = s.store.clone();
+    let swept = eventually(5, || async {
+        sqlx::query_scalar::<_, i64>("SELECT count(*) FROM sessions")
+            .fetch_one(store.pool())
+            .await
+            .unwrap()
+            == 0
+    })
+    .await;
+    stop.send(true).unwrap();
+    tokio::time::timeout(std::time::Duration::from_secs(5), sweeping)
+        .await
+        .expect("housekeeping stops at shutdown")
+        .unwrap();
+    assert!(swept, "the expired session was never swept");
 }

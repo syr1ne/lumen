@@ -1,5 +1,16 @@
 import { describe, expect, it } from "vitest";
-import { clamp, FIT, isFit, pan, swipeStep, transform, wheelFactor, ZOOM_MAX, zoomAt } from "./zoom";
+import {
+  clamp,
+  FIT,
+  isFit,
+  pan,
+  swipeClose,
+  swipeStep,
+  transform,
+  wheelFactor,
+  ZOOM_MAX,
+  zoomAt,
+} from "./zoom";
 
 describe("lightbox zoom", () => {
   it("zooms at the pointer and keeps the image on screen", () => {
@@ -40,5 +51,13 @@ describe("lightbox zoom", () => {
     expect(swipeStep(-40, 0, false)).toBe(0);
     expect(swipeStep(-120, 200, false)).toBe(0);
     expect(swipeStep(-120, 0, true)).toBe(0);
+  });
+
+  it("closes on a swipe down, not sideways, short or zoomed", () => {
+    expect(swipeClose(10, 120, false)).toBe(true);
+    expect(swipeClose(0, 60, false)).toBe(false);
+    expect(swipeClose(100, 120, false)).toBe(false);
+    expect(swipeClose(0, -200, false)).toBe(false);
+    expect(swipeClose(0, 200, true)).toBe(false);
   });
 });

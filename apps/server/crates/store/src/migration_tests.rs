@@ -164,3 +164,62 @@ async fn categories_and_hidden_0017(pool: PgPool) {
     hidden.sort_unstable();
     assert_eq!(hidden, vec![3, 8, 10]);
 }
+
+#[sqlx::test(migrations = false)]
+async fn usernames_0019(pool: PgPool) {
+    migrate_to(&pool, 1, 18).await;
+    let long = "x".repeat(40);
+    let emails = [
+        "Ana@Example.com".to_owned(),
+        "ana@other.org".to_owned(),
+        "Ana2@x.io".to_owned(),
+        "ana@third.net".to_owned(),
+        "ab@x.io".to_owned(),
+        "a+b.c@x.io".to_owned(),
+        format!("{long}@x.io"),
+        format!("{long}@y.io"),
+        "josé@x.io".to_owned(),
+        "名前@x.io".to_owned(),
+        "名@y.io".to_owned(),
+    ];
+    for email in &emails {
+        sqlx::query("INSERT INTO users (email, password_hash) VALUES ($1, 'x')")
+            .bind(email)
+            .execute(&pool)
+            .await
+            .unwrap();
+    }
+    sqlx::raw_sql("INSERT INTO sessions (user_id, token_hash, kind) VALUES (1, 'h', 'browser')")
+        .execute(&pool)
+        .await
+        .unwrap();
+    migrate_to(&pool, 19, 19).await;
+
+    let names: Vec<String> = sqlx::query_scalar("SELECT username FROM users ORDER BY id")
+        .fetch_all(&pool)
+        .await
+        .unwrap();
+    let x32 = "x".repeat(32);
+    let x31_2 = format!("{}2", "x".repeat(31));
+    assert_eq!(
+        names,
+        [
+            "Ana", "ana3", "Ana2", "ana4", "ab_user", "ab.c", &x32, &x31_2, "jos", "user", "user2",
+        ]
+    );
+    // Sessions and everything else stay with their accounts.
+    assert_eq!(id(&pool, "SELECT user_id FROM sessions").await, 1);
+    // From now on the rule holds, case-insensitively unique.
+    for bad in ["has space", "ab", "me@example.com"] {
+        sqlx::query("UPDATE users SET username = $1 WHERE id = 1")
+            .bind(bad)
+            .execute(&pool)
+            .await
+            .unwrap_err();
+    }
+    sqlx::query("UPDATE users SET username = 'ANA2' WHERE id = 1")
+        .execute(&pool)
+        .await
+        .unwrap_err();
+    assert_eq!(id(&pool, "SELECT count(*) FROM known_devices").await, 0);
+}

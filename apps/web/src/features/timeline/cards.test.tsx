@@ -75,6 +75,29 @@ describe("EntryCard", () => {
     expect(document.querySelector(".entry-row")).toBe(row);
     expect(row?.classList.contains("unread")).toBe(false);
   });
+  it("names each of a Social post's picture buttons, which show only the picture", () => {
+    const post = {
+      ...entry(4, "https://a.example/1.jpg"),
+      title: null,
+      media: [
+        { kind: "image", url: "https://a.example/1.jpg" },
+        { kind: "image", url: "https://a.example/2.jpg" },
+      ],
+    } as unknown as EntrySummary;
+    const qc = new QueryClient();
+    dispose = render(
+      () => (
+        <QueryClientProvider client={qc}>
+          <EntryCard layout="social" entry={post} selected={false} onOpen={() => {}} />
+        </QueryClientProvider>
+      ),
+      document.body,
+    );
+    const names = [...document.querySelectorAll<HTMLButtonElement>("button.social-image")].map((b) =>
+      b.textContent?.trim(),
+    );
+    expect(names).toEqual(["Picture 1 of 2", "Picture 2 of 2"]);
+  });
 });
 
 describe("EntryActions", () => {

@@ -6,6 +6,7 @@
 
 import type { QueryClient } from "@tanstack/solid-query";
 import { createSignal } from "solid-js";
+import { takeMissed } from "../lib/offline/network";
 import type { LiveEvent } from "./client";
 import { onShellEvent } from "./desktop";
 import { isOwnChange, keys } from "./queries";
@@ -100,8 +101,8 @@ const EVENT_NAMES = [
 export function connectLiveEvents(
   qc: QueryClient,
   hooks: {
-    /** A refresh stored `count` new entries in a feed the user follows. */
-    onNewEntries?: (feedId: number, count: number) => void;
+    /** A refresh stored `count` new entries in a feed the user follows, numbered `storedSeq`. */
+    onNewEntries?: (feedId: number, count: number, storedSeq?: number) => void;
     onNotify?: (event: Extract<LiveEvent, { type: "notify" }>) => void;
     /** The account's preferences may have changed (`version` when known). */
     onPreferences?: (version?: number) => void;
@@ -148,7 +149,7 @@ export function connectLiveEvents(
     const others = event.type === "entries_changed" && event.ids?.length ? detailIds(event) : undefined;
     if (others?.length !== 0) for (const t of targetsFor(event)) pending.add(t);
     for (const id of others ?? []) pendingDetails.add(id);
-    if (event.type === "entries_added") hooks.onNewEntries?.(event.feed_id, event.count);
+    if (event.type === "entries_added") hooks.onNewEntries?.(event.feed_id, event.count, event.stored_seq);
     if (event.type === "notify") hooks.onNotify?.(event);
     if (event.type === "feed_refreshed") for (const l of refetchListeners) l(event);
     if (event.type === "preferences_changed") hooks.onPreferences?.(event.version);
@@ -198,9 +199,12 @@ export function connectLiveEvents(
   const open = () => {
     const es = new EventSource("/api/v1/events", { withCredentials: true });
     source = es;
-    // After a reconnect we may have missed events: resync.
+    // After a reconnect we may have missed events: resync. So too on the
+    // first connection when the page so far had only the device's copies
+    // (opened offline): they may be days old.
     es.onopen = () => {
-      if (opened) dispatch({ type: "resync" } as LiveEvent);
+      const missedAnswers = takeMissed();
+      if (opened || missedAnswers) dispatch({ type: "resync" } as LiveEvent);
       opened = true;
       delay = 1_000;
       setLiveConnected(true);

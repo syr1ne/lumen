@@ -38,6 +38,16 @@ impl Default for Config {
 pub const FILE: &str = "shell.json";
 
 impl Config {
+    /// The saved server, if the app may still use it: an address saved by
+    /// an older version over plain `http://` to another computer is refused
+    /// (with [`NEEDS_HTTPS`]) and kept as it is, for the page to show.
+    pub fn server(&self) -> Result<Option<url::Url>, String> {
+        self.server_url
+            .as_deref()
+            .map(normalize_server_url)
+            .transpose()
+    }
+
     /// Reads the config; a missing or unreadable file gives the defaults.
     pub fn load(dir: &Path) -> Self {
         std::fs::read_to_string(dir.join(FILE))
@@ -56,11 +66,16 @@ impl Config {
     }
 }
 
+/// Why a server address was refused: plain `http://` to another computer.
+/// The page shows its own text for it (the locales' `connect.needs_https`).
+pub const NEEDS_HTTPS: &str = "needs_https";
+
 /// Normalises what someone typed as their server address to its origin:
 /// `https://` is assumed, path and query are dropped. Plain `http://` is
-/// accepted only for loopback and private-network hosts (a server on this
-/// machine or the LAN); anything on the internet needs TLS, since the device
-/// token travels with every request.
+/// accepted only for this computer (`localhost`, `127.0.0.0/8`, `::1`):
+/// the device token and the password travel with the requests, and on a
+/// network, the LAN too, whoever answers at that address would get them
+/// (lu-2ly). A server on the LAN needs TLS (a reverse proxy, say).
 pub fn normalize_server_url(raw: &str) -> Result<url::Url, String> {
     let raw = raw.trim();
     if raw.is_empty() {
@@ -78,11 +93,11 @@ pub fn normalize_server_url(raw: &str) -> Result<url::Url, String> {
     if !u.username().is_empty() || u.password().is_some() {
         return Err("the address can't contain a user name or password".into());
     }
-    let host = u
-        .host()
-        .ok_or_else(|| "the address needs a host".to_string())?;
-    if u.scheme() == "http" && !is_local(&host) {
-        return Err("use https:// for a server on the internet".into());
+    if u.host().is_none() {
+        return Err("the address needs a host".into());
+    }
+    if !is_secure(&u) {
+        return Err(NEEDS_HTTPS.into());
     }
     let mut origin = u.clone();
     origin.set_path("/");
@@ -91,17 +106,23 @@ pub fn normalize_server_url(raw: &str) -> Result<url::Url, String> {
     Ok(origin)
 }
 
-fn is_local(host: &url::Host<&str>) -> bool {
+/// May requests to this server carry the device token or a password?
+/// `https://`, or plain `http://` to this computer only.
+pub fn is_secure(u: &url::Url) -> bool {
+    match u.scheme() {
+        "https" => true,
+        "http" => u.host().is_some_and(|h| is_loopback(&h)),
+        _ => false,
+    }
+}
+
+/// This computer: `localhost`, `127.0.0.0/8` or `::1`. Not `.local` or
+/// `.lan` names, nor private addresses: those are other machines.
+fn is_loopback(host: &url::Host<&str>) -> bool {
     match host {
-        url::Host::Domain(d) => {
-            let d = d.to_ascii_lowercase();
-            d == "localhost"
-                || d.ends_with(".localhost")
-                || d.ends_with(".local")
-                || d.ends_with(".lan")
-        }
-        url::Host::Ipv4(ip) => ip.is_loopback() || ip.is_private() || ip.is_link_local(),
-        url::Host::Ipv6(ip) => ip.is_loopback() || ip.is_unique_local(),
+        url::Host::Domain(d) => d.eq_ignore_ascii_case("localhost"),
+        url::Host::Ipv4(ip) => ip.is_loopback(),
+        url::Host::Ipv6(ip) => ip.is_loopback(),
     }
 }
 
@@ -117,18 +138,75 @@ mod tests {
             ok(" https://reader.example.com:8443/app?x=1#y "),
             "https://reader.example.com:8443/"
         );
-        assert_eq!(ok("http://localhost:8080"), "http://localhost:8080/");
-        assert_eq!(ok("http://192.168.1.20:8080/"), "http://192.168.1.20:8080/");
-        assert_eq!(ok("http://nas.local"), "http://nas.local/");
+        assert_eq!(ok("https://nas.local"), "https://nas.local/");
+        assert_eq!(
+            ok("https://192.168.1.20:8443/"),
+            "https://192.168.1.20:8443/"
+        );
         for bad in [
             "",
-            "http://reader.example.com",
             "ftp://reader.example.com",
             "https://me:pw@reader.example.com",
             "https://",
         ] {
             assert!(normalize_server_url(bad).is_err(), "{bad}");
         }
+    }
+
+    /// Plain `http://` only to this computer (lu-2ly).
+    #[test]
+    fn plain_http_only_on_this_computer() {
+        let ok = |s: &str| normalize_server_url(s).unwrap().to_string();
+        assert_eq!(ok("http://localhost:8080"), "http://localhost:8080/");
+        assert_eq!(ok("http://LOCALHOST:8080/x"), "http://localhost:8080/");
+        assert_eq!(ok("http://127.0.0.1:8080"), "http://127.0.0.1:8080/");
+        assert_eq!(ok("http://127.8.9.10"), "http://127.8.9.10/");
+        assert_eq!(ok("http://[::1]:8080"), "http://[::1]:8080/");
+        for other_machine in [
+            "http://reader.example.com",
+            "http://192.168.1.20:8080/",
+            "http://10.0.0.5",
+            "http://172.16.0.1",
+            "http://169.254.1.1",
+            "http://100.64.0.1",
+            "http://nas.local",
+            "http://nas.lan:8080",
+            "http://reader.localhost",
+            "http://localhost.example.com",
+            "http://0.0.0.0:8080",
+            "http://[fd00::1]",
+            "http://[fe80::1]",
+            "http://[::ffff:127.0.0.1]",
+            "http://[::]",
+        ] {
+            assert_eq!(
+                normalize_server_url(other_machine).unwrap_err(),
+                NEEDS_HTTPS,
+                "{other_machine}"
+            );
+        }
+    }
+
+    /// An address an older version saved is refused, not used, and kept.
+    #[test]
+    fn saved_plain_http_lan_servers_are_refused() {
+        let with = |u: &str| Config {
+            server_url: Some(u.into()),
+            ..Config::default()
+        };
+        assert_eq!(Config::default().server(), Ok(None));
+        assert_eq!(
+            with("https://r.example/")
+                .server()
+                .unwrap()
+                .unwrap()
+                .as_str(),
+            "https://r.example/"
+        );
+        assert!(with("http://localhost:8080/").server().unwrap().is_some());
+        let lan = with("http://192.168.1.20:8080/");
+        assert_eq!(lan.server(), Err(NEEDS_HTTPS.into()));
+        assert_eq!(lan.server_url.as_deref(), Some("http://192.168.1.20:8080/"));
     }
 
     #[test]

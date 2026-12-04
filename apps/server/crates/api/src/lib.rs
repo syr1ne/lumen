@@ -28,6 +28,7 @@ pub mod media;
 pub mod meta;
 pub mod playback;
 pub mod preferences;
+pub mod proxy;
 pub mod push;
 pub mod rules;
 pub mod settings;
@@ -64,6 +65,9 @@ pub struct ApiConfig {
     pub public_url: Option<url::Url>,
     /// Trust `X-Forwarded-For` / `X-Forwarded-Proto` from a reverse proxy.
     pub trust_proxy: bool,
+    /// The addresses the reverse proxy connects from; forwarded headers
+    /// from anyone else are dropped (see [`proxy`]).
+    pub trusted_proxies: proxy::TrustedProxies,
     /// The RSSHub instance `rsshub://` feeds are fetched from; `None`
     /// disables them. The environment's value: an admin's saved setting
     /// wins (see [`fetch_settings`]).
@@ -159,10 +163,11 @@ impl AppState {
         Ok(())
     }
 
-    /// RSSHub settings for resolving input; an unusable placeholder when no
-    /// instance is configured (`rsshub://` input is refused before use).
-    pub fn rsshub(&self) -> RsshubSettings {
-        self.live.get().rsshub.clone().unwrap_or_default()
+    /// RSSHub settings for resolving input; `None` when no instance is
+    /// configured (`rsshub://` input is refused, instance addresses are
+    /// plain addresses).
+    pub fn rsshub(&self) -> Option<RsshubSettings> {
+        self.live.get().rsshub.clone()
     }
 
     /// Whether `rsshub://` feeds work now (an instance is configured).
@@ -184,7 +189,7 @@ pub fn router(state: AppState) -> Router {
         .route("/account/password", post(account::change_password))
         .route("/account/sessions", get(account::sessions))
         .route("/account/sessions/{id}", delete(account::revoke_session))
-        .route("/account/email", post(account::change_email))
+        .route("/account/username", post(account::change_username))
         .route("/account/delete", post(account::delete_account))
         .route("/account/tokens", post(account::create_token))
         .route("/account/export", get(export::export))
@@ -315,6 +320,11 @@ pub fn router(state: AppState) -> Router {
         .layer(DefaultBodyLimit::max(BODY_LIMIT))
         .layer(middleware::from_fn(error::json_errors))
         .layer(middleware::from_fn(api_headers))
+        // First of all: forwarded headers only from the proxy.
+        .layer(middleware::from_fn_with_state(
+            state.clone(),
+            proxy::forwarded_headers,
+        ))
         .with_state(state)
 }
 
@@ -356,7 +366,7 @@ async fn api_headers(
         meta::meta, meta::health,
         account::signup, account::login, account::logout, account::session,
         account::update_profile, account::change_password, account::sessions,
-        account::revoke_session, account::change_email, account::delete_account,
+        account::revoke_session, account::change_username, account::delete_account,
         account::create_token, export::export,
         hidden::hidden_status, hidden::unlock_hidden, hidden::lock_hidden,
         hidden::set_hidden_password,
@@ -410,7 +420,11 @@ impl Modify for Security {
         let components = openapi.components.get_or_insert_with(Default::default);
         components.add_security_scheme(
             "session",
-            SecurityScheme::ApiKey(ApiKey::Cookie(ApiKeyValue::new(auth::COOKIE))),
+            SecurityScheme::ApiKey(ApiKey::Cookie(ApiKeyValue::with_description(
+                auth::COOKIE,
+                "The browser session. Served over https it is called \
+                 `__Host-lumen_session` (`lumen_session` from before is still accepted).",
+            ))),
         );
         components.add_security_scheme(
             "bearer",

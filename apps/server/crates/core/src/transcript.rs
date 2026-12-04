@@ -41,6 +41,20 @@ pub struct Transcript {
     pub paragraphs: Vec<String>,
 }
 
+/// A fetched transcript as text: a byte order mark, else the charset the
+/// `Content-Type` header names, else UTF-8 when it is valid, else
+/// windows-1252 (old SRT files), which never loses a byte.
+pub fn decode(body: &[u8], content_type: Option<&str>) -> String {
+    let encoding = encoding_rs::Encoding::for_bom(body)
+        .map(|(e, _)| e)
+        .or_else(|| crate::scrape::header_charset(content_type))
+        .unwrap_or_else(|| match std::str::from_utf8(body) {
+            Ok(_) => encoding_rs::UTF_8,
+            Err(_) => encoding_rs::WINDOWS_1252,
+        });
+    encoding.decode(body).0.into_owned()
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Format {
     Vtt,
@@ -256,6 +270,22 @@ fn html_paragraphs(body: &str) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn decodes_by_bom_header_utf8_then_windows_1252() {
+        let (sjis, _, _) = encoding_rs::SHIFT_JIS.encode("ようこそ");
+        assert_eq!(
+            decode(&sjis, Some("text/vtt; charset=Shift_JIS")),
+            "ようこそ"
+        );
+        assert_eq!(decode("ようこそ".as_bytes(), Some("text/vtt")), "ようこそ");
+        // A byte order mark wins over the header (and is dropped).
+        let mut utf16 = vec![0xff, 0xfe];
+        utf16.extend("Hé".encode_utf16().flat_map(u16::to_le_bytes));
+        assert_eq!(decode(&utf16, Some("text/plain; charset=utf-8")), "Hé");
+        // Undeclared and not UTF-8: windows-1252, not replacement characters.
+        assert_eq!(decode(b"caf\xe9", None), "café");
+    }
 
     #[test]
     fn parses_webvtt_with_voices_and_settings() {

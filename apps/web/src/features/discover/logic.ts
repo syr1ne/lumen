@@ -121,3 +121,35 @@ export function folderMatches(folder: ImportFolder, query: string): boolean {
 export function matchingUrls(p: Pick<OpmlPreview, "feeds">, query: string): string[] {
   return p.feeds.filter((f) => choosable(f) && feedMatches(f, query)).map((f) => f.url);
 }
+
+/**
+ * An OPML file's text in its own encoding: by its byte order mark, else
+ * the encoding its XML declaration names, else UTF-8, as the server reads
+ * one it downloads (`File.text()` reads every file as UTF-8, which turns an
+ * ISO-8859-1 file's accents into replacement characters and a UTF-16 one
+ * into noise). A declaration readable as ASCII that says UTF-16 is wrong.
+ */
+export function opmlText(bytes: Uint8Array): string {
+  const [a, b, c] = bytes;
+  const bom =
+    a === 0xef && b === 0xbb && c === 0xbf
+      ? "utf-8"
+      : a === 0xff && b === 0xfe
+        ? "utf-16le"
+        : a === 0xfe && b === 0xff
+          ? "utf-16be"
+          : undefined;
+  if (bom) return new TextDecoder(bom).decode(bytes);
+  const head = new TextDecoder("windows-1252").decode(bytes.subarray(0, 1024));
+  const label = /^\s*<\?xml[^>]*?\sencoding\s*=\s*["']([^"']+)["']/i.exec(head)?.[1]?.trim();
+  let declared: TextDecoder | undefined;
+  if (label) {
+    try {
+      const d = new TextDecoder(label);
+      if (!d.encoding.startsWith("utf-16")) declared = d;
+    } catch {
+      // An encoding the browser doesn't know: read as UTF-8.
+    }
+  }
+  return (declared ?? new TextDecoder("utf-8")).decode(bytes);
+}

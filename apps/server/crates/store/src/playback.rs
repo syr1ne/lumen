@@ -190,8 +190,8 @@ mod tests {
     use crate::{NewEntry, NewSubscription, test_support::user};
 
     async fn setup(store: &Store) -> (i64, i64, Vec<i64>) {
-        let a = user(store, "a@example.com").await.id;
-        let b = user(store, "b@example.com").await.id;
+        let a = user(store, "alpha").await.id;
+        let b = user(store, "bravo").await.id;
         let feed = store.upsert_feed("https://example.com/pod").await.unwrap();
         store
             .subscribe(a, feed.id, &NewSubscription::default())

@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { setLocale, tIn } from "../../i18n";
 import { browserName, keyBytes } from "./Notifications";
 
 describe("push helpers", () => {
@@ -15,6 +16,21 @@ describe("push helpers", () => {
         "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
       ),
     ).toBe("Chrome on macOS");
-    expect(browserName("curl/8")).toBe("Browser on this device");
+    expect(browserName("curl/8")).toBe("Web browser on this device");
+  });
+
+  it("names it in the language in use", async () => {
+    await setLocale("ja");
+    try {
+      expect(browserName("curl/8")).toBe(
+        tIn("ja", "devices.browser_on", {
+          browser: tIn("ja", "settings.browser"),
+          os: tIn("ja", "settings.this_device"),
+        }),
+      );
+      expect(browserName("curl/8")).not.toMatch(/Browser|this device/);
+    } finally {
+      await setLocale("en");
+    }
   });
 });

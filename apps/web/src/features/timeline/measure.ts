@@ -16,6 +16,8 @@ import type { CardLayout } from "./Cards";
  * 2 × 18.85 (13 px × 1.45), the rule 1: 119.7.
  */
 export const LIST_ROW = 122;
+/** Phones: the same with a one-line summary (app.css), 18.85 less: 100.85. */
+export const PHONE_LIST_ROW = 103;
 /**
  * The Videos category as a list, its title only: padding 20, meta 12, gap
  * 5, title 39, rule 1 = 77; the thumbnail (64, also capped there when

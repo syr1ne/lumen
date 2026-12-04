@@ -6,7 +6,8 @@ use axum::{
     http::StatusCode,
 };
 use lumen_store::{
-    Folder, FolderSettingsPatch, NewSubscription, StoreError, Subscription, SubscriptionPatch,
+    Folder, FolderSettingsPatch, FolderUpdate, NewSubscription, StoreError, Subscription,
+    SubscriptionPatch,
 };
 use serde::{Deserialize, Deserializer, Serialize};
 use utoipa::{IntoParams, ToSchema};
@@ -17,7 +18,10 @@ use crate::{
     error::{ApiError, ApiResult, ErrorBody},
     events::Event,
     feeds::feed_address,
-    hidden::{ensure_folder_visible, ensure_subscriptions_visible, require_unlocked},
+    hidden::{
+        ensure_folder_ref_visible, ensure_folder_visible, ensure_subscriptions_visible,
+        require_unlocked,
+    },
     jobs,
     settings::ServerSettings,
 };
@@ -213,7 +217,7 @@ pub(crate) async fn new_subscription_view(
     folder_id: Option<i64>,
     view_type: Option<i16>,
 ) -> ApiResult<i16> {
-    ensure_folder_visible(s, me, folder_id).await?;
+    ensure_folder_ref_visible(s, me, folder_id).await?;
     let view_type = match view_type {
         Some(view) => view,
         None => s
@@ -331,7 +335,7 @@ pub async fn create_folder(
     me: CurrentUser,
     Json(body): Json<NewFolder>,
 ) -> ApiResult<(StatusCode, Json<Folder>)> {
-    ensure_folder_visible(&s, &me, body.parent_id).await?;
+    ensure_folder_ref_visible(&s, &me, body.parent_id).await?;
     let folder = s
         .store
         .create_folder(me.id, body.parent_id, &body.name, body.category)
@@ -350,51 +354,30 @@ pub async fn update_folder(
     Json(body): Json<FolderPatch>,
 ) -> ApiResult<Json<Folder>> {
     ensure_folder_visible(&s, &me, Some(id)).await?;
-    ensure_folder_visible(&s, &me, body.parent_id.flatten()).await?;
-    // A move and a category together: into another category (ADR 0021).
-    let to_category = body.parent_id.zip(body.category);
-    let mut settings = body.settings();
-    if to_category.is_some() {
-        settings.category = None;
-    }
-    if !settings.is_empty() {
-        s.store.update_folder_settings(me.id, id, &settings).await?;
-    }
-    if let Some((parent, category)) = to_category {
-        s.store
-            .move_folder_to_category(me.id, id, parent, category, body.sort_order)
-            .await?;
-    }
+    ensure_folder_ref_visible(&s, &me, body.parent_id.flatten()).await?;
+    // All of it or nothing; a move and a category together go into another
+    // category (ADR 0021).
     let folder = s
         .store
-        .update_folder(
+        .patch_folder(
             me.id,
             id,
-            body.name.as_deref(),
-            if to_category.is_some() {
-                None
-            } else {
-                body.parent_id
-            },
-            if to_category.is_some() {
-                None
-            } else {
-                body.sort_order
+            &FolderUpdate {
+                name: body.name.clone(),
+                parent_id: body.parent_id,
+                sort_order: body.sort_order,
+                settings: body.settings(),
             },
         )
         .await?;
-    if body.parent_id.is_some() {
-        // Moving changes what the feeds inside inherit.
-        s.store.pull_in_checks(me.id).await?;
-    }
     s.events.send(me.id, Event::LibraryChanged);
     Ok(Json(folder))
 }
 
 /// Delete a folder and its subfolders.
 ///
-/// Subscriptions inside move to the top level, or are unsubscribed with
-/// `?unsubscribe=true`. Undo with `POST /api/v1/folders/restore` (and
+/// Subscriptions inside move to the top level (hidden ones stay hidden),
+/// or are unsubscribed with `?unsubscribe=true`. Undo with `POST /api/v1/folders/restore` (and
 /// `POST /api/v1/subscriptions/restore` for unsubscribed feeds).
 #[utoipa::path(delete, path = "/api/v1/folders/{id}", tag = "library",
     params(("id" = i64, Path), DeleteFolderQuery),
@@ -462,6 +445,10 @@ pub(crate) async fn follow_feed(
     hidden: bool,
 ) -> ApiResult<Subscription> {
     // One statement, so a locked session never sees a feed followed as hidden.
+    // A hidden feed still answers 409 while locked (ADR 0018): refusing it
+    // any other way would let a duplicate in or claim a subscription the
+    // library then doesn't show. Only the feed preview, which changes
+    // nothing, says it isn't followed.
     let subscription = s
         .store
         .subscribe_hidden(user_id, feed.id, new, hidden)
@@ -494,7 +481,7 @@ pub async fn update_subscription(
         check_view(view)?;
     }
     ensure_subscriptions_visible(&s, &me, &[id]).await?;
-    ensure_folder_visible(&s, &me, body.folder_id.flatten()).await?;
+    ensure_folder_ref_visible(&s, &me, body.folder_id.flatten()).await?;
     let patch = body.to_patch();
     let subscription = s.store.update_subscription(me.id, id, &patch).await?;
     s.events.send(me.id, Event::LibraryChanged);

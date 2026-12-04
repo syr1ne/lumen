@@ -11,6 +11,9 @@
 services:
   lumen:
     image: ghcr.io/syr1ne/lumen-server:latest
+    # Built from this checkout, never pulled: `docker compose up -d --build`
+    # after updating it (without --build the image built last time runs).
+    pull_policy: build
     build:
       context: apps/server
       # The web client is built into the image from apps/web.

@@ -7,6 +7,7 @@ use std::collections::HashMap;
 
 use feed_rs::model::{self, Text};
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 use url::Url;
 
 use crate::{
@@ -43,7 +44,8 @@ pub struct ParsedFeed {
 /// An entry as produced by the parser, ready to store.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct ParsedEntry {
-    /// The entry's id; falls back to its URL, then its title.
+    /// The entry's id; falls back to its URL, then its title, then a hash
+    /// of its content.
     pub guid: String,
     /// The entry's page.
     pub url: Option<String>,
@@ -184,18 +186,51 @@ fn url_path(url: &str) -> String {
         .unwrap_or("")
         .to_ascii_lowercase()
 }
-/// `body` without empty, attribute-less namespaced elements
-/// (`<itunes:summary></itunes:summary>`), or `None` when there were none.
-/// Elements with attributes (`<itunes:category text="News">`) carry their
-/// data there and are kept. Only used to retry a feed the parser refused.
-fn strip_empty_extensions(body: &[u8]) -> Option<Vec<u8>> {
-    static EMPTY: std::sync::LazyLock<regex::bytes::Regex> = std::sync::LazyLock::new(|| {
-        regex::bytes::Regex::new(r"<([A-Za-z][\w.-]*:[\w.-]+)>\s*</([A-Za-z][\w.-]*:[\w.-]+)>")
-            .expect("valid pattern")
+/// `body` without the empty elements the parser refuses, or `None` when
+/// there were none. Only used to retry a feed the parser refused.
+///
+/// - Empty, attribute-less namespaced elements
+///   (`<itunes:summary></itunes:summary>`). Elements with attributes
+///   (`<itunes:category text="News">`) carry their data there and are kept.
+/// - Empty Atom text elements (`<summary type="html"><![CDATA[]]></summary>`,
+///   `<content/>`, `<title></title>`), which Jekyll's feed writes for posts
+///   without an excerpt. `<content src="…"/>` points at the content
+///   elsewhere and is kept.
+///
+/// "Empty" means only white space and empty CDATA sections inside.
+fn strip_empty_elements(body: &[u8]) -> Option<Vec<u8>> {
+    use regex::bytes::{Captures, Regex};
+    use std::sync::LazyLock;
+    const EMPTY_INSIDE: &str = r"(?:\s|<!\[CDATA\[\]\]>)*";
+    static EXTENSION: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(&format!(
+            r"<([A-Za-z][\w.-]*:[\w.-]+)>{EMPTY_INSIDE}</([A-Za-z][\w.-]*:[\w.-]+)>"
+        ))
+        .expect("valid pattern")
+    });
+    // Open and close tags are matched by name separately (no backreferences
+    // in `regex`), and compared below.
+    static ATOM_TEXT: LazyLock<Regex> = LazyLock::new(|| {
+        let name = r"((?:[A-Za-z][\w.-]*:)?(?:title|subtitle|summary|content|rights))";
+        Regex::new(&format!(
+            r"<{name}(\s[^>]*?)?(?:/>|>{EMPTY_INSIDE}</{name}>)"
+        ))
+        .expect("valid pattern")
     });
     let mut changed = false;
-    let out = EMPTY.replace_all(body, |c: &regex::bytes::Captures| {
+    let out = EXTENSION.replace_all(body, |c: &Captures| {
         if c[1] == c[2] {
+            changed = true;
+            Vec::new()
+        } else {
+            c[0].to_vec()
+        }
+    });
+    let out = ATOM_TEXT.replace_all(&out, |c: &Captures| {
+        let attrs = c.get(2).map_or(&b""[..], |m| m.as_bytes());
+        let same_name = c.get(3).is_none_or(|close| close.as_bytes() == &c[1]);
+        let points_elsewhere = attrs.windows(4).any(|w| w.eq_ignore_ascii_case(b"src="));
+        if same_name && !points_elsewhere && !attrs.ends_with(b"/") {
             changed = true;
             Vec::new()
         } else {
@@ -220,15 +255,26 @@ pub fn parse_feed(body: &[u8], feed_url: &str) -> Result<ParsedFeed, ParseError>
         feed_rs::parser::Builder::new()
             .base_uri(Some(feed_url))
             .sanitize_content(false) // we sanitise ourselves with a stricter policy
+            // feed-rs's own ids for items without one (a hash of the link or
+            // the title), but no random UUID for items with neither: those
+            // get a hash of their content in `convert_entry`, so they keep
+            // their id from one fetch to the next.
+            .id_generator(|links, title, uri| {
+                if links.is_empty() && title.is_none() {
+                    String::new()
+                } else {
+                    feed_rs::parser::generate_id(links, title, uri)
+                }
+            })
             .build()
             .parse(bytes)
     };
     let feed = match parse(body) {
         Ok(feed) => feed,
-        // feed-rs refuses some extension elements when they are empty
-        // (`<itunes:summary></itunes:summary>` in large podcast feeds): drop
-        // empty namespaced elements and try once more.
-        Err(first) => match strip_empty_extensions(body) {
+        // feed-rs refuses some elements when they are empty
+        // (`<itunes:summary></itunes:summary>` in large podcast feeds, an
+        // Atom `<summary>` with nothing in it): drop them and try once more.
+        Err(first) => match strip_empty_elements(body) {
             Some(cleaned) => parse(&cleaned).map_err(|_| ParseError(first.to_string()))?,
             None => return Err(ParseError(first.to_string())),
         },
@@ -400,7 +446,8 @@ fn convert_entry(e: &model::Entry, site_base: Option<&Url>, now: i64) -> ParsedE
     ParsedEntry {
         guid: if e.id.trim().is_empty() {
             url.clone()
-                .unwrap_or_else(|| title.clone().unwrap_or_default())
+                .or_else(|| title.clone())
+                .unwrap_or_else(|| content_id(e))
         } else {
             e.id.clone()
         },
@@ -418,6 +465,35 @@ fn convert_entry(e: &model::Entry, site_base: Option<&Url>, now: i64) -> ParsedE
         language: e.language.clone(),
         extra_links: vec![],
     }
+}
+
+/// The id of an entry with no id, link or title: a hash of what the feed
+/// says about it (text and media addresses, as given, before sanitising),
+/// the same on every fetch. Dates are left out: some feeds stamp every item
+/// with the time of the request.
+fn content_id(e: &model::Entry) -> String {
+    let mut h = Sha256::new();
+    let mut part = |s: &str| {
+        h.update(s.as_bytes());
+        h.update([0u8]);
+    };
+    part(e.summary.as_ref().map_or("", |t| t.content.as_str()));
+    part(
+        e.content
+            .as_ref()
+            .and_then(|c| c.body.as_deref())
+            .unwrap_or(""),
+    );
+    for obj in &e.media {
+        for c in &obj.content {
+            part(c.url.as_ref().map_or("", |u| u.as_str()));
+        }
+        for t in &obj.thumbnails {
+            part(&t.image.uri);
+        }
+    }
+    let digest = h.finalize();
+    digest.iter().map(|b| format!("{b:02x}")).collect()
 }
 
 /// Media RSS groups and `rel="enclosure"` links: images and videos become

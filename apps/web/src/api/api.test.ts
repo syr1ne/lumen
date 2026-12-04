@@ -1,15 +1,28 @@
-import { type InfiniteData, QueryClient, QueryObserver } from "@tanstack/solid-query";
+import { type InfiniteData, InfiniteQueryObserver, QueryClient, QueryObserver } from "@tanstack/solid-query";
 import { describe, expect, it, vi } from "vitest";
+import { hiddenUnlocked, noteHiddenLocked, noteHiddenUnlocked } from "../features/hidden/lock";
+import { t } from "../i18n";
 import { errorText } from "../lib/errors";
+import { noteResponse, takeMissed } from "../lib/offline/network";
 import { ApiError, type EntryPage, type EntrySummary, type Library, setTransport } from "./client";
 import { connectLiveEvents, detailIds, targetsFor } from "./events";
 import {
+  dropFeedsFromLists,
+  entriesQuery,
   fetchEntries,
+  fetchLibrary,
   keys,
+  listMark,
+  markBound,
+  markReadIds,
   patchEntriesInCache,
   refreshFromTop,
+  refreshLists,
+  refreshReading,
   rememberFeedTitle,
   setEntryState,
+  showingList,
+  type TimelineFilter,
   withProvisionalTitles,
 } from "./queries";
 import { shellTransport } from "./transport";
@@ -146,6 +159,229 @@ describe("refreshFromTop", () => {
   });
 });
 
+describe("refetching a list scrolled through many pages (lu-luh)", () => {
+  /** A list holding three pages, and the cursor each /entries request asked for. */
+  function threePages() {
+    const asked: (string | null)[] = [];
+    setTransport(async (req) => {
+      const url = new URL(req.url);
+      if (url.pathname.endsWith("/entries")) asked.push(url.searchParams.get("cursor"));
+      return Response.json({ entries: [entry(9, 10)], next_cursor: "e" });
+    });
+    const qc = new QueryClient();
+    qc.setQueryData<InfiniteData<EntryPage>>(keys.entries({}), {
+      pages: [
+        { entries: [entry(1, 10)], next_cursor: "b" },
+        { entries: [entry(2, 10)], next_cursor: "c" },
+        { entries: [entry(3, 10)], next_cursor: "d" },
+      ],
+      pageParams: [undefined, "b", "c"],
+    });
+    const pages = () => qc.getQueryData<InfiniteData<EntryPage>>(keys.entries({}))?.pages.length;
+    const settled = () => vi.waitFor(() => expect(qc.isFetching()).toBe(0));
+    return { qc, asked, pages, settled };
+  }
+
+  /** The list on screen, scrolled down to row 300 (or shown from the top). */
+  function onScreen(qc: QueryClient, atTop = false) {
+    const toTop = vi.fn();
+    const forget = showingList({ queryKey: () => keys.entries({}), atTop: () => atTop, toTop });
+    const stop = new InfiniteQueryObserver(qc, { ...entriesQuery({}), staleTime: Infinity }).subscribe(
+      () => {},
+    );
+    return {
+      toTop,
+      stop: () => {
+        stop();
+        forget();
+      },
+    };
+  }
+
+  it("Refresh takes the list on screen to the top and asks for its first page only", async () => {
+    const { qc, asked, pages } = threePages();
+    const list = onScreen(qc);
+    await refreshReading(qc, { fromTop: true });
+    list.stop();
+    expect(list.toTop).toHaveBeenCalled();
+    expect(asked).toEqual([null]);
+    expect(pages()).toBe(1);
+  });
+  it("a change made elsewhere leaves the list on screen with all its pages and its place (lu-luh follow-up)", async () => {
+    const { qc, asked, pages } = threePages();
+    const list = onScreen(qc);
+    // A rule run, Undo, unsubscribing, a failed send: refreshReading.
+    await refreshReading(qc);
+    // A feed's or folder's settings saved.
+    await refreshLists(qc);
+    list.stop();
+    expect(list.toTop).not.toHaveBeenCalled();
+    expect(asked).toEqual([]);
+    expect(pages()).toBe(3);
+    // Out of date: back to the window at the top, or Refresh, loads it again.
+    expect(qc.getQueryState(keys.entries({}))?.isInvalidated).toBe(true);
+  });
+  it("the sidebar's Mark as read turns the rows on screen read in place, on every page", async () => {
+    const { qc, asked, pages } = threePages();
+    setTransport(async (req) => {
+      const url = new URL(req.url);
+      if (url.pathname.endsWith("/mark-read")) return Response.json({ count: 2, ids: [2, 3] });
+      if (url.pathname.endsWith("/entries")) asked.push(url.searchParams.get("cursor"));
+      return Response.json({ entries: [entry(9, 10)], next_cursor: "e" });
+    });
+    const list = onScreen(qc);
+    await markReadIds(qc, { scope: "feed", id: 10 }, {});
+    list.stop();
+    expect(asked).toEqual([]);
+    expect(pages()).toBe(3);
+    const read = qc
+      .getQueryData<InfiniteData<EntryPage>>(keys.entries({}))
+      ?.pages.map((p) => !!p.entries[0]?.read_at);
+    expect(read).toEqual([false, true, true]);
+  });
+  it("shown from the top, the list on screen is refetched (its first page)", async () => {
+    const { qc, asked, pages } = threePages();
+    const list = onScreen(qc, true);
+    await refreshReading(qc);
+    list.stop();
+    expect(list.toTop).not.toHaveBeenCalled();
+    expect(asked).toEqual([null]);
+    expect(pages()).toBe(1);
+  });
+  it("a list not on screen is refetched from its first page only when it opens again", async () => {
+    const { qc, asked, pages, settled } = threePages();
+    await refreshReading(qc);
+    expect(asked).toEqual([]);
+    const stop = new InfiniteQueryObserver(qc, { ...entriesQuery({}), staleTime: Infinity }).subscribe(
+      () => {},
+    );
+    await settled();
+    stop();
+    expect(asked).toEqual([null]);
+    expect(pages()).toBe(1);
+  });
+  it("unsubscribed or hidden feeds leave the lists in place; hidden ones join the Hidden tab's", () => {
+    const qc = new QueryClient();
+    const two = (a: number, b: number) => ({
+      pages: [{ entries: [entry(1, a)] }, { entries: [entry(2, b), entry(3, a)] }],
+      pageParams: [undefined, "b"],
+    });
+    qc.setQueryData(keys.entries({}), two(10, 11));
+    qc.setQueryData(keys.entries({ hidden: true }), two(12, 12));
+    dropFeedsFromLists(qc, new Set([11]), (f) => !f.hidden);
+    dropFeedsFromLists(qc, new Set([12]), (f) => !f.hidden);
+    const ids = (f: TimelineFilter) =>
+      qc.getQueryData<InfiniteData<EntryPage>>(keys.entries(f))?.pages.map((p) => p.entries.map((e) => e.id));
+    expect(ids({})).toEqual([[1], [3]]);
+    expect(ids({ hidden: true })).toEqual([[1], [2, 3]]);
+  });
+  it("opening a stale list again asks for its first page only", async () => {
+    const { qc, asked, pages, settled } = threePages();
+    const stop = new InfiniteQueryObserver(qc, entriesQuery({})).subscribe(() => {});
+    await settled();
+    stop();
+    expect(asked).toEqual([null]);
+    expect(pages()).toBe(1);
+  });
+  it("fetching a stale list ahead (prefetch) asks for its first page only", async () => {
+    const { qc, asked, pages } = threePages();
+    await qc.prefetchInfiniteQuery(entriesQuery({}));
+    expect(asked).toEqual([null]);
+    expect(pages()).toBe(1);
+  });
+  it("scrolling on still loads the next page after the last one", async () => {
+    const { qc, asked, pages } = threePages();
+    const observer = new InfiniteQueryObserver(qc, { ...entriesQuery({}), staleTime: Infinity });
+    const stop = observer.subscribe(() => {});
+    await observer.fetchNextPage();
+    stop();
+    expect(asked).toEqual(["d"]);
+    expect(pages()).toBe(4);
+  });
+});
+
+describe("a list's mark (lu-82n)", () => {
+  /** A server whose first pages carry the mark `seq()`; the mark-read bodies it got. */
+  function server(seq: () => number) {
+    const marked: unknown[] = [];
+    setTransport(async (req) => {
+      const url = new URL(req.url);
+      if (url.pathname.endsWith("/mark-read")) {
+        marked.push(await req.json());
+        return Response.json({ count: 0, ids: [] });
+      }
+      const first = !url.searchParams.has("cursor");
+      return Response.json({
+        entries: [entry(first ? 1 : 2, 10)],
+        next_cursor: first ? "b" : null,
+        ...(first && { stored_up_to: seq() }),
+      });
+    });
+    return marked;
+  }
+
+  it("is page 1's: read patches and later pages keep it, a refetch from the top replaces it", async () => {
+    let seq = 7;
+    const marked = server(() => seq);
+    const qc = new QueryClient();
+    const key = keys.entries({});
+    const observer = new InfiniteQueryObserver(qc, { ...entriesQuery({}), staleTime: Infinity });
+    const stop = observer.subscribe(() => {});
+    await vi.waitFor(() => expect(observer.getCurrentResult().isSuccess).toBe(true));
+    const mark = () => listMark(qc.getQueryData<InfiniteData<EntryPage>>(key), 0);
+    expect(mark()).toEqual({ storedUpTo: 7, loadedAt: 0 });
+
+    // Refreshes store entries meanwhile; the list scrolls on and reads.
+    seq = 9;
+    await observer.fetchNextPage();
+    patchEntriesInCache(qc, [1, 2], { read: true });
+    expect(qc.getQueryData<InfiniteData<EntryPage>>(key)?.pages).toHaveLength(2);
+    expect(mark().storedUpTo).toBe(7);
+    await markReadIds(qc, { scope: "all" }, markBound(mark()), false);
+    expect(marked).toEqual([{ scope: "all", stored_up_to: 7 }]);
+
+    await refreshFromTop(qc, key);
+    expect(mark().storedUpTo).toBe(9);
+    stop();
+  });
+
+  it("falls back to when the list loaded, for servers without marks", () => {
+    const data = { pages: [{ entries: [] }], pageParams: [undefined] };
+    expect(listMark(data, 1_000)).toEqual({ loadedAt: 1_000 });
+    expect(markBound(listMark(data, 1_000))).toEqual({ until: new Date(1_000).toISOString() });
+  });
+
+  it("patching keeps when lists were fetched, and leaves lists without the entry alone", () => {
+    const qc = new QueryClient();
+    const holding = keys.entries({ feedId: 10 });
+    const other = keys.entries({ starred: true });
+    const page = (id: number) => ({ pages: [{ entries: [entry(id, 10)] }], pageParams: [undefined] });
+    qc.setQueryData(holding, page(1), { updatedAt: 1_000 });
+    qc.setQueryData(other, page(2), { updatedAt: 2_000 });
+    void qc.invalidateQueries({ queryKey: other, refetchType: "none" });
+    patchEntriesInCache(qc, [1], { read: true });
+    expect(qc.getQueryData<InfiniteData<EntryPage>>(holding)?.pages[0]?.entries[0]?.read_at).toBeTruthy();
+    expect(qc.getQueryState(holding)?.dataUpdatedAt).toBe(1_000);
+    expect(qc.getQueryState(other)?.dataUpdatedAt).toBe(2_000);
+    expect(qc.getQueryState(other)?.isInvalidated).toBe(true);
+  });
+
+  it("patching a list that new entries made out of date leaves it out of date (lu-82n follow-up)", async () => {
+    const qc = new QueryClient();
+    const key = keys.entries({ feedId: 10 });
+    qc.setQueryData(key, { pages: [{ entries: [entry(1, 10)] }], pageParams: [undefined] });
+    // entries_added for a list not on screen.
+    await qc.invalidateQueries({ queryKey: key, refetchType: "none" });
+    patchEntriesInCache(qc, [1], { read: true });
+    expect(qc.getQueryData<InfiniteData<EntryPage>>(key)?.pages[0]?.entries[0]?.read_at).toBeTruthy();
+    expect(qc.getQueryState(key)?.isInvalidated).toBe(true);
+    // Reopened within staleTime: it is fetched again, with the new entries.
+    expect(qc.getQueryCache().find({ queryKey: key })?.isStaleByTime(Infinity)).toBe(true);
+    dropFeedsFromLists(qc, new Set([10]));
+    expect(qc.getQueryState(key)?.isInvalidated).toBe(true);
+  });
+});
+
 describe("fetchEntries", () => {
   it("sends only the filters that are set", async () => {
     let url = "";
@@ -160,8 +396,12 @@ describe("fetchEntries", () => {
     expect(q.get("cursor")).toBe("123_4");
     expect(q.has("feed_id")).toBe(false);
     expect(q.has("with_pictures")).toBe(false);
+    expect(q.has("with_videos")).toBe(false);
     await fetchEntries({ view: 2, pictures: true }, undefined);
     expect(new URL(url).searchParams.get("with_pictures")).toBe("true");
+    await fetchEntries({ view: 3, videos: true, noShorts: true }, undefined);
+    expect(new URL(url).searchParams.get("with_videos")).toBe("true");
+    expect(new URL(url).searchParams.get("no_shorts")).toBe("true");
   });
 });
 
@@ -189,7 +429,10 @@ describe("local changes and lists not on screen", () => {
 
 describe("live events", () => {
   it("refetches counts but only marks lists stale", () => {
-    expect(targetsFor({ type: "entries_added", feed_id: 1, count: 2 })).toEqual(["lists", "library"]);
+    expect(targetsFor({ type: "entries_added", feed_id: 1, count: 2, stored_seq: 3 })).toEqual([
+      "lists",
+      "library",
+    ]);
     expect(targetsFor({ type: "library_changed" })).toEqual(["library"]);
     expect(targetsFor({ type: "resync" })).toContain("details");
     expect(targetsFor({ type: "highlights_changed", entry_id: 3 })).toEqual(["highlights"]);
@@ -275,6 +518,45 @@ describe("live events", () => {
     vi.unstubAllGlobals();
     vi.useRealTimers();
   });
+  it("loads everything again when the stream first opens after the page had only the device's copies", () => {
+    vi.useFakeTimers();
+    const sources: { onopen?: () => void }[] = [];
+    vi.stubGlobal(
+      "EventSource",
+      class {
+        readyState = 1;
+        onopen?: () => void;
+        constructor() {
+          sources.push(this);
+        }
+        addEventListener() {}
+        close() {}
+      },
+    );
+    const qc = new QueryClient();
+    const invalidate = vi.spyOn(qc, "invalidateQueries").mockResolvedValue();
+    const refetched = () =>
+      invalidate.mock.calls.some(([f]) => JSON.stringify(f?.queryKey) === '["library"]');
+    try {
+      // Online from the start: the first connection reloads nothing.
+      takeMissed();
+      let stop = connectLiveEvents(qc);
+      sources[0]?.onopen?.();
+      vi.advanceTimersByTime(2_000);
+      expect(refetched()).toBe(false);
+      stop();
+      // Opened offline: the sidebar and lists came from the device.
+      noteResponse(new Response("{}", { headers: { "x-lumen-offline": "1" } }));
+      stop = connectLiveEvents(qc);
+      sources[1]?.onopen?.();
+      vi.advanceTimersByTime(2_000);
+      expect(refetched()).toBe(true);
+      stop();
+    } finally {
+      vi.unstubAllGlobals();
+      vi.useRealTimers();
+    }
+  });
   it("refetches everything for events this client doesn't know", () => {
     expect(targetsFor({ type: "something_new" } as unknown as Parameters<typeof targetsFor>[0])).toEqual([
       "lists",
@@ -333,6 +615,19 @@ describe("errorText", () => {
       /try again later/,
     );
   });
+  it("shows why an address couldn't be fetched under the generic line (lu-tdu)", () => {
+    const text = errorText(new ApiError(422, "fetch_failed", "couldn't fetch it: HTTP 403 Forbidden"));
+    expect(text).toBe(`${t("error.fetch_failed")}\nHTTP 403 Forbidden`);
+    const long = errorText(
+      new ApiError(422, "fetch_failed", `couldn't fetch it: HTTP 503: ${"x".repeat(500)}`),
+    );
+    expect(long.split("\n")[1]).toHaveLength(200);
+    expect(long.endsWith("…")).toBe(true);
+    expect(errorText(new ApiError(422, "fetch_failed", ""))).toBe(t("error.fetch_failed"));
+    expect(errorText(new ApiError(422, "rsshub_blocked", "HTTP 403 Forbidden"))).toMatch(
+      /rsshub\.app refuses feed readers \(HTTP 403 Forbidden\).*your own RSSHub instance/,
+    );
+  });
 });
 
 describe("provisional feed titles (lu-chd)", () => {
@@ -356,5 +651,65 @@ describe("provisional feed titles (lu-chd)", () => {
     sub.title = sub.url;
     rememberFeedTitle(10, "  ");
     expect(withProvisionalTitles(lib).subscriptions[0]?.title).toBe(sub.url);
+  });
+});
+
+describe("the library and the hidden-feeds lock (lu-7tx)", () => {
+  /** The library as the server answers it: the hidden feed only when asked for. */
+  function answer(req: Request): Response {
+    const lib = library(0);
+    const hidden = new URL(req.url).searchParams.get("include_hidden") === "true";
+    const [sub] = lib.subscriptions;
+    if (hidden && sub) lib.subscriptions.push({ ...sub, id: 2, feed_id: 20, title: "Secret", hidden: true });
+    return Response.json(lib);
+  }
+
+  it("a page that learns it's unlocked while the first library loads ends up with the hidden feeds", async () => {
+    noteHiddenLocked();
+    expect(hiddenUnlocked()).toBe(false);
+    const asked: string[] = [];
+    let release: () => void = () => {};
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    setTransport(async (req) => {
+      asked.push(new URL(req.url).search);
+      if (asked.length === 1) await held;
+      return answer(req);
+    });
+    const qc = new QueryClient();
+    const observer = new QueryObserver(qc, { queryKey: keys.library, queryFn: fetchLibrary });
+    const settled = new Promise<Library | undefined>((resolve) => {
+      const stop = observer.subscribe((r) => {
+        if (r.isSuccess && r.fetchStatus === "idle") {
+          stop();
+          resolve(r.data);
+        }
+      });
+    });
+    await vi.waitFor(() => expect(asked).toHaveLength(1));
+    // What startHidden's adopt() does when the server says "unlocked": the
+    // invalidation joins the fetch under way (the query has no data yet).
+    noteHiddenUnlocked();
+    void qc.invalidateQueries({ queryKey: keys.library });
+    release();
+    const lib = await settled;
+    expect(lib?.subscriptions.map((s) => s.title)).toEqual(["F", "Secret"]);
+    expect(asked).toEqual(["", "?include_hidden=true"]);
+    noteHiddenLocked();
+  });
+
+  it("asks once when the lock doesn't change meanwhile", async () => {
+    noteHiddenLocked();
+    const asked: string[] = [];
+    setTransport(async (req) => {
+      asked.push(new URL(req.url).search);
+      return answer(req);
+    });
+    expect((await fetchLibrary()).subscriptions).toHaveLength(1);
+    noteHiddenUnlocked();
+    expect((await fetchLibrary()).subscriptions).toHaveLength(2);
+    expect(asked).toEqual(["", "?include_hidden=true"]);
+    noteHiddenLocked();
   });
 });

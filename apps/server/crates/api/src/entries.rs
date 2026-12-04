@@ -17,7 +17,7 @@ use crate::{
     auth::CurrentUser,
     error::{ApiError, ApiResult, ErrorBody},
     events::Event,
-    hidden::{ensure_entry_visible, require_unlocked},
+    hidden::{ensure_entry_visible, hidden_entries, require_unlocked},
     rules::{rewrite_entry, rewrite_summaries},
 };
 
@@ -54,6 +54,15 @@ pub struct EntryListQuery {
     /// asks for this; entries it couldn't draw are left out.
     #[serde(default)]
     pub with_pictures: bool,
+    /// Only entries with a video or a GIF: a video item, a GIF (by MIME
+    /// type or a `.gif` / `.gifv` address), or a YouTube, Vimeo or
+    /// Bilibili link as the entry's address or a media item's. The Videos
+    /// grid asks for this. Unread counts still count every entry.
+    #[serde(default)]
+    pub with_videos: bool,
+    /// Leave out YouTube Shorts (addresses with `youtube.com/shorts/`).
+    #[serde(default)]
+    pub no_shorts: bool,
     /// Fill in `inline_html`, the content of Social-view entries, for a
     /// list that shows posts whole (the Social layout). Without it,
     /// `inline_html` is always absent.
@@ -97,6 +106,13 @@ pub struct EntryPage {
     /// Pass as `cursor` for the next page (older ones, newer ones when
     /// oldest first); absent on the last page.
     pub next_cursor: Option<String>,
+    /// On the first page (no `cursor`): the list's mark, a number that
+    /// grows as refreshes store entries (in the order they commit, not a
+    /// time). Pass it as `stored_up_to` to `POST /entries/mark-read` so
+    /// entries stored after this page loaded stay unread; an
+    /// `entries_added` event with a higher `stored_seq` brought entries
+    /// this list doesn't show yet. Absent on later pages.
+    pub stored_up_to: Option<i64>,
 }
 
 #[derive(Debug, Deserialize, ToSchema)]
@@ -114,6 +130,11 @@ pub struct StateChange {
 pub struct StateChanged {
     /// The entries that changed; ids the user can't see are left out.
     pub ids: Vec<i64>,
+    /// Hidden feeds are locked for this session, so their entries were left
+    /// out too (with the rest it can't see; which ones isn't said). A
+    /// client that made the change while they were unlocked keeps the ids
+    /// left out and sends them again once they are.
+    pub hidden_locked: bool,
 }
 
 #[derive(Debug, Clone, Copy, Deserialize, ToSchema)]
@@ -134,8 +155,13 @@ pub struct MarkRead {
     pub hidden_feeds: bool,
     /// The feed id, folder id or view number; not used with `all`.
     pub id: Option<i64>,
-    /// Only entries up to this time: pass when the list was loaded, so
-    /// entries that arrived since stay unread.
+    /// Only entries the list could show: its first page's `stored_up_to`,
+    /// so entries stored since it loaded stay unread.
+    pub stored_up_to: Option<i64>,
+    /// Only entries stored up to this time. Older clients' bound (when the
+    /// list was loaded); `stored_up_to` is exact, as the time an entry was
+    /// stored is when its refresh began, which can be before a list that
+    /// didn't show it loaded.
     pub until: Option<DateTime<Utc>>,
     /// Only entries older than this entry in timeline order (`sort_at`,
     /// then `id`), as listed newest first: "mark below as read" (above when
@@ -208,9 +234,17 @@ pub async fn list_entries(
         limit: limit + 1,
         hidden: hidden_scope(q.hidden_feeds),
         with_pictures: q.with_pictures,
+        with_videos: q.with_videos,
+        no_shorts: q.no_shorts,
         inline_html: q.inline_html,
     };
-    let mut entries = s.store.entries(me.id, &query).await?;
+    // The first page carries the list's mark, read in the same snapshot.
+    let (mut entries, stored_up_to) = if query.before.is_none() {
+        let (entries, mark) = s.store.entries_with_mark(me.id, &query).await?;
+        (entries, Some(mark))
+    } else {
+        (s.store.entries(me.id, &query).await?, None)
+    };
     let more = entries.len() as i64 > limit;
     entries.truncate(usize::try_from(limit).unwrap_or(usize::MAX));
     let next_cursor = more
@@ -226,6 +260,7 @@ pub async fn list_entries(
     Ok(Json(EntryPage {
         entries,
         next_cursor,
+        stored_up_to,
     }))
 }
 
@@ -276,10 +311,14 @@ pub async fn set_state(
         ids.dedup();
     }
     if !ids.is_empty() {
+        let hidden = hidden_entries(&s, &me, &ids).await;
         s.events
-            .send(me.id, Event::EntriesChanged { ids: ids.clone() });
+            .send_entries(me.id, Event::EntriesChanged { ids: ids.clone() }, hidden);
     }
-    Ok(Json(StateChanged { ids }))
+    Ok(Json(StateChanged {
+        ids,
+        hidden_locked: !me.hidden_unlocked,
+    }))
 }
 
 /// Mark everything in a scope as read, or everything above or below an entry.
@@ -324,6 +363,7 @@ pub async fn mark_read(
     let [older_than, newer_than] = keys;
     let bounds = MarkReadBounds {
         until: body.until,
+        stored_up_to: body.stored_up_to,
         older_than,
         newer_than,
     };

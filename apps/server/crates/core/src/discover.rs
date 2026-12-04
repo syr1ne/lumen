@@ -23,11 +23,17 @@ const FEED_TYPES: &[&str] = &[
     "application/rss+xml",
     "application/atom+xml",
     "application/feed+json",
-    "application/json",
     "application/rdf+xml",
-    "application/xml",
-    "text/xml",
 ];
+
+/// `type`s some sites give their feed links that other links have too
+/// (every WordPress page links its REST API as `application/json`): such a
+/// link is offered only when its address answers with a feed. So is a
+/// `rel="feed"` link without a type.
+const MAYBE_FEED_TYPES: &[&str] = &["application/json", "application/xml", "text/xml"];
+
+/// Unsure links checked on one page at most.
+const MAX_UNSURE_LINKS: usize = 4;
 
 /// Paths tried when a page links no feed.
 const COMMON_PATHS: &[&str] = &[
@@ -80,14 +86,19 @@ pub async fn discover(fetcher: &Fetcher, input: &str) -> Result<Vec<Candidate>, 
     }
     let base =
         Url::parse(&page.final_url).map_err(|e| DiscoverError::InvalidInput(e.to_string()))?;
-    // Parsing a large page is CPU-heavy: off the async workers.
+    // Parsing a large page is CPU-heavy: off the async workers. The page is
+    // read in its own charset (header, then `<meta>`), so the titles of a
+    // Shift_JIS or GBK page aren't garbled.
     let body = page.body.clone();
+    let content_type = page.content_type.clone();
     let page_base = base.clone();
-    let (mut found, page_title) = tokio::task::spawn_blocking(move || {
-        links_in_html(&String::from_utf8_lossy(&body), &page_base)
+    let (links, page_title) = tokio::task::spawn_blocking(move || {
+        let html = crate::scrape::decode(&body, content_type.as_deref(), "");
+        links_in_html(&html, &page_base)
     })
     .await
     .unwrap_or_default();
+    let mut found = confirm_links(fetcher, links).await;
     if found.is_empty() {
         found = probe_common_paths(fetcher, &base).await;
     }
@@ -102,12 +113,7 @@ pub async fn discover(fetcher: &Fetcher, input: &str) -> Result<Vec<Candidate>, 
 /// Accept bare domains (`example.com`) and `feed:` addresses as well as full
 /// URLs; only http(s) is allowed.
 pub fn normalize_input(input: &str) -> Result<Url, DiscoverError> {
-    let s = input.trim();
-    let s = s
-        .strip_prefix("feed:")
-        .map(|r| r.trim_start_matches("//"))
-        .unwrap_or(s);
-    let with_scheme = assume_https(s);
+    let with_scheme = assume_https(without_feed_scheme(input));
     let u = Url::parse(&with_scheme)
         .map_err(|e| DiscoverError::InvalidInput(format!("that isn't a valid address ({e})")))?;
     if !matches!(u.scheme(), "http" | "https") {
@@ -118,33 +124,94 @@ pub fn normalize_input(input: &str) -> Result<Url, DiscoverError> {
     Ok(u)
 }
 
-/// Feed links in a page, and the page's title.
-fn links_in_html(html: &str, base: &Url) -> (Vec<Candidate>, Option<String>) {
+/// `input` (trimmed) without the `feed:` pseudo-scheme some sites and
+/// readers put before feed addresses: `feed://example.com/rss` and
+/// `feed:https://example.com/rss` are `example.com/rss` and
+/// `https://example.com/rss`.
+pub fn without_feed_scheme(input: &str) -> &str {
+    let s = input.trim();
+    s.strip_prefix("feed:")
+        .map(|r| r.trim_start_matches("//"))
+        .unwrap_or(s)
+}
+
+/// A feed link found in a page; `unsure` when its type doesn't say it is a
+/// feed ([`MAYBE_FEED_TYPES`]).
+#[derive(Debug)]
+struct FeedLink {
+    candidate: Candidate,
+    unsure: bool,
+}
+
+/// Feed links in a page (relative to its `<base href>`), and the page's
+/// title.
+fn links_in_html(html: &str, page: &Url) -> (Vec<FeedLink>, Option<String>) {
     let doc = Html::parse_document(html);
+    let base = &crate::scrape::document_base(&doc, page);
     let title = doc
         .select(&SELECT_TITLE)
         .next()
         .map(|t| collapse_ws(&t.text().collect::<String>()))
         .filter(|t| !t.is_empty());
-    let mut out: Vec<Candidate> = vec![];
+    let mut out: Vec<FeedLink> = vec![];
     for el in doc.select(&SELECT_ALT) {
         let v = el.value();
-        let ty = v.attr("type").unwrap_or("").to_ascii_lowercase();
-        if !FEED_TYPES.iter().any(|t| ty.starts_with(t)) {
+        // The type exactly, parameters aside: `application/json+oembed` and
+        // `text/xml+oembed` are embeds, not feeds.
+        let ty = v.attr("type").unwrap_or("").split(';').next().unwrap_or("");
+        let ty = ty.trim().to_ascii_lowercase();
+        let rel_feed = v.attr("rel").is_some_and(|r| {
+            r.split_ascii_whitespace()
+                .any(|r| r.eq_ignore_ascii_case("feed"))
+        });
+        let unsure = MAYBE_FEED_TYPES.contains(&ty.as_str()) || (ty.is_empty() && rel_feed);
+        if !unsure && !FEED_TYPES.contains(&ty.as_str()) {
             continue;
         }
         let Some(href) = v.attr("href").and_then(|h| resolve(h, Some(base))) else {
             continue;
         };
-        if out.iter().any(|c| c.url == href) {
+        if out.iter().any(|l| l.candidate.url == href) {
             continue;
         }
-        out.push(Candidate {
-            url: href,
-            title: v.attr("title").map(String::from),
+        out.push(FeedLink {
+            candidate: Candidate {
+                url: href,
+                // A blank `title=""` leaves the page's title to name it.
+                title: v.attr("title").map(collapse_ws).filter(|t| !t.is_empty()),
+            },
+            unsure,
         });
     }
     (out, title)
+}
+
+/// The page's feed links, unsure ones only when their address answers with
+/// a feed (the first [`MAX_UNSURE_LINKS`] of them, each read for its first
+/// [`PROBE_BYTES`], all at once).
+async fn confirm_links(fetcher: &Fetcher, links: Vec<FeedLink>) -> Vec<Candidate> {
+    let mut unsure = 0;
+    let checks: Vec<_> = links
+        .into_iter()
+        .filter(|l| {
+            unsure += usize::from(l.unsure);
+            !l.unsure || unsure <= MAX_UNSURE_LINKS
+        })
+        .map(|l| async move {
+            if !l.unsure {
+                return Some(l.candidate);
+            }
+            match fetcher.sniff(&l.candidate.url, PROBE_BYTES).await {
+                Ok(f) if looks_like_feed(&f.body) => Some(l.candidate),
+                _ => None,
+            }
+        })
+        .collect();
+    futures::future::join_all(checks)
+        .await
+        .into_iter()
+        .flatten()
+        .collect()
 }
 
 /// Bytes of each probe read: [`looks_like_feed`] looks at the first 2 KB.
@@ -199,8 +266,59 @@ mod tests {
         let (c, title) = links_in_html(html, &base);
         assert_eq!(title.as_deref(), Some("My Blog"));
         assert_eq!(c.len(), 2);
-        assert_eq!(c[0].url, "https://site.test/feed.xml");
-        assert_eq!(c[1].url, "https://site.test/blog/atom.xml");
+        assert_eq!(c[0].candidate.url, "https://site.test/feed.xml");
+        assert_eq!(c[1].candidate.url, "https://site.test/blog/atom.xml");
+        assert!(!c[0].unsure && !c[1].unsure);
+    }
+
+    /// A WordPress page's REST and oEmbed links aren't feeds; a plain JSON
+    /// or XML link, or a `rel="feed"` without a type, may be one.
+    #[test]
+    fn embeds_are_not_feeds_and_plain_types_are_unsure() {
+        let base = Url::parse("https://site.test/post/").unwrap();
+        let html = r#"<head>
+            <link rel="alternate" type="application/rss+xml; charset=UTF-8" href="/feed/">
+            <link rel="alternate" title="JSON" type="application/json" href="/wp-json/wp/v2/posts/2">
+            <link rel="alternate" title="oEmbed (JSON)" type="application/json+oembed" href="/wp-json/oembed/1.0/embed">
+            <link rel="alternate" title="oEmbed (XML)" type="text/xml+oembed" href="/wp-json/oembed/1.0/embed?format=xml">
+            <link rel="alternate" type="TEXT/XML" href="/rss.xml">
+            <link rel="alternate" hreflang="fr" href="/fr/">
+            <link rel="Feed" href="/updates"></head>"#;
+        let (c, _) = links_in_html(html, &base);
+        let got: Vec<(&str, bool)> = c
+            .iter()
+            .map(|l| (l.candidate.url.as_str(), l.unsure))
+            .collect();
+        assert_eq!(
+            got,
+            vec![
+                ("https://site.test/feed/", false),
+                ("https://site.test/wp-json/wp/v2/posts/2", true),
+                ("https://site.test/rss.xml", true),
+                ("https://site.test/updates", true),
+            ]
+        );
+    }
+
+    #[test]
+    fn links_resolve_against_the_pages_base() {
+        let page = Url::parse("https://site.test/blog/post").unwrap();
+        let html = r#"<head><base href="https://cdn.test/feeds/">
+            <link rel="alternate" type="application/rss+xml" href="rss.xml"></head>"#;
+        let (c, _) = links_in_html(html, &page);
+        assert_eq!(c[0].candidate.url, "https://cdn.test/feeds/rss.xml");
+    }
+
+    #[test]
+    fn blank_link_titles_are_no_titles() {
+        let base = Url::parse("https://site.test/").unwrap();
+        let html = r#"<title>Blog</title>
+            <link rel="alternate" type="application/rss+xml" title="  " href="/rss">
+            <link rel="alternate" type="application/atom+xml" title=" Atom
+              feed " href="/atom">"#;
+        let (c, _) = links_in_html(html, &base);
+        assert_eq!(c[0].candidate.title, None, "the page's title names it");
+        assert_eq!(c[1].candidate.title.as_deref(), Some("Atom feed"));
     }
 
     #[test]

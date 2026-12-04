@@ -29,6 +29,7 @@ pub mod hidden;
 pub mod highlights;
 pub mod invites;
 pub mod jobs;
+pub mod known_devices;
 pub mod playback;
 pub mod preferences;
 pub mod push;
@@ -41,12 +42,15 @@ pub mod users;
 
 pub use chrono::{DateTime, Utc};
 pub use entries::{
-    Entry, EntryQuery, EntryStatePatch, EntrySummary, MAX_SEARCH_CHARS, MarkReadBounds,
+    Entry, EntryBatch, EntryQuery, EntryStatePatch, EntrySummary, MAX_SEARCH_CHARS, MarkReadBounds,
     MarkReadScope, NewEntry, OpenMode, RuleEffect, RuleEntry, ScanQuery, search_text,
 };
 pub use export::SavedEntry;
-pub use feeds::{Feed, FetchError, FetchSuccess};
-pub use folders::{CATEGORIES, FOLDER_COLORS, Folder, FolderSettingsPatch};
+pub use feeds::{Feed, FetchError, FetchSuccess, refresh_job_key};
+pub use folders::{
+    CATEGORIES, FOLDER_COLORS, Folder, FolderSettingsPatch, FolderUpdate, RestoredFolder,
+    RestoredParent,
+};
 pub use hidden::{HIDDEN_IDLE_SECS, HiddenFeeds};
 pub use highlights::{
     HIGHLIGHT_COLORS, Highlight, HighlightBody, HighlightPatch, HighlightQuery, ListedHighlight,
@@ -60,8 +64,8 @@ pub use push::{NewPushSubscription, PushDevice, PushTarget};
 pub use rules::{Rule, RuleInput, RuleSource};
 pub use sessions::{Session, SessionAuth, SessionKind};
 pub use subscriptions::{
-    MAX_BULK, NewSubscription, REFRESH_INTERVAL_SECS, RefreshOverride, Subscription,
-    SubscriptionPatch, SubscriptionStats,
+    MAX_BULK, NewSubscription, REFRESH_INTERVAL_SECS, RefreshOverride, RestoredSubscription,
+    Subscription, SubscriptionPatch, SubscriptionStats,
 };
 pub use users::{AdminUser, NewUser, User, UserCounts};
 
@@ -75,7 +79,7 @@ pub enum StoreError {
     /// The row does not exist, or it belongs to another user.
     #[error("not found")]
     NotFound,
-    /// A unique constraint was violated (for example a duplicate email).
+    /// A unique constraint was violated (for example a duplicate username).
     #[error("already exists: {0}")]
     Conflict(String),
     /// The request is well formed but not allowed by the data (for example a
@@ -247,10 +251,10 @@ pub(crate) mod test_support {
     use super::*;
 
     /// Creates a user directly, for tests that need an owner.
-    pub async fn user(store: &Store, email: &str) -> User {
+    pub async fn user(store: &Store, username: &str) -> User {
         store
             .create_user(NewUser {
-                email: email.to_owned(),
+                username: username.to_owned(),
                 name: String::new(),
                 password_hash: "x".to_owned(),
                 invite_code_hash: None,
@@ -258,5 +262,13 @@ pub(crate) mod test_support {
             })
             .await
             .unwrap()
+    }
+
+    /// Makes every feed older than the orphan sweep's grace period.
+    pub async fn age_feeds(store: &Store) {
+        sqlx::query("UPDATE feeds SET created_at = created_at - interval '1 day'")
+            .execute(store.pool())
+            .await
+            .unwrap();
     }
 }

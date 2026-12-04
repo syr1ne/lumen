@@ -27,10 +27,18 @@ use crate::{
     error::{ApiError, ApiResult},
 };
 
-/// The session cookie's name.
+/// The session cookie's name over plain http, and the name sessions from
+/// before lu-xpb still carry.
 pub const COOKIE: &str = "lumen_session";
+/// The session cookie's name when the server knows it is served over https
+/// ([`is_https`]). The `__Host-` prefix makes browsers accept it only with
+/// `Secure`, `Path=/` and no `Domain`, so another site on a sibling
+/// subdomain can't set (plant) it.
+pub const HOST_COOKIE: &str = "__Host-lumen_session";
 /// Set on every answer to a session that unlocked hidden feeds: the web
-/// client's service worker never keeps such answers offline.
+/// client's service worker never keeps such answers offline. Those answers
+/// also say `Cache-Control: no-store`, so no browser or web view cache keeps
+/// them on disk either (pictures included, which otherwise cache for a year).
 pub const HIDDEN_HEADER: &str = "x-lumen-hidden";
 /// A browser session ends after this long without use.
 pub const BROWSER_IDLE: Duration = Duration::from_secs(30 * 86_400);
@@ -156,7 +164,7 @@ pub async fn verify_password(password: String, hash: String) -> bool {
 }
 
 /// A real hash to verify against when an account doesn't exist, so a wrong
-/// email takes as long as a wrong password.
+/// username takes as long as a wrong password.
 pub async fn dummy_hash() -> String {
     static HASH: tokio::sync::OnceCell<String> = tokio::sync::OnceCell::const_new();
     HASH.get_or_init(|| async {
@@ -180,23 +188,26 @@ pub fn check_password(password: &str) -> ApiResult<()> {
     Ok(())
 }
 
-/// Validates and normalises an email address (trimmed; case is kept for
-/// display, comparisons are case-insensitive in the store).
-pub fn check_email(email: &str) -> ApiResult<String> {
-    let email = email.trim();
-    let ok = email.len() <= 254
-        && !email.contains(char::is_whitespace)
-        && email.split_once('@').is_some_and(|(local, domain)| {
-            !local.is_empty()
-                && !domain.contains('@')
-                && domain.contains('.')
-                && !domain.starts_with('.')
-                && !domain.ends_with('.')
-        });
+/// Usernames: 3 to 32 of these, compared case-insensitively (the store's
+/// unique index and check constraint say the same).
+pub const USERNAME_MIN: usize = 3;
+pub const USERNAME_MAX: usize = 32;
+
+/// Validates a username (trimmed; case is kept for display, comparisons
+/// are case-insensitive in the store).
+pub fn check_username(username: &str) -> ApiResult<String> {
+    let username = username.trim();
+    let ok = (USERNAME_MIN..=USERNAME_MAX).contains(&username.len())
+        && username
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-'));
     if !ok {
-        return Err(ApiError::invalid("enter a valid email address"));
+        return Err(ApiError::invalid(format!(
+            "a username is {USERNAME_MIN} to {USERNAME_MAX} letters, digits, dots, \
+             underscores or hyphens"
+        )));
     }
-    Ok(email.to_owned())
+    Ok(username.to_owned())
 }
 
 // ── Request inspection ──────────────────────────────────────────────────────
@@ -210,16 +221,31 @@ fn bearer(headers: &HeaderMap) -> Option<&str> {
         .map(str::trim)
 }
 
-fn cookie(headers: &HeaderMap) -> Option<&str> {
+/// The values of every cookie called `name` the request carries, in the
+/// order sent.
+fn cookie_values<'h, 'n>(
+    headers: &'h HeaderMap,
+    name: &'n str,
+) -> impl Iterator<Item = &'h str> + use<'h, 'n> {
     headers
         .get_all(header::COOKIE)
         .iter()
         .filter_map(|v| v.to_str().ok())
         .flat_map(|v| v.split(';'))
-        .find_map(|c| {
+        .filter_map(move |c| {
             let (k, v) = c.trim().split_once('=')?;
-            (k == COOKIE).then_some(v)
+            (k == name).then_some(v)
         })
+}
+
+/// The session cookie's token, and whether it came under the old name
+/// ([`COOKIE`]). `__Host-lumen_session` wins when both are sent: a cookie
+/// under the old name may have been planted by a sibling subdomain.
+fn cookie(headers: &HeaderMap) -> Option<(&str, bool)> {
+    cookie_values(headers, HOST_COOKIE)
+        .next()
+        .map(|v| (v, false))
+        .or_else(|| cookie_values(headers, COOKIE).next().map(|v| (v, true)))
 }
 
 /// Whether a browser request came from another site. Uses `Sec-Fetch-Site`
@@ -262,20 +288,28 @@ pub fn cross_site_error() -> ApiError {
 
 /// The client's address, for rate limits. Behind a reverse proxy every
 /// request comes from the proxy: with `trust_proxy`, use the address the
-/// proxy appended to `X-Forwarded-For` (the right-most one; a client can only
-/// forge the entries before it).
+/// proxy appended to `X-Forwarded-For`: the right-most entry of all its
+/// lines together (a client can only forge the entries before it; some
+/// proxies add a line of their own instead of appending). Forwarded headers
+/// from a peer that isn't a trusted proxy were removed already
+/// ([`crate::proxy`]).
 pub fn client_addr(s: &AppState, headers: &HeaderMap, connect: Option<SocketAddr>) -> String {
     if s.config.trust_proxy
-        && let Some(ip) = headers
-            .get("x-forwarded-for")
-            .and_then(|v| v.to_str().ok())
-            .and_then(|v| v.rsplit(',').next())
-            .map(str::trim)
-            .filter(|ip| ip.parse::<std::net::IpAddr>().is_ok())
+        && let Some(ip) = forwarded_for(headers)
     {
-        return rate_limit_addr(ip.parse().expect("checked above"));
+        return rate_limit_addr(ip);
     }
     connect.map_or_else(|| "unknown".to_owned(), |a| rate_limit_addr(a.ip()))
+}
+
+/// The right-most address of every `X-Forwarded-For` line taken together.
+fn forwarded_for(headers: &HeaderMap) -> Option<std::net::IpAddr> {
+    let last_line = headers
+        .get_all("x-forwarded-for")
+        .iter()
+        .filter_map(|v| v.to_str().ok())
+        .rfind(|v| !v.trim().is_empty())?;
+    last_line.rsplit(',').next()?.trim().parse().ok()
 }
 
 /// The address rate limits count against. One IPv6 client usually controls
@@ -319,31 +353,114 @@ fn is_https(s: &AppState, headers: &HeaderMap) -> bool {
                 .is_some_and(|p| p.eq_ignore_ascii_case("https")))
 }
 
-pub fn session_cookie(s: &AppState, headers: &HeaderMap, token: &str) -> HeaderValue {
-    let secure = if is_https(s, headers) { "; Secure" } else { "" };
+/// The `Set-Cookie` values that give a browser its session cookie. Over
+/// https it is [`HOST_COOKIE`], and the old name is cleared with it (a
+/// session from before lu-xpb moves over); over plain http, [`COOKIE`].
+pub fn session_cookies(s: &AppState, headers: &HeaderMap, token: &str) -> Vec<HeaderValue> {
     let max_age = BROWSER_IDLE.as_secs();
-    HeaderValue::from_str(&format!(
-        "{COOKIE}={token}; Path=/; HttpOnly; SameSite=Strict; Max-Age={max_age}{secure}"
-    ))
-    .expect("the token is URL-safe")
+    if is_https(s, headers) {
+        vec![
+            HeaderValue::from_str(&format!(
+                "{HOST_COOKIE}={token}; Path=/; HttpOnly; SameSite=Strict; Max-Age={max_age}; Secure"
+            ))
+            .expect("the token is URL-safe"),
+            clear(COOKIE, true),
+        ]
+    } else {
+        vec![
+            HeaderValue::from_str(&format!(
+                "{COOKIE}={token}; Path=/; HttpOnly; SameSite=Strict; Max-Age={max_age}"
+            ))
+            .expect("the token is URL-safe"),
+        ]
+    }
 }
 
-pub fn clear_cookie(s: &AppState, headers: &HeaderMap) -> HeaderValue {
-    let secure = if is_https(s, headers) { "; Secure" } else { "" };
+/// The `Set-Cookie` values that end the browser's session cookie, under
+/// either name.
+pub fn clear_cookies(s: &AppState, headers: &HeaderMap) -> Vec<HeaderValue> {
+    if is_https(s, headers) {
+        vec![clear(HOST_COOKIE, true), clear(COOKIE, true)]
+    } else {
+        vec![clear(COOKIE, false)]
+    }
+}
+
+fn clear(name: &str, secure: bool) -> HeaderValue {
+    let secure = if secure { "; Secure" } else { "" };
     HeaderValue::from_str(&format!(
-        "{COOKIE}=; Path=/; HttpOnly; SameSite=Strict; Max-Age=0{secure}"
+        "{name}=; Path=/; HttpOnly; SameSite=Strict; Max-Age=0{secure}"
     ))
     .expect("static text")
+}
+
+/// Adds `Set-Cookie` values to an answer.
+pub fn set_cookies(resp: &mut Response, cookies: Vec<HeaderValue>) {
+    for cookie in cookies {
+        resp.headers_mut().append(header::SET_COOKIE, cookie);
+    }
+}
+
+/// How long a browser keeps its known-device key (browsers cap cookies at
+/// 400 days).
+pub const KNOWN_DEVICE_AGE: Duration = Duration::from_secs(400 * 24 * 60 * 60);
+
+/// The known-device cookie for one account. One per account, so a browser
+/// that signs in to two accounts stays known to both. It is sent to the
+/// API only (`/api/v1`): sign-in reads it, and so does a password change,
+/// which keeps this browser known. (Until 2026-12-02 it was set for
+/// `/api/v1/auth` only, which a password change never received; such
+/// cookies still work for sign-in, and the next one replaces them.)
+///
+/// It keeps its name over https: `__Host-` needs `Path=/`, which would send
+/// the key with every request, and `__Secure-` doesn't stop a sibling
+/// subdomain (also https) from adding a cookie of the same name. Such a
+/// cookie can't vouch for anyone (only keys the account knows count), and
+/// can't hide the real one either: every key sent is tried
+/// ([`device_cookie_keys`]).
+fn device_cookie_name(user_id: i64) -> String {
+    format!("lumen_device_{user_id}")
+}
+
+/// Most known-device keys tried for one sign-in.
+const MAX_DEVICE_KEYS: usize = 4;
+
+/// The known-device keys a browser sends for this account, in the order
+/// sent (at most a few: more can only be planted).
+pub fn device_cookie_keys(headers: &HeaderMap, user_id: i64) -> Vec<&str> {
+    let name = device_cookie_name(user_id);
+    let mut keys: Vec<&str> = Vec::new();
+    for v in cookie_values(headers, &name).filter(|v| !v.is_empty() && v.len() <= 128) {
+        if !keys.contains(&v) {
+            keys.push(v);
+        }
+        if keys.len() == MAX_DEVICE_KEYS {
+            break;
+        }
+    }
+    keys
+}
+
+pub fn device_cookie(s: &AppState, headers: &HeaderMap, user_id: i64, key: &str) -> HeaderValue {
+    let secure = if is_https(s, headers) { "; Secure" } else { "" };
+    let name = device_cookie_name(user_id);
+    let max_age = KNOWN_DEVICE_AGE.as_secs();
+    HeaderValue::from_str(&format!(
+        "{name}={key}; Path=/api/v1; HttpOnly; SameSite=Strict; Max-Age={max_age}{secure}"
+    ))
+    .expect("the key is URL-safe")
 }
 
 /// Resolves the request's token to its account. The bearer token wins over
 /// the cookie. Returns whether the cookie was used.
 pub async fn resolve(s: &AppState, headers: &HeaderMap) -> ApiResult<Option<Resolved>> {
-    let (token, via_cookie) = match (bearer(headers), cookie(headers)) {
-        (Some(t), _) => (t, false),
-        (None, Some(t)) => (t, true),
+    let (token, via_cookie, old_name) = match (bearer(headers), cookie(headers)) {
+        (Some(t), _) => (t, false, false),
+        (None, Some((t, old_name))) => (t, true, old_name),
         (None, None) => return Ok(None),
     };
+    // Over https, a session cookie under the old name moves to the new one.
+    let rename = old_name && is_https(s, headers);
     Ok(s.store
         .session_user(&token_hash(token))
         .await?
@@ -354,7 +471,7 @@ pub async fn resolve(s: &AppState, headers: &HeaderMap) -> ApiResult<Option<Reso
                 session_id: auth.session.id,
                 hidden_unlocked: auth.hidden_unlocked,
             },
-            renew_cookie: (via_cookie && auth.renewed).then(|| token.to_owned()),
+            renew_cookie: (via_cookie && (auth.renewed || rename)).then(|| token.to_owned()),
             user: auth.user,
             via_cookie,
         }))
@@ -366,8 +483,9 @@ pub struct Resolved {
     pub user: User,
     /// Authenticated by the session cookie (not a bearer token).
     pub via_cookie: bool,
-    /// Set when this request extended a browser session: the cookie's token,
-    /// to send again with a fresh `Max-Age`.
+    /// Set when this request extended a browser session, or its cookie
+    /// should move to [`HOST_COOKIE`]: the cookie's token, to send again
+    /// with a fresh `Max-Age`.
     pub renew_cookie: Option<String>,
 }
 
@@ -415,18 +533,19 @@ pub async fn require_auth(State(s): State<AppState>, mut req: Request, next: Nex
             let renewal = found
                 .renew_cookie
                 .as_deref()
-                .map(|token| session_cookie(&s, req.headers(), token));
+                .map(|token| session_cookies(&s, req.headers(), token));
             let unlocked = found.current.hidden_unlocked;
             req.extensions_mut().insert(found.current);
             let mut resp = next.run(req).await;
             if unlocked {
-                resp.headers_mut()
-                    .insert(HIDDEN_HEADER, HeaderValue::from_static("unlocked"));
+                let headers = resp.headers_mut();
+                headers.insert(HIDDEN_HEADER, HeaderValue::from_static("unlocked"));
+                headers.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
             }
-            if let Some(cookie) = renewal
+            if let Some(cookies) = renewal
                 && !resp.headers().contains_key(header::SET_COOKIE)
             {
-                resp.headers_mut().insert(header::SET_COOKIE, cookie);
+                set_cookies(&mut resp, cookies);
             }
             resp
         }
@@ -483,6 +602,29 @@ mod tests {
     }
 
     #[test]
+    fn host_prefixed_session_cookie_wins() {
+        let h = headers(&[("cookie", "lumen_session=planted; __Host-lumen_session=mine")]);
+        assert_eq!(cookie(&h), Some(("mine", false)));
+        let h = headers(&[("cookie", "other=1; lumen_session=old; lumen_session=two")]);
+        assert_eq!(cookie(&h), Some(("old", true)));
+        // A name that merely ends the same isn't it.
+        let h = headers(&[("cookie", "x__Host-lumen_session=no; xlumen_session=no")]);
+        assert_eq!(cookie(&h), None);
+    }
+
+    #[test]
+    fn every_device_key_sent_is_a_candidate() {
+        let h = headers(&[(
+            "cookie",
+            "lumen_device_7=a; lumen_device_7=; lumen_device_7=b; lumen_device_7=a; \
+             lumen_device_8=c; lumen_device_7=d; lumen_device_7=e; lumen_device_7=f",
+        )]);
+        assert_eq!(device_cookie_keys(&h, 7), ["a", "b", "d", "e"]);
+        assert_eq!(device_cookie_keys(&h, 8), ["c"]);
+        assert!(device_cookie_keys(&h, 9).is_empty());
+    }
+
+    #[test]
     fn public_paths_are_exact() {
         for open in ["/api/v1/meta", "/api/v1/health", "/api/v1/auth/login"] {
             assert!(is_public(open), "{open}");
@@ -523,12 +665,34 @@ mod tests {
     }
 
     #[test]
-    fn email_and_password_rules() {
-        assert_eq!(check_email(" Me@Example.com ").unwrap(), "Me@Example.com");
+    fn forwarded_for_reads_the_last_line() {
+        let mut h = HeaderMap::new();
+        assert_eq!(forwarded_for(&h), None);
+        // The client's own line first, the proxy's own line last.
+        h.append("x-forwarded-for", "6.6.6.6".parse().unwrap());
+        h.append("x-forwarded-for", "1.1.1.1, 203.0.113.9".parse().unwrap());
+        assert_eq!(forwarded_for(&h), Some("203.0.113.9".parse().unwrap()));
+        let mut h = HeaderMap::new();
+        h.append("x-forwarded-for", "not an address".parse().unwrap());
+        assert_eq!(forwarded_for(&h), None);
+    }
+
+    #[test]
+    fn username_and_password_rules() {
+        assert_eq!(check_username(" Me.Name_1-x ").unwrap(), "Me.Name_1-x");
+        assert_eq!(check_username("abc").unwrap(), "abc");
+        assert!(check_username(&"a".repeat(32)).is_ok());
         for bad in [
-            "", "me", "me@", "@x.io", "me@x", "me@.x", "a b@x.io", "a@b@x.io",
+            "",
+            "ab",
+            "a b c",
+            "me@example.com",
+            "名前です",
+            "tab\tname",
+            "semi;colon",
+            &"a".repeat(33),
         ] {
-            assert!(check_email(bad).is_err(), "{bad}");
+            assert!(check_username(bad).is_err(), "{bad}");
         }
         assert!(check_password("short").is_err());
         assert!(check_password("long enough pw").is_ok());

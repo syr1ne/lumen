@@ -155,17 +155,15 @@ pub fn validate(cfg: &ScrapeConfig) -> Result<(), ScrapeError> {
 }
 
 /// The page as text: the configured encoding, else the `Content-Type`
-/// charset, else a `<meta charset>` near the top, else UTF-8.
-fn decode(body: &[u8], content_type: Option<&str>, label: &str) -> String {
-    let from_label = |l: &str| encoding_rs::Encoding::for_label(l.trim().as_bytes());
+/// charset, else a `<meta charset>` near the top, else UTF-8 (a byte order
+/// mark wins over all of them). A `<meta>` that could be read as ASCII
+/// can't be right about UTF-16: such a page is read as UTF-8, as browsers
+/// do. Also used for full-text pages.
+pub(crate) fn decode(body: &[u8], content_type: Option<&str>, label: &str) -> String {
     let declared = (!label.trim().is_empty())
         .then(|| from_label(label))
         .flatten()
-        .or_else(|| {
-            content_type
-                .and_then(|ct| ct.split("charset=").nth(1))
-                .and_then(|c| from_label(c.split(';').next().unwrap_or(c).trim_matches('"')))
-        })
+        .or_else(|| header_charset(content_type))
         .or_else(|| {
             let head = String::from_utf8_lossy(&body[..body.len().min(4096)]).to_ascii_lowercase();
             let i = head.find("charset=")?;
@@ -173,10 +171,35 @@ fn decode(body: &[u8], content_type: Option<&str>, label: &str) -> String {
             let end = rest
                 .find(|c: char| !(c.is_ascii_alphanumeric() || c == '-' || c == '_'))
                 .unwrap_or(rest.len());
-            from_label(&rest[..end])
+            from_label(&rest[..end]).map(encoding_rs::Encoding::output_encoding)
         })
         .unwrap_or(encoding_rs::UTF_8);
     declared.decode(body).0.into_owned()
+}
+
+fn from_label(label: &str) -> Option<&'static encoding_rs::Encoding> {
+    encoding_rs::Encoding::for_label(label.trim().as_bytes())
+}
+
+/// The encoding a `Content-Type` header names in its `charset`.
+pub(crate) fn header_charset(content_type: Option<&str>) -> Option<&'static encoding_rs::Encoding> {
+    let ct = content_type?.to_ascii_lowercase();
+    let c = ct.split("charset=").nth(1)?;
+    from_label(c.split(';').next().unwrap_or(c).trim_matches('"'))
+}
+
+/// The address a page's relative links resolve against, as a browser
+/// resolves them: its first `<base href>` (itself relative to the page)
+/// when that is a web address, else the page's own.
+pub(crate) fn document_base(doc: &Html, page: &Url) -> Url {
+    static BASE: std::sync::LazyLock<Selector> =
+        std::sync::LazyLock::new(|| Selector::parse("base[href]").expect("valid selector"));
+    doc.select(&BASE)
+        .next()
+        .and_then(|b| b.value().attr("href"))
+        .and_then(|href| page.join(href.trim()).ok())
+        .filter(|u| matches!(u.scheme(), "http" | "https"))
+        .unwrap_or_else(|| page.clone())
 }
 
 /// The text of the first element matching `sel` inside `item` (or of
@@ -246,7 +269,9 @@ pub fn scrape(
     let body = &body[..body.len().min(MAX_PAGE_BYTES)];
     let html = decode(body, content_type, &cfg.encoding);
     let doc = Html::parse_document(&html);
-    let base = Url::parse(page_url).ok();
+    let page = Url::parse(page_url).ok();
+    // Links and pictures resolve against the page's `<base href>`.
+    let base = page.as_ref().map(|p| document_base(&doc, p));
     let page_title = Selector::parse("title")
         .ok()
         .and_then(|s| doc.select(&s).next())
@@ -325,7 +350,7 @@ pub fn scrape(
     }
     Ok(ParsedFeed {
         title: page_title,
-        site_url: base.map(|b| b.to_string()),
+        site_url: page.map(|p| p.to_string()),
         entries,
         ..Default::default()
     })
@@ -438,6 +463,39 @@ mod tests {
     }
 
     #[test]
+    fn links_resolve_against_the_pages_base() {
+        let page = r#"<html><head><base href="/blog/"></head><body>
+            <li><a href="posts/1">One</a><div class="b"><img src="img/1.png"></div></li>
+            <li><a href="/top">Two</a></li></body></html>"#;
+        let c = ScrapeConfig {
+            item: "li".into(),
+            title: "a".into(),
+            link: "a".into(),
+            content: ".b".into(),
+            ..Default::default()
+        };
+        let f = scrape(page.as_bytes(), None, "https://x.test/news/today", &c).unwrap();
+        assert_eq!(
+            f.entries[0].url.as_deref(),
+            Some("https://x.test/blog/posts/1")
+        );
+        assert_eq!(f.entries[0].media[0].url, "https://x.test/blog/img/1.png");
+        assert_eq!(f.entries[1].url.as_deref(), Some("https://x.test/top"));
+        assert_eq!(
+            f.site_url.as_deref(),
+            Some("https://x.test/news/today"),
+            "the site is still the page"
+        );
+        // A base that isn't a web address is ignored.
+        let bad = page.replace("/blog/", "javascript:alert(1)");
+        let f = scrape(bad.as_bytes(), None, "https://x.test/news/today", &c).unwrap();
+        assert_eq!(
+            f.entries[0].url.as_deref(),
+            Some("https://x.test/news/posts/1")
+        );
+    }
+
+    #[test]
     fn caps_items_and_dedupes_links() {
         let page = format!(
             "<ul>{}<li><a href='/1'>dup</a></li></ul>",
@@ -467,6 +525,10 @@ mod tests {
         )
         .unwrap();
         assert_eq!(f.entries[0].title.as_deref(), Some("日本語"));
+        // A `<meta>` saying UTF-16 on a page it was read from as ASCII.
+        let page = "<meta charset=\"utf-16\"><li class='post'><a class='t' href='/a'>Café</a></li>";
+        let f = scrape(page.as_bytes(), None, "https://x.test", &cfg()).unwrap();
+        assert_eq!(f.entries[0].title.as_deref(), Some("Café"));
         assert_eq!(parse_date("March 5, 2026"), Some(1_772_668_800_000));
         assert_eq!(parse_date("05.03.2026"), Some(1_772_668_800_000));
         assert_eq!(parse_date("soon"), None);

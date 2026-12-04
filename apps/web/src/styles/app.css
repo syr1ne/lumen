@@ -233,6 +233,8 @@ legend {
 .form-error {
   color: var(--danger);
   margin: 0;
+  /* A server's reason goes on a line of its own (errorText). */
+  white-space: pre-line;
 }
 .form-ok {
   color: var(--ok);
@@ -567,29 +569,14 @@ kbd {
   /* As specific as the medium rules above, so phones always win. */
   .reader-layout[data-layout][data-side] {
     grid-template-columns: minmax(0, 1fr);
+    /* No brand row or tab strip (ReaderLayout.tsx): the list's head is the
+       only bar on top, the tabs are along the bottom. */
     grid-template-areas:
       "banner"
-      "brand"
-      "strip"
       "main"
       "player"
       "bar";
-    grid-template-rows: auto var(--cell) var(--strip) minmax(0, 1fr) auto auto;
-  }
-  .reader-layout[data-layout][data-side][data-reading] {
-    grid-template-areas:
-      "banner"
-      "brand"
-      "main"
-      "player"
-      "bar";
-    grid-template-rows: auto var(--cell) minmax(0, 1fr) auto auto;
-  }
-  .reader-layout[data-reading] .view-strip {
-    display: none;
-  }
-  .reader-layout > .brand-cell {
-    border-inline: 0;
+    grid-template-rows: auto minmax(0, 1fr) auto auto;
   }
   .reader-layout[data-layout] .timeline,
   .reader-layout[data-layout] .reader {
@@ -650,6 +637,9 @@ kbd {
     grid-auto-flow: column;
     border-top: 1px solid var(--line);
     background: var(--sidebar);
+    /* The body already keeps clear of the home indicator: the bar's colour
+       runs on under it, its cells stay above it (not twice the gap). */
+    margin-bottom: calc(-1 * env(safe-area-inset-bottom));
     padding-bottom: env(safe-area-inset-bottom);
   }
   /* The bar mirrors with the layout: the feeds cell sits on the sidebar's side. */
@@ -672,6 +662,60 @@ kbd {
   [data-side="right"] > .bottom-bar .cell + .cell {
     border-inline-start: 0;
     border-inline-end: 1px solid var(--line);
+  }
+  /* Thumbs: the list's bar and its search row sit at the bottom, with the
+     buttons in the corner of the hand the layout is set
+     for (the sidebar's side): Feeds in the corner, then More, then Search.
+     The left side mirrors it. */
+  .timeline > .phone-head {
+    order: 3;
+    border-bottom: 0;
+    border-top: 1px solid var(--line);
+    background: var(--sidebar);
+  }
+  .timeline > .search-box {
+    order: 2;
+    border-bottom: 0;
+    border-top: 1px solid var(--line);
+  }
+  .timeline > .search-box input {
+    align-self: stretch;
+    font-size: 16px; /* 16px or more: iOS doesn't zoom in on focus */
+  }
+  .timeline > .search-box .icon-button {
+    width: 48px;
+    height: 48px;
+  }
+  [data-side="left"] .timeline > .search-box {
+    flex-direction: row-reverse;
+    padding-inline: 0 12px;
+  }
+  [data-side="left"] .phone-head {
+    flex-direction: row-reverse;
+  }
+  /* The drawer's tools join its foot at the bottom, in thumb reach. */
+  .reader-layout > .sidebar > .sidebar-tools {
+    order: 2;
+    border-bottom: 0;
+    border-top: 1px solid var(--line);
+  }
+  .reader-layout > .sidebar > .sidebar-foot {
+    order: 3;
+  }
+  .reader-layout > .sidebar > .sidebar-tools {
+    grid-template-columns: none;
+    grid-auto-columns: 1fr;
+    grid-auto-flow: column;
+  }
+  .reader-layout > .sidebar .sidebar-section > .section-tools {
+    display: none;
+  }
+  [data-side="left"] .phone-head > .pane-title {
+    text-align: end;
+  }
+  .phone-head > .icon-button {
+    width: 48px;
+    min-height: 48px;
   }
 }
 
@@ -810,6 +854,30 @@ kbd {
   background: none;
   color: var(--faint);
   cursor: pointer;
+}
+/* Touch: rows, folder toggles and row buttons big enough for a thumb, and
+   no keyboard-shortcuts sheet (no keyboard). */
+@media (pointer: coarse) {
+  .nav-item {
+    min-height: 44px;
+  }
+  /* Prefixed: these beat the rules for each kind further on. */
+  .sidebar .twisty,
+  .sidebar .category-head > .twisty {
+    width: 28px;
+    height: 44px;
+  }
+  .sidebar .group-link {
+    min-height: 44px;
+  }
+  .sidebar .row-action,
+  .sidebar .icon-button.small {
+    width: 44px;
+    height: 44px;
+  }
+  .sidebar-foot .help-cell {
+    display: none;
+  }
 }
 .twisty .icon {
   transition: transform var(--fast) var(--ease);
@@ -1001,6 +1069,12 @@ kbd {
 .entry-row:not(.unread) .entry-summary {
   color: var(--faint);
 }
+/* Phones: one line of summary, so rows are shorter (measure.ts PHONE_LIST_ROW). */
+@media (max-width: 700px) {
+  .entry-summary {
+    -webkit-line-clamp: 1;
+  }
+}
 .entry-thumb {
   flex: none;
   width: 64px;
@@ -1122,6 +1196,8 @@ kbd {
 }
 .article-title {
   margin: 14px 0 16px;
+  /* A title that is one long address breaks instead of running off a phone. */
+  overflow-wrap: anywhere;
   font-family: var(--reading);
   font-size: 34px;
   font-weight: 650;
@@ -1158,6 +1234,12 @@ kbd {
 .article-body iframe {
   max-width: 100%;
   height: auto;
+}
+/* Feed tables (prepareHtml boxes them): wider than the column, they scroll
+   on their own instead of the reader or the list. */
+.table-scroll {
+  max-width: 100%;
+  overflow-x: auto;
 }
 .article-body pre {
   overflow-x: auto;
@@ -1257,6 +1339,55 @@ kbd {
 }
 .dialog-body > .row:last-child > .button + .button {
   border-inline-start: 1px solid var(--line);
+}
+/* Phones: dialogs are sheets along the bottom; their name and close button
+   are the sheet's last row, the close button in the thumb's corner (the
+   sidebar's side). Quick Look has its own phone layout (reader.css). */
+@media (max-width: 700px) {
+  .dialog:not(.quick-look)[open] {
+    display: flex;
+    flex-direction: column;
+    width: 100%;
+    max-width: none;
+    max-height: calc(88 * var(--vh));
+    margin: auto 0 0;
+    padding-bottom: env(safe-area-inset-bottom);
+    border-inline: 0;
+    border-bottom: 0;
+  }
+  .dialog:not(.quick-look) > .dialog-body {
+    flex: 1 1 auto;
+    min-height: 0;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+  }
+  .dialog:not(.quick-look) > .dialog-head {
+    order: 2;
+    border-bottom: 0;
+    border-top: 1px solid var(--line);
+  }
+  .dialog:not(.quick-look) > .dialog-head .icon-button {
+    width: 48px;
+    height: 48px;
+  }
+  :root[data-side="left"] .dialog:not(.quick-look) > .dialog-head {
+    flex-direction: row-reverse;
+  }
+  /* A confirmation's two answers share the width, the action nearest the
+     thumb (the sidebar's side). */
+  .confirm-dialog form > .row {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+  }
+  :root[data-side="left"] .confirm-dialog form > .row > .button:first-child {
+    order: 2;
+  }
+  .confirm-dialog form > .row > .button {
+    min-height: 48px;
+  }
+  :root[data-side="left"] .dialog:not(.quick-look) > .dialog-head .icon-button {
+    border-inline: 0 1px solid var(--line);
+  }
 }
 .candidates .choice {
   padding: 12px;
@@ -1394,6 +1525,9 @@ kbd {
   max-width: 720px;
   margin: 0 auto;
   display: grid;
+  /* One track that may shrink below its content's widest line (the About
+     link cells): an implicit auto track grew past a phone's width. */
+  grid-template-columns: minmax(0, 1fr);
   gap: 28px;
 }
 .settings-column > .settings-section {
@@ -1820,6 +1954,11 @@ kbd {
   max-width: 720px;
 }
 /* Toasts sit on the side away from the sidebar, above the phone's bar. */
+/* Inside an open modal dialog (components/modal.ts), out of its layout. */
+.toast-host,
+.toast-host > div {
+  display: contents;
+}
 .toasts {
   position: fixed;
   right: 16px;

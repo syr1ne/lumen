@@ -8,6 +8,7 @@ import { pushSubscription, turnOffPushHere } from "../../lib/notify";
 import { dropStateQueue } from "../../lib/offline/sync";
 import { clearCachedAccountData } from "../../lib/offline/worker";
 import { stop } from "../media/player";
+import { announceAccount } from "./account";
 
 type Navigate = (path: string, options: { replace: boolean }) => void;
 
@@ -28,6 +29,7 @@ export async function signOut(qc: QueryClient, navigate: Navigate): Promise<void
   await turnOffPushHere().catch(() => {});
   clearCachedAccountData();
   await unwrap(api.POST("/api/v1/auth/logout")).catch(() => {});
+  announceAccount(null);
   forgetHere(qc);
   navigate("/login", { replace: true });
 }
@@ -44,6 +46,7 @@ export async function leaveDeletedAccount(
 ): Promise<void> {
   stop();
   dropStateQueue(userId);
+  announceAccount(null);
   await (await pushSubscription().catch(() => undefined))?.unsubscribe().catch(() => false);
   forgetHere(qc);
   navigate("/login", { replace: true });

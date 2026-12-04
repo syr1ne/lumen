@@ -132,14 +132,16 @@ struct Shell {
     /// The tray menu's unread line (its text changes with the count).
     tray_unread: Mutex<Option<MenuItem<tauri::Wry>>>,
     always_on_top: AtomicBool,
-    /// Deep links that arrived before the page could take them.
-    pending_links: Mutex<Vec<DeepLink>>,
-    page_ready: AtomicBool,
+    /// Deep links on their way to the page (kept while it loads).
+    links: Mutex<links::Inbox>,
     update: Mutex<Option<tauri_plugin_updater::Update>>,
     announced: Mutex<updates::Announced>,
     notify_throttle: Mutex<notify::Throttle>,
     /// Pictures loading through `lumen-image:` (see `images.rs`).
     image_slots: Semaphore,
+    /// The key `lumen-image:` addresses must carry: made at launch, handed
+    /// to the bundled page only (`desktop_state`).
+    image_key: String,
 }
 
 fn shell(app: &AppHandle) -> &Shell {
@@ -487,11 +489,9 @@ fn start_events(app: &AppHandle, conn: Arc<Connection>) {
 
 fn deliver_link(app: &AppHandle, link: DeepLink) {
     show_main(app);
-    let s = shell(app);
-    if s.page_ready.load(Ordering::Relaxed) {
+    let now = shell(app).links.lock().unwrap().arrive(link);
+    if let Some(link) = now {
         let _ = app.emit_to(MAIN, "lumen://deeplink", &link);
-    } else {
-        s.pending_links.lock().unwrap().push(link);
     }
 }
 
@@ -527,12 +527,25 @@ struct DesktopState {
     version: &'static str,
     os: &'static str,
     server_url: Option<String>,
+    /// A saved server the app won't use (plain `http://` to another
+    /// computer, saved by an older version), with why: the page sends
+    /// people to the server-address screen with it.
+    refused_server: Option<RefusedServer>,
     signed_in: bool,
     close_to_tray: bool,
     start_at_login: bool,
     dock_badge: bool,
     notifications: bool,
     can_update: bool,
+    /// For the page's `lumen-image:` addresses (`images.rs`).
+    image_key: String,
+}
+
+#[derive(Serialize)]
+struct RefusedServer {
+    url: String,
+    /// `config::NEEDS_HTTPS`, or the shell's reason in English.
+    reason: String,
 }
 
 #[tauri::command]
@@ -545,16 +558,25 @@ async fn desktop_state(app: AppHandle) -> DesktopState {
         None => false,
     };
     let config = s.config.lock().unwrap().clone();
+    let (server_url, refused_server) = match config.server() {
+        Ok(server) => (server.map(String::from), None),
+        Err(reason) => (
+            None,
+            config.server_url.map(|url| RefusedServer { url, reason }),
+        ),
+    };
     DesktopState {
         version: env!("CARGO_PKG_VERSION"),
         os: std::env::consts::OS,
-        server_url: config.server_url,
+        server_url,
+        refused_server,
         signed_in,
         close_to_tray: config.close_to_tray,
         start_at_login: app.autolaunch().is_enabled().unwrap_or(false),
         dock_badge: config.dock_badge,
         notifications: config.notifications,
         can_update: updater_pubkey().is_some(),
+        image_key: s.image_key.clone(),
     }
 }
 
@@ -692,9 +714,7 @@ fn set_menu_labels(app: AppHandle, labels: HashMap<String, String>) {
 /// The page is listening: hand over deep links that arrived before it was.
 #[tauri::command]
 fn take_deep_links(app: AppHandle) -> Vec<DeepLink> {
-    let s = shell(&app);
-    s.page_ready.store(true, Ordering::Relaxed);
-    std::mem::take(&mut *s.pending_links.lock().unwrap())
+    shell(&app).links.lock().unwrap().take()
 }
 
 /// `GET /api/v1/opml`'s options, as the page sends them.
@@ -787,6 +807,50 @@ async fn save_export(app: AppHandle, request: tauri::ipc::Request<'_>) -> Result
     Ok(path.display().to_string())
 }
 
+/// "Download your data": the shell fetches the account's export itself and
+/// streams it to a new file in the Downloads folder (`files.rs`); it can be
+/// larger than any answer `api_request` passes to the page. Returns the
+/// file's path; a refusal from the server comes back with its error code.
+#[tauri::command]
+async fn export_data(
+    app: AppHandle,
+    include_hidden: Option<bool>,
+) -> Result<String, files::ExportError> {
+    let conn = shell(&app)
+        .conn
+        .read()
+        .await
+        .clone()
+        .ok_or("connect to a Lumen server first")?;
+    let saved =
+        files::save_account_export(&conn, &downloads(&app)?, include_hidden.unwrap_or(false)).await;
+    if saved.is_err() && !conn.signed_in().await {
+        stop_events(&app);
+        signed_out(&app);
+    }
+    Ok(saved?.display().to_string())
+}
+
+/// Saves a picture's original (the lightbox's Download button) to the
+/// Downloads folder and returns its path. The page hands over only the
+/// picture's address; the shell fetches it through the server's image proxy
+/// with the device token (`images.rs`), checks from its bytes that it is a
+/// raster picture, and writes it under the address's cleaned-up name, never
+/// over an existing file (`files.rs`).
+#[tauri::command]
+async fn save_image(app: AppHandle, url: String) -> Result<String, String> {
+    let url = images::picture_url(&url)?;
+    let conn = shell(&app)
+        .conn
+        .read()
+        .await
+        .clone()
+        .ok_or("connect to a Lumen server first")?;
+    let body = images::fetch_original(&conn, &url).await?;
+    let path = files::save_image(&downloads(&app)?, &url, &body)?;
+    Ok(path.display().to_string())
+}
+
 #[derive(Serialize)]
 struct UpdateInfo {
     version: String,
@@ -873,7 +937,8 @@ async fn background_updates(app: AppHandle) {
 
 /// A `lumen-image:` request: a picture through the server's image proxy,
 /// with the shell's connection and token (`images.rs`). Only the main
-/// window's page may use it.
+/// window may use it, and within it only the bundled page, which alone has
+/// the key (frames load in the same web view).
 async fn serve_image(
     app: &AppHandle,
     from_main: bool,
@@ -885,7 +950,7 @@ async fn serve_image(
         return forbidden;
     };
     let conn = s.conn.read().await.clone();
-    images::serve(&request, conn.as_deref(), &s.image_slots).await
+    images::serve(&request, &s.image_key, conn.as_deref(), &s.image_slots).await
 }
 
 // ── Window ───────────────────────────────────────────────────────────────────
@@ -893,17 +958,28 @@ async fn serve_image(
 /// The window only ever shows the bundled UI; anything else opens in the
 /// system browser.
 fn is_app_url(u: &url::Url) -> bool {
-    match u.scheme() {
-        "tauri" => u.host_str() == Some("localhost"),
-        "http" | "https" => {
-            u.host_str() == Some("tauri.localhost")
-                || (cfg!(debug_assertions)
-                    && u.host_str() == Some("localhost")
-                    && u.port() == Some(5173))
-        }
-        "about" => u.as_str() == "about:blank",
-        _ => false,
-    }
+    is_bundled_url(u, cfg!(target_os = "windows"))
+        || (cfg!(debug_assertions)
+            && u.scheme() == "http"
+            && u.host_str() == Some("localhost")
+            && u.port() == Some(5173))
+        || u.as_str() == "about:blank"
+}
+
+/// The bundled page's address exactly as Tauri serves it (`build_window`
+/// leaves `use_https_scheme` off): `http://tauri.localhost` on Windows,
+/// `tauri://localhost` on macOS and Linux; no port, no user.
+fn is_bundled_url(u: &url::Url, windows: bool) -> bool {
+    let (scheme, host) = if windows {
+        ("http", "tauri.localhost")
+    } else {
+        ("tauri", "localhost")
+    };
+    u.scheme() == scheme
+        && u.host_str() == Some(host)
+        && u.port().is_none()
+        && u.username().is_empty()
+        && u.password().is_none()
 }
 
 /// Hosts the page may frame: the CSP's `frame-src` (a test keeps the two in
@@ -950,8 +1026,8 @@ fn server_origin(server_url: Option<&str>) -> Option<String> {
 /// The server's origin now; it changes with Switch Server…
 fn current_server_origin(app: &AppHandle) -> Option<String> {
     let s = app.try_state::<Shell>()?;
-    let url = s.config.lock().unwrap().server_url.clone();
-    server_origin(url.as_deref())
+    let url = s.config.lock().unwrap().server().ok().flatten()?;
+    server_origin(Some(url.as_str()))
 }
 
 /// The bundled page's CSP with the server's origin added to `frame-src`, so
@@ -980,6 +1056,38 @@ fn is_server_embed(u: &url::Url, origin: Option<&str>) -> bool {
     matches!(u.scheme(), "http" | "https")
         && origin.is_some_and(|o| u.origin().ascii_serialization() == o)
         && u.path().starts_with("/embed/youtube/")
+}
+
+/// Does the navigation handler see the page's frames' loads as well as its
+/// own (lu-i7h, lu-0jt)? Tauri 2.12's `on_navigation` gets only the
+/// address, and wry 0.57 hands over no more on any platform:
+///
+/// - **Windows:** wry listens to WebView2's `NavigationStarting`, which is
+///   the top-level page's only (frames raise `FrameNavigationStarting`,
+///   which wry doesn't hook). Frames load what the CSP's `frame-src` allows
+///   without asking the handler, so it lets the window load the bundled
+///   page only, and an embed host can never replace it.
+/// - **macOS:** wry's `decidePolicyForNavigationAction:` runs for every
+///   frame; `WKNavigationAction.targetFrame.isMainFrame` would tell them
+///   apart, but wry drops it, and the delegate is wry's own object (taking
+///   it over would drop wry's page-load and download handling).
+/// - **Linux:** wry's `decide-policy` handler runs for every frame and stops
+///   the signal, so a handler of ours would never run; WebKitGTK's
+///   navigation actions don't say which frame they load in anyway.
+///
+/// So on macOS and Linux the handler must let the embed hosts (and the
+/// server's YouTube page) through for the frames' sake, and can't refuse
+/// them to the top-level page. What keeps them out of it there: frames are
+/// sandboxed without `allow-top-navigation` (the web client's
+/// `IFRAME_SANDBOX`), the CSP has `form-action 'none'`, and the page opens
+/// feeds' links as new windows, which go to the system browser.
+const FRAMES_REACH_NAVIGATION: bool = !cfg!(target_os = "windows");
+
+/// May the window load `u`? The bundled page, and, where the navigation
+/// handler also sees frames' loads (`frames_reach`), the embeds the page
+/// frames and the server's YouTube page.
+fn may_navigate(u: &url::Url, server_origin: Option<&str>, frames_reach: bool) -> bool {
+    is_app_url(u) || (frames_reach && (is_embed_url(u) || is_server_embed(u, server_origin)))
 }
 
 fn open_external(app: &AppHandle, u: &url::Url) {
@@ -1049,14 +1157,24 @@ fn build_window(app: &AppHandle, visible: bool) -> tauri::Result<WebviewWindow> 
             }
         })
         .on_navigation(move |u| {
-            if is_app_url(u)
-                || is_embed_url(u)
-                || is_server_embed(u, current_server_origin(&nav).as_deref())
-            {
+            if may_navigate(
+                u,
+                current_server_origin(&nav).as_deref(),
+                FRAMES_REACH_NAVIGATION,
+            ) {
                 return true;
             }
             open_external(&nav, u);
             false
+        })
+        // A new page (Reload, switching servers) listens for deep links
+        // only once it asks for the ones kept for it.
+        .on_page_load(|webview, payload| {
+            if payload.event() == tauri::webview::PageLoadEvent::Started
+                && let Some(s) = webview.try_state::<Shell>()
+            {
+                s.links.lock().unwrap().page_loading();
+            }
         })
         .on_new_window(move |u, _| {
             open_external(&popup, &u);
@@ -1111,11 +1229,17 @@ fn main() {
             let config = Config::load(&config_dir);
             let http = connection::http_client();
             let store: Arc<dyn TokenStore> = Arc::new(OsKeychain);
-            let conn = config
-                .server_url
-                .as_deref()
-                .and_then(|u| config::normalize_server_url(u).ok())
-                .map(|base| Arc::new(Connection::new(base, http.clone(), store.clone())));
+            // A saved address the app no longer accepts (plain `http://`
+            // to another computer) gets no connection: the page asks for a
+            // new one, and the token for it stays unused in the keychain.
+            let conn = match config.server() {
+                Ok(server) => server,
+                Err(reason) => {
+                    tracing::warn!(%reason, "not using the saved server");
+                    None
+                }
+            }
+            .map(|base| Arc::new(Connection::new(base, http.clone(), store.clone())));
             app.manage(Shell {
                 config_dir,
                 config: Mutex::new(config),
@@ -1129,12 +1253,12 @@ fn main() {
                 menu_labels: Mutex::new(menu::Labels::default()),
                 tray_unread: Mutex::new(None),
                 always_on_top: AtomicBool::new(false),
-                pending_links: Mutex::new(Vec::new()),
-                page_ready: AtomicBool::new(false),
+                links: Mutex::new(links::Inbox::default()),
                 update: Mutex::new(None),
                 announced: Mutex::new(updates::Announced::default()),
                 notify_throttle: Mutex::new(notify::Throttle::default()),
                 image_slots: Semaphore::new(images::MAX_IN_FLIGHT),
+                image_key: images::new_key(),
             });
             let window = build_window(&handle, !hidden)?;
             #[cfg(target_os = "macos")]
@@ -1197,6 +1321,8 @@ fn main() {
             set_notifications,
             set_menu_labels,
             save_export,
+            save_image,
+            export_data,
         ])
         .build(tauri::generate_context!())
         .expect("the Lumen desktop app starts");
@@ -1295,12 +1421,53 @@ mod tests {
     #[test]
     fn only_the_bundled_ui_loads_in_the_window() {
         let ok = |s: &str| is_app_url(&url::Url::parse(s).unwrap());
-        assert!(ok("tauri://localhost/index.html"));
-        assert!(ok("http://tauri.localhost/feed/3"));
+        let (here, elsewhere) = if cfg!(target_os = "windows") {
+            (
+                "http://tauri.localhost/feed/3",
+                "tauri://localhost/index.html",
+            )
+        } else {
+            (
+                "tauri://localhost/index.html",
+                "http://tauri.localhost/feed/3",
+            )
+        };
+        assert!(ok(here));
+        assert!(!ok(elsewhere));
+        assert!(ok("about:blank"));
         assert!(!ok("https://example.com/"));
         assert!(!ok("tauri://evil/"));
         assert!(!ok("file:///etc/passwd"));
         assert!(!ok("javascript:alert(1)"));
+    }
+
+    /// Only the platform's own form, without a port (lu-8iv).
+    #[test]
+    fn the_bundled_page_has_one_exact_address_per_platform() {
+        let bundled =
+            |s: &str, windows: bool| is_bundled_url(&url::Url::parse(s).unwrap(), windows);
+        assert!(bundled("http://tauri.localhost/", true));
+        assert!(bundled("http://tauri.localhost/settings?x=1#y", true));
+        assert!(bundled("http://tauri.localhost:80/", true));
+        assert!(bundled("tauri://localhost/", false));
+        assert!(bundled("tauri://localhost/index.html", false));
+        for (bad, windows) in [
+            ("http://tauri.localhost:8080/", true),
+            ("http://tauri.localhost:1/", true),
+            ("https://tauri.localhost/", true),
+            ("https://tauri.localhost:8443/", true),
+            ("tauri://localhost/", true),
+            ("http://user@tauri.localhost/", true),
+            ("http://evil.tauri.localhost/", true),
+            ("http://tauri.localhost/", false),
+            ("https://tauri.localhost/", false),
+            ("tauri://localhost:8080/", false),
+            ("tauri://user:pw@localhost/", false),
+            ("tauri://evil/", false),
+            ("http://localhost/", false),
+        ] {
+            assert!(!bundled(bad, windows), "{bad} (windows: {windows})");
+        }
     }
 
     #[test]
@@ -1330,6 +1497,36 @@ mod tests {
         assert!(!ok("https://www.youtube.com:8443/embed/abc"));
         assert!(!ok("https://youtube.com.evil.example/embed/abc"));
         assert!(!ok("https://evil.example/"));
+    }
+
+    /// Where the navigation handler sees only the top-level page (Windows),
+    /// an embed host or the server's page can't replace the app there; where
+    /// it sees frames too, they must pass for the frames (lu-i7h, lu-0jt).
+    #[test]
+    fn embeds_replace_the_page_nowhere_the_shell_can_tell() {
+        let origin = Some("https://reader.example.com");
+        let may = |s: &str, frames_reach: bool| {
+            may_navigate(&url::Url::parse(s).unwrap(), origin, frames_reach)
+        };
+        for embed in [
+            "https://www.youtube-nocookie.com/embed/abc",
+            "https://codepen.io/x/embed/y",
+            "https://reader.example.com/embed/youtube/aqz-KE-bpKQ",
+        ] {
+            assert!(!may(embed, false), "{embed}");
+            assert!(may(embed, true), "{embed}");
+        }
+        let app = if cfg!(target_os = "windows") {
+            "http://tauri.localhost/"
+        } else {
+            "tauri://localhost/"
+        };
+        for frames_reach in [false, true] {
+            assert!(may(app, frames_reach));
+            assert!(!may("https://evil.example/", frames_reach));
+            assert!(!may("https://reader.example.com/", frames_reach));
+        }
+        assert_eq!(FRAMES_REACH_NAVIGATION, !cfg!(target_os = "windows"));
     }
 
     /// The server's origin joins `frame-src` exactly, for its YouTube page
@@ -1471,6 +1668,8 @@ mod tests {
                 "allow-set-notifications",
                 "allow-set-menu-labels",
                 "allow-save-export",
+                "allow-save-image",
+                "allow-export-data",
             ]
         );
     }

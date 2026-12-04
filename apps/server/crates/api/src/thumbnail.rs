@@ -3,7 +3,9 @@
 //! in the disk cache ([`ImageCache`]).
 //!
 //! Widths are snapped to a few sizes ([`WIDTHS`]), so each picture has at
-//! most a handful of copies. Only JPEG, PNG and WebP are decoded, in pure
+//! most a handful of copies: the grid's, and screen-sized ones for the
+//! lightbox ([`VIEW_WIDTHS`]), which shows a copy as wide as the screen
+//! rather than a 50-megapixel original. Only JPEG, PNG and WebP are decoded, in pure
 //! Rust; anything else (GIF, AVIF, BMP, icons), animations, pictures that
 //! are already that narrow and copies that wouldn't be smaller are passed
 //! through as they are. Very large JPEGs and PNGs (photo archives publish
@@ -17,6 +19,16 @@
 //! never gets here: the proxy refuses it before anything is decoded.
 //! Identical thumbnail requests at once share one fetch and resize, and
 //! only a few originals are held in memory at once.
+//!
+//! A loader for an account ([`ImageLoader::for_account`], the proxy's) is
+//! held to that account's limits ([`ImageLimits`]): fetches from images'
+//! hosts come out of a per-minute budget, and only a few large originals
+//! download at once. The refresher's warming is the server's own work and
+//! isn't counted. Work shared by requests belongs to no account: each
+//! request pays before it starts the work (a fetch from its budget, a
+//! large-download slot), joining work under way is free, and an account
+//! that can't pay can't start any, so it never refuses another account's
+//! request for the same picture ([`ImageLoader::thumbnail`]).
 
 use std::{
     collections::HashMap,
@@ -43,17 +55,30 @@ use image::{
 use lumen_core::{FetchError, Fetcher};
 use tokio::sync::Semaphore;
 
-use crate::image_cache::{ImageCache, variant_key};
+use crate::{
+    image_cache::{ImageCache, variant_key},
+    limits::{FetchCharge, ImageLimits, Slot},
+};
 
 /// The widths thumbnails are made at, in pixels; others are rounded up to
-/// the next one (and down to the largest).
-pub const WIDTHS: [u32; 6] = [160, 320, 480, 640, 960, 1280];
+/// the next one (and down to the largest). Up to [`MAX_GRID_WIDTH`] for
+/// tiles, cards and lists; the rest ([`VIEW_WIDTHS`]) for the lightbox.
+pub const WIDTHS: [u32; 9] = [160, 320, 480, 640, 960, 1280, 1920, 2560, 3840];
+/// The widest grid copy (the web client's `THUMB_WIDTHS`).
+pub const MAX_GRID_WIDTH: u32 = 1280;
+/// The screen-sized copies the lightbox shows (the web client's
+/// `VIEW_WIDTHS`): its width times the device pixel ratio, rounded up.
+pub const VIEW_WIDTHS: [u32; 4] = [1280, 1920, 2560, 3840];
 /// The width warmed after a refresh: a 200–240 px grid tile on a 2x screen.
 pub const PREFETCH_WIDTH: u32 = 480;
 /// Most new entries per refresh whose first picture is warmed.
 pub const MAX_WARM_PER_REFRESH: usize = 20;
 /// Images larger than this aren't proxied.
 pub const MAX_IMAGE_BYTES: usize = 12 * 1024 * 1024;
+/// Largest original passed on as a download (the lightbox's Download
+/// button, `download=true`): fetched a few at a time ([`BIG_AT_ONCE`]) and
+/// never kept in the cache.
+pub const MAX_DOWNLOAD_BYTES: usize = 64 * 1024 * 1024;
 /// Originals up to this size still get a thumbnail (fetched one at a time,
 /// [`BIG_AT_ONCE`]); they are never passed on whole.
 pub const MAX_THUMB_SOURCE_BYTES: usize = 256 * 1024 * 1024;
@@ -93,13 +118,19 @@ pub enum Ready {
     Pending,
 }
 
-/// The widths made together from one original (whichever is asked for
-/// first): the low-resolution copy grid tiles show while their sharp one
-/// loads ([`LOW_WIDTH`]), and the widths tiles and cards use.
+/// The widths made together from one original (whichever grid width is
+/// asked for first): the low-resolution copy grid tiles show while their
+/// sharp one loads ([`LOW_WIDTH`]), and the widths tiles and cards use. A
+/// lightbox copy ([`VIEW_WIDTHS`] above [`MAX_GRID_WIDTH`]) is made alone:
+/// the grid has made its own by then.
 const MADE_TOGETHER: [u32; 4] = [LOW_WIDTH, 320, 480, 640];
 /// The width of the low-resolution copy grid tiles load first (the web
 /// client's `LOW_THUMB_WIDTH`).
 pub const LOW_WIDTH: u32 = 160;
+/// A lightbox copy ([`VIEW_WIDTHS`]) of an original no wider than it is
+/// still made from originals heavier than this (PNG photos run to several
+/// megabytes), when it is at most half their size.
+const REENCODE_OVER: usize = 2 * 1024 * 1024;
 /// Decompression bombs: pictures wider or taller than this, with more
 /// pixels than [`MAX_PIXELS`], or needing more memory than [`MAX_ALLOC`] to
 /// decode, are passed through instead.
@@ -244,6 +275,10 @@ pub fn resize_many(data: &[u8], widths: &[u32]) -> Vec<Resized> {
 struct Copies<'a> {
     data: &'a [u8],
     decoded: Decoded,
+    /// A lightbox copy of a heavy original no wider than it (a 9 MB PNG
+    /// photo, say): encoded again at its own width when that is much
+    /// lighter ([`REENCODE_OVER`]).
+    reencode: bool,
     /// Copies made so far, before encoding.
     made: Vec<DynamicImage>,
 }
@@ -253,9 +288,12 @@ impl<'a> Copies<'a> {
     fn new(data: &'a [u8], widths: &[u32]) -> Self {
         let narrowest = widths.iter().copied().min().unwrap_or(0);
         let widest = widths.iter().copied().max().unwrap_or(0);
+        let reencode = narrowest > MAX_GRID_WIDTH && data.len() > REENCODE_OVER;
         Self {
             data,
-            decoded: decode_for(data, narrowest, widest),
+            // Decoded even when it is no wider than the copy, to encode it again.
+            decoded: decode_for(data, if reencode { 0 } else { narrowest }, widest),
+            reencode,
             made: Vec::new(),
         }
     }
@@ -278,15 +316,23 @@ impl<'a> Copies<'a> {
             let encoded = encode(&small, icc.clone());
             self.made.push(small);
             encoded
-        } else if scaled {
+        } else if scaled || self.reencode {
             // Only scaling made it that narrow: the original is larger still.
+            // Or a heavy original for the lightbox, at its own width.
             encode(img, icc.clone())
         } else {
             // Never upscale.
             return Resized::Original;
         };
+        let lighter = |t: &Thumb| {
+            if self.reencode && img.width() <= width {
+                t.body.len() < self.data.len() / 2
+            } else {
+                t.body.len() < self.data.len()
+            }
+        };
         match copy {
-            Some(t) if scaled || t.body.len() < self.data.len() => Resized::Thumb(t),
+            Some(t) if scaled || lighter(&t) => Resized::Thumb(t),
             Some(_) => Resized::Original,
             None if scaled => Resized::TooLarge,
             None => Resized::Original,
@@ -400,21 +446,36 @@ fn rgb_icc(icc: Option<Vec<u8>>) -> Option<Vec<u8>> {
 /// A decoded picture, its EXIF orientation and its RGB ICC profile.
 type Scaled = (DynamicImage, Orientation, Option<Vec<u8>>);
 
-/// The smallest of the original's 1/8, 1/4, 1/2 scales that is still at
-/// least twice `width` on its shorter side (so any orientation is), for the
-/// filter's last step.
+/// The scale (1/`n`) a `w`×`h` JPEG is decoded at for a copy `width` wide:
+/// the smallest of 1/8, 1/4, 1/2 and 1 that is still at least twice `width`
+/// on its shorter side (so any orientation is), for the filter's last step;
+/// when that one has more than [`MAX_PIXELS`] (a lightbox copy of a very
+/// large original), the largest that doesn't. `None`: none does.
+fn jpeg_scale(w: u32, h: u32, width: u32) -> Option<u32> {
+    let short = w.min(h);
+    let fits = |n: u32| u64::from(w.div_ceil(n)) * u64::from(h.div_ceil(n)) <= MAX_PIXELS;
+    let sharp = [8, 4, 2, 1]
+        .into_iter()
+        .find(|&n| short.div_ceil(n) >= width.saturating_mul(2))
+        .unwrap_or(1);
+    [1, 2, 4, 8]
+        .into_iter()
+        .filter(|&n| n >= sharp)
+        .find(|&n| fits(n))
+}
+
+/// A JPEG too large to decode whole, decoded at a smaller scale
+/// ([`jpeg_scale`]).
 fn jpeg_scaled(data: &[u8], width: u32) -> Option<Scaled> {
     let mut decoder = jpeg_decoder::Decoder::new(Cursor::new(data));
     decoder.set_max_decoding_buffer_size(usize::try_from(MAX_ALLOC).ok()?);
     decoder.read_info().ok()?;
     let info = decoder.info()?;
     let (w, h) = (u32::from(info.width), u32::from(info.height));
-    let short = w.min(h).max(1);
-    let want = |side: u32| {
-        let side = u64::from(side) * u64::from(width.saturating_mul(2)) / u64::from(short);
-        u16::try_from(side.max(1)).unwrap_or(u16::MAX)
-    };
-    let (sw, sh) = decoder.scale(want(w), want(h)).ok()?;
+    let n = jpeg_scale(w, h, width)?;
+    // The decoder picks the smallest scale at least this large: 1/n.
+    let side = |s: u32| u16::try_from(s.div_ceil(n).max(1)).unwrap_or(u16::MAX);
+    let (sw, sh) = decoder.scale(side(w), side(h)).ok()?;
     if u64::from(sw) * u64::from(sh) > MAX_PIXELS {
         return None;
     }
@@ -453,9 +514,10 @@ fn scaled_png_fits(ow: u32, oh: u32, channels: usize) -> bool {
 }
 
 /// A PNG read a row at a time, each block of `f`×`f` pixels averaged into
-/// one, where `f` keeps the shorter side at least twice `width`. Only the
-/// smaller copy is held in memory. Interlaced PNGs aren't (their rows come
-/// in passes).
+/// one, where `f` keeps the shorter side at least twice `width` (or, for a
+/// lightbox copy of a very large original, the copy within [`MAX_PIXELS`]).
+/// Only the smaller copy is held in memory. Interlaced PNGs aren't (their
+/// rows come in passes).
 fn png_scaled(data: &[u8], width: u32) -> Option<Scaled> {
     let mut decoder = png::Decoder::new(Cursor::new(data));
     decoder.set_transformations(png::Transformations::normalize_to_color8());
@@ -472,7 +534,10 @@ fn png_scaled(data: &[u8], width: u32) -> Option<Scaled> {
         png::ColorType::Rgba => 4,
         png::ColorType::Indexed => return None,
     };
-    let f = (w.min(h) / width.saturating_mul(2).max(1)).max(1);
+    let mut f = (w.min(h) / width.saturating_mul(2).max(1)).max(1);
+    while f < w.min(h) && u64::from(w / f) * u64::from(h / f) > MAX_PIXELS {
+        f += 1;
+    }
     let (ow, oh) = (w / f, h / f);
     if u64::from(ow) * u64::from(oh) > MAX_PIXELS || !scaled_png_fits(ow, oh, channels) {
         return None;
@@ -581,6 +646,12 @@ pub enum LoadError {
     NotAnImage,
     /// Too large to make a thumbnail of, and to pass on.
     TooLarge,
+    /// The account's budget of fetches ([`crate::limits::IMAGE_FETCHES`])
+    /// is spent: try again after this long.
+    Limited(Duration),
+    /// The account is downloading as many large originals as it may
+    /// ([`crate::limits::BIG_IMAGES_PER_ACCOUNT`]): try again shortly.
+    Busy,
 }
 
 type Loaded = Result<(String, Bytes), LoadError>;
@@ -618,6 +689,11 @@ impl Flights {
         }
     }
 
+    /// The work under way under `key`, if any, to join ([`Self::wait`]).
+    fn under_way(&self, key: &str) -> Option<Shared<Work>> {
+        self.lock().get(key).and_then(WeakShared::upgrade)
+    }
+
     /// The result of the work under `key`: joins the one under way, or
     /// starts `start`'s.
     async fn run(&self, key: String, start: impl FnOnce() -> Work) -> Loaded {
@@ -634,12 +710,45 @@ impl Flights {
                 }
             }
         };
+        self.wait(key, flight).await
+    }
+
+    /// The result of `flight`, the work under `key`.
+    async fn wait(&self, key: String, flight: Shared<Work>) -> Loaded {
         let mut waiter = Waiter {
             flights: self,
             key,
             flight: Some(flight),
         };
         waiter.flight.as_mut().expect("set above").await
+    }
+}
+
+/// Which download of the original a copy is made from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Source {
+    /// The kept original, or a download of up to [`MAX_IMAGE_BYTES`].
+    Usual,
+    /// A download of up to [`MAX_THUMB_SOURCE_BYTES`], for an original
+    /// found to be larger: a few at a time.
+    Large,
+}
+
+impl Source {
+    /// The key of the work making the copy under `key` from this source.
+    fn copy_key(self, key: &str) -> String {
+        match self {
+            Self::Usual => key.to_owned(),
+            Self::Large => format!("large\n{key}"),
+        }
+    }
+
+    /// The key of the work downloading `url`'s original this way.
+    fn original_key(self, url: &str) -> String {
+        match self {
+            Self::Usual => format!("original\n{url}"),
+            Self::Large => format!("large original\n{url}"),
+        }
     }
 }
 
@@ -716,6 +825,11 @@ pub struct ImageLoader {
     big_downloads: Arc<Mutex<std::collections::HashSet<String>>>,
     /// Thumbnails being made.
     flights: Arc<Flights>,
+    /// Per-account limits, shared by every clone.
+    limits: Arc<ImageLimits>,
+    /// The account the loads are for ([`Self::for_account`]); none for the
+    /// server's own work (warming).
+    account: Option<i64>,
 }
 
 impl ImageLoader {
@@ -732,14 +846,64 @@ impl ImageLoader {
             detached: Arc::default(),
             big_downloads: Arc::default(),
             flights: Arc::default(),
+            limits: Arc::default(),
+            account: None,
         }
+    }
+
+    /// This loader for `account`'s requests: held to its limits.
+    #[must_use]
+    pub fn for_account(&self, account: i64) -> Self {
+        Self {
+            account: Some(account),
+            ..self.clone()
+        }
+    }
+
+    /// Counts a fetch from an image's host against the account's budget.
+    fn charge(&self) -> Result<(), LoadError> {
+        match self.account {
+            Some(id) => self.limits.take_fetch(id).map_err(LoadError::Limited),
+            None => Ok(()),
+        }
+    }
+
+    /// A large original download for the account, unless it has as many
+    /// under way as it may ([`LoadError::Busy`]).
+    fn begin_big(&self) -> Result<Option<Slot>, LoadError> {
+        match self.account {
+            Some(id) => self.limits.begin_big(id).map(Some).ok_or(LoadError::Busy),
+            None => Ok(None),
+        }
+    }
+
+    /// This loader for work shared by requests: it belongs to no account,
+    /// so no account's limits refuse it (each request has paid for its
+    /// share before: [`Self::copy`]).
+    fn for_work(&self) -> Self {
+        Self {
+            account: None,
+            ..self.clone()
+        }
+    }
+
+    /// Refuses an address the guard refuses now, before anything is served
+    /// from the cache: a picture kept while the guard allowed its host (a
+    /// LAN host on a one-account server) isn't served once it doesn't.
+    /// Fetches check the guard themselves.
+    async fn check_guard(&self, url: &str) -> Result<(), LoadError> {
+        let refused = |e: String| LoadError::Fetch(FetchError::Request(e));
+        let parsed = url::Url::parse(url).map_err(|e| refused(e.to_string()))?;
+        self.fetcher.check_kept(&parsed).await.map_err(refused)
     }
 
     /// The image as its host serves it: its content type and bytes.
     pub async fn original(&self, url: &str) -> Result<(String, Bytes), LoadError> {
+        self.check_guard(url).await?;
         if let Some(hit) = self.cache.get(url).await {
             return Ok(hit);
         }
+        self.charge()?;
         let (content_type, body) = {
             let _original = self.originals.acquire().await;
             self.fetch(url, MAX_IMAGE_BYTES, FETCH_TIMEOUT).await?
@@ -748,20 +912,164 @@ impl ImageLoader {
         Ok((content_type, body))
     }
 
+    /// The original for the lightbox's Download button: as
+    /// [`Self::original`], and up to [`MAX_DOWNLOAD_BYTES`] for larger ones
+    /// (a few at a time, not cached).
+    pub async fn download(&self, url: &str) -> Result<(String, Bytes), LoadError> {
+        match self.original(url).await {
+            Err(LoadError::Fetch(FetchError::TooLarge { .. })) => {
+                let _mine = self.begin_big().inspect_err(|_| {
+                    // Finding out it is large is free then, so asking
+                    // again while the others download costs nothing.
+                    if let Some(id) = self.account {
+                        self.limits.give_back_fetch(id);
+                    }
+                })?;
+                let _big = self.big.acquire().await;
+                self.fetch(url, MAX_DOWNLOAD_BYTES, BIG_FETCH_TIMEOUT).await
+            }
+            other => other,
+        }
+    }
+
     /// The image at most `width` pixels wide (snapped to [`WIDTHS`]), or
     /// the original when it isn't resized.
-    /// Identical requests at once share one load.
+    /// Identical requests at once share one load; each pays its own way
+    /// into it ([`Self::copy`]).
     pub async fn thumbnail(&self, url: &str, width: u32) -> Result<(String, Bytes), LoadError> {
+        // Before joining a copy under way too: it may be one from the cache.
+        self.check_guard(url).await?;
         let width = snap_width(width);
         let key = variant_key(url, width);
-        let me = self.clone();
+        // A large original already downloading: no need to find out again.
+        let large = Source::Large;
+        let first = if self.flights.under_way(&large.copy_key(&key)).is_some()
+            || self.flights.under_way(&large.original_key(url)).is_some()
+        {
+            large
+        } else {
+            Source::Usual
+        };
+        let (made, paid) = self.copy(url, width, &key, first, None).await;
+        match made {
+            Err(LoadError::Fetch(FetchError::TooLarge { .. })) if first == Source::Usual => {
+                self.copy(url, width, &key, large, paid).await.0
+            }
+            made => made,
+        }
+    }
+
+    /// The copy under `key`, made from `source`: joins the work making it,
+    /// or starts it. That work is shared and belongs to no account, so it
+    /// never answers one account's refusal to another; what it costs is
+    /// settled here first, for this request's account:
+    /// - Joining work under way (another request's, or a copy being made
+    ///   together with one) is free, whatever is left of the budget: it
+    ///   fetches nothing more from the host.
+    /// - Starting it counts a fetch first ([`FetchCharge`]), given back if
+    ///   the work needs nothing from the host after all (the copy was kept
+    ///   meanwhile, it joined an original already downloading). An account
+    ///   whose budget is spent may start only work that needs nothing from
+    ///   the host ([`Self::costs_nothing`]): otherwise [`LoadError::Limited`].
+    /// - Starting a large download also takes one of the account's slots
+    ///   ([`LoadError::Busy`] when all are in use; the fetch that found the
+    ///   original large is given back then), and counts no second fetch
+    ///   for a request that paid for finding out (`paid`).
+    ///
+    /// Returns what this request paid for, if anything.
+    async fn copy(
+        &self,
+        url: &str,
+        width: u32,
+        key: &str,
+        source: Source,
+        paid: Option<Arc<FetchCharge>>,
+    ) -> (Loaded, Option<Arc<FetchCharge>>) {
+        let copy_key = source.copy_key(key);
+        if let Some(flight) = self.flights.under_way(&copy_key) {
+            return (self.flights.wait(copy_key, flight).await, paid);
+        }
+        let charge = match self.charge_to_start(url, width, source, paid).await {
+            Ok(charge) => charge,
+            Err(e) => return (Err(e), None),
+        };
+        let downloading = || {
+            self.flights
+                .under_way(&Source::Large.original_key(url))
+                .is_some()
+        };
+        let slot = match source {
+            Source::Large if !downloading() => match self.begin_big() {
+                Ok(slot) => slot,
+                Err(e) => {
+                    charge.refund();
+                    return (Err(e), None);
+                }
+            },
+            _ => None,
+        };
+        let work = self.for_work();
+        let spent = charge.clone();
         let url = url.to_owned();
-        let work_key = key.clone();
-        self.flights
-            .run(key, move || {
-                async move { me.make_thumbnail(&url, width, &work_key).await }.boxed()
+        let work_key = key.to_owned();
+        // Should another request have started the same work meanwhile,
+        // this one joins it: the charge is given back, the slot let go.
+        let made = self
+            .flights
+            .run(copy_key, move || {
+                async move {
+                    let _slot = slot;
+                    work.make_thumbnail(&url, width, &work_key, source, &spent)
+                        .await
+                }
+                .boxed()
             })
-            .await
+            .await;
+        (made, Some(charge))
+    }
+
+    /// What starting the work making a copy costs this request
+    /// ([`Self::copy`]).
+    async fn charge_to_start(
+        &self,
+        url: &str,
+        width: u32,
+        source: Source,
+        paid: Option<Arc<FetchCharge>>,
+    ) -> Result<Arc<FetchCharge>, LoadError> {
+        // Finding out the original is large and downloading it is one
+        // picture.
+        if let Some(paid) = paid.filter(|p| source == Source::Large && p.is_spent()) {
+            return Ok(paid);
+        }
+        let Some(id) = self.account else {
+            return Ok(Arc::new(FetchCharge::free()));
+        };
+        match self.limits.charge_fetch(id) {
+            Ok(charge) => Ok(Arc::new(charge)),
+            Err(_) if self.costs_nothing(url, width, source).await => {
+                Ok(Arc::new(FetchCharge::free()))
+            }
+            Err(wait) => Err(LoadError::Limited(wait)),
+        }
+    }
+
+    /// Whether the copy `width` wide can be made from `source` without
+    /// anything from the host: the original is downloading already, or
+    /// that copy, a wider one or (usually) the original is kept. Asked only
+    /// for an account whose budget is spent (it reads the cache). Should
+    /// what was kept go in between, the work fetches it uncounted: rare,
+    /// and never more than once per kept picture.
+    async fn costs_nothing(&self, url: &str, width: u32, source: Source) -> bool {
+        if self.flights.under_way(&source.original_key(url)).is_some() {
+            return true;
+        }
+        for w in WIDTHS.iter().copied().filter(|&w| w >= width) {
+            if self.cache.get(&variant_key(url, w)).await.is_some() {
+                return true;
+            }
+        }
+        source == Source::Usual && self.cache.get(url).await.is_some()
     }
 
     /// [`Self::thumbnail`], except that one whose original is a large
@@ -787,6 +1095,13 @@ impl ImageLoader {
         let mut step = wait;
         loop {
             match tokio::time::timeout(step, &mut job).await {
+                // The account's other large originals are still downloading:
+                // answered as one being made, as late as one would be, so
+                // clients ask again at the usual pace.
+                Ok(Ok(Err(LoadError::Busy))) => {
+                    tokio::time::sleep_until(started + wait).await;
+                    return Ready::Pending;
+                }
                 // The work panicked: asking again starts it over.
                 Ok(joined) => return joined.map_or(Ready::Pending, Ready::Done),
                 Err(_) if started.elapsed() < wait || !big() => step = Duration::from_millis(100),
@@ -811,7 +1126,16 @@ impl ImageLoader {
     /// sharp ones they switch to) are made from the same decode afterwards
     /// and kept too. Requests for those meanwhile wait for them rather than
     /// fetch the original again.
-    async fn make_thumbnail(&self, url: &str, width: u32, key: &str) -> Loaded {
+    /// What a download from the host costs is `charge`'s: spent if this
+    /// work downloads the original (not if it joins a download under way).
+    async fn make_thumbnail(
+        &self,
+        url: &str,
+        width: u32,
+        key: &str,
+        source: Source,
+        charge: &Arc<FetchCharge>,
+    ) -> Loaded {
         if let Some(hit) = self.cache.get(key).await {
             return Ok(hit);
         }
@@ -827,17 +1151,18 @@ impl ImageLoader {
         // One download of the original for every width asked for at once
         // (a tile's copy and the refresher's warming, say).
         let me = self.clone();
-        let source = url.to_owned();
+        let source_url = url.to_owned();
+        let charge = charge.clone();
         let original = self
             .flights
-            .run(format!("original\n{url}"), move || {
-                async move { me.original_for_copies(&source).await }.boxed()
+            .run(source.original_key(url), move || {
+                async move { me.original_for_copies(&source_url, source, &charge).await }.boxed()
             })
             .await?;
         let others: Vec<u32> = MADE_TOGETHER
             .iter()
             .copied()
-            .filter(|&w| w != width && self.cache.is_enabled())
+            .filter(|&w| w != width && width <= MAX_GRID_WIDTH && self.cache.is_enabled())
             .collect();
         let (first, rest) = self
             .make_copies(original.1.clone(), width, others.clone())
@@ -856,20 +1181,25 @@ impl ImageLoader {
 
     /// The original, for copies: from the cache when it is there (one
     /// fetched for copies isn't kept: the copies are what is asked for
-    /// again); larger than [`MAX_IMAGE_BYTES`], a few at a time.
-    async fn original_for_copies(&self, url: &str) -> Loaded {
-        let fetched = match self.cache.get(url).await {
-            Some(hit) => Ok(hit),
-            None => self.fetch(url, MAX_IMAGE_BYTES, FETCH_TIMEOUT).await,
-        };
-        match fetched {
-            Err(LoadError::Fetch(FetchError::TooLarge { .. })) => {
+    /// again), else downloaded (spending `charge`). One larger than
+    /// [`MAX_IMAGE_BYTES`] is [`FetchError::TooLarge`] from
+    /// [`Source::Usual`], and comes from [`Source::Large`], a few at a time.
+    async fn original_for_copies(&self, url: &str, source: Source, charge: &FetchCharge) -> Loaded {
+        match source {
+            Source::Usual => {
+                if let Some(hit) = self.cache.get(url).await {
+                    return Ok(hit);
+                }
+                charge.spend();
+                self.fetch(url, MAX_IMAGE_BYTES, FETCH_TIMEOUT).await
+            }
+            Source::Large => {
+                charge.spend();
                 let _downloading = BigDownload::start(&self.big_downloads, url);
                 let _big = self.big.acquire().await;
                 self.fetch(url, MAX_THUMB_SOURCE_BYTES, BIG_FETCH_TIMEOUT)
                     .await
             }
-            other => other,
         }
     }
 
@@ -885,10 +1215,16 @@ impl ImageLoader {
             let Some((_, body)) = self.cache.get(&variant_key(url, wider)).await else {
                 continue;
             };
-            // A small picture: decoded at once, not queued behind originals.
-            let first = tokio::task::spawn_blocking(move || resize(&body, width))
-                .await
-                .unwrap_or(Resized::Original);
+            // Not queued behind originals, but within the resize limit like
+            // any decode: the "copy" kept may be the original itself (one no
+            // wider than `wider` is kept as it is), up to MAX_IMAGE_BYTES.
+            let permit = self.cpu.clone().acquire_owned().await.ok()?;
+            let first = tokio::task::spawn_blocking(move || {
+                let _permit = permit;
+                resize(&body, width)
+            })
+            .await
+            .unwrap_or(Resized::Original);
             let Resized::Thumb(t) = first else {
                 return None;
             };
@@ -943,7 +1279,9 @@ impl ImageLoader {
         let mut works = Vec::new();
         for (i, w) in widths.into_iter().enumerate() {
             let key = variant_key(url, w);
-            let me = self.clone();
+            // Work no one asked for yet: nothing to pay for (the loader
+            // making copies belongs to no account).
+            let me = self.for_work();
             let rest = rest.clone();
             let url = url.to_owned();
             let work_key = key.clone();
@@ -954,7 +1292,11 @@ impl ImageLoader {
                         me.cache.put(&work_key, &made.0, &made.1).await;
                         Ok(made)
                     }
-                    _ => me.make_thumbnail(&url, w, &work_key).await,
+                    _ => {
+                        let free = Arc::new(FetchCharge::free());
+                        me.make_thumbnail(&url, w, &work_key, Source::Usual, &free)
+                            .await
+                    }
                 }
             }
             .boxed();
@@ -973,11 +1315,15 @@ impl ImageLoader {
         max_bytes: usize,
         timeout: Duration,
     ) -> Result<(String, Bytes), LoadError> {
+        // Refused on its declared type before its body is read.
         let img = self
             .fetcher
-            .get(url, max_bytes, Some(timeout))
+            .get_of_type(url, max_bytes, Some(timeout), allowed_image_type)
             .await
-            .map_err(LoadError::Fetch)?;
+            .map_err(|e| match e {
+                FetchError::UnwantedType { .. } => LoadError::NotAnImage,
+                e => LoadError::Fetch(e),
+            })?;
         let content_type = img
             .content_type
             .as_deref()
@@ -1070,8 +1416,67 @@ mod tests {
         assert_eq!(snap_width(480), 480);
         assert_eq!(snap_width(700), 960);
         assert_eq!(snap_width(1280), 1280);
-        assert_eq!(snap_width(5000), 1280);
-        assert_eq!(snap_width(u32::MAX), 1280);
+        // The lightbox's screen-sized copies.
+        assert_eq!(snap_width(1281), 1920);
+        assert_eq!(snap_width(2800), 3840);
+        assert_eq!(snap_width(5000), 3840);
+        assert_eq!(snap_width(u32::MAX), 3840);
+        for w in VIEW_WIDTHS {
+            assert_eq!(snap_width(w), w);
+        }
+        assert!(WIDTHS.contains(&MAX_GRID_WIDTH));
+        assert!(MADE_TOGETHER.iter().all(|&w| w <= MAX_GRID_WIDTH));
+    }
+
+    #[test]
+    fn large_jpegs_decode_at_a_scale_that_fits() {
+        // Grid widths: the smallest scale still twice as wide, as before.
+        assert_eq!(jpeg_scale(8_000, 6_000, 480), Some(4));
+        assert_eq!(jpeg_scale(8_192, 5_464, 1_280), Some(2));
+        // A lightbox copy of a 45-megapixel photo: full scale would be over
+        // the pixel limit, so the largest scale within it.
+        assert_eq!(jpeg_scale(8_192, 5_464, 2_560), Some(2));
+        assert_eq!(jpeg_scale(8_192, 5_464, 3_840), Some(2));
+        assert_eq!(jpeg_scale(20_000, 10_000, 3_840), Some(4));
+        // Nothing fits.
+        assert_eq!(jpeg_scale(65_535, 65_535, 3_840), None);
+    }
+
+    #[test]
+    fn large_pictures_get_a_screen_sized_copy() {
+        // Over the pixel limit, so scaled while decoding: still a copy as
+        // wide as the lightbox asks (before, the 2x scale overflowed it).
+        let t = resize(&grey(9_000, 5_000), 3_840).thumb().expect("scaled");
+        assert_eq!(image::load_from_memory(&t.body).unwrap().width(), 3_840);
+        let t = resize(&photo(8_200, 5_000), 2_560).thumb().expect("scaled");
+        let img = image::load_from_memory(&t.body).unwrap();
+        assert_eq!(img.width(), 2_560);
+        assert_eq!(t.content_type, "image/jpeg");
+        // A picture narrower than the copy asked for comes as it is.
+        assert!(matches!(
+            resize(&photo(1_600, 1_200), 1_920),
+            Resized::Original
+        ));
+        // Unless it is a heavy one (a PNG photo): then a JPEG at its own
+        // width, when that is much lighter.
+        let noisy = DynamicImage::ImageRgb8(RgbImage::from_fn(1_200, 1_400, |x, y| {
+            let n = (x.wrapping_mul(7919) ^ y.wrapping_mul(104_729)) % 251;
+            Rgb([u8::try_from(n).unwrap(), u8::try_from(x % 256).unwrap(), 90])
+        }));
+        let heavy = png(&noisy);
+        assert!(heavy.len() > REENCODE_OVER, "{}", heavy.len());
+        let t = resize(&heavy, 1_920).thumb().expect("encoded again");
+        assert_eq!(t.content_type, "image/jpeg");
+        assert!(t.body.len() < heavy.len() / 2);
+        assert_eq!(
+            image::load_from_memory(&t.body).unwrap().dimensions(),
+            (1_200, 1_400)
+        );
+        // Grid widths never do that.
+        assert!(matches!(resize(&heavy, 1_280), Resized::Original));
+        // Nor light originals.
+        let small = png(&DynamicImage::ImageRgb8(RgbImage::new(900, 600)));
+        assert!(matches!(resize(&small, 1_920), Resized::Original));
     }
 
     #[test]
@@ -1296,6 +1701,98 @@ mod tests {
         ));
     }
 
+    /// Something other than an image is refused on its declared type,
+    /// before its body is read: a large one isn't fetched again for a
+    /// thumbnail (up to 256 MB) only to be refused then.
+    #[tokio::test]
+    async fn large_non_images_are_refused_before_their_body() {
+        use lumen_core::{FetchSettings, Guard, PrivateNetworks};
+        use wiremock::{Mock, MockServer, ResponseTemplate, matchers::path};
+
+        let origin = MockServer::start().await;
+        Mock::given(path("/page"))
+            .respond_with(
+                ResponseTemplate::new(200)
+                    .insert_header("content-type", "text/html")
+                    .set_body_bytes(vec![b' '; MAX_IMAGE_BYTES + 1024]),
+            )
+            .expect(1)
+            .mount(&origin)
+            .await;
+        let guard = Guard::new(PrivateNetworks::Block, ["127.0.0.1"]);
+        let fetcher = Fetcher::new(&FetchSettings::default(), guard).unwrap();
+        let loader = ImageLoader::new(ImageCache::new(None), fetcher);
+        assert!(matches!(
+            loader
+                .thumbnail(&format!("{}/page", origin.uri()), 320)
+                .await,
+            Err(LoadError::NotAnImage)
+        ));
+        // `expect(1)`: not fetched again as a large original.
+        origin.verify().await;
+    }
+
+    /// Pictures kept while the guard allowed their address (a LAN host on a
+    /// one-account server) aren't served from the cache once it doesn't (a
+    /// second account), by IP address or by name.
+    #[tokio::test]
+    async fn kept_pictures_follow_the_guard_as_it_is_now() {
+        use lumen_core::{FetchSettings, Guard, PrivateNetworks};
+        use wiremock::{Mock, MockServer, ResponseTemplate, matchers::path};
+
+        let origin = MockServer::start().await;
+        Mock::given(path("/p.jpg"))
+            .respond_with(
+                ResponseTemplate::new(200)
+                    .insert_header("content-type", "image/jpeg")
+                    .set_body_bytes(photo(1600, 1200)),
+            )
+            .mount(&origin)
+            .await;
+        let dir = std::env::temp_dir().join(format!("lumen-thumb-guard-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let cache = ImageCache::new(Some(dir.clone()));
+        cache.set_max_bytes(64 * 1024 * 1024);
+        let guard = Guard::new(PrivateNetworks::Auto, [""; 0]);
+        guard.set_multi_user(false);
+        let fetcher = Fetcher::new(&FetchSettings::default(), guard.clone()).unwrap();
+        let loader = ImageLoader::new(cache.clone(), fetcher);
+        let port = origin.address().port();
+        let urls = [
+            format!("http://127.0.0.1:{port}/p.jpg"),
+            format!("http://localhost:{port}/p.jpg"),
+        ];
+        for url in &urls {
+            loader.original(url).await.unwrap();
+            loader.thumbnail(url, 320).await.unwrap();
+            assert!(cache.get(url).await.is_some());
+            assert!(cache.get(&variant_key(url, 320)).await.is_some());
+        }
+        guard.set_multi_user(true);
+        for url in &urls {
+            for loaded in [
+                loader.original(url).await,
+                loader.download(url).await,
+                loader.thumbnail(url, 320).await,
+                // From the kept 320 copy, before.
+                loader.thumbnail(url, LOW_WIDTH).await,
+            ] {
+                assert!(
+                    matches!(loaded, Err(LoadError::Fetch(FetchError::Request(_)))),
+                    "{url}: {:?}",
+                    loaded.map(|(kind, body)| (kind, body.len()))
+                );
+            }
+        }
+        // Allowed again: served from the cache as before.
+        guard.set_multi_user(false);
+        drop(origin);
+        for url in &urls {
+            loader.thumbnail(url, 320).await.unwrap();
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     /// The low-resolution copy a tile asks for first brings the sharp
     /// widths with it: asking for one next is a cache hit, not a fetch.
     #[tokio::test]
@@ -1327,6 +1824,75 @@ mod tests {
         }
         // `expect(1)`: one fetch of the original for all four.
         drop(origin);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A lightbox copy is made alone (the grid made its own widths), and a
+    /// download passes on originals over the proxy's usual limit.
+    #[tokio::test]
+    async fn screen_sized_copies_and_large_downloads() {
+        use lumen_core::{FetchSettings, Guard, PrivateNetworks};
+        use wiremock::{Mock, MockServer, ResponseTemplate, matchers::path};
+
+        let origin = MockServer::start().await;
+        let padded = |n: usize| [photo(2_400, 1_600), vec![0u8; n]].concat();
+        for (name, body) in [
+            ("p.jpg", photo(2_400, 1_600)),
+            ("big.jpg", padded(MAX_IMAGE_BYTES + 1024)),
+            ("huge.jpg", padded(MAX_DOWNLOAD_BYTES + 1024)),
+        ] {
+            Mock::given(path(format!("/{name}")))
+                .respond_with(
+                    ResponseTemplate::new(200)
+                        .insert_header("content-type", "image/jpeg")
+                        .set_body_bytes(body),
+                )
+                .mount(&origin)
+                .await;
+        }
+        let dir = std::env::temp_dir().join(format!("lumen-thumb-view-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let cache = ImageCache::new(Some(dir.clone()));
+        cache.set_max_bytes(256 * 1024 * 1024);
+        let guard = Guard::new(PrivateNetworks::Block, ["127.0.0.1"]);
+        let fetcher = Fetcher::new(&FetchSettings::default(), guard).unwrap();
+        let loader = ImageLoader::new(cache.clone(), fetcher);
+
+        let url = format!("{}/p.jpg", origin.uri());
+        let (kind, body) = loader.thumbnail(&url, 1_500).await.unwrap();
+        assert_eq!(kind, "image/jpeg");
+        assert_eq!(
+            image::load_from_memory(&body).unwrap().dimensions(),
+            (1_920, 1_280)
+        );
+        assert!(cache.get(&variant_key(&url, 1_920)).await.is_some());
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        for w in MADE_TOGETHER {
+            assert!(cache.get(&variant_key(&url, w)).await.is_none(), "{w}");
+        }
+
+        // Downloads: the original, whole, up to their own limit.
+        let big = format!("{}/big.jpg", origin.uri());
+        assert!(matches!(
+            loader.original(&big).await,
+            Err(LoadError::Fetch(FetchError::TooLarge { .. }))
+        ));
+        let (kind, body) = loader.download(&big).await.unwrap();
+        assert_eq!(kind, "image/jpeg");
+        assert_eq!(
+            body.len(),
+            photo(2_400, 1_600).len() + MAX_IMAGE_BYTES + 1024
+        );
+        // Too large to keep.
+        assert!(cache.get(&big).await.is_none());
+        let huge = format!("{}/huge.jpg", origin.uri());
+        assert!(matches!(
+            loader.download(&huge).await,
+            Err(LoadError::Fetch(FetchError::TooLarge { .. }))
+        ));
+        // A small one is the cached original.
+        let (_, body) = loader.download(&url).await.unwrap();
+        assert_eq!(body.len(), photo(2_400, 1_600).len());
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -1367,6 +1933,51 @@ mod tests {
             (160, 120)
         );
         drop(origin);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A copy made from a wider one kept waits its turn for the resize
+    /// limit like any other: the "wider copy" can be an untouched original
+    /// of up to 12 MB (one no wider than the width it was asked at).
+    #[tokio::test]
+    async fn copies_of_wider_copies_wait_for_the_resize_limit() {
+        use lumen_core::{FetchSettings, Guard, PrivateNetworks};
+
+        let dir = std::env::temp_dir().join(format!("lumen-thumb-turn-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let cache = ImageCache::new(Some(dir.clone()));
+        cache.set_max_bytes(64 * 1024 * 1024);
+        // Nothing listens there: the copy can only come from the kept one.
+        let url = "http://127.0.0.1:9/tall.jpg";
+        // The original kept as the 3840 copy: it is no wider than that.
+        let original = photo(200, 500);
+        assert!(matches!(resize(&original, 3_840), Resized::Original));
+        cache
+            .put(
+                &variant_key(url, 3_840),
+                "image/jpeg",
+                &Bytes::from(original),
+            )
+            .await;
+        let guard = Guard::new(PrivateNetworks::Block, ["127.0.0.1"]);
+        let fetcher = Fetcher::new(&FetchSettings::default(), guard).unwrap();
+        let loader = ImageLoader::new(cache, fetcher);
+        // Every resize slot taken.
+        let busy = loader
+            .cpu
+            .clone()
+            .acquire_many_owned(u32::try_from(loader.cpu.available_permits()).unwrap())
+            .await
+            .unwrap();
+        let waiting =
+            tokio::time::timeout(Duration::from_secs(1), loader.thumbnail(url, LOW_WIDTH)).await;
+        assert!(waiting.is_err(), "resized without a slot");
+        drop(busy);
+        let (_, body) = loader.thumbnail(url, LOW_WIDTH).await.unwrap();
+        assert_eq!(
+            image::load_from_memory(&body).unwrap().dimensions(),
+            (160, 400)
+        );
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -1427,6 +2038,217 @@ mod tests {
         }
         assert_eq!(loader.detached.load(Ordering::Relaxed), 0);
         assert!(loader.big_downloads.lock().unwrap().is_empty());
+    }
+
+    /// One account downloads at most two large originals at once: a third
+    /// is answered "pending" without starting, while another account's
+    /// goes ahead; once the first two are done, it is made.
+    #[tokio::test]
+    async fn an_account_downloads_few_large_originals_at_once() {
+        use lumen_core::{FetchSettings, Guard, PrivateNetworks};
+        use wiremock::{Mock, MockServer, ResponseTemplate, matchers::path_regex};
+
+        use crate::limits::BIG_IMAGES_PER_ACCOUNT;
+
+        let origin = MockServer::start().await;
+        let big = [photo(800, 600), vec![0u8; MAX_IMAGE_BYTES + 1024]].concat();
+        // The first two answer slowly, so they are still downloading when
+        // the third is asked for.
+        for (re, delay) in [(r"^/big[01]\.jpg$", 1500), (r"^/big2\.jpg$", 500)] {
+            Mock::given(path_regex(re))
+                .respond_with(
+                    ResponseTemplate::new(200)
+                        .insert_header("content-type", "image/jpeg")
+                        .set_body_bytes(big.clone())
+                        .set_delay(Duration::from_millis(delay)),
+                )
+                .mount(&origin)
+                .await;
+        }
+        let guard = Guard::new(PrivateNetworks::Block, ["127.0.0.1"]);
+        let fetcher = Fetcher::new(&FetchSettings::default(), guard).unwrap();
+        let loader = ImageLoader::new(ImageCache::new(None), fetcher);
+        let (mine, theirs) = (loader.for_account(1), loader.for_account(2));
+        let wait = Duration::from_millis(100);
+        let url = |i: usize| format!("{}/big{i}.jpg", origin.uri());
+        let downloading = |u: &str| loader.big_downloads.lock().unwrap().contains(u);
+
+        assert_eq!(BIG_IMAGES_PER_ACCOUNT, 2);
+        let (zero, one) = (url(0), url(1));
+        let (first, second) = tokio::join!(
+            mine.thumbnail_within(&zero, 320, wait),
+            mine.thumbnail_within(&one, 320, wait)
+        );
+        assert!(matches!((first, second), (Ready::Pending, Ready::Pending)));
+        assert!(downloading(&zero) && downloading(&one));
+
+        let third = url(2);
+        let asked = tokio::time::Instant::now();
+        assert!(matches!(
+            mine.thumbnail_within(&third, 320, wait).await,
+            Ready::Pending
+        ));
+        assert!(
+            asked.elapsed() >= wait,
+            "answered no sooner than one being made"
+        );
+        assert!(!downloading(&third), "not started for this account");
+        // Another account's goes ahead.
+        assert!(matches!(
+            theirs.thumbnail_within(&third, 320, wait).await,
+            Ready::Pending
+        ));
+        assert!(downloading(&third));
+
+        let mut made = None;
+        for _ in 0..100 {
+            if let Ready::Done(loaded) = mine.thumbnail_within(&third, 320, wait).await {
+                made = Some(loaded);
+                break;
+            }
+        }
+        let (_, body) = made.expect("made in time").unwrap();
+        assert_eq!(image::load_from_memory(&body).unwrap().width(), 320);
+    }
+
+    /// The work a request starts is shared, but what it costs isn't: an
+    /// account whose budget is spent, or whose large downloads are all in
+    /// use, is refused before it starts anything, and another account
+    /// asking for the same picture at that moment gets it rather than the
+    /// first one's refusal.
+    #[tokio::test]
+    async fn one_accounts_limits_dont_refuse_another_asking_at_once() {
+        use lumen_core::{FetchSettings, Guard, PrivateNetworks};
+        use wiremock::{Mock, MockServer, ResponseTemplate, matchers::path};
+
+        use crate::limits::{BIG_IMAGES_PER_ACCOUNT, IMAGE_FETCHES};
+
+        let origin = MockServer::start().await;
+        let big = [photo(800, 600), vec![0u8; MAX_IMAGE_BYTES + 1024]].concat();
+        for (p, body) in [("/p.jpg", photo(800, 600)), ("/big.jpg", big)] {
+            Mock::given(path(p))
+                .respond_with(
+                    ResponseTemplate::new(200)
+                        .insert_header("content-type", "image/jpeg")
+                        .set_body_bytes(body),
+                )
+                .mount(&origin)
+                .await;
+        }
+        let guard = Guard::new(PrivateNetworks::Block, ["127.0.0.1"]);
+        let fetcher = Fetcher::new(&FetchSettings::default(), guard).unwrap();
+        let loader = ImageLoader::new(ImageCache::new(None), fetcher);
+        // Account 1's budget is spent; account 3 downloads as many large
+        // originals as it may.
+        for _ in 0..IMAGE_FETCHES {
+            loader.limits.take_fetch(1).unwrap();
+        }
+        let _downloading: Vec<Slot> = (0..BIG_IMAGES_PER_ACCOUNT)
+            .map(|_| loader.limits.begin_big(3).unwrap())
+            .collect();
+
+        for (refused, other, name) in [(1, 2, "p.jpg"), (3, 4, "big.jpg")] {
+            let url = format!("{}/{name}", origin.uri());
+            // The refused account asks first, the other a moment later,
+            // while the work is held up behind other originals.
+            let held = loader
+                .originals
+                .clone()
+                .acquire_many_owned(ORIGINALS_AT_ONCE as u32)
+                .await
+                .unwrap();
+            let (refused_loader, other_loader) =
+                (loader.for_account(refused), loader.for_account(other));
+            let (mine, theirs, ()) = futures::join!(
+                refused_loader.thumbnail(&url, 320),
+                other_loader.thumbnail(&url, 320),
+                async {
+                    tokio::time::sleep(Duration::from_millis(200)).await;
+                    drop(held);
+                }
+            );
+            let (_, body) = theirs.unwrap_or_else(|e| panic!("{name}: {e:?}"));
+            assert_eq!(image::load_from_memory(&body).unwrap().width(), 320);
+            assert!(
+                matches!(mine, Err(LoadError::Limited(_) | LoadError::Busy)),
+                "{name}: {:?}",
+                mine.map(|(kind, _)| kind)
+            );
+            // The one who made it paid for it.
+            assert_eq!(loader.limits.fetches_taken(other), 1, "{name}");
+        }
+        assert_eq!(loader.limits.fetches_taken(1), IMAGE_FETCHES);
+        // Finding out the picture was large is given back with the refusal.
+        assert_eq!(loader.limits.fetches_taken(3), 0);
+    }
+
+    /// Joining a copy already being made is free, even for an account
+    /// whose budget is spent (it adds nothing upstream); starting one isn't:
+    /// such an account is refused one no one is making, without anything
+    /// fetched. Kept copies are free for everyone, and a fetch counted for
+    /// work that turned out to need nothing from the host is given back.
+    #[tokio::test]
+    async fn joining_a_copy_is_free_and_starting_one_costs_a_fetch() {
+        use lumen_core::{FetchSettings, Guard, PrivateNetworks};
+        use wiremock::{Mock, MockServer, ResponseTemplate, matchers::path};
+
+        use crate::limits::IMAGE_FETCHES;
+
+        let origin = MockServer::start().await;
+        for p in ["/slow.jpg", "/other.jpg"] {
+            Mock::given(path(p))
+                .respond_with(
+                    ResponseTemplate::new(200)
+                        .insert_header("content-type", "image/jpeg")
+                        .set_body_bytes(photo(800, 600))
+                        .set_delay(Duration::from_millis(300)),
+                )
+                .mount(&origin)
+                .await;
+        }
+        let dir = std::env::temp_dir().join(format!("lumen-thumb-charge-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let cache = ImageCache::new(Some(dir.clone()));
+        cache.set_max_bytes(64 * 1024 * 1024);
+        let guard = Guard::new(PrivateNetworks::Block, ["127.0.0.1"]);
+        let fetcher = Fetcher::new(&FetchSettings::default(), guard).unwrap();
+        let loader = ImageLoader::new(cache, fetcher);
+        let (spent, paying) = (loader.for_account(1), loader.for_account(2));
+        for _ in 0..IMAGE_FETCHES {
+            loader.limits.take_fetch(1).unwrap();
+        }
+        let slow = format!("{}/slow.jpg", origin.uri());
+
+        let started = {
+            let paying = paying.clone();
+            let slow = slow.clone();
+            tokio::spawn(async move { paying.thumbnail(&slow, 320).await })
+        };
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        let (_, joined) = spent.thumbnail(&slow, 320).await.unwrap();
+        assert_eq!(image::load_from_memory(&joined).unwrap().width(), 320);
+        started.await.unwrap().unwrap();
+        assert_eq!(loader.limits.fetches_taken(2), 1);
+
+        let other = format!("{}/other.jpg", origin.uri());
+        assert!(matches!(
+            spent.thumbnail(&other, 320).await,
+            Err(LoadError::Limited(_))
+        ));
+        let asked = origin.received_requests().await.unwrap();
+        assert!(
+            asked.iter().all(|r| r.url.path() != "/other.jpg"),
+            "nothing fetched for a refused account"
+        );
+
+        // Kept: free whoever asks, over budget or not.
+        for account in [&spent, &paying] {
+            account.thumbnail(&slow, 320).await.unwrap();
+            account.thumbnail(&slow, LOW_WIDTH).await.unwrap();
+        }
+        assert_eq!(loader.limits.fetches_taken(1), IMAGE_FETCHES);
+        assert_eq!(loader.limits.fetches_taken(2), 1);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

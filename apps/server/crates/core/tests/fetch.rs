@@ -6,6 +6,7 @@
 
 use lumen_core::{
     FetchError, FetchOutcome, FetchSettings, Fetcher, Guard, PrivateNetworks, Validators,
+    fulltext::fetch_article,
 };
 use wiremock::{
     Mock, MockServer, ResponseTemplate,
@@ -289,4 +290,102 @@ async fn reconfigure_reaches_every_clone() {
         .is_err()
     );
     assert_eq!(f.get(&url, 1024, None).await.unwrap().body, "custom");
+}
+
+/// A Shift_JIS article page; `meta` adds `<meta charset="Shift_JIS">`.
+fn shift_jis_page(meta: bool) -> Vec<u8> {
+    let para = "フィードを読めば、何をいつ追うかを自分で決められます。".repeat(4);
+    let head = if meta {
+        r#"<meta charset="Shift_JIS">"#
+    } else {
+        ""
+    };
+    let html = format!(
+        "<html><head>{head}<title>記事</title></head><body><article><h1>記事</h1>\
+         <p>{para}</p><p>{para}</p><p>{para}</p></article></body></html>"
+    );
+    encoding_rs::SHIFT_JIS.encode(&html).0.into_owned()
+}
+
+#[tokio::test]
+async fn full_text_reads_the_pages_charset() {
+    let server = MockServer::start().await;
+    Mock::given(path("/meta"))
+        .respond_with(ResponseTemplate::new(200).set_body_raw(shift_jis_page(true), "text/html"))
+        .mount(&server)
+        .await;
+    Mock::given(path("/header"))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .set_body_raw(shift_jis_page(false), "text/html; charset=Shift_JIS"),
+        )
+        .mount(&server)
+        .await;
+    for page in ["meta", "header"] {
+        let article = fetch_article(
+            &fetcher(),
+            &format!("{}/{page}", server.uri()),
+            1024 * 1024,
+            std::time::Duration::from_secs(5),
+        )
+        .await
+        .unwrap()
+        .unwrap_or_else(|| panic!("{page}: no article"));
+        assert!(article.contains("自分で決められます"), "{page}: {article}");
+        assert!(!article.contains('\u{fffd}'), "{page}: {article}");
+    }
+}
+
+/// A response of a type the caller doesn't want is refused on its headers:
+/// its body is never read (this one never ends).
+#[tokio::test]
+async fn unwanted_types_are_refused_before_the_body() {
+    use std::time::Duration;
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    tokio::spawn(async move {
+        while let Ok((mut conn, _)) = listener.accept().await {
+            tokio::spawn(async move {
+                let mut buf = [0u8; 4096];
+                let _ = conn.read(&mut buf).await;
+                let head = if buf.starts_with(b"GET /image") {
+                    "image/png"
+                } else {
+                    "text/html"
+                };
+                let head = format!(
+                    "HTTP/1.1 200 OK\r\ncontent-type: {head}\r\ncontent-length: 1000000\r\n\r\n"
+                );
+                let _ = conn.write_all(head.as_bytes()).await;
+                tokio::time::sleep(Duration::from_secs(30)).await;
+            });
+        }
+    });
+    let image = |t: &str| t.starts_with("image/");
+    let started = std::time::Instant::now();
+    let r = fetcher()
+        .get_of_type(
+            &format!("http://{addr}/page"),
+            2 * 1024 * 1024,
+            Some(Duration::from_secs(5)),
+            image,
+        )
+        .await;
+    assert!(
+        matches!(&r, Err(FetchError::UnwantedType { content_type: Some(t) }) if t == "text/html"),
+        "{r:?}"
+    );
+    assert!(started.elapsed() < Duration::from_secs(2));
+    // A wanted type is read as usual (and this body never comes).
+    let r = fetcher()
+        .get_of_type(
+            &format!("http://{addr}/image"),
+            2 * 1024 * 1024,
+            Some(Duration::from_millis(500)),
+            image,
+        )
+        .await;
+    assert!(matches!(r, Err(FetchError::Request(_))), "{r:?}");
 }

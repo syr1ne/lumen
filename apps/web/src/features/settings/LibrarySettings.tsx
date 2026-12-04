@@ -1,7 +1,8 @@
 import { useNavigate } from "@solidjs/router";
-import { createSignal, For, lazy, Show, Suspense } from "solid-js";
+import { createSignal, For, Show, Suspense } from "solid-js";
 import { useLibrary } from "../../api/queries";
 import { dateTime, t } from "../../i18n";
+import { lazyPart } from "../../lib/lazyPart";
 import { downloadOpml } from "../discover/download";
 import type { ExportLayout, ExportRsshub } from "../discover/exportLink";
 import { hiddenUnlocked } from "../hidden/lock";
@@ -10,7 +11,7 @@ import { refetchSubscription } from "../library/actions";
 import { folderChoices } from "../library/tree";
 
 // The import preview is only needed once a file is chosen.
-const OpmlImport = lazy(() => import("../discover/OpmlImport").then((m) => ({ default: m.OpmlImport })));
+const OpmlImport = lazyPart(() => import("../discover/OpmlImport").then((m) => ({ default: m.OpmlImport })));
 
 /** How to export from other readers (reader names stay as they are). */
 const GUIDES = [

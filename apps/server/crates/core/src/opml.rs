@@ -280,11 +280,13 @@ struct OutlineAttrs {
 }
 
 impl OutlineAttrs {
+    /// `title`, else `text`: a blank `title=""` doesn't hide the `text`.
     fn name(&self) -> Option<String> {
-        self.title
-            .clone()
-            .or_else(|| self.text.clone())
-            .filter(|s| !s.trim().is_empty())
+        [&self.title, &self.text]
+            .into_iter()
+            .flatten()
+            .find(|s| !s.trim().is_empty())
+            .cloned()
     }
     fn feed(&self) -> Option<OpmlFeed> {
         let url = self.xml_url.clone().filter(|u| !u.trim().is_empty())?;
@@ -326,12 +328,29 @@ pub fn export(doc: &OpmlDoc) -> String {
     let _ = write!(
         out,
         "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<opml version=\"2.0\" xmlns:lumen=\"https://lumen.app/opml\">\n  <head>\n    <title>{}</title>\n    <dateCreated>{}</dateCreated>\n  </head>\n  <body>\n",
-        escape(doc.title.as_deref().unwrap_or(DEFAULT_TITLE)),
+        xml_escape(doc.title.as_deref().unwrap_or(DEFAULT_TITLE)),
         chrono::Utc::now().to_rfc2822()
     );
     write_nodes(&mut out, &doc.root, 2);
     out.push_str("  </body>\n</opml>\n");
     out
+}
+
+/// `s` escaped for XML text and attribute values, without the characters
+/// XML 1.0 doesn't allow at all (control characters other than tab and
+/// line breaks, U+FFFE, U+FFFF): one of them in a title (a JSON Feed can
+/// carry any) would make strict readers refuse the whole file.
+fn xml_escape(s: &str) -> String {
+    let kept: String = s
+        .chars()
+        .filter(|&c| {
+            !matches!(
+                c,
+                '\u{0}'..='\u{8}' | '\u{b}' | '\u{c}' | '\u{e}'..='\u{1f}' | '\u{fffe}' | '\u{ffff}'
+            )
+        })
+        .collect();
+    escape(&kept).into_owned()
 }
 
 /// Write outlines at `depth` (two spaces per level).
@@ -340,14 +359,14 @@ fn write_nodes(out: &mut String, nodes: &[OpmlNode], depth: usize) {
     for n in nodes {
         match n {
             OpmlNode::Feed(f) => {
-                let title = escape(f.title.as_deref().unwrap_or(&f.xml_url));
+                let title = xml_escape(f.title.as_deref().unwrap_or(&f.xml_url));
                 let _ = write!(
                     out,
                     "{pad}<outline type=\"rss\" text=\"{title}\" title=\"{title}\" xmlUrl=\"{}\"",
-                    escape(f.xml_url.as_str())
+                    xml_escape(&f.xml_url)
                 );
                 if let Some(h) = &f.html_url {
-                    let _ = write!(out, " htmlUrl=\"{}\"", escape(h.as_str()));
+                    let _ = write!(out, " htmlUrl=\"{}\"", xml_escape(h));
                 }
                 if let Some(v) = f.view.filter(|v| *v != ViewType::Articles) {
                     let _ = write!(out, " lumen:view=\"{}\"", v.as_i64());
@@ -355,7 +374,7 @@ fn write_nodes(out: &mut String, nodes: &[OpmlNode], depth: usize) {
                 out.push_str("/>\n");
             }
             OpmlNode::Folder { name, children } => {
-                let name = escape(name.as_str());
+                let name = xml_escape(name);
                 if children.is_empty() {
                     let _ = writeln!(out, "{pad}<outline text=\"{name}\" title=\"{name}\"/>");
                     continue;
@@ -379,13 +398,40 @@ pub async fn fetch_opml(fetcher: &Fetcher, url: &str) -> Result<String, OpmlErro
         .get(u.as_str(), MAX_OPML_BYTES, Some(Duration::from_secs(30)))
         .await
         .map_err(|e| OpmlError::Download(format!("couldn't download it: {e}")))?;
-    let text = String::from_utf8_lossy(&page.body).into_owned();
+    let text = decode(&page.body, page.content_type.as_deref());
     if !text.contains("<opml") {
         return Err(OpmlError::Download(
             "that address doesn't serve an OPML file".into(),
         ));
     }
     Ok(text)
+}
+
+/// A downloaded OPML file as text: by its byte order mark, else the
+/// encoding its XML declaration names (as feeds are read), else the
+/// `Content-Type` charset, else UTF-8. A declaration readable as ASCII
+/// that says UTF-16 is wrong about it, and is read as UTF-8.
+fn decode(body: &[u8], content_type: Option<&str>) -> String {
+    let declared = || {
+        let head = String::from_utf8_lossy(&body[..body.len().min(1024)]);
+        let decl = head.trim_start().strip_prefix("<?xml")?;
+        let decl = &decl[..decl.find("?>")?];
+        let rest = decl[decl.find("encoding")? + "encoding".len()..]
+            .trim_start()
+            .strip_prefix('=')?
+            .trim_start();
+        let quote = rest.chars().next().filter(|c| matches!(c, '"' | '\''))?;
+        let label = &rest[1..];
+        let label = &label[..label.find(quote)?];
+        encoding_rs::Encoding::for_label(label.trim().as_bytes()).map(|e| e.output_encoding())
+    };
+    // `decode` lets a byte order mark win over the encoding given.
+    declared()
+        .or_else(|| crate::scrape::header_charset(content_type))
+        .unwrap_or(encoding_rs::UTF_8)
+        .decode(body)
+        .0
+        .into_owned()
 }
 
 /// Keep only feeds for which `keep(url)` is true; drop folders left empty by
@@ -461,6 +507,31 @@ mod tests {
     }
 
     #[test]
+    fn export_leaves_out_characters_xml_forbids() {
+        let doc = OpmlDoc {
+            title: Some("Mine\u{1}".into()),
+            root: vec![OpmlNode::Folder {
+                name: "Tech\u{b}".into(),
+                children: vec![feed(
+                    "https://a.example/rss",
+                    Some("Bell\u{7} & tab\t\u{fffe}"),
+                    None,
+                )],
+            }],
+        };
+        let xml = export(&doc);
+        assert!(
+            !xml.chars()
+                .any(|c| c.is_control() && !matches!(c, '\t' | '\n' | '\r') || c == '\u{fffe}'),
+            "{xml:?}"
+        );
+        assert!(xml.contains("Bell &amp; tab\t"), "{xml}");
+        let back = parse(&xml).unwrap();
+        assert_eq!(back.title.as_deref(), Some("Mine"));
+        assert!(matches!(&back.root[0], OpmlNode::Folder { name, .. } if name == "Tech"));
+    }
+
+    #[test]
     fn layouts_and_rsshub_resolution() {
         let doc = sample();
         let flat = doc.arranged(OpmlLayout::Flat);
@@ -501,6 +572,70 @@ mod tests {
             "</outline>".repeat(MAX_DEPTH)
         );
         assert!(parse(&ok).is_ok());
+    }
+
+    #[test]
+    fn a_blank_title_falls_back_to_the_text() {
+        let doc = parse(
+            r#"<opml><body><outline text="News" title="">
+                 <outline text="Daily" title=" " xmlUrl="https://d.example/rss"/>
+               </outline></body></opml>"#,
+        )
+        .unwrap();
+        let OpmlNode::Folder { name, children } = &doc.root[0] else {
+            panic!("a folder");
+        };
+        assert_eq!(name, "News");
+        assert!(matches!(&children[0], OpmlNode::Feed(f) if f.title.as_deref() == Some("Daily")));
+    }
+
+    #[test]
+    fn downloads_are_read_in_their_encoding() {
+        let doc = |decl: &str| {
+            format!(
+                r#"{decl}<opml version="2.0"><body><outline text="Café"><outline text="Ñu" xmlUrl="https://a.example/rss"/></outline></body></opml>"#
+            )
+        };
+        let names = |text: &str| -> Vec<String> {
+            let d = parse(text).unwrap();
+            let OpmlNode::Folder { name, children } = &d.root[0] else {
+                panic!("a folder")
+            };
+            let OpmlNode::Feed(f) = &children[0] else {
+                panic!("a feed")
+            };
+            vec![name.clone(), f.title.clone().unwrap()]
+        };
+        let want = vec!["Café".to_string(), "Ñu".to_string()];
+        // Declared in the XML declaration (and the header saying otherwise).
+        let latin1 = encoding_rs::WINDOWS_1252
+            .encode(&doc(r#"<?xml version="1.0" encoding="ISO-8859-1"?>"#))
+            .0
+            .into_owned();
+        assert_eq!(
+            names(&decode(&latin1, Some("text/xml; charset=utf-8"))),
+            want
+        );
+        // Only in the header.
+        let latin1 = encoding_rs::WINDOWS_1252.encode(&doc("")).0.into_owned();
+        assert_eq!(
+            names(&decode(&latin1, Some("text/x-opml; charset=windows-1252"))),
+            want
+        );
+        // UTF-16 with a byte order mark, as Windows tools save it.
+        let mut utf16 = vec![0xff, 0xfe];
+        for u in doc(r#"<?xml version="1.0" encoding="UTF-16"?>"#).encode_utf16() {
+            utf16.extend(u.to_le_bytes());
+        }
+        assert_eq!(names(&decode(&utf16, None)), want);
+        // UTF-8, declared or not; a UTF-16 declaration on UTF-8 bytes.
+        for decl in [
+            "",
+            r#"<?xml version='1.0' encoding='utf-8'?>"#,
+            r#"<?xml version="1.0" encoding="UTF-16"?>"#,
+        ] {
+            assert_eq!(names(&decode(doc(decl).as_bytes(), None)), want, "{decl}");
+        }
     }
 
     #[test]

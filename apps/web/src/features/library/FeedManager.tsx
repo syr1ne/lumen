@@ -5,11 +5,12 @@
 
 import { useNavigate } from "@solidjs/router";
 import { createQuery, useQueryClient } from "@tanstack/solid-query";
-import { createMemo, createSignal, For, type JSX, Show } from "solid-js";
+import { createMemo, createRenderEffect, createSignal, For, type JSX, Show } from "solid-js";
 import { api, unwrap } from "../../api/client";
 import { useLibrary } from "../../api/queries";
 import { confirmAction } from "../../components/Confirm";
 import { Dialog } from "../../components/Dialog";
+import { refocus } from "../../components/focus";
 import { toast, toastError } from "../../components/Toasts";
 import { relativeTime, t } from "../../i18n";
 import { CATEGORY_KEYS } from "../layout/categories";
@@ -75,10 +76,13 @@ export default function FeedManager() {
   // Only ids still in the library (a feed may have gone meanwhile).
   const chosen = () => all().filter((r) => selected().has(r.sub.id));
 
+  /** The Select all box: where focus goes when the bulk controls it was on are disabled. */
+  let selectAll: HTMLInputElement | undefined;
   /** Runs one bulk change; the controls stay disabled until the server answers. */
   const run = async (action: BulkAction, done: string) => {
     const ids = chosen().map((r) => r.sub.id);
     if (ids.length === 0 || busy()) return;
+    const from = document.activeElement;
     setBusy(true);
     try {
       const n = await bulk(qc, ids, action);
@@ -94,6 +98,8 @@ export default function FeedManager() {
       toastError(err);
     } finally {
       setBusy(false);
+      // Disabled while it ran: back on the control used, else Select all.
+      refocus(from, selectAll);
     }
   };
   const unsubscribe = async () => {
@@ -101,11 +107,14 @@ export default function FeedManager() {
     if (subs.length === 0 || busy()) return;
     if (!(await confirmAction(t("library.unsubscribe_n_confirm", { n: subs.length }), t("feed.unsubscribe"))))
       return;
+    const from = document.activeElement;
     setBusy(true);
     try {
       if (await unsubscribeWithUndo(qc, subs)) setSelected(new Set<number>());
     } finally {
       setBusy(false);
+      // Nothing chosen any more, so the bulk buttons are disabled: Select all.
+      refocus(from, selectAll);
     }
   };
   /** A select that runs an action and goes back to its placeholder. */
@@ -245,6 +254,13 @@ export default function FeedManager() {
                     type="checkbox"
                     aria-label={t("manager.select_all")}
                     checked={allShown()}
+                    // Some of the list chosen: neither ticked nor empty.
+                    ref={(el) => {
+                      selectAll = el;
+                      createRenderEffect(() => {
+                        el.indeterminate = !allShown() && shown().some((r) => selected().has(r.sub.id));
+                      });
+                    }}
                     onChange={(e) => {
                       const on = e.currentTarget.checked;
                       const next = new Set(selected());

@@ -98,14 +98,14 @@ impl Client {
         }
     }
 
-    async fn signup(&self, email: &str) -> String {
+    async fn signup(&self, username: &str) -> String {
         let req = Request::builder()
             .method("POST")
             .uri("/api/v1/auth/signup")
             .header("sec-fetch-site", "same-origin")
             .header(header::CONTENT_TYPE, "application/json")
             .body(Body::from(
-                json!({ "email": email, "password": "a long password" }).to_string(),
+                json!({ "username": username, "password": "a long password" }).to_string(),
             ))
             .unwrap();
         let resp = self.app.clone().oneshot(req).await.unwrap();
@@ -115,7 +115,7 @@ impl Client {
     }
 
     async fn two_users(&self) -> (String, String) {
-        let admin = self.signup("owner@example.com").await;
+        let admin = self.signup("owner").await;
         let r = self
             .send(
                 "PUT",
@@ -125,7 +125,7 @@ impl Client {
             )
             .await;
         assert_eq!(r.status, StatusCode::OK, "{:?}", r.body);
-        let other = self.signup("other@example.com").await;
+        let other = self.signup("other").await;
         (admin, other)
     }
 
@@ -153,7 +153,7 @@ async fn feed_server() -> MockServer {
 #[sqlx::test(migrator = "lumen_store::MIGRATOR")]
 async fn preview_shows_the_feed_and_stores_nothing(pool: sqlx::PgPool) {
     let c = Client::new(pool, None);
-    let me = c.signup("me@example.com").await;
+    let me = c.signup("myself").await;
     let server = feed_server().await;
     let url = format!("{}/feed.xml", server.uri());
 
@@ -226,7 +226,7 @@ async fn preview_shows_the_feed_and_stores_nothing(pool: sqlx::PgPool) {
 #[sqlx::test(migrator = "lumen_store::MIGRATOR")]
 async fn preview_goes_through_the_ssrf_guard_and_is_rate_limited(pool: sqlx::PgPool) {
     let c = Client::new(pool, None);
-    let me = c.signup("me@example.com").await;
+    let me = c.signup("myself").await;
     for target in [
         "http://localhost:9/feed",
         "http://10.0.0.1/feed",
@@ -296,7 +296,7 @@ const OPML: &str = r#"<?xml version="1.0"?>
 #[sqlx::test(migrator = "lumen_store::MIGRATOR")]
 async fn opml_preview_marks_feeds_and_imports_only_the_chosen(pool: sqlx::PgPool) {
     let c = Client::new(pool, None);
-    let me = c.signup("me@example.com").await;
+    let me = c.signup("myself").await;
     let r = c
         .send(
             "POST",
@@ -440,10 +440,204 @@ async fn opml_preview_marks_feeds_and_imports_only_the_chosen(pool: sqlx::PgPool
     assert_eq!(r.status, StatusCode::UNPROCESSABLE_ENTITY);
 }
 
+/// A folder name the store wouldn't take as it is (too long) is shortened,
+/// not a reason to stop the import halfway through.
+#[sqlx::test(migrator = "lumen_store::MIGRATOR")]
+async fn opml_import_takes_folder_names_the_store_would_refuse(pool: sqlx::PgPool) {
+    let c = Client::new(pool, None);
+    let me = c.signup("myself").await;
+    let long = "N".repeat(300);
+    let file = format!(
+        r#"<opml version="2.0"><body>
+          <outline text="First" xmlUrl="https://first.example/feed"/>
+          <outline text="{long}"><outline text="A" xmlUrl="https://a.example/feed"/></outline>
+          <outline text="Last" xmlUrl="https://last.example/feed"/>
+        </body></opml>"#
+    );
+    let r = c
+        .send(
+            "POST",
+            "/api/v1/opml/import",
+            &me,
+            Some(json!({ "opml": file })),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::OK, "{:?}", r.body);
+    assert_eq!(r.body["added"], 3, "{:?}", r.body);
+    let library = c.send("GET", "/api/v1/library", &me, None).await.body;
+    let folders = library["folders"].as_array().unwrap();
+    assert_eq!(folders.len(), 1);
+    assert_eq!(folders[0]["name"], "N".repeat(200));
+}
+
+/// A plain import (`POST /opml`) makes the file's folders in its order and
+/// puts a feed listed twice where it is first, as the preview says.
+#[sqlx::test(migrator = "lumen_store::MIGRATOR")]
+async fn opml_import_follows_the_files_order(pool: sqlx::PgPool) {
+    let c = Client::new(pool, None);
+    let me = c.signup("myself").await;
+    let req = Request::builder()
+        .method("POST")
+        .uri("/api/v1/opml")
+        .header("sec-fetch-site", "same-origin")
+        .header(header::COOKIE, &me)
+        .header(header::CONTENT_TYPE, "text/x-opml")
+        .body(Body::from(OPML))
+        .unwrap();
+    let resp = c.app.clone().oneshot(req).await.unwrap();
+    assert_eq!(resp.status(), StatusCode::OK);
+    let library = c.send("GET", "/api/v1/library", &me, None).await.body;
+    let mut folders: Vec<(f64, String, i64)> = library["folders"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|f| {
+            (
+                f["sort_order"].as_f64().unwrap(),
+                f["name"].as_str().unwrap().to_owned(),
+                f["id"].as_i64().unwrap(),
+            )
+        })
+        .collect();
+    folders.sort_by(|a, b| a.0.total_cmp(&b.0));
+    let names: Vec<&str> = folders.iter().map(|(_, n, _)| n.as_str()).collect();
+    assert_eq!(names, vec!["Tech", "Deep", "News"]);
+    let a = c
+        .subs(&me)
+        .await
+        .into_iter()
+        .find(|s| s["url"] == "https://a.example/feed")
+        .unwrap();
+    assert_eq!(
+        a["folder_id"], folders[0].2,
+        "A is in Tech, where it is first"
+    );
+}
+
+/// `feed:` addresses, typed or pasted, are followed as the web address
+/// they wrap.
+#[sqlx::test(migrator = "lumen_store::MIGRATOR")]
+async fn feed_scheme_addresses_are_followed(pool: sqlx::PgPool) {
+    let c = Client::new(pool, None);
+    let me = c.signup("myself").await;
+    for (typed, stored) in [
+        ("feed://one.example/rss", "https://one.example/rss"),
+        ("feed:https://two.example/rss", "https://two.example/rss"),
+        (" feed:http://three.example/rss", "http://three.example/rss"),
+    ] {
+        let r = c
+            .send(
+                "POST",
+                "/api/v1/subscriptions",
+                &me,
+                Some(json!({ "url": typed })),
+            )
+            .await;
+        assert_eq!(r.status, StatusCode::CREATED, "{typed}: {:?}", r.body);
+        assert_eq!(r.body["url"], stored, "{typed}");
+    }
+    // In an OPML file too (exports of some readers).
+    let file = r#"<opml version="2.0"><body>
+          <outline text="Four" xmlUrl="feed://four.example/rss"/>
+        </body></opml>"#;
+    let r = c
+        .send(
+            "POST",
+            "/api/v1/opml/import",
+            &me,
+            Some(json!({ "opml": file })),
+        )
+        .await;
+    assert_eq!(r.body["added"], 1, "{:?}", r.body);
+    let urls: Vec<Value> = c.subs(&me).await.iter().map(|s| s["url"].clone()).collect();
+    assert!(
+        urls.contains(&json!("https://four.example/rss")),
+        "{urls:?}"
+    );
+}
+
+/// An imported feed is named after its outline until its first fetch
+/// names it (lu-12n), not listed by its address; a feed that already has a
+/// name keeps it.
+#[sqlx::test(migrator = "lumen_store::MIGRATOR")]
+async fn opml_import_names_feeds_after_their_outlines(pool: sqlx::PgPool) {
+    let c = Client::new(pool, None);
+    let me = c.signup("myself").await;
+    let named = c
+        .store
+        .upsert_feed("https://named.example/feed")
+        .await
+        .unwrap();
+    c.store
+        .record_feed_title(named.id, Some("Its own name"), None)
+        .await
+        .unwrap();
+    let file = r#"<opml version="2.0"><body>
+          <outline text="Daily  " xmlUrl="https://daily.example/feed"/>
+          <outline text="Renamed" xmlUrl="https://named.example/feed"/>
+          <outline text="https://bare.example/feed" xmlUrl="https://bare.example/feed"/>
+          <outline xmlUrl="https://untitled.example/feed"/>
+        </body></opml>"#;
+    let r = c
+        .send(
+            "POST",
+            "/api/v1/opml/import",
+            &me,
+            Some(json!({ "opml": file })),
+        )
+        .await;
+    assert_eq!(r.body["added"], 4, "{:?}", r.body);
+    let titles: std::collections::HashMap<String, (String, Value)> = c
+        .subs(&me)
+        .await
+        .iter()
+        .map(|s| {
+            (
+                s["url"].as_str().unwrap().to_owned(),
+                (
+                    s["title"].as_str().unwrap().to_owned(),
+                    s["custom_title"].clone(),
+                ),
+            )
+        })
+        .collect();
+    let title = |u: &str| titles[u].0.as_str();
+    assert_eq!(title("https://daily.example/feed"), "Daily");
+    assert_eq!(title("https://named.example/feed"), "Its own name");
+    assert_eq!(
+        title("https://bare.example/feed"),
+        "https://bare.example/feed"
+    );
+    assert_eq!(
+        title("https://untitled.example/feed"),
+        "https://untitled.example/feed"
+    );
+    // The subscriptions keep no name of their own: the feed's takes over.
+    assert!(titles.values().all(|(_, custom)| custom.is_null()));
+    let daily = c
+        .store
+        .feed_by_url("https://daily.example/feed")
+        .await
+        .unwrap()
+        .unwrap();
+    c.store
+        .record_feed_title(daily.id, Some("The Daily"), None)
+        .await
+        .unwrap();
+    let after: Vec<String> = c
+        .subs(&me)
+        .await
+        .iter()
+        .filter(|s| s["url"] == "https://daily.example/feed")
+        .map(|s| s["title"].as_str().unwrap().to_owned())
+        .collect();
+    assert_eq!(after, vec!["The Daily"]);
+}
+
 #[sqlx::test(migrator = "lumen_store::MIGRATOR")]
 async fn opml_from_an_address_is_capped(pool: sqlx::PgPool) {
     let c = Client::new(pool, None);
-    let me = c.signup("me@example.com").await;
+    let me = c.signup("myself").await;
     let server = MockServer::start().await;
     Mock::given(path("/subs.opml"))
         .respond_with(ResponseTemplate::new(200).set_body_string(OPML))
@@ -515,7 +709,7 @@ async fn opml_from_an_address_is_capped(pool: sqlx::PgPool) {
 #[sqlx::test(migrator = "lumen_store::MIGRATOR")]
 async fn export_options(pool: sqlx::PgPool) {
     let c = Client::new(pool, Some("https://hub.example".into()));
-    let me = c.signup("me@example.com").await;
+    let me = c.signup("myself").await;
     let folder = c
         .send(
             "POST",
@@ -608,7 +802,7 @@ async fn rsshub_catalogue_is_searched_and_cached(pool: sqlx::PgPool) {
         .mount(&hub)
         .await;
     let c = Client::new(pool, Some(hub.uri()));
-    let me = c.signup("me@example.com").await;
+    let me = c.signup("myself").await;
 
     let r = c.send("GET", "/api/v1/rsshub/routes", &me, None).await;
     assert_eq!(r.status, StatusCode::OK, "{:?}", r.body);
@@ -643,7 +837,7 @@ async fn rsshub_catalogue_is_searched_and_cached(pool: sqlx::PgPool) {
 #[sqlx::test(migrator = "lumen_store::MIGRATOR")]
 async fn rsshub_catalogue_needs_an_instance(pool: sqlx::PgPool) {
     let c = Client::new(pool, None);
-    let me = c.signup("me@example.com").await;
+    let me = c.signup("myself").await;
     let r = c.send("GET", "/api/v1/rsshub/routes", &me, None).await;
     assert_eq!(r.status, StatusCode::UNPROCESSABLE_ENTITY);
     assert_eq!(r.body["error"], "rsshub_disabled");
@@ -823,7 +1017,7 @@ async fn rsshub_settings_saved_by_an_admin_apply_to_discovery(pool: sqlx::PgPool
 
     // No instance in the environment: discovery says so.
     let c = Client::new(pool, None);
-    let admin = c.signup("owner@example.com").await;
+    let admin = c.signup("owner").await;
     let r = c.send("GET", "/api/v1/rsshub/routes", &admin, None).await;
     assert_eq!(r.body["error"], "rsshub_disabled");
 
@@ -861,4 +1055,98 @@ async fn rsshub_settings_saved_by_an_admin_apply_to_discovery(pool: sqlx::PgPool
     assert_eq!(r.status, StatusCode::OK, "{:?}", r.body);
     assert_eq!(r.body["url"], "rsshub://x/feed");
     assert_eq!(r.body["title"], "Mock News");
+}
+
+/// An address pasted from an RSSHub instance is followed as its route
+/// (lu-1z4), so the configured instance (and its fallbacks) serve it; the
+/// route's query stays, a key in the address doesn't.
+#[sqlx::test(migrator = "lumen_store::MIGRATOR")]
+async fn rsshub_instance_addresses_are_followed_as_routes(pool: sqlx::PgPool) {
+    let hub = MockServer::start().await;
+    Mock::given(path("/hub/picnob.info/user/someone"))
+        .and(query_param("limit", "5"))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .insert_header("content-type", "application/rss+xml")
+                .set_body_string(RSS),
+        )
+        .mount(&hub)
+        .await;
+    let pasted = format!(
+        "{}/hub/picnob.info/user/someone?limit=5&key=mine",
+        hub.uri()
+    );
+
+    // No instance: the address is fetched as it is.
+    let c = Client::new(pool, None);
+    let me = c.signup("hub_user").await;
+    let r = c
+        .send(
+            "POST",
+            "/api/v1/discover/preview",
+            &me,
+            Some(json!({"url": pasted})),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::OK, "{:?}", r.body);
+    assert_eq!(r.body["url"], pasted);
+
+    // The admin sets an instance up (mounted under a path).
+    let instance = json!({"url": format!("{}/hub/", hub.uri()), "key": "k", "fallbacks": []});
+    let r = c
+        .send(
+            "PUT",
+            "/api/v1/admin/settings/fetch",
+            &me,
+            Some(json!({ "rsshub": instance })),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::OK, "{:?}", r.body);
+    let r = c
+        .send(
+            "POST",
+            "/api/v1/discover",
+            &me,
+            Some(json!({"input": pasted})),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::OK, "{:?}", r.body);
+    assert_eq!(
+        r.body[0]["url"],
+        "rsshub://picnob.info/user/someone?limit=5"
+    );
+    let r = c
+        .send(
+            "POST",
+            "/api/v1/discover/preview",
+            &me,
+            Some(json!({"url": pasted})),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::OK, "{:?}", r.body);
+    assert_eq!(r.body["url"], "rsshub://picnob.info/user/someone?limit=5");
+    assert_eq!(r.body["title"], "Mock News");
+    let r = c
+        .send(
+            "POST",
+            "/api/v1/subscriptions",
+            &me,
+            Some(json!({"url": pasted})),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::CREATED, "{:?}", r.body);
+    assert_eq!(
+        c.subs(&me).await[0]["url"],
+        "rsshub://picnob.info/user/someone?limit=5"
+    );
+    // The instance was asked with its own key, not the pasted one.
+    let keys: Vec<String> = hub
+        .received_requests()
+        .await
+        .unwrap()
+        .iter()
+        .filter_map(|r| r.url.query_pairs().find(|(k, _)| k == "key"))
+        .map(|(_, v)| v.into_owned())
+        .collect();
+    assert!(keys.iter().any(|k| k == "k"), "{keys:?}");
 }

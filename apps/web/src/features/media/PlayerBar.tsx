@@ -1,11 +1,12 @@
-import { createMemo, lazy, Show } from "solid-js";
+import { createMemo, Show } from "solid-js";
 import { Icon } from "../../components/Icon";
 import { t } from "../../i18n";
 import { WAVES } from "../../lib/boxyWave";
 import { createPresence } from "../../lib/boxyWave/solid";
 import { safeUrl } from "../../lib/html";
-import { skipBack, skipForward } from "../../lib/prefs";
-import { clock, imageSrc } from "./media";
+import { lazyPart } from "../../lib/lazyPart";
+import { isPhone, skipBack, skipForward } from "../../lib/prefs";
+import { clock, retryWithoutThumb, thumbSrc } from "./media";
 import {
   buffering,
   duration,
@@ -30,7 +31,7 @@ import {
 } from "./player";
 
 // The full-screen player: loaded when first opened.
-const ExpandedPlayer = lazy(() => import("./ExpandedPlayer"));
+const ExpandedPlayer = lazyPart(() => import("./ExpandedPlayer"));
 
 /** "1.25×", "2×". */
 export const rateLabel = (r: number) => `${Number(r.toFixed(2))}×`;
@@ -151,18 +152,23 @@ export function PlayerExtras() {
   );
 }
 
-/** Artwork (or a placeholder), for the bar and the full-screen player. */
-export function Artwork(props: { src?: string | undefined; class: string }) {
+/**
+ * Artwork (or a placeholder), for the bar and the full-screen player: a
+ * thumbnail `size` CSS pixels wide, not the feed's original (often a
+ * 3000-pixel square).
+ */
+export function Artwork(props: { src?: string | undefined; class: string; size: number }) {
   return (
     <span class={props.class} aria-hidden="true">
       <Show when={props.src} fallback={<Icon name="audio" />}>
         {(src) => (
           <img
-            src={imageSrc(src())}
+            src={thumbSrc(src(), props.size)}
             alt=""
+            decoding="async"
             referrerpolicy="no-referrer"
             onError={(e) => {
-              e.currentTarget.style.visibility = "hidden";
+              if (!retryWithoutThumb(e.currentTarget, src())) e.currentTarget.style.visibility = "hidden";
             }}
           />
         )}
@@ -171,7 +177,60 @@ export function Artwork(props: { src?: string | undefined; class: string }) {
   );
 }
 
+/** The bar's artwork size (CSS px): `.player-art` is one cell square (`--cell`, 44-48 px). */
+const BAR_ART = 48;
+
 /** The podcast player, docked under the panes while an episode is loaded. */
+/**
+ * Phones: one slim row in thumb reach. The episode (a tap opens the full
+ * player), then close and play/pause, play in the corner of the hand the
+ * layout is set for; a hairline along the top shows how far it has played.
+ */
+function MiniBar(props: {
+  barRef: (el: HTMLElement) => void;
+  episode: NonNullable<ReturnType<typeof episode>>;
+}) {
+  const pct = () => (duration() > 0 ? Math.min(100, (time() / duration()) * 100) : 0);
+  return (
+    <section
+      ref={props.barRef}
+      class="player-bar mini"
+      classList={{ failed: failed() }}
+      aria-label={t("player.label")}
+      style={{ "--pct": `${pct().toFixed(2)}%` }}
+    >
+      <button type="button" class="player-info" title={t("player.expand")} onClick={() => setExpanded(true)}>
+        <Artwork src={props.episode.image} class="player-art" size={BAR_ART} />
+        <span class="player-text">
+          <span class="player-title">{props.episode.title}</span>
+          <span class="player-feed">
+            {failed()
+              ? t("player.error")
+              : buffering()
+                ? t("player.buffering")
+                : duration()
+                  ? `${clock(time())} / ${clock(duration())}`
+                  : props.episode.feedTitle}
+          </span>
+        </span>
+      </button>
+      <button type="button" class="icon-button" aria-label={t("player.close")} onClick={() => stop()}>
+        <Icon name="x" size={18} />
+      </button>
+      <button
+        type="button"
+        class="icon-button play"
+        classList={{ busy: buffering() && !failed() }}
+        aria-busy={buffering() && !failed()}
+        aria-label={playing() ? t("player.pause") : t("player.play")}
+        onClick={toggle}
+      >
+        <Icon name={playing() ? "pause" : "play"} size={22} filled />
+      </button>
+    </section>
+  );
+}
+
 export function PlayerBar(props: { onOpenEntry: (id: number) => void }) {
   // The bar is a row of the layout (the panes shrink for it): it stays in
   // place, showing the last episode, until its ash is gone.
@@ -183,50 +242,55 @@ export function PlayerBar(props: { onOpenEntry: (id: number) => void }) {
     <Show when={bar.shown() && shownEpisode()}>
       {(ep) => (
         <>
-          <section
-            ref={bar.ref}
-            class="player-bar"
-            classList={{ failed: failed() }}
-            aria-label={t("player.label")}
-          >
-            <Transport />
-            <button
-              type="button"
-              class="player-info"
-              title={t("player.open_episode")}
-              onClick={() => props.onOpenEntry(ep().entryId)}
+          <Show when={isPhone()}>
+            <MiniBar barRef={bar.ref} episode={ep()} />
+          </Show>
+          <Show when={!isPhone()}>
+            <section
+              ref={bar.ref}
+              class="player-bar"
+              classList={{ failed: failed() }}
+              aria-label={t("player.label")}
             >
-              <Artwork src={ep().image} class="player-art" />
-              <span class="player-text">
-                <span class="player-title">{ep().title}</span>
-                <span class="player-feed">
-                  {failed() ? t("player.error") : buffering() ? t("player.buffering") : ep().feedTitle}
+              <Transport />
+              <button
+                type="button"
+                class="player-info"
+                title={t("player.open_episode")}
+                onClick={() => props.onOpenEntry(ep().entryId)}
+              >
+                <Artwork src={ep().image} class="player-art" size={BAR_ART} />
+                <span class="player-text">
+                  <span class="player-title">{ep().title}</span>
+                  <span class="player-feed">
+                    {failed() ? t("player.error") : buffering() ? t("player.buffering") : ep().feedTitle}
+                  </span>
                 </span>
-              </span>
-            </button>
-            <Scrubber />
-            <PlayerExtras />
-            <div class="player-end cells">
-              <button
-                type="button"
-                class="icon-button small"
-                aria-label={t("player.expand")}
-                title={t("player.expand")}
-                onClick={() => setExpanded(true)}
-              >
-                <Icon name="expand" size={16} />
               </button>
-              <button
-                type="button"
-                class="icon-button small"
-                aria-label={t("player.close")}
-                title={t("player.close")}
-                onClick={stop}
-              >
-                <Icon name="x" size={16} />
-              </button>
-            </div>
-          </section>
+              <Scrubber />
+              <PlayerExtras />
+              <div class="player-end cells">
+                <button
+                  type="button"
+                  class="icon-button small"
+                  aria-label={t("player.expand")}
+                  title={t("player.expand")}
+                  onClick={() => setExpanded(true)}
+                >
+                  <Icon name="expand" size={16} />
+                </button>
+                <button
+                  type="button"
+                  class="icon-button small"
+                  aria-label={t("player.close")}
+                  title={t("player.close")}
+                  onClick={() => stop()}
+                >
+                  <Icon name="x" size={16} />
+                </button>
+              </div>
+            </section>
+          </Show>
           <Show when={expanded() && episode()}>
             <ExpandedPlayer onOpenEntry={props.onOpenEntry} />
           </Show>

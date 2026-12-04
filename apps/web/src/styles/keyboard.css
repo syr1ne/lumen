@@ -10,6 +10,14 @@
 .reader-layout > .reader {
   transition: outline-color var(--fast) var(--ease);
 }
+/* Phones show one pane at a time: no pane to tell apart (a tap into a
+   menu moved "the keyboard" and outlined the whole reader). */
+@media (max-width: 700px) {
+  .reader-layout[data-pane] > .sidebar,
+  .reader-layout[data-pane] > .reader {
+    outline: none;
+  }
+}
 
 /* ⌘B: subscriptions hidden on wide and medium screens (phones use the drawer). */
 @media (min-width: 701px) {

@@ -206,6 +206,7 @@ export default function Layer(props: LayerProps) {
       </Show>
       <Panel
         list={props.list()}
+        scroller={props.scroller}
         found={found() ?? new Map()}
         text={props.text()}
         onWantFull={props.onWantFull}
@@ -313,6 +314,11 @@ function Editor(props: {
     saver.flush();
     props.onClose();
   };
+  /** Closed from the keyboard or its buttons: focus goes back to the article, not to the page. */
+  const closeHere = () => {
+    close();
+    props.scroller()?.focus({ preventScroll: true });
+  };
   return (
     <div
       ref={box}
@@ -325,8 +331,7 @@ function Editor(props: {
       onKeyDown={(e) => {
         if (e.key === "Escape") {
           e.stopPropagation();
-          close();
-          props.scroller()?.focus({ preventScroll: true });
+          closeHere();
         }
       }}
     >
@@ -334,7 +339,7 @@ function Editor(props: {
         <h2 id={id} class="label">
           {t("highlights.edit")}
         </h2>
-        <button type="button" class="icon-button small" aria-label={t("action.close")} onClick={close}>
+        <button type="button" class="icon-button small" aria-label={t("action.close")} onClick={closeHere}>
           <Icon name="x" size={14} />
         </button>
       </div>
@@ -352,11 +357,18 @@ function Editor(props: {
         onBlur={() => saver.flush()}
       />
       <div class="cells hl-editor-actions">
-        <button type="button" class="cell danger" onClick={() => props.onDelete()}>
+        <button
+          type="button"
+          class="cell danger"
+          onClick={() => {
+            props.onDelete();
+            props.scroller()?.focus({ preventScroll: true });
+          }}
+        >
           <Icon name="trash" size={16} />
           {t("highlights.delete")}
         </button>
-        <button type="button" class="cell" onClick={close}>
+        <button type="button" class="cell" onClick={closeHere}>
           {t("highlights.done")}
         </button>
       </div>
@@ -367,6 +379,8 @@ function Editor(props: {
 /** The entry's highlights and notes, under the article. */
 function Panel(props: {
   list: Highlight[];
+  /** The article's scroller: focus goes there when the last highlight is deleted. */
+  scroller: () => HTMLElement | undefined;
   found: ReadonlyMap<number, Found>;
   text: string;
   onWantFull?: (() => void) | undefined;
@@ -464,7 +478,17 @@ function Panel(props: {
                     class="icon-button small hl-delete"
                     aria-label={t("highlights.delete")}
                     title={t("highlights.delete")}
-                    onClick={() => props.onDelete(h())}
+                    onClick={(e) => {
+                      // Its row goes: the focus moves on to the next highlight
+                      // (or the one before; the article after the last), not
+                      // to the page.
+                      const row = e.currentTarget.closest("li");
+                      const near = (
+                        row?.nextElementSibling ?? row?.previousElementSibling
+                      )?.querySelector<HTMLElement>(".hl-quote");
+                      (near ?? props.scroller())?.focus({ preventScroll: true });
+                      props.onDelete(h());
+                    }}
                   >
                     <Icon name="trash" size={16} />
                   </button>

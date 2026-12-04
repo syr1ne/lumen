@@ -5,9 +5,11 @@
 //! starred it, saved it for later or highlighted it (so saved items survive
 //! unsubscribing).
 
+use std::collections::{HashMap, HashSet};
+
 use chrono::{DateTime, Utc};
 use serde::Serialize;
-use sqlx::{Postgres, QueryBuilder};
+use sqlx::{PgConnection, Postgres, QueryBuilder};
 
 use crate::{HiddenFeeds, Store, StoreResult};
 
@@ -15,7 +17,8 @@ use crate::{HiddenFeeds, Store, StoreResult};
 #[derive(Debug, Clone, Default)]
 pub struct NewEntry {
     pub guid: String,
-    /// A hash of the URL and title, used to skip items whose guid changed.
+    /// A hash of the URL and title (of the guid for an item without a
+    /// link), used to skip items whose guid changed.
     pub dedupe_hash: String,
     pub url: Option<String>,
     pub title: Option<String>,
@@ -131,6 +134,10 @@ pub struct EntryQuery {
     pub hidden: HiddenFeeds,
     /// Only entries with a picture to show: the Pictures layout.
     pub with_pictures: bool,
+    /// Only entries with a video or a GIF: the Videos grid.
+    pub with_videos: bool,
+    /// Leave out YouTube Shorts (the Videos grid, unless asked for them).
+    pub no_shorts: bool,
     /// Fill in `inline_html` (Social-view rows' content), for a list that
     /// shows posts whole; otherwise it is left out.
     pub inline_html: bool,
@@ -189,10 +196,12 @@ pub struct RuleEffect {
 }
 
 /// What "mark all as read" covers.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone)]
 pub enum MarkReadScope {
     All,
     Feed(i64),
+    /// Several feeds at once (the feed manager's bulk "mark read").
+    Feeds(Vec<i64>),
     Folder(i64),
     View(i16),
 }
@@ -202,8 +211,13 @@ pub enum MarkReadScope {
 /// above / below" covers exactly what the list shows above or below an entry.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct MarkReadBounds {
-    /// Only entries stored up to this time (default now).
+    /// Only entries stored up to this time (default now). Older clients'
+    /// bound; [`MarkReadBounds::stored_up_to`] is exact.
     pub until: Option<DateTime<Utc>>,
+    /// Only entries a list loaded with this mark could show: those stored
+    /// by refreshes that committed before it loaded (see
+    /// [`Store::entries_with_mark`]).
+    pub stored_up_to: Option<i64>,
     /// Only entries strictly older than this key.
     pub older_than: Option<(DateTime<Utc>, i64)>,
     /// Only entries strictly newer than this key.
@@ -284,8 +298,9 @@ pub(crate) fn like_pattern(term: &str) -> String {
 /// * Substrings, when the text contains CJK (or has no letters or digits, so
 ///   the parser would find no words): every term (split on whitespace,
 ///   quotes dropped, `or` ignored) must appear in the title or summary,
-///   case-insensitively, and `-term`s must not. An entry matches if either
-///   way matches. Substring matching is limited to title and summary: those
+///   case-insensitively. An entry matches if either way matches, and then
+///   only if no `-term` appears in its title or summary (so `苹果 -手机`
+///   leaves out a word match whose text holds 手机 inside a longer run). Substring matching is limited to title and summary: those
 ///   have trigram indexes, while indexing whole articles would cost several
 ///   times their size (see migration 0003).
 #[derive(Debug, PartialEq, Eq)]
@@ -322,7 +337,9 @@ impl SearchPlan {
         plan
     }
 
-    /// `AND (…)` restricting `e` to matches.
+    /// `AND (…)` restricting `e` to matches. The `-term`s apply to either
+    /// way of matching: a word match whose title or summary contains an
+    /// excluded term (inside a longer CJK token) doesn't count either.
     fn push(&self, qb: &mut QueryBuilder<Postgres>) {
         qb.push(" AND (");
         let mut any = false;
@@ -344,13 +361,6 @@ impl SearchPlan {
                     .push_bind(pattern.clone())
                     .push(")");
             }
-            for pattern in &self.exclude {
-                qb.push(" AND NOT COALESCE(e.title ILIKE ")
-                    .push_bind(pattern.clone())
-                    .push(" OR e.summary ILIKE ")
-                    .push_bind(pattern.clone())
-                    .push(", FALSE)");
-            }
             qb.push(")");
             any = true;
         }
@@ -358,6 +368,13 @@ impl SearchPlan {
             qb.push("FALSE");
         }
         qb.push(")");
+        for pattern in &self.exclude {
+            qb.push(" AND NOT COALESCE(e.title ILIKE ")
+                .push_bind(pattern.clone())
+                .push(" OR e.summary ILIKE ")
+                .push_bind(pattern.clone())
+                .push(", FALSE)");
+        }
     }
 }
 
@@ -429,6 +446,21 @@ pub(crate) use has_picture;
 
 const HAS_PICTURE: &str = has_picture!();
 
+/// SQL: entry `e` has something the Videos grid plays: a video item, a GIF
+/// (by MIME type or a `.gif` / `.gifv` address), or a YouTube, Vimeo or
+/// Bilibili link as its address or a media item's. A little wider than the
+/// web's `hasVideoOrGif` (it doesn't check video ids or file types), which
+/// still has the last word on what the grid draws; this keeps a feed's
+/// articles from filling the pages it loads (lu-21i).
+const HAS_VIDEO: &str = r#"(e.url ~* '^https?://([^/?#]*\.)?(youtube\.com|youtube-nocookie\.com|youtu\.be|vimeo\.com|bilibili\.com)([/?#:]|$)'
+     OR (jsonb_typeof(e.media) = 'array' AND e.media @? '$[*] ? (@.url.type() == "string"
+         && (@.kind == "video" || @.mime like_regex "^image/gif" flag "i"
+             || @.url like_regex "\\.gifv?([?#]|$)" flag "i"
+             || @.url like_regex "^https?://([^/?#]*\\.)?(youtube\\.com|youtube-nocookie\\.com|youtu\\.be|vimeo\\.com|bilibili\\.com)([/?#:]|$)" flag "i"))'))"#;
+
+/// SQL: entry `e` is a YouTube Short (the web's `isShort`).
+const IS_SHORT: &str = r"(e.url ~ 'youtube\.com/shorts/')";
+
 /// The entry is one `user_id` can see: a subscribed feed's, or saved, or
 /// highlighted.
 pub(crate) const VISIBLE_TO_USER_1: &str = "(EXISTS (SELECT 1 FROM subscriptions s
@@ -437,6 +469,80 @@ pub(crate) const VISIBLE_TO_USER_1: &str = "(EXISTS (SELECT 1 FROM subscriptions
                     WHERE x.entry_id = e.id AND x.user_id = $1
                       AND (x.starred_at IS NOT NULL OR x.read_later_at IS NOT NULL))
          OR EXISTS (SELECT 1 FROM highlights h WHERE h.entry_id = e.id AND h.user_id = $1))";
+
+/// The query behind [`Store::entries`].
+fn entries_query(user_id: i64, q: &EntryQuery) -> QueryBuilder<Postgres> {
+    let saved = q.starred_only || q.read_later_only;
+    let mut qb = QueryBuilder::new("SELECT ");
+    push_summary_columns(&mut qb, q.inline_html);
+    from_visible(&mut qb, user_id, !saved);
+    qb.push(" AND st.hidden_at IS NULL");
+    if let Some(feed_id) = q.feed_id {
+        qb.push(" AND e.feed_id = ").push_bind(feed_id);
+    }
+    if let Some(folder_id) = q.folder_id {
+        push_folder_filter(&mut qb, user_id, folder_id);
+    }
+    if let Some(view) = q.view_type {
+        qb.push(" AND s.view_type = ").push_bind(view);
+    }
+    q.hidden.push(&mut qb, user_id);
+    if q.history {
+        qb.push(" AND st.read_at IS NOT NULL");
+    } else if q.unread_only {
+        // Not `st.read_at IS NULL`: most state rows are read ones, so
+        // the planner takes that as matching almost nothing and picks a
+        // plan that reads the whole library (5 s instead of 4 ms on
+        // 200,000 entries, docs/PERFORMANCE.md). An anti-join is
+        // estimated right.
+        qb.push(" AND NOT EXISTS (SELECT 1 FROM entry_states r WHERE r.entry_id = e.id AND r.user_id = ")
+            .push_bind(user_id)
+            .push(" AND r.read_at IS NOT NULL)");
+    }
+    if q.starred_only {
+        qb.push(" AND st.starred_at IS NOT NULL");
+    }
+    if q.read_later_only {
+        qb.push(" AND st.read_later_at IS NOT NULL");
+    }
+    if q.with_pictures {
+        qb.push(" AND ").push(HAS_PICTURE);
+    }
+    if q.with_videos {
+        qb.push(" AND ").push(HAS_VIDEO);
+    }
+    if q.no_shorts {
+        qb.push(" AND NOT COALESCE(")
+            .push(IS_SHORT)
+            .push(", FALSE)");
+    }
+    if let Some(text) = q.search.as_deref().and_then(search_text) {
+        SearchPlan::new(&text).push(&mut qb);
+    }
+    let (column, oldest) = if q.history {
+        ("st.read_at", false)
+    } else {
+        ("e.sort_at", q.oldest_first)
+    };
+    push_order(&mut qb, column, oldest, q.before);
+    qb.push(" LIMIT ").push_bind(q.limit.clamp(1, 500));
+    qb
+}
+
+/// Stamps entries this transaction inserted with the next number from
+/// `entry_seq` (migration 0021). Its last step before committing: the row
+/// lock on `entry_seq` is held until then, so the numbers follow the order
+/// refreshes commit in, not the order they began.
+pub(crate) async fn stamp_stored(conn: &mut PgConnection, ids: &[i64]) -> StoreResult<i64> {
+    Ok(sqlx::query_scalar(
+        "WITH seq AS (UPDATE entry_seq SET last = last + 1 RETURNING last),
+              stamped AS (UPDATE entries SET stored_seq = seq.last FROM seq WHERE id = ANY($1))
+         SELECT last FROM seq",
+    )
+    .bind(ids)
+    .fetch_one(conn)
+    .await?)
+}
 
 /// `AND s.folder_id IN (folder and descendants, owned by the user)`.
 fn push_folder_filter(qb: &mut QueryBuilder<Postgres>, user_id: i64, folder_id: i64) {
@@ -453,15 +559,61 @@ impl Store {
     /// Stores a feed's items. New guids are inserted, unless another item
     /// already has the same dedupe hash (the feed rewrote its guids). Known
     /// guids are updated when their text, media or author changed, keeping
-    /// their timeline position. Returns the ids that were inserted.
+    /// their timeline position. Returns the ids that were inserted, in feed
+    /// order.
+    ///
+    /// An item retention deleted (a tombstone with its guid or hash, see
+    /// [`crate::retention`]) isn't stored again while the feed lists it.
+    ///
+    /// Most of a fetch is items stored before and unchanged (or retired):
+    /// one query finds them first and they are skipped, so a refresh writes
+    /// (and locks) only new and changed rows. Skipping them changes nothing,
+    /// as the upsert below would leave them alone too.
     pub async fn insert_entries(
         &self,
         feed_id: i64,
         entries: &[NewEntry],
     ) -> StoreResult<Vec<i64>> {
-        let mut tx = self.pool.begin().await?;
+        Ok(self.store_entries(feed_id, entries).await?.0)
+    }
+
+    /// [`Store::insert_entries`], also returning the number the new entries
+    /// were stamped with (`stored_seq`, migration 0021); `None` when none
+    /// were new. A list that loaded with a lower mark doesn't show them.
+    pub async fn store_entries(
+        &self,
+        feed_id: i64,
+        entries: &[NewEntry],
+    ) -> StoreResult<(Vec<i64>, Option<i64>)> {
+        self.begin_insert_entries(feed_id, entries)
+            .await?
+            .commit()
+            .await
+    }
+
+    /// [`Store::store_entries`], left uncommitted: what is written through
+    /// the batch commits together with the entries.
+    pub async fn begin_insert_entries(
+        &self,
+        feed_id: i64,
+        entries: &[NewEntry],
+    ) -> StoreResult<EntryBatch> {
+        let skip = self.entries_to_skip(feed_id, entries).await?;
+        self.keep_listed_tombstones(feed_id, entries).await?;
+        let mut batch = EntryBatch {
+            pool: self.pool.clone(),
+            tx: None,
+            ids: Vec::new(),
+        };
+        if skip.len() == entries.len() {
+            return Ok(batch);
+        }
+        let tx = batch.tx().await?;
         let mut inserted = Vec::new();
-        for entry in entries {
+        for (i, entry) in entries.iter().enumerate() {
+            if skip.contains(&i) {
+                continue;
+            }
             let row: Option<(i64, bool)> = sqlx::query_as(
                 "INSERT INTO entries AS e (feed_id, guid, dedupe_hash, url, title, author, summary,
                                       content_html, published_at, sort_at, media, attachments,
@@ -470,6 +622,10 @@ impl Store {
                         LEAST(COALESCE($9, now()), now()), $10, $11, $12, $13, $14, $15, $16
                  WHERE NOT EXISTS (SELECT 1 FROM entries
                                    WHERE feed_id = $1 AND dedupe_hash = $3 AND guid <> $2)
+                   AND NOT (EXISTS (SELECT 1 FROM entry_tombstones
+                                    WHERE feed_id = $1 AND (guid = $2 OR dedupe_hash = $3))
+                            AND NOT EXISTS (SELECT 1 FROM entries
+                                            WHERE feed_id = $1 AND guid = $2))
                  ON CONFLICT (feed_id, guid) DO UPDATE SET
                     url = EXCLUDED.url, title = EXCLUDED.title, author = EXCLUDED.author,
                     summary = EXCLUDED.summary, content_html = EXCLUDED.content_html,
@@ -507,8 +663,74 @@ impl Store {
                 inserted.push(id);
             }
         }
-        tx.commit().await?;
-        Ok(inserted)
+        batch.ids = inserted;
+        Ok(batch)
+    }
+
+    /// Indexes of `entries` that storing would leave alone: stored with the
+    /// same guid and the same text, media and author (the columns
+    /// [`Store::insert_entries`] compares), or not stored and retired (a
+    /// tombstone with their guid or hash). An item whose guid comes twice in
+    /// the batch is never skipped: an earlier copy may rewrite the row
+    /// before it.
+    async fn entries_to_skip(
+        &self,
+        feed_id: i64,
+        entries: &[NewEntry],
+    ) -> StoreResult<HashSet<usize>> {
+        if entries.is_empty() {
+            return Ok(HashSet::new());
+        }
+        let mut copies: HashMap<&str, u32> = HashMap::new();
+        for e in entries {
+            *copies.entry(e.guid.as_str()).or_default() += 1;
+        }
+        let col = |f: fn(&NewEntry) -> &Option<String>| -> Vec<Option<&str>> {
+            entries.iter().map(|e| f(e).as_deref()).collect()
+        };
+        let json = |f: fn(&NewEntry) -> &serde_json::Value| -> Vec<serde_json::Value> {
+            entries.iter().map(|e| json_or_empty(f(e))).collect()
+        };
+        let same: Vec<i64> = sqlx::query_scalar(
+            "SELECT t.n - 1 FROM unnest($2::text[], $3::text[], $4::text[], $5::text[],
+                                        $6::text[], $7::text[], $8::jsonb[], $9::jsonb[],
+                                        $10::text[], $11::text[])
+                 WITH ORDINALITY AS t(guid, url, title, author, summary, content_html, media,
+                                      attachments, author_avatar, dedupe_hash, n)
+             LEFT JOIN entries e ON e.feed_id = $1 AND e.guid = t.guid
+             WHERE CASE WHEN e.id IS NOT NULL THEN
+                     (e.url, e.title, e.author, e.summary, e.content_html, e.media,
+                      e.attachments, e.author_avatar)
+                     IS NOT DISTINCT FROM
+                     (t.url, t.title, t.author, t.summary, t.content_html, t.media,
+                      t.attachments, t.author_avatar)
+                   ELSE EXISTS (SELECT 1 FROM entry_tombstones x WHERE x.feed_id = $1
+                                  AND (x.guid = t.guid OR x.dedupe_hash = t.dedupe_hash))
+                   END",
+        )
+        .bind(feed_id)
+        .bind(entries.iter().map(|e| e.guid.as_str()).collect::<Vec<_>>())
+        .bind(col(|e| &e.url))
+        .bind(col(|e| &e.title))
+        .bind(col(|e| &e.author))
+        .bind(col(|e| &e.summary))
+        .bind(col(|e| &e.content_html))
+        .bind(json(|e| &e.media))
+        .bind(json(|e| &e.attachments))
+        .bind(col(|e| &e.author_avatar))
+        .bind(
+            entries
+                .iter()
+                .map(|e| e.dedupe_hash.as_str())
+                .collect::<Vec<_>>(),
+        )
+        .fetch_all(&self.pool)
+        .await?;
+        Ok(same
+            .into_iter()
+            .filter_map(|i| usize::try_from(i).ok())
+            .filter(|&i| copies[entries[i].guid.as_str()] == 1)
+            .collect())
     }
 
     /// Stores the article extracted from an entry's page (full text).
@@ -538,53 +760,35 @@ impl Store {
     /// The user's timeline, newest first (or oldest first); in history, the
     /// entries they read, most recently read first.
     pub async fn entries(&self, user_id: i64, q: &EntryQuery) -> StoreResult<Vec<EntrySummary>> {
-        let saved = q.starred_only || q.read_later_only;
-        let mut qb = QueryBuilder::new("SELECT ");
-        push_summary_columns(&mut qb, q.inline_html);
-        from_visible(&mut qb, user_id, !saved);
-        qb.push(" AND st.hidden_at IS NULL");
-        if let Some(feed_id) = q.feed_id {
-            qb.push(" AND e.feed_id = ").push_bind(feed_id);
-        }
-        if let Some(folder_id) = q.folder_id {
-            push_folder_filter(&mut qb, user_id, folder_id);
-        }
-        if let Some(view) = q.view_type {
-            qb.push(" AND s.view_type = ").push_bind(view);
-        }
-        q.hidden.push(&mut qb, user_id);
-        if q.history {
-            qb.push(" AND st.read_at IS NOT NULL");
-        } else if q.unread_only {
-            // Not `st.read_at IS NULL`: most state rows are read ones, so
-            // the planner takes that as matching almost nothing and picks a
-            // plan that reads the whole library (5 s instead of 4 ms on
-            // 200,000 entries, docs/PERFORMANCE.md). An anti-join is
-            // estimated right.
-            qb.push(" AND NOT EXISTS (SELECT 1 FROM entry_states r WHERE r.entry_id = e.id AND r.user_id = ")
-                .push_bind(user_id)
-                .push(" AND r.read_at IS NOT NULL)");
-        }
-        if q.starred_only {
-            qb.push(" AND st.starred_at IS NOT NULL");
-        }
-        if q.read_later_only {
-            qb.push(" AND st.read_later_at IS NOT NULL");
-        }
-        if q.with_pictures {
-            qb.push(" AND ").push(HAS_PICTURE);
-        }
-        if let Some(text) = q.search.as_deref().and_then(search_text) {
-            SearchPlan::new(&text).push(&mut qb);
-        }
-        let (column, oldest) = if q.history {
-            ("st.read_at", false)
-        } else {
-            ("e.sort_at", q.oldest_first)
-        };
-        push_order(&mut qb, column, oldest, q.before);
-        qb.push(" LIMIT ").push_bind(q.limit.clamp(1, 500));
-        Ok(qb.build_query_as().fetch_all(&self.pool).await?)
+        Ok(entries_query(user_id, q)
+            .build_query_as()
+            .fetch_all(&self.pool)
+            .await?)
+    }
+
+    /// [`Store::entries`] with the list's mark: the last `stored_seq` it
+    /// can show, read in the same snapshot. Entries stored since have a
+    /// higher one, so "mark all as read" with this mark
+    /// ([`MarkReadBounds::stored_up_to`]) leaves them alone, however long
+    /// their refresh took to commit.
+    pub async fn entries_with_mark(
+        &self,
+        user_id: i64,
+        q: &EntryQuery,
+    ) -> StoreResult<(Vec<EntrySummary>, i64)> {
+        let mut tx = self
+            .pool
+            .begin_with("BEGIN ISOLATION LEVEL REPEATABLE READ, READ ONLY")
+            .await?;
+        let mark = sqlx::query_scalar("SELECT last FROM entry_seq")
+            .fetch_one(&mut *tx)
+            .await?;
+        let entries = entries_query(user_id, q)
+            .build_query_as()
+            .fetch_all(&mut *tx)
+            .await?;
+        tx.commit().await?;
+        Ok((entries, mark))
     }
 
     /// An entry's timeline key `(sort_at, id)`, if the user can see it.
@@ -661,9 +865,11 @@ impl Store {
         .await?)
     }
 
-    /// Marks every unread entry in `scope` as read, within `bounds`: stored
-    /// up to `until` (default now), so entries that arrive while the user
-    /// looks aren't swept up, and between the timeline keys given. Returns
+    /// Marks every unread entry in `scope` as read, within `bounds`: those
+    /// the list could show (`stored_up_to`, its mark; or, from older
+    /// clients, stored up to `until`; default now), so entries that arrive
+    /// while the user looks aren't swept up, and between the timeline keys
+    /// given. Returns
     /// the ids it changed (so the change can be undone exactly), in no
     /// particular order. `hidden` says what to do with hidden feeds' entries
     /// (as in the timeline the scope is shown in).
@@ -692,12 +898,23 @@ impl Store {
             MarkReadScope::Feed(feed_id) => {
                 qb.push(" AND e.feed_id = ").push_bind(feed_id);
             }
+            MarkReadScope::Feeds(feed_ids) => {
+                qb.push(" AND e.feed_id = ANY(")
+                    .push_bind(feed_ids)
+                    .push(")");
+            }
             MarkReadScope::Folder(folder_id) => push_folder_filter(&mut qb, user_id, folder_id),
             MarkReadScope::View(view) => {
                 qb.push(" AND s.view_type = ").push_bind(view);
             }
         }
         hidden.push(&mut qb, user_id);
+        if let Some(mark) = bounds.stored_up_to {
+            // Entries stored before migration 0021 have no number: stored
+            // before any list that has one.
+            qb.push(" AND COALESCE(e.stored_seq, 0) <= ")
+                .push_bind(mark);
+        }
         if let Some(key) = bounds.older_than {
             push_key_bound(&mut qb, "e.sort_at", "<", key);
         }
@@ -750,64 +967,14 @@ impl Store {
         user_id: i64,
         effects: &[RuleEffect],
     ) -> StoreResult<Vec<i64>> {
-        // One row per entry (a row can't be updated twice in one statement).
-        let mut merged = std::collections::BTreeMap::<i64, RuleEffect>::new();
-        for fx in effects
-            .iter()
-            .filter(|f| f.read || f.star || f.read_later || f.hide)
-        {
-            let m = merged.entry(fx.entry_id).or_insert(RuleEffect {
-                entry_id: fx.entry_id,
-                ..Default::default()
-            });
-            m.read |= fx.read;
-            m.star |= fx.star;
-            m.read_later |= fx.read_later;
-            m.hide |= fx.hide;
-        }
-        if merged.is_empty() {
-            return Ok(Vec::new());
-        }
-        let col = |f: fn(&RuleEffect) -> bool| merged.values().map(f).collect::<Vec<bool>>();
-        let ids: Vec<i64> = merged.keys().copied().collect();
-        Ok(sqlx::query_scalar(sql!(
-            "INSERT INTO entry_states AS st
-                 (user_id, entry_id, read_at, starred_at, read_later_at, hidden_at)
-             SELECT $1, e.id, CASE WHEN x.r THEN now() END, CASE WHEN x.s THEN now() END,
-                    CASE WHEN x.l THEN now() END, CASE WHEN x.h THEN now() END
-             FROM unnest($2::BIGINT[], $3::BOOL[], $4::BOOL[], $5::BOOL[], $6::BOOL[])
-                  AS x (id, r, s, l, h)
-             JOIN entries e ON e.id = x.id
-             WHERE {VISIBLE_TO_USER_1}
-             ON CONFLICT (user_id, entry_id) DO UPDATE SET
-                read_at = COALESCE(st.read_at, EXCLUDED.read_at),
-                starred_at = COALESCE(st.starred_at, EXCLUDED.starred_at),
-                read_later_at = COALESCE(st.read_later_at, EXCLUDED.read_later_at),
-                hidden_at = COALESCE(st.hidden_at, EXCLUDED.hidden_at)
-             RETURNING entry_id"
-        ))
-        .bind(user_id)
-        .bind(&ids)
-        .bind(col(|f| f.read))
-        .bind(col(|f| f.star))
-        .bind(col(|f| f.read_later))
-        .bind(col(|f| f.hide))
-        .fetch_all(&self.pool)
-        .await?)
+        apply_rule_effects(&self.pool, user_id, effects).await
     }
 
     /// Shared data of entries for the rules engine, by id. Not scoped to a
     /// user: callers pass ids they already know the user can see (new
     /// entries of a feed they follow, or rows of their own timeline).
     pub async fn rule_entries(&self, ids: &[i64]) -> StoreResult<Vec<RuleEntry>> {
-        Ok(sqlx::query_as(
-            "SELECT id, feed_id, title, url, author, summary, content_html, media, attachments,
-                    categories
-             FROM entries WHERE id = ANY($1) ORDER BY id",
-        )
-        .bind(ids)
-        .fetch_all(&self.pool)
-        .await?)
+        rule_entries(&self.pool, ids).await
     }
 
     /// Visible, unhidden entries of the user's subscriptions in timeline
@@ -867,6 +1034,147 @@ fn json_or_empty(value: &serde_json::Value) -> serde_json::Value {
     }
 }
 
+/// A feed's new entries, stored but not committed. What is written through
+/// the batch (subscribers' rule actions, follow-up jobs) commits together
+/// with the entries or not at all: a refresh that fails or stops before
+/// [`EntryBatch::commit`] stores nothing, and the next one sees the same
+/// entries as new again.
+pub struct EntryBatch {
+    pool: sqlx::PgPool,
+    /// Opened at the first write (none when nothing in the fetch was new or
+    /// changed).
+    tx: Option<sqlx::Transaction<'static, Postgres>>,
+    ids: Vec<i64>,
+}
+
+impl EntryBatch {
+    /// The ids of the entries that are new, in feed order.
+    pub fn ids(&self) -> &[i64] {
+        &self.ids
+    }
+
+    /// The batch's transaction, opened now if need be.
+    async fn tx(&mut self) -> StoreResult<&mut PgConnection> {
+        if self.tx.is_none() {
+            self.tx = Some(self.pool.begin().await?);
+        }
+        Ok(&mut **self.tx.as_mut().expect("just opened"))
+    }
+
+    /// The new entries' shared data for the rules engine.
+    pub async fn rule_entries(&mut self) -> StoreResult<Vec<RuleEntry>> {
+        if self.ids.is_empty() {
+            return Ok(Vec::new());
+        }
+        let ids = self.ids.clone();
+        rule_entries(self.tx().await?, &ids).await
+    }
+
+    /// [`Store::apply_rule_effects`], in the batch.
+    pub async fn apply_rule_effects(
+        &mut self,
+        user_id: i64,
+        effects: &[RuleEffect],
+    ) -> StoreResult<Vec<i64>> {
+        apply_rule_effects(self.tx().await?, user_id, effects).await
+    }
+
+    /// [`Store::enqueue_job`], in the batch.
+    pub async fn enqueue_job(
+        &mut self,
+        kind: &str,
+        payload: &serde_json::Value,
+        dedupe_key: Option<&str>,
+    ) -> StoreResult<Option<i64>> {
+        crate::jobs::enqueue_job(self.tx().await?, kind, payload, dedupe_key, None).await
+    }
+
+    /// Commits the entries and everything written with them. Returns the
+    /// new entries' ids and the number they were stamped with
+    /// ([`Store::store_entries`]). The stamp is the last statement: its row
+    /// lock on `entry_seq` is held only until the commit, so the numbers
+    /// follow the order refreshes commit in.
+    pub async fn commit(mut self) -> StoreResult<(Vec<i64>, Option<i64>)> {
+        let seq = if self.ids.is_empty() {
+            None
+        } else {
+            let ids = std::mem::take(&mut self.ids);
+            let seq = stamp_stored(self.tx().await?, &ids).await?;
+            self.ids = ids;
+            Some(seq)
+        };
+        if let Some(tx) = self.tx {
+            tx.commit().await?;
+        }
+        Ok((self.ids, seq))
+    }
+}
+
+async fn apply_rule_effects<'e>(
+    db: impl sqlx::PgExecutor<'e>,
+    user_id: i64,
+    effects: &[RuleEffect],
+) -> StoreResult<Vec<i64>> {
+    // One row per entry (a row can't be updated twice in one statement).
+    let mut merged = std::collections::BTreeMap::<i64, RuleEffect>::new();
+    for fx in effects
+        .iter()
+        .filter(|f| f.read || f.star || f.read_later || f.hide)
+    {
+        let m = merged.entry(fx.entry_id).or_insert(RuleEffect {
+            entry_id: fx.entry_id,
+            ..Default::default()
+        });
+        m.read |= fx.read;
+        m.star |= fx.star;
+        m.read_later |= fx.read_later;
+        m.hide |= fx.hide;
+    }
+    if merged.is_empty() {
+        return Ok(Vec::new());
+    }
+    let col = |f: fn(&RuleEffect) -> bool| merged.values().map(f).collect::<Vec<bool>>();
+    let ids: Vec<i64> = merged.keys().copied().collect();
+    Ok(sqlx::query_scalar(sql!(
+        "INSERT INTO entry_states AS st
+                 (user_id, entry_id, read_at, starred_at, read_later_at, hidden_at)
+             SELECT $1, e.id, CASE WHEN x.r THEN now() END, CASE WHEN x.s THEN now() END,
+                    CASE WHEN x.l THEN now() END, CASE WHEN x.h THEN now() END
+             FROM unnest($2::BIGINT[], $3::BOOL[], $4::BOOL[], $5::BOOL[], $6::BOOL[])
+                  AS x (id, r, s, l, h)
+             JOIN entries e ON e.id = x.id
+             WHERE {VISIBLE_TO_USER_1}
+             ON CONFLICT (user_id, entry_id) DO UPDATE SET
+                read_at = COALESCE(st.read_at, EXCLUDED.read_at),
+                starred_at = COALESCE(st.starred_at, EXCLUDED.starred_at),
+                read_later_at = COALESCE(st.read_later_at, EXCLUDED.read_later_at),
+                hidden_at = COALESCE(st.hidden_at, EXCLUDED.hidden_at)
+             RETURNING entry_id"
+    ))
+    .bind(user_id)
+    .bind(&ids)
+    .bind(col(|f| f.read))
+    .bind(col(|f| f.star))
+    .bind(col(|f| f.read_later))
+    .bind(col(|f| f.hide))
+    .fetch_all(db)
+    .await?)
+}
+
+async fn rule_entries<'e>(
+    db: impl sqlx::PgExecutor<'e>,
+    ids: &[i64],
+) -> StoreResult<Vec<RuleEntry>> {
+    Ok(sqlx::query_as(
+        "SELECT id, feed_id, title, url, author, summary, content_html, media, attachments,
+                    categories
+             FROM entries WHERE id = ANY($1) ORDER BY id",
+    )
+    .bind(ids)
+    .fetch_all(db)
+    .await?)
+}
+
 #[cfg(test)]
 mod tests {
     use chrono::Duration;
@@ -885,7 +1193,7 @@ mod tests {
     }
 
     async fn setup(store: &Store) -> (i64, i64, i64) {
-        let a = user(store, "a@example.com").await;
+        let a = user(store, "alpha").await;
         let feed = store.upsert_feed("https://example.com/feed").await.unwrap();
         let sub = store
             .subscribe(a.id, feed.id, &NewSubscription::default())
@@ -956,6 +1264,132 @@ mod tests {
         );
     }
 
+    /// `(guid, title, dedupe_hash, xmin)` of each of the feed's entries, by
+    /// guid; xmin changes only when a row is written.
+    async fn rows(store: &Store, feed: i64) -> Vec<(String, Option<String>, String, String)> {
+        sqlx::query_as(
+            "SELECT guid, title, dedupe_hash, xmin::text FROM entries
+             WHERE feed_id = $1 ORDER BY guid",
+        )
+        .bind(feed)
+        .fetch_all(store.pool())
+        .await
+        .unwrap()
+    }
+
+    /// The id and summary of the feed's entry with `guid`.
+    async fn by_guid(store: &Store, feed: i64, guid: &str) -> (i64, Option<String>) {
+        sqlx::query_as("SELECT id, summary FROM entries WHERE feed_id = $1 AND guid = $2")
+            .bind(feed)
+            .bind(guid)
+            .fetch_one(store.pool())
+            .await
+            .unwrap()
+    }
+
+    #[sqlx::test(migrator = "crate::MIGRATOR")]
+    async fn a_mixed_batch_inserts_updates_and_skips(pool: sqlx::PgPool) {
+        let store = Store::from_pool(pool);
+        let (_, feed, _) = setup(&store).await;
+        let now = Utc::now();
+        store
+            .insert_entries(feed, &[item(1, now), item(2, now), item(3, now)])
+            .await
+            .unwrap();
+        let before = rows(&store, feed).await;
+
+        let mut changed = item(2, now);
+        changed.summary = Some("Edited".into());
+        // The feed rewrote item 3's guid: same hash, so not new.
+        let mut moved = item(3, now);
+        moved.guid = "guid-3-moved".into();
+        // Item 4 twice in one fetch: inserted once, the later copy wins.
+        let mut again = item(4, now);
+        again.summary = Some("Second copy".into());
+        // A new guid with item 4's hash, after item 4 went in.
+        let mut copy = item(9, now);
+        copy.dedupe_hash = "hash-4".into();
+        // A changed item whose new hash belongs to another entry: left alone.
+        let mut clash = item(1, now);
+        clash.guid = "guid-2".into();
+        clash.summary = Some("Clash".into());
+        let batch = [
+            item(5, now),
+            item(1, now),
+            changed,
+            moved,
+            item(4, now),
+            item(6, now),
+            again,
+            copy,
+            clash,
+        ];
+        let ids = store.insert_entries(feed, &batch).await.unwrap();
+
+        let after = rows(&store, feed).await;
+        assert_eq!(
+            ids,
+            [
+                by_guid(&store, feed, "guid-5").await.0,
+                by_guid(&store, feed, "guid-4").await.0,
+                by_guid(&store, feed, "guid-6").await.0
+            ],
+            "the new entries, in feed order"
+        );
+        let guids: Vec<&str> = after.iter().map(|r| r.0.as_str()).collect();
+        assert_eq!(
+            guids,
+            ["guid-1", "guid-2", "guid-3", "guid-4", "guid-5", "guid-6"]
+        );
+        assert_eq!(after[0], before[0], "unchanged item 1 isn't written");
+        assert_ne!(after[1].3, before[1].3, "item 2 was updated");
+        assert_eq!(after[2], before[2], "item 3 under a new guid isn't written");
+        assert_eq!(
+            by_guid(&store, feed, "guid-2").await.1.as_deref(),
+            Some("Edited")
+        );
+        assert_eq!(
+            by_guid(&store, feed, "guid-4").await.1.as_deref(),
+            Some("Second copy")
+        );
+
+        // The same fetch again (without the clash and the first copy of
+        // item 4, which would rewrite it twice) changes nothing.
+        let same: Vec<NewEntry> = batch
+            .iter()
+            .enumerate()
+            .filter(|&(i, _)| i != 4 && i != 8)
+            .map(|(_, e)| e.clone())
+            .collect();
+        assert!(store.insert_entries(feed, &same).await.unwrap().is_empty());
+        assert_eq!(rows(&store, feed).await, after);
+    }
+
+    #[sqlx::test(migrator = "crate::MIGRATOR")]
+    async fn unchanged_items_are_not_written_or_locked(pool: sqlx::PgPool) {
+        let store = Store::from_pool(pool);
+        let (_, feed, _) = setup(&store).await;
+        let now = Utc::now();
+        let items = [item(1, now), item(2, now)];
+        store.insert_entries(feed, &items).await.unwrap();
+        // Another transaction holds item 1's row: refreshing the unchanged
+        // feed doesn't wait for it.
+        let mut other = store.pool().begin().await.unwrap();
+        sqlx::query("SELECT 1 FROM entries WHERE guid = 'guid-1' FOR UPDATE")
+            .execute(&mut *other)
+            .await
+            .unwrap();
+        let again = tokio::time::timeout(
+            std::time::Duration::from_secs(5),
+            store.insert_entries(feed, &items),
+        )
+        .await
+        .expect("an unchanged refresh doesn't lock rows")
+        .unwrap();
+        assert!(again.is_empty());
+        other.rollback().await.unwrap();
+    }
+
     #[sqlx::test(migrator = "crate::MIGRATOR")]
     async fn social_subscriptions_get_inline_content(pool: sqlx::PgPool) {
         let store = Store::from_pool(pool);
@@ -990,6 +1424,93 @@ mod tests {
                 .inline_html
                 .is_none()
         );
+    }
+
+    /// lu-21i: the Videos grid asks the server for entries with a video or
+    /// a GIF (and without Shorts), so a feed of articles doesn't make it
+    /// load page after page of entries it can't show.
+    #[sqlx::test(migrator = "crate::MIGRATOR")]
+    async fn videos_grid_lists_entries_with_a_video_or_gif(pool: sqlx::PgPool) {
+        use serde_json::json;
+        let store = Store::from_pool(pool);
+        let (u, feed, sub) = setup(&store).await;
+        let now = Utc::now();
+        let with = |n: u32, url: Option<&str>, media: serde_json::Value| NewEntry {
+            url: url.map(str::to_owned),
+            media,
+            ..item(n, now - Duration::minutes(i64::from(n)))
+        };
+        let items = [
+            with(
+                0,
+                Some("https://www.youtube.com/watch?v=abcdefghijk"),
+                json!([]),
+            ),
+            with(
+                1,
+                None,
+                json!([{"kind": "video", "url": "https://x/v.mp4"}]),
+            ),
+            with(
+                2,
+                None,
+                json!([{"kind": "image", "url": "https://x/a.GIF?w=1"}]),
+            ),
+            with(
+                3,
+                None,
+                json!([{"kind": "image", "url": "https://x/a", "mime": "image/gif"}]),
+            ),
+            with(
+                4,
+                Some("https://example.com/post"),
+                json!([{"kind": "image", "url": "https://player.vimeo.com/video/123"}]),
+            ),
+            with(5, Some("https://youtu.be/abcdefghijk"), json!([])),
+            with(
+                6,
+                Some("https://www.youtube.com/shorts/abcdefghijk"),
+                json!([]),
+            ),
+            // Articles and still pictures: not in the grid.
+            with(7, Some("https://example.com/article"), json!([])),
+            with(
+                8,
+                None,
+                json!([{"kind": "image", "url": "https://x/a.jpg"}]),
+            ),
+            with(
+                9,
+                Some("https://notyoutube.com/watch"),
+                json!({"kind": "video"}),
+            ),
+            with(10, Some("https://example.com/youtube.com/x"), json!([])),
+        ];
+        store.insert_entries(feed, &items).await.unwrap();
+        let titles = |list: Vec<EntrySummary>| -> Vec<String> {
+            list.into_iter().map(|e| e.title.unwrap()).collect()
+        };
+        let videos = EntryQuery {
+            with_videos: true,
+            limit: 20,
+            ..Default::default()
+        };
+        assert_eq!(
+            titles(store.entries(u, &videos).await.unwrap()),
+            [
+                "Item 0", "Item 1", "Item 2", "Item 3", "Item 4", "Item 5", "Item 6"
+            ]
+        );
+        let no_shorts = EntryQuery {
+            no_shorts: true,
+            ..videos
+        };
+        assert_eq!(
+            titles(store.entries(u, &no_shorts).await.unwrap()),
+            ["Item 0", "Item 1", "Item 2", "Item 3", "Item 4", "Item 5"]
+        );
+        // Unread counts still count every entry: the list layout shows them.
+        assert_eq!(store.subscription(u, sub).await.unwrap().unread_count, 11);
     }
 
     #[sqlx::test(migrator = "crate::MIGRATOR")]
@@ -1103,7 +1624,7 @@ mod tests {
     async fn state_is_per_user_and_scoped(pool: sqlx::PgPool) {
         let store = Store::from_pool(pool);
         let (a, feed, sub) = setup(&store).await;
-        let b = user(&store, "b@example.com").await.id;
+        let b = user(&store, "bravo").await.id;
         let ids = store
             .insert_entries(feed, &[item(1, Utc::now()), item(2, Utc::now())])
             .await
@@ -1172,6 +1693,7 @@ mod tests {
             .unwrap();
         assert_eq!(starred.len(), 1);
         // The feed has a starred entry, so the orphan sweep keeps it.
+        crate::test_support::age_feeds(&store).await;
         assert_eq!(store.delete_orphan_feeds().await.unwrap(), 0);
     }
 
@@ -1182,7 +1704,7 @@ mod tests {
     async fn unread_lists_follow_only_the_users_read_state(pool: sqlx::PgPool) {
         let store = Store::from_pool(pool);
         let (a, feed, _) = setup(&store).await;
-        let b = user(&store, "b@example.com").await.id;
+        let b = user(&store, "bravo").await.id;
         store
             .subscribe(b, feed, &NewSubscription::default())
             .await
@@ -1507,6 +2029,108 @@ mod tests {
         );
     }
 
+    /// lu-82n: a refresh that began before a list loaded but committed after
+    /// it stored entries the list never showed. Neither the time they were
+    /// stored (when the refresh began) nor their ids (taken as rows are
+    /// inserted) tell; the list's mark does.
+    #[sqlx::test(migrator = "crate::MIGRATOR")]
+    async fn mark_read_leaves_entries_a_slow_refresh_committed_after_the_list(pool: sqlx::PgPool) {
+        let store = Store::from_pool(pool.clone());
+        let (a, feed, _) = setup(&store).await;
+        let now = Utc::now();
+        let all = EntryQuery {
+            limit: 50,
+            ..Default::default()
+        };
+        // A refresh under way: it began, and took its entry's id, first.
+        let mut slow = pool.begin().await.unwrap();
+        let late: i64 = sqlx::query_scalar(
+            "INSERT INTO entries (feed_id, guid, dedupe_hash, sort_at)
+             VALUES ($1, 'slow', 'slow', now()) RETURNING id",
+        )
+        .bind(feed)
+        .fetch_one(&mut *slow)
+        .await
+        .unwrap();
+        let shown = store.insert_entries(feed, &[item(1, now)]).await.unwrap();
+        assert!(late < shown[0]);
+        // The list loads, then the slow refresh commits.
+        let (list, mark) = store.entries_with_mark(a, &all).await.unwrap();
+        assert_eq!(list.iter().map(|e| e.id).collect::<Vec<_>>(), shown);
+        let until: DateTime<Utc> = sqlx::query_scalar("SELECT now()")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+        stamp_stored(&mut slow, &[late]).await.unwrap();
+        slow.commit().await.unwrap();
+
+        // The old bound, the time the list loaded, would sweep it up.
+        let inserted_at: DateTime<Utc> =
+            sqlx::query_scalar("SELECT inserted_at FROM entries WHERE id = $1")
+                .bind(late)
+                .fetch_one(&pool)
+                .await
+                .unwrap();
+        assert!(inserted_at <= until);
+
+        let bounds = MarkReadBounds {
+            stored_up_to: Some(mark),
+            ..Default::default()
+        };
+        let marked = store
+            .mark_read(a, MarkReadScope::All, bounds, HiddenFeeds::Exclude)
+            .await
+            .unwrap();
+        assert_eq!(marked, shown);
+        // Once the list loads again it shows it, and its new mark covers it.
+        let (_, mark) = store.entries_with_mark(a, &all).await.unwrap();
+        let bounds = MarkReadBounds {
+            stored_up_to: Some(mark),
+            ..Default::default()
+        };
+        let marked = store
+            .mark_read(a, MarkReadScope::All, bounds, HiddenFeeds::Exclude)
+            .await
+            .unwrap();
+        assert_eq!(marked, vec![late]);
+    }
+
+    #[sqlx::test(migrator = "crate::MIGRATOR")]
+    async fn stored_entries_are_numbered_in_commit_order(pool: sqlx::PgPool) {
+        let store = Store::from_pool(pool);
+        let (a, feed, _) = setup(&store).await;
+        let now = Utc::now();
+        let all = EntryQuery {
+            limit: 50,
+            ..Default::default()
+        };
+        let (_, empty) = store.entries_with_mark(a, &all).await.unwrap();
+        let (first, one) = store
+            .store_entries(feed, &[item(1, now), item(2, now)])
+            .await
+            .unwrap();
+        assert_eq!(first.len(), 2);
+        let one = one.unwrap();
+        assert!(one > empty);
+        // Nothing new: no number, and the mark stays.
+        let (none, unchanged) = store.store_entries(feed, &[item(1, now)]).await.unwrap();
+        assert!(none.is_empty() && unchanged.is_none());
+        assert_eq!(store.entries_with_mark(a, &all).await.unwrap().1, one);
+        let (_, two) = store.store_entries(feed, &[item(3, now)]).await.unwrap();
+        assert!(two.unwrap() > one);
+        // A list loaded before the second refresh marks only the first's.
+        let bounds = MarkReadBounds {
+            stored_up_to: Some(one),
+            ..Default::default()
+        };
+        let mut marked = store
+            .mark_read(a, MarkReadScope::Feed(feed), bounds, HiddenFeeds::Exclude)
+            .await
+            .unwrap();
+        marked.sort_unstable();
+        assert_eq!(marked, first);
+    }
+
     /// Every page of `q`, two at a time, following the cursor; the titles in
     /// order. The cursor key is taken from each page's last entry, as the
     /// API does.
@@ -1702,7 +2326,7 @@ mod tests {
         assert_eq!(still_unread, vec![ids[2], ids[3], ids[4], ids[5]]);
 
         // Someone who can't see the entry gets no key for it.
-        let b = user(&store, "b@example.com").await.id;
+        let b = user(&store, "bravo").await.id;
         assert!(matches!(
             store.entry_key(b, ids[2]).await,
             Err(StoreError::NotFound)
@@ -1713,7 +2337,7 @@ mod tests {
     async fn history_lists_read_entries_most_recent_first(pool: sqlx::PgPool) {
         let store = Store::from_pool(pool);
         let (a, feed, _) = setup(&store).await;
-        let b = user(&store, "b@example.com").await.id;
+        let b = user(&store, "bravo").await.id;
         store
             .subscribe(b, feed, &NewSubscription::default())
             .await
@@ -1958,10 +2582,30 @@ mod tests {
     }
 
     #[sqlx::test(migrator = "crate::MIGRATOR")]
+    async fn cjk_exclusions_apply_to_word_matches_too(pool: sqlx::PgPool) {
+        let store = Store::from_pool(pool);
+        let (u, feed, _) = setup(&store).await;
+        // "苹果" is a word of both titles; "手机" only a substring of the
+        // first summary (one token "新款手机发布" to the word parser).
+        let items = [
+            text_item(1, 1, "苹果 新闻", Some("新款手机发布"), None),
+            text_item(2, 2, "苹果 价格", Some("水果市场"), None),
+        ];
+        store.insert_entries(feed, &items).await.unwrap();
+        let all = EntryQuery::default;
+        assert_eq!(
+            titles(&store, u, "苹果", all()).await,
+            ["苹果 新闻", "苹果 价格"]
+        );
+        assert_eq!(titles(&store, u, "苹果 -手机", all()).await, ["苹果 价格"]);
+        assert!(titles(&store, u, "苹果 -苹果", all()).await.is_empty());
+    }
+
+    #[sqlx::test(migrator = "crate::MIGRATOR")]
     async fn search_follows_the_list(pool: sqlx::PgPool) {
         let store = Store::from_pool(pool);
         let (a, feed, _) = setup(&store).await;
-        let b = user(&store, "b@example.com").await.id;
+        let b = user(&store, "bravo").await.id;
         let folder = store.create_folder(a, None, "F", Some(2)).await.unwrap();
         let child = store
             .create_folder(a, Some(folder.id), "C", None)
@@ -2122,7 +2766,7 @@ mod tests {
     async fn rule_effects_and_hidden_entries(pool: sqlx::PgPool) {
         let store = Store::from_pool(pool);
         let (a, feed, sub) = setup(&store).await;
-        let b = user(&store, "b@example.com").await.id;
+        let b = user(&store, "bravo").await.id;
         store
             .subscribe(b, feed, &NewSubscription::default())
             .await
@@ -2230,7 +2874,7 @@ mod tests {
         assert_eq!(rest.len(), 1);
 
         // A stranger can't touch any of it; a can un-hide.
-        let c = user(&store, "c@example.com").await.id;
+        let c = user(&store, "charlie").await.id;
         assert!(
             store
                 .set_hidden(c, &ids, true, true)

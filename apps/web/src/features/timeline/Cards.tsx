@@ -20,10 +20,11 @@ import { Icon } from "../../components/Icon";
 import { Spot } from "../../components/Spot";
 import { dateTime, relativeTime, t } from "../../i18n";
 import { textParagraph } from "../../lib/html";
-import { expandSocial } from "../../lib/prefs";
+import { expandSocial, showThumbnails } from "../../lib/prefs";
 import { currentRules, highlightDom } from "../../lib/spotlight";
 import { Favicon } from "../library/Sidebar";
 import { feedHtmlClick, prepareHtml } from "../media/article";
+import { frameOf } from "../media/frame";
 import { openLightbox, openStream } from "../media/gallery";
 import {
   audioOf,
@@ -43,8 +44,10 @@ import {
 } from "../media/media";
 import { ensurePlayback, playbackOf } from "../media/playback";
 import { episode, playFromList, playing } from "../media/player";
+import { VideoFrame } from "../media/VideoFrame";
 import { columnWidth } from "./display";
 import { EntryActions } from "./EntryActions";
+import { rowSummary } from "./summary";
 import { startMarquee, stopMarquee, tiltHandlers } from "./tilt";
 
 /** Feed id → its picture, once per loaded library (not a search per card). */
@@ -162,8 +165,12 @@ function Row(props: CardProps & { audio?: boolean; compact?: boolean }) {
     if (!s || s.completed || s.position <= 0 || !d) return undefined;
     return { left: Math.max(0, d - s.position), pct: Math.min(100, (s.position / d) * 100).toFixed(1) };
   };
-  // A picture that fails to load is left out rather than shown broken.
+  // A picture that fails to load is left out rather than shown broken; a
+  // video's frame stands in for a missing one (unless thumbnails are off).
   const [broken, setBroken] = createSignal(false);
+  const [frameBroken, setFrameBroken] = createSignal(false);
+  const frame = () =>
+    frameBroken() || !showThumbnails() ? undefined : frameOf(props.entry, broken() ? undefined : thumb());
   return (
     <div class="entry-row-wrap">
       <Show when={props.audio}>
@@ -235,7 +242,7 @@ function Row(props: CardProps & { audio?: boolean; compact?: boolean }) {
             <Show when={!props.titleOnly && props.entry.summary}>
               {(summary) => (
                 <span class="entry-summary">
-                  <Spot text={summary()} />
+                  <Spot text={rowSummary(summary())} />
                 </span>
               )}
             </Show>
@@ -264,7 +271,14 @@ function Row(props: CardProps & { audio?: boolean; compact?: boolean }) {
               </span>
             </Show>
           </span>
-          <Show when={!broken() && thumb()}>
+          <Show
+            when={!broken() && thumb()}
+            fallback={
+              <Show when={frame()} keyed>
+                {(src) => <VideoFrame src={src} class="entry-thumb" onFail={() => setFrameBroken(true)} />}
+              </Show>
+            }
+          >
             {(src) => (
               <img
                 class="entry-thumb"
@@ -309,6 +323,10 @@ function SocialCard(props: CardProps) {
   // A video post without pictures shows its poster (legacy views.rs:452-455).
   const video = () => (images().length === 0 ? videoOf(props.entry) : undefined);
   const [posterBroken, setPosterBroken] = createSignal(false);
+  // Without a poster, a frame of the video.
+  const [frameBroken, setFrameBroken] = createSignal(false);
+  const poster = () => (posterBroken() ? undefined : video()?.poster);
+  const frame = () => (video() && !frameBroken() ? frameOf(props.entry, poster()) : undefined);
   const initial = () => (props.entry.author || props.entry.feed_title || "?").slice(0, 1).toUpperCase();
   // Pictures in the post load as thumbnails for the column (its width when
   // the card renders; resizing doesn't rebuild the post).
@@ -421,6 +439,10 @@ function SocialCard(props: CardProps) {
                     referrerpolicy="no-referrer"
                     onError={(e) => retryWithoutThumb(e.currentTarget, src) || hide(src)}
                   />
+                  {/* The picture has no words of its own: name the button. */}
+                  <span class="visually-hidden">
+                    {t("reader.picture_n", { n: i + 1, total: images().length })}
+                  </span>
                   <Show when={i === 3 && images().length > 4}>
                     <span class="more-images">
                       <span aria-hidden="true">+{images().length - 4}</span>
@@ -433,29 +455,38 @@ function SocialCard(props: CardProps) {
               ))}
           </div>
         </Show>
-        <Show when={!posterBroken() && video()?.poster}>
-          {(poster) => (
-            <button
-              type="button"
-              class="social-video tile-frame"
-              aria-label={t("video.play_named", { title: props.entry.title || t("entry.untitled") })}
-              onClick={() => {
-                if (!openStream(props.entry, "videos")) props.onOpen();
-              }}
+        <Show when={poster() || frame()}>
+          <button
+            type="button"
+            class="social-video tile-frame"
+            aria-label={t("video.play_named", { title: props.entry.title || t("entry.untitled") })}
+            onClick={() => {
+              if (!openStream(props.entry, "videos")) props.onOpen();
+            }}
+          >
+            <Show
+              when={poster()}
+              fallback={
+                <Show when={frame()} keyed>
+                  {(src) => <VideoFrame src={src} onFail={() => setFrameBroken(true)} />}
+                </Show>
+              }
             >
-              <img
-                src={thumbSrc(poster(), columnWidth())}
-                alt=""
-                loading="lazy"
-                decoding="async"
-                referrerpolicy="no-referrer"
-                onError={(e) => retryWithoutThumb(e.currentTarget, poster()) || setPosterBroken(true)}
-              />
-              <span class="tile-play" aria-hidden="true">
-                <Icon name="play" filled />
-              </span>
-            </button>
-          )}
+              {(poster) => (
+                <img
+                  src={thumbSrc(poster(), columnWidth())}
+                  alt=""
+                  loading="lazy"
+                  decoding="async"
+                  referrerpolicy="no-referrer"
+                  onError={(e) => retryWithoutThumb(e.currentTarget, poster()) || setPosterBroken(true)}
+                />
+              )}
+            </Show>
+            <span class="tile-play" aria-hidden="true">
+              <Icon name="play" filled />
+            </span>
+          </button>
         </Show>
       </div>
       <EntryActions entry={props.entry} variant="hover" original />
@@ -601,8 +632,11 @@ function VideoTile(props: CardProps) {
   const thumb = () => thumbnailOf(props.entry);
   const playable = () => !!videoOf(props.entry);
   const duration = () => videoDurationOf(props.entry);
-  // A poster that fails to load is left out rather than shown broken.
+  // A poster that fails to load is left out rather than shown broken; a
+  // frame of the video stands in for a missing one.
   const [broken, setBroken] = createSignal(false);
+  const [frameBroken, setFrameBroken] = createSignal(false);
+  const frame = () => (frameBroken() ? undefined : frameOf(props.entry, broken() ? undefined : thumb()));
   const card = cardWrap();
   return (
     <div class="tile-wrap" {...card.props}>
@@ -618,7 +652,14 @@ function VideoTile(props: CardProps) {
             if (!playable() || !openStream(props.entry, "videos")) props.onOpen();
           }}
         >
-          <Show when={!broken() && thumb()}>
+          <Show
+            when={!broken() && thumb()}
+            fallback={
+              <Show when={frame()} keyed>
+                {(src) => <VideoFrame src={src} onFail={() => setFrameBroken(true)} />}
+              </Show>
+            }
+          >
             {(src) => (
               <img
                 src={thumbSrc(src(), columnWidth())}

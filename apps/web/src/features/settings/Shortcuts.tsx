@@ -5,6 +5,7 @@
 
 import { createSignal, For, onCleanup, onMount, Show } from "solid-js";
 import { confirmAction } from "../../components/Confirm";
+import { focusAfterRemoval, refocus } from "../../components/focus";
 import { Icon } from "../../components/Icon";
 import { toast } from "../../components/Toasts";
 import { t } from "../../i18n";
@@ -140,7 +141,8 @@ export default function Shortcuts() {
                     keys: displayKeys(keys),
                     command: t(props.def.label),
                   })}
-                  onClick={() => {
+                  onClick={(e) => {
+                    focusAfterRemoval(e.currentTarget, ".key-chip");
                     stop();
                     setPending(undefined);
                     unbind(id, i());
@@ -163,7 +165,16 @@ export default function Shortcuts() {
             </Show>
           </button>
           <Show when={isCustom(id)}>
-            <button type="button" class="button small" onClick={() => resetOne(id)}>
+            <button
+              type="button"
+              class="button small"
+              onClick={(e) => {
+                const add = e.currentTarget.parentElement?.querySelector(".key-button.add");
+                resetOne(id);
+                // Back to the defaults, Reset goes: focus to the row's Add key.
+                refocus(add);
+              }}
+            >
               {t("shortcuts.reset")}
             </button>
           </Show>

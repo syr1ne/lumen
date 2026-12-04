@@ -18,6 +18,7 @@ import {
 import { ApiError, api, type Schemas, unwrap } from "../../api/client";
 import { isDesktop } from "../../api/transport";
 import { FormStatus, useFormStatus } from "../../components/FormStatus";
+import { focusAfterRemoval } from "../../components/focus";
 import { Icon } from "../../components/Icon";
 import { toast, toastError } from "../../components/Toasts";
 import { dateTime, relativeTime, t } from "../../i18n";
@@ -41,10 +42,13 @@ const PUSH_KEY = ["push"] as const;
 /** The browser didn't allow notifications. */
 class Denied extends Error {}
 
-/** "Chrome on macOS": how this browser is listed. */
+/** "Chrome on macOS": how this browser is listed (in the language in use). */
 export function browserName(ua: string): string {
   const info = parseUserAgent(ua);
-  return `${info.browser ?? "Browser"} on ${info.os ?? "this device"}`;
+  return t("devices.browser_on", {
+    browser: info.browser ?? t("settings.browser"),
+    os: info.os ?? t("settings.this_device"),
+  });
 }
 
 /** The server key as `applicationServerKey` wants it. */
@@ -138,7 +142,14 @@ function DeviceRow(props: {
       <button type="button" class="cell" onClick={() => props.onTest(d())}>
         {t("notify.test_short")}
       </button>
-      <button type="button" class="cell danger" onClick={() => props.onRemove(d())}>
+      <button
+        type="button"
+        class="cell danger"
+        onClick={(e) => {
+          focusAfterRemoval(e.currentTarget, "li");
+          props.onRemove(d());
+        }}
+      >
         {t("notify.remove")}
       </button>
     </li>

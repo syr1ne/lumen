@@ -277,3 +277,35 @@ export function focusOwnsKey(target: EventTarget | null, key: string): boolean {
   if (target.closest("input, textarea, select, [contenteditable]:not([contenteditable=false])")) return true;
   return (key === " " || key === "Enter") && !!target.closest("button, a[href], summary");
 }
+
+/** The longest headline made from a post's text. */
+const HEADLINE_MAX = 90;
+
+/** An HTML fragment's text, a space between blocks. Inert: nothing loads or runs. */
+export function plainText(html: string): string {
+  const spaced = html.replace(/<\/(p|div|li|h[1-6]|blockquote)>|<br\s*\/?>/gi, "$& ");
+  return new DOMParser().parseFromString(spaced, "text/html").body.textContent ?? "";
+}
+
+/**
+ * A headline for an entry without a title (social posts mostly): the start
+ * of its text, cut at a word, else its author. `undefined` when it has none.
+ */
+export function untitledHeadline(e: {
+  content_html?: string | null;
+  summary?: string | null;
+  author?: string | null;
+}): string | undefined {
+  const source = e.content_html ? plainText(e.content_html) : e.summary;
+  const text = source?.replace(/\s+/g, " ").trim();
+  if (text) {
+    if (text.length <= HEADLINE_MAX) return text;
+    const cut = text.slice(0, HEADLINE_MAX);
+    const space = cut.lastIndexOf(" ");
+    return `${(space > HEADLINE_MAX / 2 ? cut.slice(0, space) : cut).replace(/[\s,.;:!?–—-]+$/, "")}…`;
+  }
+  return e.author?.trim() || undefined;
+}
+
+/** Files that can't play anywhere now (YouTube feeds still list a Flash player). */
+export const deadAttachment = (a: { mime?: string | null }) => a.mime === "application/x-shockwave-flash";

@@ -6,14 +6,14 @@ import { FEED_PORT } from "./global-setup";
 // on its own, so it can run after the other specs or alone.
 test.describe.configure({ mode: "serial" });
 
-const EMAIL = "admin@example.com";
+const USERNAME = "admin";
 const PASSWORD = "correct horse battery";
 const GAZETTE = `http://127.0.0.1:${FEED_PORT}/feed.xml`;
 
 async function signIn(page: Page) {
   const meta = await (await page.request.get("/api/v1/meta")).json();
   const path = meta.setup_required ? "/api/v1/auth/signup" : "/api/v1/auth/login";
-  const res = await page.request.post(path, { data: { email: EMAIL, password: PASSWORD } });
+  const res = await page.request.post(path, { data: { username: USERNAME, password: PASSWORD } });
   expect(res.ok()).toBe(true);
 }
 

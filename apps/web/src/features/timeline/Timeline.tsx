@@ -9,7 +9,6 @@ import {
   createSignal,
   For,
   type JSX,
-  lazy,
   on,
   onCleanup,
   onMount,
@@ -21,22 +20,27 @@ import {
   entriesQuery,
   entryQuery,
   keys,
+  listMark,
   refreshFromTop,
   setEntryState,
+  showingList,
   useFullLibrary,
   useLibrary,
 } from "../../api/queries";
+import { confirmAction } from "../../components/Confirm";
 import { Icon } from "../../components/Icon";
-import { menuTrigger } from "../../components/Menu";
+import { type MenuEntry, type MenuSpec, menuTrigger, openMenu } from "../../components/Menu";
 import { Spinner } from "../../components/Spinner";
 import { toastError } from "../../components/Toasts";
 import { locale, t } from "../../i18n";
 import { WAVES } from "../../lib/boxyWave";
 import { createPresence, swapWave } from "../../lib/boxyWave/solid";
 import { errorText } from "../../lib/errors";
+import { lazyPart } from "../../lib/lazyPart";
 import {
   groupByDate,
   hoverDelayMs,
+  isPhone,
   markReadOnHover,
   markReadOnRender,
   markReadOnScroll,
@@ -57,20 +61,36 @@ import {
   scopeTitle,
   scopeView,
 } from "../layout/state";
-import { arrivals, searchOpen, setSearchOpen } from "../layout/ui";
+import { arrivals, drawerOpen, searchOpen, setDrawerOpen, setSearchOpen } from "../layout/ui";
 import { refreshScope } from "../library/actions";
 import { hiddenLibrary } from "../library/tree";
-import { isShort } from "../media/media";
+import { hasVideoOrGif, isShort } from "../media/media";
 import { setQuickLook } from "../reader/peek";
 import { markAll, markRelative } from "./actions";
 import { type CardLayout, EntryCard } from "./Cards";
 import { setColumnWidth, toggleOrder } from "./display";
 import { type EntryMenuContext, entryMenu } from "./entryMenu";
-import { entriesToMark, newCount, type Placed, sameDay, type TimelineItem, timelineItems } from "./grouping";
-import { AUDIO_ROW, fixedSizeLayout, HEADER_ROW, LIST_ROW, rowMeasurer, VIDEO_LIST_ROW } from "./measure";
+import {
+  entriesToMark,
+  fillGuard,
+  newCount,
+  type Placed,
+  sameDay,
+  type TimelineItem,
+  timelineItems,
+} from "./grouping";
+import {
+  AUDIO_ROW,
+  fixedSizeLayout,
+  HEADER_ROW,
+  LIST_ROW,
+  PHONE_LIST_ROW,
+  rowMeasurer,
+  VIDEO_LIST_ROW,
+} from "./measure";
 
 // First-run hints: only new accounts see them.
-const WelcomePanel = lazy(() => import("../layout/Welcome").then((m) => ({ default: m.WelcomePanel })));
+const WelcomePanel = lazyPart(() => import("../layout/Welcome").then((m) => ({ default: m.WelcomePanel })));
 
 type Layout = CardLayout;
 
@@ -125,9 +145,11 @@ export function Timeline(props: {
   };
   const query = createInfiniteQuery(() => ({
     ...entriesQuery(props.state.filter()),
-    // A plain focus refetch fetches every page scrolled through, one after
-    // another, and shifts the list under the reader: see the focus listener.
+    // A refetch keeps the first page only (entriesQuery): on focus or back
+    // online it would shift the list under someone reading further down.
+    // See the focus listener; back online, only when shown from the top.
     refetchOnWindowFocus: false,
+    refetchOnReconnect: () => (scroller?.scrollTop ?? 0) < 1,
   }));
   const scope = () => props.state.scope();
   /** The category whose layout the list uses (a feed's or folder's own too). */
@@ -137,10 +159,14 @@ export function Timeline(props: {
   const wide = createMemo(() => isWideScope(scope(), library.data));
   const openEntry = (id: number) => (wide() ? setQuickLook(id) : props.state.open(id));
   const all = createMemo(() => query.data?.pages.flatMap((p) => p.entries) ?? []);
-  // Shorts stay out of the Videos view unless asked for.
+  // The Videos grid shows only what has a video or a GIF to play (an
+  // article filed under Videos stays in the list view), and Shorts only
+  // when asked for.
   const entries = createMemo(() =>
-    layout() === "videos" && !showShorts() ? all().filter((e) => !isShort(e)) : all(),
+    layout() === "videos" ? all().filter((e) => hasVideoOrGif(e) && (showShorts() || !isShort(e))) : all(),
   );
+  /** Entries there, but none the grid shows (no video or GIF, or only Shorts). */
+  const filteredAway = () => all().length > 0 && entries().length === 0;
 
   // Date headers in row and Social lists (not while searching); History
   // groups by when entries were read.
@@ -198,7 +224,7 @@ export function Timeline(props: {
       case "notifications":
         return 56;
       default:
-        return shortRows() ? VIDEO_LIST_ROW : LIST_ROW;
+        return shortRows() ? VIDEO_LIST_ROW : isPhone() ? PHONE_LIST_ROW : LIST_ROW;
     }
   };
   /** The layout toggle: what a click switches to. */
@@ -276,15 +302,25 @@ export function Timeline(props: {
   );
 
   // Load the next page when the last rows come into view, or when filtering
-  // (hidden Shorts) left nothing to scroll.
+  // (the Videos grid) left nothing to scroll; but not page after page that
+  // shows nothing (fillGuard): then "Load more" asks.
+  const fill = fillGuard();
+  const [stalled, setStalled] = createSignal(false);
   createEffect(() => {
     const shown = virtual.getVirtualItems();
     const last = shown[shown.length - 1];
     const nearEnd = last ? last.index >= items().length - 5 : entries().length === 0 && all().length > 0;
     if (nearEnd && query.hasNextPage && !query.isFetchingNextPage) {
-      void query.fetchNextPage();
+      const allowed = fill.allow(query.data?.pages.length ?? 0, entries().length);
+      setStalled(!allowed);
+      if (allowed) void query.fetchNextPage();
     }
   });
+  const loadMore = () => {
+    fill.reset();
+    setStalled(false);
+    void query.fetchNextPage();
+  };
   // Another list (tab, category, feed, folder): the old rows leave as ash
   // while the new ones settle in the same box. Not for searching, filters,
   // new entries or marking read: only when the list itself changes. A
@@ -308,6 +344,8 @@ export function Timeline(props: {
       () => {
         scroller?.scrollTo({ top: 0 });
         marked.clear();
+        fill.reset();
+        setStalled(false);
       },
       { defer: true },
     ),
@@ -377,13 +415,18 @@ export function Timeline(props: {
   const hoverEnd = () => clearTimeout(hoverTimer);
   onCleanup(hoverEnd);
 
+  /**
+   * What the list showed when its first page loaded (queries.ts listMark).
+   * Not `dataUpdatedAt`: every page and every read or star patch moves that.
+   */
+  const mark = () => listMark(query.data, query.dataUpdatedAt || Date.now());
   const context = () => ({
     qc,
     scope: scope(),
     searching: !!props.state.query(),
     oldestFirst: props.state.filter().order === "oldest",
     loaded: entries(),
-    loadedAt: query.dataUpdatedAt || Date.now(),
+    mark: mark(),
   });
   const markAllRead = () => markAll(context()).catch(toastError);
   props.onLoaded({
@@ -393,14 +436,25 @@ export function Timeline(props: {
     hasMore: () => !!query.hasNextPage,
   });
 
-  // "N new entries": what arrived for this list since it loaded.
+  // "N new entries": what arrived for this list since it loaded, by the
+  // mark "Mark all read" stops at.
   const fresh = createMemo(() =>
-    props.state.query() ? 0 : newCount(scope(), library.data, arrivals(), query.dataUpdatedAt),
+    props.state.query() ? 0 : newCount(scope(), library.data, arrivals(), mark()),
   );
   const showNew = () => {
     scroller?.scrollTo({ top: 0 });
     void refreshFromTop(qc, keys.entries(props.state.filter()));
   };
+  // Changes made elsewhere (the sidebar's Mark as read, a rule, a feed's
+  // settings) refetch this list only while it is shown from the top; further
+  // down it keeps its pages and its place (queries.ts refreshLists).
+  onCleanup(
+    showingList({
+      queryKey: () => keys.entries(props.state.filter()),
+      atTop: () => (scroller?.scrollTop ?? 0) < 1,
+      toTop: () => scroller?.scrollTo({ top: 0 }),
+    }),
+  );
   // Back to the window: a stale list refreshes from the top, if it's shown
   // from the top (refreshing under someone reading would shift the list;
   // what arrived meanwhile shows as "N new entries").
@@ -431,92 +485,182 @@ export function Timeline(props: {
     WAVES.large,
   );
 
+  const title = () =>
+    props.state.query()
+      ? scope().kind === "all"
+        ? t("timeline.search_results", { q: props.state.query() })
+        : t("timeline.search_in", { q: props.state.query(), list: scopeTitle(scope(), library.data) })
+      : scopeTitle(scope(), library.data);
+  // Phones: the list's one bar (at the bottom, app.css): the title, Search,
+  // More (what the wide head shows as cells, and Settings) and the drawer,
+  // which is where categories are picked.
+  const moreMenu = (): MenuSpec => {
+    const plain = !props.state.query() && !collection();
+    const items: MenuEntry[] = [];
+    if (!collection())
+      items.push({
+        label: t("command.refresh"),
+        icon: "refresh",
+        run: () => void refreshScope(qc, scope(), library.data).catch(toastError),
+      });
+    if (plain) {
+      items.push(
+        {
+          label: t("timeline.only_unread"),
+          role: "checkbox",
+          checked: unreadOnly(),
+          run: () => setUnreadOnly(!unreadOnly()),
+        },
+        {
+          label: t("timeline.oldest_first"),
+          role: "checkbox",
+          checked: oldest(),
+          run: () => toggleOrder(scope(), library.data),
+        },
+      );
+    }
+    if (layout() === "videos")
+      items.push({
+        label: t("timeline.show_shorts"),
+        role: "checkbox",
+        checked: showShorts(),
+        run: () => setShowShorts(!showShorts()),
+      });
+    if (hasOwnLayout(view()))
+      items.push({
+        label: layoutLabel(),
+        icon: layoutIcon(),
+        run: () => setShowsAsList(view(), !showsAsList(view())),
+      });
+    items.push({ kind: "separator" });
+    // One tap from a sheet is easy to make by mistake: ask first.
+    if (plain)
+      items.push({
+        label: t("action.mark_all_read"),
+        icon: "checks",
+        run: () =>
+          void confirmAction(
+            t("timeline.mark_all_confirm", { list: scopeTitle(scope(), library.data) }),
+            t("action.mark_all_read"),
+          ).then((yes) => {
+            if (yes) void markAllRead();
+          }),
+      });
+    items.push({ label: t("nav.settings"), icon: "settings", run: () => navigate("/settings") });
+    return { label: t("timeline.more"), items };
+  };
+  const PhoneHead = (p: { title: string }) => (
+    <header class="pane-head phone-head">
+      <h1 class="pane-title">{p.title}</h1>
+      <button
+        type="button"
+        class="icon-button"
+        aria-label={t("timeline.search")}
+        aria-pressed={searchOpen() || !!props.state.query()}
+        onClick={() => setSearchOpen(!searchOpen())}
+      >
+        <Icon name="search" />
+      </button>
+      <button
+        type="button"
+        class="icon-button"
+        aria-label={t("timeline.more")}
+        aria-haspopup="menu"
+        onClick={(e) => openMenu(moreMenu(), e.currentTarget.getBoundingClientRect(), e.currentTarget)}
+      >
+        <Icon name="more" />
+      </button>
+      <button
+        type="button"
+        class="icon-button phone-feeds"
+        aria-label={t("nav.open_menu")}
+        aria-expanded={drawerOpen()}
+        onClick={() => setDrawerOpen(true)}
+      >
+        <Icon name="menu" />
+      </button>
+    </header>
+  );
+
   return (
     <section class="timeline" aria-label={t("timeline.label")}>
-      <header class="pane-head">
-        <h1 class="pane-title">
-          {props.state.query()
-            ? scope().kind === "all"
-              ? t("timeline.search_results", { q: props.state.query() })
-              : t("timeline.search_in", {
-                  q: props.state.query(),
-                  list: scopeTitle(scope(), library.data),
-                })
-            : scopeTitle(scope(), library.data)}
-        </h1>
-        <button
-          type="button"
-          class="icon-button"
-          aria-label={t("timeline.search")}
-          aria-pressed={searchOpen() || !!props.state.query()}
-          onClick={() => setSearchOpen(!searchOpen())}
-        >
-          <Icon name="search" />
-        </button>
-        <Show when={!collection()}>
+      <Show when={!isPhone()} fallback={<PhoneHead title={title()} />}>
+        <header class="pane-head">
+          <h1 class="pane-title">{title()}</h1>
           <button
             type="button"
             class="icon-button"
-            aria-label={t("command.refresh")}
-            title={`${t("command.refresh")} (R)`}
-            onClick={() => void refreshScope(qc, scope(), library.data).catch(toastError)}
+            aria-label={t("timeline.search")}
+            aria-pressed={searchOpen() || !!props.state.query()}
+            onClick={() => setSearchOpen(!searchOpen())}
           >
-            <Icon name="refresh" />
+            <Icon name="search" />
           </button>
-        </Show>
-        <Show when={layout() === "videos"}>
-          <button
-            type="button"
-            class="toggle"
-            aria-pressed={showShorts()}
-            title={t("timeline.show_shorts_title")}
-            onClick={() => setShowShorts(!showShorts())}
-          >
-            {t("timeline.show_shorts")}
-          </button>
-        </Show>
-        {/* Grid or list (ADR 0022): the icon and name say what a click shows. */}
-        <Show when={hasOwnLayout(view())}>
-          <button
-            type="button"
-            class="icon-button layout-toggle"
-            aria-label={layoutLabel()}
-            title={layoutLabel()}
-            onClick={() => setShowsAsList(view(), !showsAsList(view()))}
-          >
-            <Icon name={layoutIcon()} />
-          </button>
-        </Show>
-        <Show when={!props.state.query() && !collection()}>
-          <button
-            type="button"
-            class="icon-button"
-            aria-pressed={oldest()}
-            aria-label={t("timeline.oldest_first")}
-            title={oldest() ? t("timeline.sorted_oldest") : t("timeline.sorted_newest")}
-            onClick={() => toggleOrder(scope(), library.data)}
-          >
-            <Icon name={oldest() ? "sort-up" : "sort-down"} />
-          </button>
-          <button
-            type="button"
-            class="toggle"
-            aria-pressed={unreadOnly()}
-            onClick={() => setUnreadOnly(!unreadOnly())}
-            title={t("timeline.unread_only")}
-          >
-            {unreadOnly() ? t("timeline.unread") : t("timeline.all")}
-          </button>
-          <button
-            type="button"
-            class="icon-button"
-            aria-label={t("action.mark_all_read")}
-            onClick={() => void markAllRead()}
-          >
-            <Icon name="checks" />
-          </button>
-        </Show>
-      </header>
+          <Show when={!collection()}>
+            <button
+              type="button"
+              class="icon-button"
+              aria-label={t("command.refresh")}
+              title={`${t("command.refresh")} (R)`}
+              onClick={() => void refreshScope(qc, scope(), library.data).catch(toastError)}
+            >
+              <Icon name="refresh" />
+            </button>
+          </Show>
+          <Show when={layout() === "videos"}>
+            <button
+              type="button"
+              class="toggle"
+              aria-pressed={showShorts()}
+              title={t("timeline.show_shorts_title")}
+              onClick={() => setShowShorts(!showShorts())}
+            >
+              {t("timeline.show_shorts")}
+            </button>
+          </Show>
+          {/* Grid or list (ADR 0022): the icon and name say what a click shows. */}
+          <Show when={hasOwnLayout(view())}>
+            <button
+              type="button"
+              class="icon-button layout-toggle"
+              aria-label={layoutLabel()}
+              title={layoutLabel()}
+              onClick={() => setShowsAsList(view(), !showsAsList(view()))}
+            >
+              <Icon name={layoutIcon()} />
+            </button>
+          </Show>
+          <Show when={!props.state.query() && !collection()}>
+            <button
+              type="button"
+              class="icon-button"
+              aria-pressed={oldest()}
+              aria-label={t("timeline.oldest_first")}
+              title={oldest() ? t("timeline.sorted_oldest") : t("timeline.sorted_newest")}
+              onClick={() => toggleOrder(scope(), library.data)}
+            >
+              <Icon name={oldest() ? "sort-up" : "sort-down"} />
+            </button>
+            <button
+              type="button"
+              class="toggle"
+              aria-pressed={unreadOnly()}
+              onClick={() => setUnreadOnly(!unreadOnly())}
+              title={t("timeline.unread_only")}
+            >
+              {unreadOnly() ? t("timeline.unread") : t("timeline.all")}
+            </button>
+            <button
+              type="button"
+              class="icon-button"
+              aria-label={t("action.mark_all_read")}
+              onClick={() => void markAllRead()}
+            >
+              <Icon name="checks" />
+            </button>
+          </Show>
+        </header>
+      </Show>
       <Show when={searchOpen() || props.state.query()}>
         <SearchBox state={props.state} />
       </Show>
@@ -542,11 +686,38 @@ export function Timeline(props: {
         <Show when={welcome.shown()}>
           <WelcomePanel ref={welcome.ref} />
         </Show>
-        <Show when={query.isSuccess && entries().length === 0 && !firstRun() && !welcome.shown()}>
+        <Show
+          when={
+            query.isSuccess &&
+            entries().length === 0 &&
+            // Filtered to nothing so far: the next page may have some.
+            !(filteredAway() && query.hasNextPage && !stalled()) &&
+            !firstRun() &&
+            !welcome.shown()
+          }
+        >
           <div class="pane-center muted">
-            <p>
-              {emptyText(props.state, !isHiddenScope(scope()) && visible.data?.subscriptions.length === 0)}
-            </p>
+            <Show
+              when={filteredAway()}
+              fallback={
+                <p>
+                  {emptyText(
+                    props.state,
+                    !isHiddenScope(scope()) && visible.data?.subscriptions.length === 0,
+                  )}
+                </p>
+              }
+            >
+              <p>{t("timeline.grid_only_videos")}</p>
+              <button type="button" class="button" onClick={() => setShowsAsList(view(), true)}>
+                {t("timeline.show_list")}
+              </button>
+              <Show when={query.hasNextPage}>
+                <button type="button" class="button" disabled={query.isFetchingNextPage} onClick={loadMore}>
+                  {t("timeline.load_more")}
+                </button>
+              </Show>
+            </Show>
             <Show when={props.state.query() && scope().kind !== "all"}>
               <button
                 type="button"
@@ -629,6 +800,13 @@ export function Timeline(props: {
         <Show when={query.isFetchingNextPage}>
           <div class="pane-center small">
             <Spinner label={t("status.loading")} />
+          </div>
+        </Show>
+        <Show when={stalled() && query.hasNextPage && !query.isFetchingNextPage && entries().length > 0}>
+          <div class="pane-center small">
+            <button type="button" class="button" onClick={loadMore}>
+              {t("timeline.load_more")}
+            </button>
           </div>
         </Show>
       </div>

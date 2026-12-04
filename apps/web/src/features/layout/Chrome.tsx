@@ -1,7 +1,6 @@
 // The frame around the panes: the brand cell, the tab strip across the
 // top, and the phone's bottom bar. All of them mirror with the sidebar side.
 
-import { A } from "@solidjs/router";
 import { type Accessor, createMemo, For, Show } from "solid-js";
 import { useFullLibrary, useLibrary } from "../../api/queries";
 import { Icon, type IconName } from "../../components/Icon";
@@ -14,10 +13,10 @@ import { showUnreadCounts } from "../../lib/prefs";
 import type { Command } from "../commands/commands";
 import { hiddenUnlocked } from "../hidden/lock";
 import { allUnread, hiddenLibrary } from "../library/tree";
+import { ReadingBar } from "../reader/ReadingBar";
 import { CATEGORY_ICONS, CATEGORY_KEYS, type Tab, visibleCategories } from "./categories";
 import { tabTarget } from "./memory";
 import { collectionOf, type ReaderState } from "./state";
-import { setDrawerOpen } from "./ui";
 
 export function BrandCell() {
   return (
@@ -96,66 +95,79 @@ function TabCell(props: {
   );
 }
 
+/** One tab: where it leads and what it shows (the strip's and the phone's). */
+export interface TabInfo {
+  tab: Tab;
+  href: string;
+  go: () => void;
+  icon: IconName;
+  label: string;
+  count: number;
+}
+
 /**
  * Everything, then the categories (as chosen in Settings), then Hidden while
- * hidden feeds are unlocked: one thin row of cells. The lock that unlocks
- * and locks them is in the sidebar's foot (Sidebar.tsx).
+ * hidden feeds are unlocked. The lock that unlocks and locks them is in the
+ * sidebar's foot (Sidebar.tsx).
  */
-export function TabStrip(props: { state: ReaderState }) {
+export function useTabs(state: ReaderState): Accessor<TabInfo[]> {
   const library = useLibrary();
   const full = useFullLibrary();
   const unread = createMemo(() => (library.data ? allUnread(library.data) : { total: 0, byView: [] }));
   const hiddenUnread = createMemo(() =>
     hiddenUnlocked() && full.data ? allUnread(hiddenLibrary(full.data)).total : 0,
   );
-  const categories = () => visibleCategories();
   const target = (tab: Tab) =>
     tabTarget(tab, {
-      current: props.state.tab(),
-      collection: collectionOf(props.state.scope()),
+      current: state.tab(),
+      collection: collectionOf(state.scope()),
       library: full.data,
       unlocked: hiddenUnlocked(),
     });
+  const info = (tab: Tab, icon: IconName, label: string, count: number): TabInfo => ({
+    tab,
+    get href() {
+      return target(tab);
+    },
+    go: () => state.goTab(tab, target(tab)),
+    icon,
+    label,
+    count,
+  });
+  return createMemo(() => [
+    info("all", "all", t("nav.everything"), unread().total),
+    ...visibleCategories().map((category) =>
+      info(
+        category,
+        CATEGORY_ICONS[category] ?? "article",
+        t(CATEGORY_KEYS[category] ?? "category.articles"),
+        unread().byView[category] ?? 0,
+      ),
+    ),
+    ...(hiddenUnlocked() ? [info("hidden", "eye-off", t("hidden.tab"), hiddenUnread())] : []),
+  ]);
+}
+
+/** Everything, the categories and Hidden: one thin row of cells. */
+export function TabStrip(props: { state: ReaderState }) {
+  const tabs = useTabs(props.state);
   return (
     <nav class="view-strip" aria-label={t("nav.tabs")} ref={scrollHints}>
       <ScrollHint side="start" />
-      <TabCell
-        tab="all"
-        active={props.state.tab()}
-        href={target("all")}
-        go={() => props.state.goTab("all", target("all"))}
-        index={0}
-        icon="all"
-        label={t("nav.everything")}
-        count={unread().total}
-      />
-      <For each={categories()}>
-        {(category, i) => (
+      <For each={tabs()}>
+        {(x, i) => (
           <TabCell
-            tab={category}
+            tab={x.tab}
             active={props.state.tab()}
-            href={target(category)}
-            go={() => props.state.goTab(category, target(category))}
-            index={i() + 1}
-            icon={CATEGORY_ICONS[category] ?? "article"}
-            label={t(CATEGORY_KEYS[category] ?? "category.articles")}
-            count={unread().byView[category] ?? 0}
+            href={x.href}
+            go={x.go}
+            index={i()}
+            icon={x.icon}
+            label={x.label}
+            count={x.count}
           />
         )}
       </For>
-      {/* Hidden while unlocked; the lock itself is in the sidebar's foot. */}
-      <Show when={hiddenUnlocked()}>
-        <TabCell
-          tab="hidden"
-          active={props.state.tab()}
-          href={target("hidden")}
-          go={() => props.state.goTab("hidden", target("hidden"))}
-          index={categories().length + 1}
-          icon="eye-off"
-          label={t("hidden.tab")}
-          count={hiddenUnread()}
-        />
-      </Show>
       <ScrollHint side="end" />
     </nav>
   );
@@ -178,52 +190,13 @@ export function AskAi(props: { short?: boolean }) {
 }
 
 /**
- * Phones: the actions thumbs need, in large cells. While reading it holds
- * the entry's actions; otherwise the list's.
+ * Phones, while reading: the entry's actions along the bottom. No tabs
+ * there: the drawer lists every category (Sidebar.tsx listTab).
  */
 export function BottomBar(props: { state: ReaderState; commands: Accessor<Command[]> }) {
-  const run = (id: string) =>
-    props
-      .commands()
-      .find((c) => c.id === id)
-      ?.run();
-  const Cell = (p: { icon: IconName; label: string; id?: string; onClick?: () => void }) => (
-    <button type="button" class="cell" onClick={() => (p.onClick ? p.onClick() : p.id && run(p.id))}>
-      <Icon name={p.icon} size={18} />
-      <span>{p.label}</span>
-    </button>
-  );
   return (
-    <nav class="bottom-bar" aria-label={t("layout.actions")}>
-      <Show
-        when={props.state.selectedId() !== undefined}
-        fallback={
-          <>
-            <button
-              type="button"
-              class="cell"
-              aria-label={t("nav.open_menu")}
-              onClick={() => setDrawerOpen(true)}
-            >
-              <Icon name="menu" size={18} />
-              <span aria-hidden="true">{t("layout.feeds")}</span>
-            </button>
-            <Cell icon="search" label={t("layout.search")} id="timeline.search" />
-            <AskAi short />
-            <Cell icon="checks" label={t("layout.all_read")} id="timeline.mark_all" />
-            <A href="/settings" class="cell">
-              <Icon name="settings" size={18} />
-              <span>{t("nav.settings")}</span>
-            </A>
-          </>
-        }
-      >
-        <Cell icon="back" label={t("action.back")} onClick={() => props.state.close()} />
-        <Cell icon="check" label={t("entry.read_short")} id="entry.read" />
-        <AskAi short />
-        <Cell icon="star" label={t("entry.star")} id="entry.star" />
-        <Cell icon="external" label={t("entry.open_short")} id="entry.browser" />
-      </Show>
-    </nav>
+    <Show when={props.state.selectedId() !== undefined}>
+      <ReadingBar state={props.state} commands={props.commands} />
+    </Show>
   );
 }

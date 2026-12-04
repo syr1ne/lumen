@@ -76,14 +76,14 @@ impl Client {
     }
 
     /// Signs up; the first account opens registration so others can join.
-    async fn signup(&self, email: &str) -> String {
+    async fn signup(&self, username: &str) -> String {
         let req = Request::builder()
             .method("POST")
             .uri("/api/v1/auth/signup")
             .header("sec-fetch-site", "same-origin")
             .header(header::CONTENT_TYPE, "application/json")
             .body(Body::from(
-                json!({"email": email, "password": "a long password"}).to_string(),
+                json!({"username": username, "password": "a long password"}).to_string(),
             ))
             .unwrap();
         let resp = self.app.clone().oneshot(req).await.unwrap();
@@ -153,8 +153,8 @@ fn titles(page: &Value) -> Vec<String> {
 #[sqlx::test(migrator = "lumen_store::MIGRATOR")]
 async fn rule_crud_validation_and_ownership(pool: sqlx::PgPool) {
     let c = Client::new(pool);
-    let me = c.signup("me@example.com").await;
-    let other = c.signup("other@example.com").await;
+    let me = c.signup("myself").await;
+    let other = c.signup("other").await;
     let folder = c
         .post("/api/v1/folders", &me, json!({"name": "Tech"}))
         .await
@@ -300,8 +300,8 @@ async fn rule_crud_validation_and_ownership(pool: sqlx::PgPool) {
 #[sqlx::test(migrator = "lumen_store::MIGRATOR")]
 async fn rewrites_preview_run_and_hide(pool: sqlx::PgPool) {
     let c = Client::new(pool);
-    let me = c.signup("me@example.com").await;
-    let other = c.signup("other@example.com").await;
+    let me = c.signup("myself").await;
+    let other = c.signup("other").await;
     let feed = c.subscribe(&me, "example.com/feed.xml", None).await;
     assert_eq!(
         c.subscribe(&other, "example.com/feed.xml", None).await,
@@ -428,6 +428,12 @@ async fn rewrites_preview_run_and_hide(pool: sqlx::PgPool) {
         .await;
     assert_eq!(shown.body["ids"], json!([ids[0]]));
     assert_eq!(titles(&c.get("/api/v1/entries", &me).await.body).len(), 2);
+    // Run again: `matched` counts what the rule matches, here an entry
+    // that was read already (only hiding it again changes anything).
+    let again = c
+        .post(&format!("/api/v1/rules/{hide_id}/run"), &me, json!({}))
+        .await;
+    assert_eq!(again.body, json!({"checked": 2, "matched": 1}));
 
     // A rule with only rewrites has nothing to run.
     let r = c
@@ -439,8 +445,8 @@ async fn rewrites_preview_run_and_hide(pool: sqlx::PgPool) {
 #[sqlx::test(migrator = "lumen_store::MIGRATOR")]
 async fn preview_counts_recent_entries_within_bounds(pool: sqlx::PgPool) {
     let c = Client::new(pool);
-    let me = c.signup("me@example.com").await;
-    let other = c.signup("other@example.com").await;
+    let me = c.signup("myself").await;
+    let other = c.signup("other").await;
     let folder = c
         .post("/api/v1/folders", &me, json!({"name": "Tech"}))
         .await
@@ -537,11 +543,49 @@ async fn preview_counts_recent_entries_within_bounds(pool: sqlx::PgPool) {
     assert_eq!(r.status, StatusCode::OK, "another account isn't");
 }
 
+/// Testing on one entry and previews that don't compile are counted too:
+/// compiling a rule's patterns is the costly part.
+#[sqlx::test(migrator = "lumen_store::MIGRATOR")]
+async fn rule_tests_and_bad_previews_are_rate_limited(pool: sqlx::PgPool) {
+    let c = Client::new(pool);
+    let me = c.signup("myself").await;
+    let other = c.signup("other").await;
+    let feed = c.subscribe(&me, "example.com/feed.xml", None).await;
+    let ids = c.entries(feed, &["One"]).await;
+    let test = json!({"entry_id": ids[0]});
+    let mut tested = 0;
+    loop {
+        let r = c.post("/api/v1/rules/test", &me, test.clone()).await;
+        if r.status == StatusCode::TOO_MANY_REQUESTS {
+            break;
+        }
+        assert_eq!(r.status, StatusCode::OK, "{:?}", r.body);
+        tested += 1;
+        assert!(tested <= 60, "one-entry tests are rate-limited");
+    }
+    // The same budget as previews.
+    let r = c.post("/api/v1/rules/preview", &me, json!({})).await;
+    assert_eq!(r.status, StatusCode::TOO_MANY_REQUESTS);
+
+    let bad =
+        json!({"conditions": {"any": [[{"field": "entry_title", "op": "regex", "value": "("}]]}});
+    let mut refused = 0;
+    loop {
+        let r = c.post("/api/v1/rules/preview", &other, bad.clone()).await;
+        if r.status == StatusCode::TOO_MANY_REQUESTS {
+            break;
+        }
+        assert_eq!(r.status, StatusCode::UNPROCESSABLE_ENTITY);
+        refused += 1;
+        assert!(refused <= 60, "previews that don't compile are counted");
+    }
+}
+
 #[sqlx::test(migrator = "lumen_store::MIGRATOR")]
 async fn import_and_export_rules(pool: sqlx::PgPool) {
     let c = Client::new(pool);
-    let me = c.signup("me@example.com").await;
-    let other = c.signup("other@example.com").await;
+    let me = c.signup("myself").await;
+    let other = c.signup("other").await;
     let folder = c
         .post("/api/v1/folders", &me, json!({"name": "Tech"}))
         .await
@@ -681,8 +725,8 @@ async fn import_and_export_rules(pool: sqlx::PgPool) {
 #[sqlx::test(migrator = "lumen_store::MIGRATOR")]
 async fn rules_choose_how_the_reader_opens_an_entry(pool: sqlx::PgPool) {
     let c = Client::new(pool);
-    let me = c.signup("me@example.com").await;
-    let other = c.signup("other@example.com").await;
+    let me = c.signup("myself").await;
+    let other = c.signup("other").await;
     let feed = c.subscribe(&me, "example.com/feed.xml", None).await;
     c.subscribe(&other, "example.com/feed.xml", None).await;
     let now = chrono::Utc::now();

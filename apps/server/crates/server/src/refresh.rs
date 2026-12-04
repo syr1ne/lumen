@@ -1,12 +1,13 @@
 //! Refreshing one feed: fetch (conditional GET, through the SSRF guard),
 //! parse and sanitise (lumen-core; a page-to-feed feed's page is scraped
-//! with its selectors instead), store new entries, run subscribers'
-//! rules on them, schedule the next check, and tell subscribers. New
+//! with its selectors instead), store new entries in one transaction with
+//! what subscribers' rules and full-text settings make of them, schedule
+//! the next check, and tell subscribers. New
 //! entries of feeds shown in picture views get their first picture's
 //! thumbnail made in the background.
 
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     sync::{Arc, Mutex},
     time::Duration,
 };
@@ -21,10 +22,12 @@ use lumen_api::{
     thumbnail::{ImageLoader, MAX_WARM_PER_REFRESH, first_picture},
 };
 use lumen_core::{
-    FetchError, FetchOutcome, Fetcher, ParsedEntry, Validators, fulltext, parse_feed, rsshub,
+    FetchError, FetchOutcome, Fetched, Fetcher, ParsedEntry, ParsedFeed, Validators, fulltext,
+    parse_feed, rsshub,
+    rules::SourceCtx,
     scrape::{self, ScrapeConfig},
 };
-use lumen_store::{FetchSuccess, NewEntry, Store, StoreError};
+use lumen_store::{EntryBatch, FetchSuccess, NewEntry, Store, StoreError};
 use sha2::{Digest, Sha256};
 use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 
@@ -44,14 +47,35 @@ pub enum Outcome {
     },
     /// The feed no longer exists.
     Gone,
+    /// Its host already has its share of jobs fetching and waiting:
+    /// nothing was fetched; try again shortly.
+    HostBusy,
 }
 
 /// Limits concurrent fetches per host, so one site with many feeds isn't
-/// hammered.
+/// hammered, and how many jobs wait for one host, so a slow host can't
+/// take every worker slot: past `per_host` waiting, a job is turned away
+/// at once and goes back to the queue.
 #[derive(Debug)]
 pub struct HostLimits {
     per_host: usize,
-    hosts: Mutex<HashMap<String, Arc<Semaphore>>>,
+    hosts: Mutex<HashMap<String, Host>>,
+}
+
+#[derive(Debug, Clone)]
+struct Host {
+    /// Fetches at once.
+    fetching: Arc<Semaphore>,
+    /// Jobs fetching or waiting to (twice the fetches: the next ones are
+    /// ready the moment a fetch ends).
+    admitted: Arc<Semaphore>,
+}
+
+/// A fetch's turn at its host; dropping it ends the turn.
+#[derive(Debug)]
+pub struct HostPermit {
+    _fetching: OwnedSemaphorePermit,
+    _admitted: OwnedSemaphorePermit,
 }
 
 impl HostLimits {
@@ -62,23 +86,33 @@ impl HostLimits {
         }
     }
 
-    pub async fn acquire(&self, url: &str) -> OwnedSemaphorePermit {
+    /// Waits for a turn to fetch from `url`'s host, unless as many jobs as
+    /// may fetch from it are already waiting: then `None` at once.
+    pub async fn acquire(&self, url: &str) -> Option<HostPermit> {
         let host = url::Url::parse(url)
             .ok()
             .and_then(|u| u.host_str().map(str::to_ascii_lowercase))
             .unwrap_or_default();
-        let semaphore = {
+        let host = {
             let mut hosts = self.hosts.lock().expect("not poisoned");
             // Forget idle hosts now and then so the map stays small.
             if hosts.len() > 10_000 {
-                hosts.retain(|_, s| Arc::strong_count(s) > 1);
+                hosts.retain(|_, h| Arc::strong_count(&h.admitted) > 1);
             }
             hosts
                 .entry(host)
-                .or_insert_with(|| Arc::new(Semaphore::new(self.per_host)))
+                .or_insert_with(|| Host {
+                    fetching: Arc::new(Semaphore::new(self.per_host)),
+                    admitted: Arc::new(Semaphore::new(self.per_host * 2)),
+                })
                 .clone()
         };
-        semaphore.acquire_owned().await.expect("never closed")
+        let admitted = host.admitted.try_acquire_owned().ok()?;
+        let fetching = host.fetching.acquire_owned().await.expect("never closed");
+        Some(HostPermit {
+            _fetching: fetching,
+            _admitted: admitted,
+        })
     }
 }
 
@@ -108,6 +142,21 @@ pub const MAX_FULL_TEXT_PER_REFRESH: usize = 20;
 /// Pages larger than this aren't read for full text.
 const MAX_PAGE_BYTES: usize = 5 * 1024 * 1024;
 const PAGE_TIMEOUT: Duration = Duration::from_secs(20);
+
+/// What acting on a feed's new entries needs, loaded before they are
+/// stored.
+#[derive(Default)]
+struct Arrival {
+    /// Everyone who follows the feed.
+    subscribers: Vec<i64>,
+    /// A subscriber asked for every new entry's full text.
+    full_text: bool,
+    /// Subscribers whose rules act on new entries, with their rules and the
+    /// feed as they see it.
+    rules: Vec<(i64, Arc<UserRules>, SourceCtx)>,
+    /// Subscribers who muted or hid the feed: no notifications.
+    quiet: HashSet<i64>,
+}
 
 /// What subscribers' rules did to a batch of new entries.
 #[derive(Debug, Default)]
@@ -165,6 +214,7 @@ impl Refresher {
     pub async fn refetch_for(&self, feed_id: i64, user: i64) -> Result<Outcome, StoreError> {
         let outcome = self.refresh_with(feed_id, true).await?;
         let (new_entries, error) = match &outcome {
+            Outcome::HostBusy => return Ok(outcome),
             Outcome::Updated { new_entries } => (Some(*new_entries), None),
             Outcome::NotModified => (Some(0), None),
             Outcome::Failed { .. } => (
@@ -236,7 +286,9 @@ impl Refresher {
                 last_modified: feed.last_modified.clone(),
             }
         };
-        let _permit = self.hosts.acquire(&urls[0]).await;
+        let Some(_permit) = self.hosts.acquire(&urls[0]).await else {
+            return Ok(Outcome::HostBusy);
+        };
 
         let mut last_failure = None;
         for (n, url) in urls.iter().enumerate() {
@@ -288,12 +340,25 @@ impl Refresher {
                         }
                     };
                     let entries: Vec<NewEntry> = parsed.entries.iter().map(to_new_entry).collect();
+                    // Rules see the feed as this fetch describes it.
+                    let title = clean_opt(parsed.title.as_ref());
+                    let site_url = clean_opt(parsed.site_url.as_ref());
+                    let renamed = (title.is_some() && title != feed.title)
+                        || (site_url.is_some() && site_url != feed.site_url);
+                    if renamed {
+                        self.store
+                            .record_feed_title(feed_id, title.as_deref(), site_url.as_deref())
+                            .await?;
+                    }
+                    // Loaded before the entries' transaction, so it waits for
+                    // nothing else.
+                    let arrival = self.arrival(feed_id).await?;
                     // Data the database refuses (it shouldn't, after
                     // `to_new_entry`) is a failed fetch, so the feed backs off
                     // and shows the error, instead of being retried every
                     // minute.
-                    let inserted = match self.store.insert_entries(feed_id, &entries).await {
-                        Ok(ids) => ids,
+                    let mut batch = match self.store.begin_insert_entries(feed_id, &entries).await {
+                        Ok(batch) => batch,
                         Err(StoreError::Db(e)) => {
                             tracing::warn!(feed_id, error = %e, "couldn't store the feed's entries");
                             return self
@@ -306,41 +371,31 @@ impl Refresher {
                         }
                         Err(e) => return Err(e),
                     };
-                    let next = self
-                        .next_check(feed_id, parsed.ttl, fetched.max_age)
+                    // Subscribers' rule actions and full-text jobs commit with
+                    // the entries: a refresh that fails or stops before the
+                    // commit stores nothing, so the next one sees the same
+                    // entries as new and does it all again.
+                    let applied = self.apply_rules(&mut batch, feed_id, &arrival).await?;
+                    self.queue_full_text(&mut batch, &arrival, &applied.full_text)
                         .await?;
-                    let primary = n == 0;
-                    self.store
-                        .record_fetch_success(
-                            feed_id,
-                            &FetchSuccess {
-                                title: clean_opt(parsed.title.as_ref()),
-                                site_url: clean_opt(parsed.site_url.as_ref()),
-                                description: clean_opt(parsed.description.as_ref()),
-                                image: clean_opt(parsed.image.as_ref()),
-                                language: clean_opt(parsed.language.as_ref()),
-                                ttl_minutes: parsed.ttl.and_then(|t| i32::try_from(t).ok()),
-                                // A fallback instance's validators don't apply
-                                // to the primary URL next time.
-                                etag: fetched.etag.clone().filter(|_| primary),
-                                last_modified: fetched.last_modified.clone().filter(|_| primary),
-                                next_check_at: next,
-                            },
-                        )
-                        .await?;
-                    let applied = self.apply_rules(feed_id, &inserted).await;
-                    self.queue_full_text(feed_id, &inserted, &applied.full_text)
-                        .await;
-                    self.warm_thumbnails(feed_id, &inserted).await;
-                    let subscribers = self.store.feed_subscribers(feed_id).await?;
-                    if !inserted.is_empty() {
+                    let (inserted, stored_seq) = batch.commit().await?;
+
+                    // Stored. Nothing from here on fails the refresh: a retry
+                    // wouldn't see these entries as new again.
+                    if let Some(stored_seq) = stored_seq {
                         // Entries a user's rule hid aren't new to them.
-                        for &user in &subscribers {
+                        for &user in &arrival.subscribers {
                             let hidden = applied.hidden.get(&user).copied().unwrap_or(0);
                             let count = inserted.len().saturating_sub(hidden);
                             if count > 0 {
-                                self.events
-                                    .send(user, Event::EntriesAdded { feed_id, count });
+                                self.events.send(
+                                    user,
+                                    Event::EntriesAdded {
+                                        feed_id,
+                                        count,
+                                        stored_seq,
+                                    },
+                                );
                             }
                         }
                     }
@@ -350,10 +405,22 @@ impl Refresher {
                         }
                         self.events.send(user, event);
                     }
-                    if feed.error_count > 0 || feed.title != parsed.title {
+                    let recovered = match self
+                        .record_success(feed_id, &parsed, &fetched, n == 0)
+                        .await
+                    {
+                        Ok(()) => feed.error_count > 0,
+                        // The feed stays due, so it is fetched again soon.
+                        Err(e) => {
+                            tracing::warn!(feed_id, error = %e, "recording the feed's fetch failed");
+                            false
+                        }
+                    };
+                    if renamed || recovered {
                         self.events
-                            .send_many(&subscribers, &Event::FeedUpdated { feed_id });
+                            .send_many(&arrival.subscribers, &Event::FeedUpdated { feed_id });
                     }
+                    self.warm_thumbnails(feed_id, &inserted).await;
                     return Ok(Outcome::Updated {
                         new_entries: inserted.len(),
                     });
@@ -387,28 +454,47 @@ impl Refresher {
             .map_err(|e| e.0))
     }
 
-    /// Runs the rules of the feed's subscribers on its new entries: state
-    /// actions are written in one statement per user, notify actions become
-    /// events. The entries are loaded once; each user's compiled rules come
-    /// from the cache; only subscribers with enabled rules are looked at.
-    ///
-    /// Failures are logged, not returned: the entries are already stored,
-    /// and retrying the refresh wouldn't see them as new again.
-    async fn apply_rules(&self, feed_id: i64, ids: &[i64]) -> RulesApplied {
-        match self.try_apply_rules(feed_id, ids).await {
-            Ok(applied) => applied,
-            Err(e) => {
-                tracing::warn!(feed_id, error = %e, "applying rules to new entries failed");
-                RulesApplied::default()
-            }
-        }
+    /// Stores a successful fetch: the feed's details, validators and next
+    /// check.
+    async fn record_success(
+        &self,
+        feed_id: i64,
+        parsed: &ParsedFeed,
+        fetched: &Fetched,
+        primary: bool,
+    ) -> Result<(), StoreError> {
+        let next = self
+            .next_check(feed_id, parsed.ttl, fetched.max_age)
+            .await?;
+        self.store
+            .record_fetch_success(
+                feed_id,
+                &FetchSuccess {
+                    title: clean_opt(parsed.title.as_ref()),
+                    site_url: clean_opt(parsed.site_url.as_ref()),
+                    description: clean_opt(parsed.description.as_ref()),
+                    image: clean_opt(parsed.image.as_ref()),
+                    language: clean_opt(parsed.language.as_ref()),
+                    ttl_minutes: parsed.ttl.and_then(|t| i32::try_from(t).ok()),
+                    // A fallback instance's validators don't apply to the
+                    // primary URL next time.
+                    etag: fetched.etag.clone().filter(|_| primary),
+                    last_modified: fetched.last_modified.clone().filter(|_| primary),
+                    next_check_at: next,
+                },
+            )
+            .await
     }
 
-    async fn try_apply_rules(&self, feed_id: i64, ids: &[i64]) -> Result<RulesApplied, StoreError> {
-        let mut applied = RulesApplied::default();
-        if ids.is_empty() {
-            return Ok(applied);
-        }
+    /// Who follows the feed and what their rules and settings want of new
+    /// entries. Each user's compiled rules come from the cache; only
+    /// subscribers with rules that act on arrival are kept.
+    async fn arrival(&self, feed_id: i64) -> Result<Arrival, StoreError> {
+        let mut arrival = Arrival {
+            subscribers: self.store.feed_subscribers(feed_id).await?,
+            full_text: self.store.feed_wants_full_text(feed_id).await?,
+            ..Arrival::default()
+        };
         let mut sets: Vec<(i64, Arc<UserRules>)> = Vec::new();
         for user in self.store.rule_users_for_feed(feed_id).await? {
             let rules = self.rules.get(&self.store, user).await?;
@@ -417,52 +503,68 @@ impl Refresher {
             }
         }
         if sets.is_empty() {
-            return Ok(applied);
+            return Ok(arrival);
         }
         let users: Vec<i64> = sets.iter().map(|(u, _)| *u).collect();
         // Subscribers who muted or hid this feed get no notifications from
         // it (neither live nor push: a notification would show a hidden
         // feed's entry whether or not hidden feeds are unlocked).
-        let mut muted: std::collections::HashSet<i64> = self
+        arrival.quiet = self
             .store
             .muted_subscribers(feed_id, &users)
             .await?
             .into_iter()
             .collect();
-        muted.extend(self.store.hiding_subscribers(feed_id, &users).await?);
-        let sources: HashMap<i64, _> = self
+        arrival
+            .quiet
+            .extend(self.store.hiding_subscribers(feed_id, &users).await?);
+        let mut sources: HashMap<i64, SourceCtx> = self
             .store
             .rule_sources_for_feed(feed_id, &users)
             .await?
             .iter()
             .map(|s| (s.user_id, source_ctx(s)))
             .collect();
-        let entries = self.store.rule_entries(ids).await?;
-        let with_content = sets.iter().any(|(_, r)| r.needs_content());
+        arrival.rules = sets
+            .into_iter()
+            .filter_map(|(user, rules)| sources.remove(&user).map(|src| (user, rules, src)))
+            .collect();
+        Ok(arrival)
+    }
+
+    /// Runs the rules of the feed's subscribers on its new entries, in their
+    /// batch: state actions are written in one statement per user, notify
+    /// actions become events (sent once the batch is committed). The
+    /// entries are loaded once.
+    async fn apply_rules(
+        &self,
+        batch: &mut EntryBatch,
+        feed_id: i64,
+        arrival: &Arrival,
+    ) -> Result<RulesApplied, StoreError> {
+        let mut applied = RulesApplied::default();
+        if batch.ids().is_empty() || arrival.rules.is_empty() {
+            return Ok(applied);
+        }
+        let entries = batch.rule_entries().await?;
+        let with_content = arrival.rules.iter().any(|(_, r, _)| r.needs_content());
         let ctxs: Vec<_> = entries
             .iter()
             .map(|e| new_entry_ctx(e, with_content))
             .collect();
-        for (user, rules) in sets {
-            let Some(src) = sources.get(&user) else {
-                continue;
-            };
-            let actions = evaluate_new(&rules, src, &entries, &ctxs);
+        for (user, rules, src) in &arrival.rules {
+            let user = *user;
+            let actions = evaluate_new(rules, src, &entries, &ctxs);
             applied.full_text.extend(actions.full_text);
             let (effects, notify) = (actions.effects, actions.notify);
-            if let Err(e) = self.store.apply_rule_effects(user, &effects).await {
-                tracing::warn!(feed_id, user, error = %e, "storing rule actions failed");
-                continue;
-            }
+            batch.apply_rule_effects(user, &effects).await?;
             let hidden = effects.iter().filter(|f| f.hide).count();
             if hidden > 0 {
                 applied.hidden.insert(user, hidden);
             }
-            let notify = if muted.contains(&user) {
-                Vec::new()
-            } else {
-                notify
-            };
+            if arrival.quiet.contains(&user) {
+                continue;
+            }
             for n in notify.into_iter().take(MAX_NOTIFY_PER_REFRESH) {
                 let e = &entries[n];
                 applied.notify.push((
@@ -470,7 +572,7 @@ impl Refresher {
                     Event::Notify {
                         entry_id: e.id,
                         feed_id,
-                        title: rewritten_title(&rules, src, &ctxs[n], e.title.clone()),
+                        title: rewritten_title(rules, src, &ctxs[n], e.title.clone()),
                         feed_title: src.title.clone(),
                     },
                 ));
@@ -479,35 +581,27 @@ impl Refresher {
         Ok(applied)
     }
 
-    /// Queues fetching the full text of new entries: all of them when a
-    /// subscriber asked for it on the feed or its folder, else those a rule
-    /// asked for (`by_rules`). Failures are logged: the entries are stored
-    /// either way.
-    async fn queue_full_text(&self, feed_id: i64, ids: &[i64], by_rules: &[i64]) {
-        if ids.is_empty() {
-            return;
-        }
-        let wanted = match self.store.feed_wants_full_text(feed_id).await {
-            Ok(wanted) => wanted,
-            Err(e) => {
-                tracing::warn!(feed_id, error = %e, "checking full-text settings failed");
-                false
-            }
-        };
+    /// Queues fetching the full text of new entries, in their batch: all of
+    /// them when a subscriber asked for it on the feed or its folder, else
+    /// those a rule asked for (`by_rules`).
+    async fn queue_full_text(
+        &self,
+        batch: &mut EntryBatch,
+        arrival: &Arrival,
+        by_rules: &[i64],
+    ) -> Result<(), StoreError> {
         // Inserted in feed order, newest first for most feeds.
-        let queue: Vec<i64> = if wanted {
-            ids.to_vec()
-        } else {
-            ids.iter()
-                .copied()
-                .filter(|id| by_rules.contains(id))
-                .collect()
-        };
-        for &id in queue.iter().take(MAX_FULL_TEXT_PER_REFRESH) {
-            if let Err(e) = enqueue_full_text_job(&self.store, id).await {
-                tracing::warn!(feed_id, entry_id = id, error = %e, "queueing full text failed");
-            }
+        let queue: Vec<i64> = batch
+            .ids()
+            .iter()
+            .copied()
+            .filter(|id| arrival.full_text || by_rules.contains(id))
+            .take(MAX_FULL_TEXT_PER_REFRESH)
+            .collect();
+        for id in queue {
+            enqueue_full_text_job(batch, id).await?;
         }
+        Ok(())
     }
 
     /// Starts making grid thumbnails of the newest new entries' first
@@ -547,17 +641,21 @@ impl Refresher {
     /// Fetches an entry's article from its website (through the SSRF guard
     /// and the per-host limit) and stores it. A page that can't be fetched
     /// or has no article is logged and left: the reader can still try.
-    pub async fn full_text(&self, entry_id: i64) -> Result<(), StoreError> {
+    /// `Ok(false)`: the site's host is busy ([`Outcome::HostBusy`]); try
+    /// again shortly.
+    pub async fn full_text(&self, entry_id: i64) -> Result<bool, StoreError> {
         let Some((Some(url), false)) = self.store.entry_link(entry_id).await? else {
-            return Ok(());
+            return Ok(true);
         };
-        let _permit = self.hosts.acquire(&url).await;
+        let Some(_permit) = self.hosts.acquire(&url).await else {
+            return Ok(false);
+        };
         match fulltext::fetch_article(&self.fetcher, &url, MAX_PAGE_BYTES, PAGE_TIMEOUT).await {
             Ok(Some(article)) => self.store.set_full_content(entry_id, &article).await?,
             Ok(None) => tracing::debug!(entry_id, "no article found for full text"),
             Err(e) => tracing::debug!(entry_id, error = %e, "fetching full text failed"),
         }
-        Ok(())
+        Ok(true)
     }
 
     async fn fail(
@@ -627,11 +725,19 @@ impl Refresher {
 }
 
 /// A hash of the URL and title, used to skip items whose guid changed.
-/// Items with neither fall back to their guid, so untitled link-less items
-/// don't all collapse into one.
+/// Items without a link fall back to their guid (lu-i8c): a title alone
+/// doesn't tell posts apart ("Status update", "Daily note"), and two
+/// link-less posts with the same title are different posts. So a link-less
+/// item whose feed rewrites its guid is stored again, as any item would be
+/// without the hash. Items the parser gave no guid get one from their
+/// title (feed-rs) or text (`parse.rs`), so those still match as before.
+///
+/// Entries stored with the older hash keep it until their text changes:
+/// they are still found by guid, and a new link-less item never matches
+/// an old title-only hash.
 pub fn dedupe_hash(e: &ParsedEntry) -> String {
     let mut h = Sha256::new();
-    if e.url.is_none() && e.title.is_none() {
+    if e.url.is_none() {
         h.update(b"guid\0");
         h.update(e.guid.as_bytes());
     } else {
@@ -715,6 +821,26 @@ mod tests {
         }
     }
 
+    #[tokio::test]
+    async fn a_host_admits_twice_its_fetches_then_turns_jobs_away() {
+        let hosts = Arc::new(HostLimits::new(1));
+        let url = "https://Example.com/feed";
+        let first = hosts.acquire(url).await.expect("a free host");
+        // The next job waits for the fetch to end...
+        let waiter = tokio::spawn({
+            let hosts = hosts.clone();
+            async move { hosts.acquire(url).await.is_some() }
+        });
+        tokio::task::yield_now().await;
+        tokio::time::sleep(Duration::from_millis(20)).await;
+        // ...the one after is turned away at once (hosts compare by name).
+        assert!(hosts.acquire("https://example.com/other").await.is_none());
+        assert!(hosts.acquire("https://elsewhere.com/").await.is_some());
+        drop(first);
+        assert!(waiter.await.unwrap());
+        assert!(hosts.acquire(url).await.is_some());
+    }
+
     #[test]
     fn database_safe_entries() {
         let mut e = entry("g\0uid", Some("https://x/\0a"), Some("T\0itle"));
@@ -749,5 +875,20 @@ mod tests {
             dedupe_hash(&entry("b", None, None))
         );
         assert_eq!(dedupe_hash(&entry("a", None, None)).len(), 64);
+        // Link-less posts with the same title are different posts (lu-i8c).
+        assert_ne!(
+            dedupe_hash(&entry("a", None, Some("Status update"))),
+            dedupe_hash(&entry("b", None, Some("Status update")))
+        );
+        assert_eq!(
+            dedupe_hash(&entry("a", None, Some("Status update"))),
+            dedupe_hash(&entry("a", None, Some("Renamed"))),
+            "the same post keeps its hash"
+        );
+        // With a link, a new guid on the same link and title is still caught.
+        assert_ne!(
+            dedupe_hash(&entry("a", Some("https://x/1"), None)),
+            dedupe_hash(&entry("a", None, None))
+        );
     }
 }

@@ -1,0 +1,160 @@
+/* Phones (the 700px layout): no controls on top. The reader's actions are
+   in one bar along the bottom (features/reader/ReadingBar.tsx), with Back
+   and the most used in the thumb's corner: bottom right when the layout's
+   side is right, bottom left when it's left. Larger screens are untouched. */
+
+.read-progress {
+  display: none;
+}
+
+@media (max-width: 700px) {
+  /* The toolbar's actions are in the bottom bar and its More sheet. */
+  .reader > .reader-tools {
+    display: none;
+  }
+  /* The article slides with a swipe (Reader.tsx); nothing spills sideways. */
+  .reader-layout > .reader {
+    position: relative;
+    overflow: clip;
+  }
+
+  /* Find in the article: above the bottom bar, not on top; Close at the
+     thumb's corner. */
+  .reader > .find-bar {
+    order: 1;
+    min-height: 48px;
+    border-top: 1px solid var(--line);
+    border-bottom: 0;
+  }
+  .reader-layout[data-side="left"] > .reader > .find-bar {
+    flex-direction: row-reverse;
+  }
+  .reader-layout[data-side="left"] > .reader > .find-bar > * + * {
+    border-inline-start: 0;
+    border-inline-end: 1px solid var(--line);
+  }
+
+  /* How far it's read: a hairline along the top, filled in the accent. */
+  .read-progress {
+    display: block;
+    position: absolute;
+    inset: 0 0 auto;
+    z-index: 3;
+    height: 2px;
+    background: var(--line);
+    pointer-events: none;
+  }
+  .read-progress > span {
+    display: block;
+    height: 100%;
+    background: var(--accent);
+    transform-origin: left;
+    transition: transform var(--fast) linear;
+  }
+  :root[dir="rtl"] .read-progress > span {
+    transform-origin: right;
+  }
+
+  /* The bar: the first cell (Back) in the corner on the layout's side;
+     app.css mirrors .bottom-bar with [data-side]. It slides down out of the
+     way while scrolling down, and the article takes its room. */
+  .reader-layout > .reading-bar {
+    --reading-bar: 56px;
+    transition:
+      margin-bottom var(--fast) var(--ease),
+      transform var(--fast) var(--ease),
+      visibility 0s;
+  }
+  .reader-layout > .reading-bar .cell {
+    min-height: var(--reading-bar);
+    gap: 5px;
+    color: var(--muted);
+    font: 500 9px / 1 var(--mono);
+    letter-spacing: 0.1em;
+    text-transform: uppercase;
+  }
+  .reader-layout > .reading-bar .cell[aria-pressed="true"] {
+    color: var(--accent);
+  }
+  .reader-layout > .reading-bar .cell:active {
+    background: var(--hover);
+  }
+  .reader-layout > .reading-bar[data-hidden] {
+    margin-bottom: calc(-1px - var(--reading-bar) - env(safe-area-inset-bottom));
+    transform: translateY(100%);
+    visibility: hidden;
+    transition:
+      margin-bottom var(--fast) var(--ease),
+      transform var(--fast) var(--ease),
+      visibility 0s linear var(--fast);
+  }
+  /* With the bar away, the player keeps clear of the home indicator. */
+  .reader-layout:has(> .reading-bar[data-hidden]) > .player-bar {
+    padding-bottom: env(safe-area-inset-bottom);
+  }
+}
+
+/* ── Quick look ─────────────────────────────────────────────────────────── */
+/* Wider screens: Close stays in the title row, Previous and Next sit in the
+   toolbar as before (the wrapper adds no box). */
+.ql-close,
+.ql-open-icon {
+  display: none;
+}
+.ql-steps {
+  display: contents;
+}
+.ql-steps > * + * {
+  border-inline-start: 1px solid var(--line);
+}
+
+/* Phones: the post, video or episode fills the screen from the top; every
+   control is in one row along the bottom, Close in the thumb's corner, then
+   Previous and Next, then the entry's own. No title row. */
+@media (max-width: 700px) {
+  .dialog.quick-look > .dialog-head {
+    display: none;
+  }
+  .quick-look-scroll {
+    padding-top: env(safe-area-inset-top);
+  }
+  .quick-look .quick-look-tools {
+    order: 1;
+    display: flex;
+    gap: 1px;
+    border-bottom: 0;
+    border-top: 1px solid var(--line);
+    background: var(--line);
+    padding-bottom: env(safe-area-inset-bottom);
+    box-shadow: inset 0 calc(-1 * env(safe-area-inset-bottom)) 0 var(--sidebar);
+  }
+  /* Mirrored on the right; Previous stays before Next (their own row). */
+  :root[data-side="right"] .quick-look .quick-look-tools {
+    flex-direction: row-reverse;
+  }
+  .quick-look .quick-look-tools > *,
+  .quick-look .ql-steps > * {
+    flex: 1 1 0;
+    width: auto;
+    min-width: 0;
+    min-height: 56px;
+    padding: 0;
+    margin: 0;
+    border: 0;
+    background: var(--sidebar);
+  }
+  .quick-look .ql-close,
+  .quick-look .ql-open-icon {
+    display: inline-grid;
+    place-items: center;
+  }
+  .quick-look .ql-steps {
+    display: flex;
+    flex: 2 1 0;
+    gap: 1px;
+    background: var(--line);
+  }
+  .quick-look .ql-open-text {
+    display: none;
+  }
+}

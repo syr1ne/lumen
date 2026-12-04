@@ -253,6 +253,43 @@ fn empty_extension_elements_dont_break_a_feed() {
 }
 
 #[test]
+fn empty_atom_text_elements_dont_break_a_feed() {
+    // Jekyll's feed (geohot.github.io/blog/feed) writes
+    // `<summary type="html"><![CDATA[]]></summary>` for posts without an
+    // excerpt; feed-rs refuses any empty Atom text element and with it the
+    // whole feed. The other posts, and what the empty ones do have, are kept.
+    let xml = br#"<?xml version="1.0" encoding="utf-8"?><feed xmlns="http://www.w3.org/2005/Atom"><title type="html">Blog</title><id>https://blog.example/feed.xml</id><updated>2026-12-01T12:06:40+03:00</updated><link href="https://blog.example/" rel="alternate" type="text/html"/>
+<entry><title type="html">With excerpt</title><link href="https://blog.example/a.html"/><id>https://blog.example/a</id><updated>2026-12-01T00:00:00Z</updated><content type="html" xml:base="https://blog.example/a.html"><![CDATA[<p>Body A</p>]]></content><author><name></name></author><summary type="html"><![CDATA[Excerpt A]]></summary></entry>
+<entry><title type="html">No excerpt</title><link href="https://blog.example/b.html"/><id>https://blog.example/b</id><updated>2026-11-01T00:00:00Z</updated><content type="html"><![CDATA[<p>Body B</p>]]></content><summary type="html"><![CDATA[]]></summary></entry>
+<entry><title type="html">Empty in other ways</title><link href="https://blog.example/c.html"/><id>https://blog.example/c</id><updated>2026-10-01T00:00:00Z</updated><summary type="html"> </summary><content type="html"/><rights></rights></entry>
+<entry><title></title><link href="https://blog.example/d.html"/><id>https://blog.example/d</id><updated>2026-09-01T00:00:00Z</updated><content type="html"><![CDATA[<p>Body D</p>]]></content></entry>
+<entry><title>Elsewhere</title><link href="https://blog.example/e.html"/><id>https://blog.example/e</id><updated>2026-08-01T00:00:00Z</updated><content type="text/html" src="https://blog.example/e.html"/></entry>
+</feed>"#;
+    let f = parse_feed(xml, "https://blog.example/feed").expect("parses");
+    assert_eq!(f.title.as_deref(), Some("Blog"));
+    let titles: Vec<_> = f.entries.iter().map(|e| e.title.as_deref()).collect();
+    assert_eq!(
+        titles,
+        [
+            Some("With excerpt"),
+            Some("No excerpt"),
+            Some("Empty in other ways"),
+            None,
+            Some("Elsewhere")
+        ]
+    );
+    let a = &f.entries[0];
+    assert!(a.content_html.as_deref().unwrap().contains("Body A"));
+    assert_eq!(a.description.as_deref(), Some("Excerpt A"));
+    let b = &f.entries[1];
+    assert!(b.content_html.as_deref().unwrap().contains("Body B"));
+    assert_eq!(
+        f.entries[3].url.as_deref(),
+        Some("https://blog.example/d.html")
+    );
+}
+
+#[test]
 fn inline_videos_become_media() {
     // RSSHub's Instagram reels: no `<img>`, only a `<video>` with a poster.
     let xml = br#"<?xml version="1.0" encoding="UTF-8"?>
@@ -292,6 +329,71 @@ fn inline_videos_become_media() {
         vec![
             (MediaKind::Image, "https://cdn.example/a.jpg"),
             (MediaKind::Video, "https://cdn.example/v3.mp4"),
+        ]
+    );
+}
+
+/// Items with no guid, link or title (only a description or an enclosure).
+const DESCRIPTION_ONLY: &str = r#"<?xml version="1.0"?>
+<rss version="2.0"><channel><title>Status</title><link>https://status.example/</link>
+<item><description>Power is back on.</description></item>
+<item><description>Power is out.</description><pubDate>Mon, 25 Nov 2026 10:00:00 GMT</pubDate></item>
+<item><enclosure url="https://status.example/a.mp3" type="audio/mpeg" length="1"/></item>
+<item><enclosure url="https://status.example/b.mp3" type="audio/mpeg" length="1"/></item>
+</channel></rss>"#;
+
+#[test]
+fn entries_without_guid_link_or_title_get_stable_ids() {
+    let url = "https://status.example/feed.xml";
+    let ids = |body: &str| -> Vec<String> {
+        parse_feed(body.as_bytes(), url)
+            .unwrap()
+            .entries
+            .into_iter()
+            .map(|e| e.guid)
+            .collect()
+    };
+    let first = ids(DESCRIPTION_ONLY);
+    assert_eq!(first, ids(DESCRIPTION_ONLY));
+    assert!(first.iter().all(|g| !g.is_empty()), "{first:?}");
+    let mut distinct = first.clone();
+    distinct.sort();
+    distinct.dedup();
+    assert_eq!(distinct.len(), 4, "{first:?}");
+    // An item keeps its id when the items around it change, and when the
+    // feed stamps it with a new date.
+    let alone = r#"<rss version="2.0"><channel><title>Status</title>
+<item><description>Power is out.</description><pubDate>Tue, 26 Nov 2026 08:00:00 GMT</pubDate></item>
+</channel></rss>"#;
+    assert_eq!(ids(alone)[0], first[1]);
+}
+
+#[test]
+fn ids_of_entries_with_a_guid_link_or_title_are_unchanged() {
+    // The ids these items have always had: changing them would store every
+    // existing entry again.
+    let xml = r#"<?xml version="1.0"?>
+<rss version="2.0"><channel><title>T</title><link>https://site.example/</link>
+<item><guid>tag:site.example,2026:1</guid><title>Has guid</title><link>https://site.example/1</link></item>
+<item><title>Link and title</title><link>https://site.example/2</link></item>
+<item><link>https://site.example/3</link><description>Link only</description></item>
+<item><title>Title only</title><description>d</description></item>
+<item><guid>  </guid><title>Blank guid</title></item>
+</channel></rss>"#;
+    let ids: Vec<String> = parse_feed(xml.as_bytes(), "https://site.example/feed.xml")
+        .unwrap()
+        .entries
+        .into_iter()
+        .map(|e| e.guid)
+        .collect();
+    assert_eq!(
+        ids,
+        [
+            "tag:site.example,2026:1",
+            "84031a462d8c7ba4f201c60e5864dd3f",
+            "167c3d4305044f039f85b36fe712e10d",
+            "1d6369e98d60bdba437bb0056836a15",
+            "d9b34c24b5b0c65b8b6c288a78eefbf1",
         ]
     );
 }

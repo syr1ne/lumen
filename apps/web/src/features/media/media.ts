@@ -2,7 +2,7 @@
 // JSON the server stores (lumen-core's Media / Attachment).
 
 import type { EntrySummary } from "../../api/client";
-import { isDesktop, shellSchemeBase, shellServerOrigin } from "../../api/transport";
+import { isDesktop, shellImageKey, shellSchemeBase, shellServerOrigin } from "../../api/transport";
 import { proxyImages, thumbsViaServer } from "../../lib/prefs";
 
 interface Media {
@@ -53,8 +53,18 @@ export function readerGallery(e: Pick<EntrySummary, "media">, bodyHtml: string, 
   const images = imagesOf(e);
   if (pictures) return images;
   return images.filter(
-    (m) => !bodyHtml.includes(m.url) && !(m.preview_url && bodyHtml.includes(m.preview_url)),
+    (m) => !inBody(bodyHtml, m.url) && !(m.preview_url && inBody(bodyHtml, m.preview_url)),
   );
+}
+
+/**
+ * Whether the text already shows a picture. By its address without the
+ * query: the HTML writes `&` as `&amp;`, and feeds often add size or
+ * quality parameters to the same picture (The Verge does both).
+ */
+function inBody(bodyHtml: string, url: string): boolean {
+  const bare = url.split(/[?#]/, 1)[0] ?? url;
+  return bodyHtml.includes(bare.length > 12 ? bare : url);
 }
 
 /** How long an entry's video is, when the feed says (seconds). */
@@ -194,6 +204,21 @@ export function videoOf(
   return file ? withPoster({ src: file.url }) : undefined;
 }
 
+/** A GIF (by MIME type or extension; imgur's .gifv is a video page). */
+function isGif(m: Media): boolean {
+  if (m.mime?.toLowerCase() === "image/gif") return true;
+  const path = m.url.split(/[?#]/)[0]?.toLowerCase() ?? "";
+  return /\.gifv?$/.test(path);
+}
+
+/**
+ * Whether an entry has something that moves: a video (videoOf) or a GIF.
+ * The Videos grid shows only these; the list shows everything.
+ */
+export function hasVideoOrGif(e: Pick<EntrySummary, "url" | "media">): boolean {
+  return videoOf(e) !== undefined || mediaOf(e).some(isGif);
+}
+
 /** Hosts whose frames are video players (a body framing one already shows its video). */
 const VIDEO_FRAME =
   /^https:\/\/(?:www\.)?(?:youtube(?:-nocookie)?\.com|player\.vimeo\.com|player\.bilibili\.com|dailymotion\.com|player\.twitch\.tv)\//i;
@@ -245,9 +270,14 @@ export function proxyBase(): string {
   return shellSchemeBase(IMAGE_SCHEME) ?? PROXY_PATH;
 }
 
-/** A picture through the image proxy; with `w`, a thumbnail that wide. */
+/**
+ * A picture through the image proxy; with `w`, a thumbnail that wide. In
+ * the desktop app the address carries the shell's key, which frames in the
+ * page don't have.
+ */
 export function proxiedSrc(url: string, w?: number): string {
-  return `${proxyBase()}?url=${encodeURIComponent(url)}${w ? `&w=${w}` : ""}`;
+  const key = shellImageKey();
+  return `${proxyBase()}?url=${encodeURIComponent(url)}${w ? `&w=${w}` : ""}${key ? `&k=${key}` : ""}`;
 }
 
 /** Is this address the image proxy's (the picture already went through the server)? */
@@ -292,6 +322,123 @@ export function thumbSrc(url: string, cssWidth: number): string {
   if (!thumbsViaServer() || !/^https?:/i.test(url)) return imageSrc(url);
   const dpr = typeof devicePixelRatio === "number" && devicePixelRatio > 0 ? devicePixelRatio : 1;
   return proxiedSrc(url, snapWidth(Math.ceil(Math.max(1, cssWidth) * dpr)));
+}
+
+/**
+ * The widths of the lightbox's screen-sized copies (lumen-api
+ * `thumbnail::VIEW_WIDTHS`): few, so each picture has few copies and the
+ * browser's cache serves the next opening.
+ */
+const VIEW_WIDTHS = [1280, 1920, 2560, 3840] as const;
+const MAX_VIEW_WIDTH = 3840;
+
+/** The lightbox copy's width for a screen `px` device pixels wide: the next size up, at most the largest. */
+export function viewWidth(px: number): number {
+  return VIEW_WIDTHS.find((w) => w >= px) ?? MAX_VIEW_WIDTH;
+}
+
+/** The window's width in device pixels: as wide as a fitted picture can be shown. */
+export function screenWidthPx(): number {
+  const dpr = typeof devicePixelRatio === "number" && devicePixelRatio > 0 ? devicePixelRatio : 1;
+  const css = typeof innerWidth === "number" && innerWidth > 0 ? innerWidth : 1280;
+  return Math.ceil(css * dpr);
+}
+
+/**
+ * The address the lightbox shows a picture from: a copy the server makes
+ * as wide as the screen (`viewWidth`, kept and cached like thumbnails),
+ * rather than the original, which can be a 17 MB, 50-megapixel photo that
+ * is slow to load and to decode for a screen a few thousand pixels wide.
+ * The original (`imageSrc`) without server thumbnails or for addresses
+ * that aren't the web's. Zooming in past the copy's own pixels and
+ * Download get the original.
+ */
+export function viewSrc(url: string, width = viewWidth(screenWidthPx())): string {
+  if (!thumbsViaServer() || !/^https?:/i.test(url)) return imageSrc(url);
+  return proxiedSrc(url, width);
+}
+
+/** Device pixels per CSS pixel (1 where the browser doesn't say). */
+const pixelRatio = () =>
+  typeof devicePixelRatio === "number" && devicePixelRatio > 0 ? devicePixelRatio : 1;
+
+/**
+ * The address of a picture shown at most `cssWidth` pixels wide in a
+ * reading column (the article's text, its picture grid): a copy at least
+ * that many device pixels wide, a thumbnail width up to the largest and a
+ * lightbox width above it. It lays out as the original would (the server
+ * never enlarges a picture; one that wouldn't get smaller comes back as it
+ * is), for a fraction of the bytes and of the decoding. The original
+ * beyond the largest copy, and without server thumbnails.
+ */
+export function columnSrc(url: string, cssWidth: number): string {
+  const px = Math.ceil(Math.max(1, cssWidth) * pixelRatio());
+  if (px <= MAX_THUMB_WIDTH) return thumbSrc(url, cssWidth);
+  return px > MAX_VIEW_WIDTH ? imageSrc(url) : viewSrc(url, viewWidth(px));
+}
+
+/**
+ * The widest an article's column is by default (styles: `.article`'s
+ * `max-width`): the guess while there is nothing to measure, rather than
+ * the window (a 1920 px window would ask for copies three times too wide).
+ */
+const READING_COLUMN_MAX = 720;
+
+/**
+ * How wide a reading column is, in CSS pixels, for its pictures' copies:
+ * the article's text (`body`) once it is laid out; before that (the first
+ * article, or one that wasn't loaded yet) a hidden copy of the article's
+ * frame measured in its scroll area (`pane`), so the reading width
+ * setting, padding and the phone layout count; else at most the default
+ * column.
+ */
+export function readingColumnWidth(body: Element | undefined, pane: Element | undefined): number {
+  if (body?.clientWidth) return body.clientWidth;
+  const probed = pane ? probeColumnWidth(pane) : 0;
+  if (probed) return probed;
+  const viewport = typeof innerWidth === "number" && innerWidth > 0 ? innerWidth : READING_COLUMN_MAX;
+  return Math.min(viewport, READING_COLUMN_MAX);
+}
+
+/** The text width of an article laid out in `pane` (0 where nothing is laid out). */
+function probeColumnWidth(pane: Element): number {
+  const article = document.createElement("article");
+  article.className = "article";
+  // In the flow, so it is as wide as the article would be; nothing shows.
+  article.style.cssText = "visibility:hidden;height:0;padding-block:0;overflow:hidden;animation:none";
+  article.setAttribute("aria-hidden", "true");
+  const main = article.appendChild(document.createElement("div"));
+  main.className = "article-main";
+  const text = main.appendChild(document.createElement("div"));
+  text.className = "article-body";
+  pane.append(article);
+  const width = text.clientWidth;
+  article.remove();
+  return width;
+}
+
+/**
+ * How wide each of the reader's picture grid tiles is (misc.css
+ * `.reader-gallery`): the column for one picture, half for two, else as
+ * many columns of at least 160 px (4 px apart) as fit. Gaps are left in:
+ * a little wider is still sharp.
+ */
+export function galleryTileWidth(count: number, column: number): number {
+  if (count <= 1) return column;
+  if (count === 2) return column / 2;
+  return column / Math.max(1, Math.floor((column + 4) / 164));
+}
+
+/**
+ * What the lightbox shows while a picture loads: the feed's own preview,
+ * else the low-resolution copy grid tiles showed (usually in the browser's
+ * cache already). None without server thumbnails (that would be the
+ * original itself).
+ */
+export function previewSrc(slide: { src: string; preview?: string | undefined }): string | undefined {
+  if (slide.preview) return imageSrc(slide.preview);
+  if (!thumbsViaServer() || !/^https?:/i.test(slide.src)) return undefined;
+  return lowThumbSrc(slide.src);
 }
 
 /**

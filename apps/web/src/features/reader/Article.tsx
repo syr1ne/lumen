@@ -11,36 +11,44 @@ import {
   createUniqueId,
   For,
   type JSX,
-  lazy,
   on,
   onCleanup,
   Show,
+  untrack,
 } from "solid-js";
 import type { Entry, Folder } from "../../api/client";
 import { keys, setEntryState, transcriptQuery, useLibrary } from "../../api/queries";
 import { Icon } from "../../components/Icon";
 import { Spot } from "../../components/Spot";
 import { toastError } from "../../components/Toasts";
+import { tabKeys } from "../../components/tabs";
 import { dateTime, t } from "../../i18n";
 import { WAVES } from "../../lib/boxyWave";
 import { createPresence } from "../../lib/boxyWave/solid";
 import { safeUrl } from "../../lib/html";
+import { lazyPart } from "../../lib/lazyPart";
 import { codeHighlight } from "../../lib/prefs";
 import { currentRules, highlightDom } from "../../lib/spotlight";
 import { type HighlightActions, Highlights } from "../highlights/Highlights";
 import { CATEGORY } from "../layout/categories";
 import { feedHtmlClick } from "../media/article";
+import { FRAME_AT, frameOf, frameSrc } from "../media/frame";
 import { openLightbox } from "../media/gallery";
 import {
   attachmentsOf,
   audioOf,
   bodyHasVideo,
   clock,
+  columnSrc,
+  galleryTileWidth,
   hasTranscript,
   imageSrc,
   isDirectVideo,
   readerGallery,
+  readingColumnWidth,
+  retryWithoutThumb,
   thumbnailOf,
+  thumbSrc,
   videoOf,
 } from "../media/media";
 import { ensurePlayback, playbackOf, resumeAt } from "../media/playback";
@@ -48,18 +56,20 @@ import { episode, playEntry, playing } from "../media/player";
 import {
   collectHeadings,
   currentHeading,
+  deadAttachment,
   fileName,
   type Heading,
   hostOf,
   humanSize,
   TOC_MIN,
+  untitledHeadline,
 } from "./extras";
 import { guardLink } from "./links";
 
 // Loaded with the first transcript shown.
-const TranscriptView = lazy(() => import("../media/Transcript"));
+const TranscriptView = lazyPart(() => import("../media/Transcript"));
 // Loaded with the first text selection on the page.
-const SelectionBar = lazy(() => import("./SelectionBar"));
+const SelectionBar = lazyPart(() => import("./SelectionBar"));
 const [selecting, setSelecting] = createSignal(false);
 if (typeof document !== "undefined") {
   const first = () => {
@@ -179,7 +189,9 @@ export function Article(props: ArticleProps) {
   createEffect(() => props.onBody?.(body()));
   onCleanup(() => props.onBody?.(undefined));
 
-  const title = () => props.entry.title || t("entry.untitled");
+  // No title (a social post): the start of its text, set smaller.
+  const untitled = () => !props.entry.title?.trim();
+  const title = () => (untitled() ? untitledHeadline(props.entry) : props.entry.title) || t("entry.untitled");
   // A Pictures feed's entry: its pictures as a grid on top, its text's hidden.
   const library = useLibrary();
   const picturesEntry = () =>
@@ -191,7 +203,7 @@ export function Article(props: ArticleProps) {
   return (
     <article class="article" lang={lang()} ref={setArticle} data-pictures={picturesEntry() ? "" : undefined}>
       <Breadcrumb entry={props.entry} onNavigate={props.onNavigate} />
-      <h1 class="article-title">
+      <h1 class="article-title" data-untitled={untitled() ? "" : undefined}>
         <Show when={safeUrl(props.entry.url)} fallback={<Spot text={title()} />}>
           {(url) => (
             <a href={url()} target="_blank" rel="noopener noreferrer" onClick={guardLink}>
@@ -216,7 +228,12 @@ export function Article(props: ArticleProps) {
           </button>
         </p>
       </Show>
-      <EntryMedia entry={props.entry} bodyHtml={props.html} pictures={picturesEntry()} />
+      <EntryMedia
+        entry={props.entry}
+        bodyHtml={props.html}
+        pictures={picturesEntry()}
+        columnWidth={() => readingColumnWidth(body(), props.scroller())}
+      />
       <p class="article-byline label">
         <Show when={props.entry.author}>
           {(author) => (
@@ -236,12 +253,13 @@ export function Article(props: ArticleProps) {
       </p>
       {props.children}
       <Show when={podcastTabs()}>
-        <div class="cells article-tabs" role="tablist" aria-label={t("reader.episode")}>
+        <div class="cells article-tabs" role="tablist" aria-label={t("reader.episode")} onKeyDown={tabKeys}>
           <button
             type="button"
             role="tab"
             class="cell"
             aria-selected={tab() === "notes"}
+            tabIndex={tab() === "notes" ? 0 : -1}
             onClick={() => setTab("notes")}
           >
             {t("reader.show_notes")}
@@ -251,6 +269,7 @@ export function Article(props: ArticleProps) {
             role="tab"
             class="cell"
             aria-selected={tab() === "transcript"}
+            tabIndex={tab() === "transcript" ? 0 : -1}
             onClick={() => setTab("transcript")}
           >
             {t("transcript.label")}
@@ -445,7 +464,8 @@ function Toc(props: {
 /** The entry's files (not its transcript): play, view or download each. */
 function Attachments(props: { entry: Entry }) {
   const qc = useQueryClient();
-  const files = () => attachmentsOf(props.entry).filter((a) => a.rel !== "transcript" && safeUrl(a.url));
+  const files = () =>
+    attachmentsOf(props.entry).filter((a) => a.rel !== "transcript" && !deadAttachment(a) && safeUrl(a.url));
   const mainAudio = () => audioOf(props.entry)?.url;
   return (
     <Show when={files().length > 0}>
@@ -536,7 +556,13 @@ function Attachments(props: { entry: Entry }) {
  * A video player above the text (unless the article already has one), or
  * the episode's header: artwork, facts, and Play / Resume.
  */
-export function EntryMedia(props: { entry: Entry; bodyHtml: string; pictures: boolean }) {
+export function EntryMedia(props: {
+  entry: Entry;
+  bodyHtml: string;
+  pictures: boolean;
+  /** The reading column's width (CSS px), which the picture grid's copies are sized by. */
+  columnWidth?: () => number;
+}) {
   const qc = useQueryClient();
   // Pictures that fail to load are left out (by address, so another entry's
   // aren't): the grid shows the rest at their count's layout.
@@ -544,13 +570,27 @@ export function EntryMedia(props: { entry: Entry; bodyHtml: string; pictures: bo
   const gallery = createMemo(() =>
     readerGallery(props.entry, props.bodyHtml, props.pictures).filter((m) => !broken().has(m.url)),
   );
-  const video = () => (bodyHasVideo(props.bodyHtml) ? undefined : videoOf(props.entry));
+  /** How wide each picture of the grid is: its copies are that wide, not originals. */
+  const tileWidth = () =>
+    galleryTileWidth(gallery().length, props.columnWidth?.() ?? readingColumnWidth(undefined, undefined));
+  // The same video while the entry is refetched (a read or star change)
+  // keeps its player playing; another entry's video gets a new player.
+  const video = createMemo(
+    () => (bodyHasVideo(props.bodyHtml) ? undefined : videoOf(props.entry)),
+    undefined,
+    {
+      equals: (a, b) => JSON.stringify(a) === JSON.stringify(b),
+    },
+  );
   const audio = () => audioOf(props.entry);
   return (
     <>
-      <Show when={video()}>
-        {(v) => {
-          const current = v();
+      <Show when={video()} keyed>
+        {(current) => {
+          // Without a poster, the player shows a frame (frame.ts) and
+          // starts from the beginning when played.
+          const still = "src" in current && !current.poster && !!frameOf(props.entry, undefined);
+          let started = false;
           return "embed" in current ? (
             <div class="video-frame">
               <iframe
@@ -569,8 +609,14 @@ export function EntryMedia(props: { entry: Entry; bodyHtml: string; pictures: bo
               controls
               playsinline
               preload="metadata"
-              src={current.src}
+              src={still ? frameSrc(current.src) : current.src}
               poster={current.poster ? imageSrc(current.poster) : undefined}
+              onPlay={(e) => {
+                if (started) return;
+                started = true;
+                const player = e.currentTarget;
+                if (still && Math.abs(player.currentTime - FRAME_AT) < 0.05) player.currentTime = 0;
+              }}
             />
           );
         }}
@@ -606,12 +652,16 @@ export function EntryMedia(props: { entry: Entry; bodyHtml: string; pictures: bo
                 }
               >
                 <img
-                  src={imageSrc(m.preview_url ?? m.url)}
+                  src={columnSrc(m.preview_url ?? m.url, untrack(tileWidth))}
                   alt=""
                   loading="lazy"
+                  decoding="async"
                   referrerpolicy="no-referrer"
                   style={m.width && m.height ? { "aspect-ratio": `${m.width} / ${m.height}` } : undefined}
-                  onError={() => setBroken(new Set([...broken(), m.url]))}
+                  onError={(e) =>
+                    retryWithoutThumb(e.currentTarget, m.preview_url ?? m.url) ||
+                    setBroken(new Set([...broken(), m.url]))
+                  }
                 />
               </button>
             )}
@@ -641,11 +691,12 @@ function EpisodeCard(props: { entry: Entry; duration?: number | undefined; onPla
         {(src) => (
           <img
             class="episode-art"
-            src={imageSrc(src())}
+            src={thumbSrc(src(), 112)}
             alt=""
+            decoding="async"
             referrerpolicy="no-referrer"
             onError={(e) => {
-              e.currentTarget.style.display = "none";
+              if (!retryWithoutThumb(e.currentTarget, src())) e.currentTarget.style.display = "none";
             }}
           />
         )}

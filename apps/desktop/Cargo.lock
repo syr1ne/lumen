@@ -2595,9 +2595,11 @@ name = "lumen-desktop"
 version = "0.1.0"
 dependencies = [
  "futures-util",
+ "getrandom 0.3.4",
  "keyring",
  "objc2",
  "objc2-foundation",
+ "percent-encoding",
  "reqwest",
  "serde",
  "serde_json",

@@ -44,6 +44,93 @@ async fn discovery_from_html_page() {
     assert_eq!(found[0].title.as_deref(), Some("Site"));
 }
 
+/// A WordPress page links its REST API and oEmbed as `alternate` too: only
+/// the feeds are offered. A link of a plain JSON or XML type is offered
+/// when its address serves a feed.
+#[tokio::test]
+async fn discovery_offers_only_links_that_are_feeds() {
+    let server = MockServer::start().await;
+    Mock::given(path("/post/"))
+        .respond_with(ResponseTemplate::new(200).insert_header("content-type", "text/html").set_body_string(
+            r#"<html><head><title>Blog</title>
+            <link rel="alternate" type="application/rss+xml" title="Blog Feed" href="/feed/">
+            <link rel="alternate" title="JSON" type="application/json" href="/wp-json/wp/v2/posts/2">
+            <link rel="alternate" title="oEmbed (JSON)" type="application/json+oembed" href="/wp-json/oembed/1.0/embed">
+            <link rel="alternate" title="oEmbed (XML)" type="text/xml+oembed" href="/wp-json/oembed/1.0/embed?format=xml">
+            <link rel="alternate" title="JSON Feed" type="application/json" href="/feed.json">
+            </head></html>"#,
+        ))
+        .mount(&server)
+        .await;
+    Mock::given(path("/wp-json/wp/v2/posts/2"))
+        .respond_with(ResponseTemplate::new(200).set_body_raw(
+            r#"{"id":2,"title":{"rendered":"Post"}}"#,
+            "application/json",
+        ))
+        .mount(&server)
+        .await;
+    Mock::given(path("/feed.json"))
+        .respond_with(ResponseTemplate::new(200).set_body_raw(
+            r#"{"version":"https://jsonfeed.org/version/1.1","title":"Blog","items":[]}"#,
+            "application/json",
+        ))
+        .mount(&server)
+        .await;
+    let found = discover(&fetcher(), &format!("{}/post/", server.uri()))
+        .await
+        .unwrap();
+    let got: Vec<(String, Option<String>)> = found.into_iter().map(|c| (c.url, c.title)).collect();
+    assert_eq!(
+        got,
+        vec![
+            (format!("{}/feed/", server.uri()), Some("Blog Feed".into())),
+            (
+                format!("{}/feed.json", server.uri()),
+                Some("JSON Feed".into())
+            ),
+        ]
+    );
+}
+
+/// A page in another charset than UTF-8 (a Japanese site in Shift_JIS)
+/// gives its feeds' titles readably, from the header or a `<meta>`.
+#[tokio::test]
+async fn discovery_reads_the_pages_charset() {
+    let server = MockServer::start().await;
+    let page = |meta: &str| {
+        let html = format!(
+            r#"<html><head>{meta}<title>日本語のブログ</title>
+            <link rel="alternate" type="application/rss+xml" title="新着記事" href="/rss.xml">
+            <link rel="alternate" type="application/atom+xml" href="/atom.xml"></head></html>"#
+        );
+        encoding_rs::SHIFT_JIS.encode(&html).0.into_owned()
+    };
+    Mock::given(path("/meta"))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .set_body_raw(page(r#"<meta charset="Shift_JIS">"#), "text/html"),
+        )
+        .mount(&server)
+        .await;
+    Mock::given(path("/header"))
+        .respond_with(
+            ResponseTemplate::new(200).set_body_raw(page(""), "text/html; charset=Shift_JIS"),
+        )
+        .mount(&server)
+        .await;
+    for p in ["meta", "header"] {
+        let found = discover(&fetcher(), &format!("{}/{p}", server.uri()))
+            .await
+            .unwrap();
+        let titles: Vec<Option<&str>> = found.iter().map(|c| c.title.as_deref()).collect();
+        assert_eq!(
+            titles,
+            vec![Some("新着記事"), Some("日本語のブログ")],
+            "{p}"
+        );
+    }
+}
+
 #[tokio::test]
 async fn discovery_probes_common_paths() {
     let server = MockServer::start().await;
@@ -104,13 +191,13 @@ async fn popular_sites_map_to_feeds_and_explain_refusals() {
     let f = fetcher();
 
     // Discovery offers the route instead of scraping the sign-in wall.
-    let found = discover_input(&f, "https://x.com/NASA", &hub)
+    let found = discover_input(&f, "https://x.com/NASA", Some(&hub))
         .await
         .unwrap();
     assert_eq!(found.len(), 1);
     assert_eq!(found[0].url, "rsshub://twitter/user/NASA");
 
-    let err = fetch_feed(&f, "https://x.com/NASA", &hub)
+    let err = fetch_feed(&f, "https://x.com/NASA", Some(&hub))
         .await
         .unwrap_err();
     assert!(matches!(err, SourceError::Rsshub(_)));
@@ -119,20 +206,20 @@ async fn popular_sites_map_to_feeds_and_explain_refusals() {
     assert!(err.contains("404"), "{err}");
 
     // A working route fetches, and is stored by route.
-    let feed = fetch_feed(&f, "https://www.threads.net/@zuck", &hub)
+    let feed = fetch_feed(&f, "https://www.threads.net/@zuck", Some(&hub))
         .await
         .unwrap();
     assert_eq!(feed.input.stored_url(), "rsshub://threads/zuck");
     assert_eq!(feed.parsed.entries.len(), 1);
 
-    let err = discover_input(&f, "https://www.facebook.com/nasa", &hub)
+    let err = discover_input(&f, "https://www.facebook.com/nasa", Some(&hub))
         .await
         .unwrap_err()
         .to_string();
     assert!(err.contains("Facebook can't be followed"), "{err}");
 
     // The shorthand itself is offered as is, titled with its URL.
-    let found = discover_input(&f, "rsshub://threads/zuck", &hub)
+    let found = discover_input(&f, "rsshub://threads/zuck", Some(&hub))
         .await
         .unwrap();
     assert_eq!(found[0].url, "rsshub://threads/zuck");
@@ -165,12 +252,53 @@ async fn rsshub_falls_back_and_sends_keys() {
             key: Some("k 2".into()),
         }],
     };
-    let feed = fetch_feed(&fetcher(), "rsshub://github/x", &hub)
+    let feed = fetch_feed(&fetcher(), "rsshub://github/x", Some(&hub))
         .await
         .unwrap();
     assert_eq!(feed.parsed.title.as_deref(), Some("Mock"));
     // The resolved URL is for display: no key in it.
     assert_eq!(feed.input.url, format!("{}/github/x", primary.uri()));
+}
+
+/// An address pasted from an instance is its route (lu-1z4): the configured
+/// instances serve it in turn, with their own keys, the query kept.
+#[tokio::test]
+async fn instance_addresses_use_the_configured_instances() {
+    let primary = MockServer::start().await;
+    let fallback = MockServer::start().await;
+    // Once as the primary instance, once as a plain address.
+    Mock::given(path("/hub/github/x"))
+        .respond_with(ResponseTemplate::new(503))
+        .expect(2)
+        .mount(&primary)
+        .await;
+    Mock::given(path("/github/x"))
+        .and(query_param("limit", "2"))
+        .and(query_param("key", "k2"))
+        .respond_with(ResponseTemplate::new(200).set_body_string(rss(&[("1", "One")])))
+        .expect(1)
+        .mount(&fallback)
+        .await;
+    let hub = RsshubSettings {
+        url: format!("{}/hub", primary.uri()),
+        key: None,
+        fallbacks: vec![RsshubInstance {
+            url: fallback.uri(),
+            key: Some("k2".into()),
+        }],
+    };
+    let f = fetcher();
+    let pasted = format!("{}/hub/github/x?limit=2&key=old", primary.uri());
+    let found = discover_input(&f, &pasted, Some(&hub)).await.unwrap();
+    assert_eq!(found.len(), 1);
+    assert_eq!(found[0].url, "rsshub://github/x?limit=2");
+    let feed = fetch_feed(&f, &pasted, Some(&hub)).await.unwrap();
+    assert_eq!(feed.input.stored_url(), "rsshub://github/x?limit=2");
+    assert_eq!(feed.parsed.entries.len(), 1);
+
+    // Without an instance, the address is a plain feed address.
+    let err = fetch_feed(&f, &pasted, None).await.unwrap_err();
+    assert!(matches!(err, SourceError::Fetch(_)), "{err:?}");
 }
 
 #[tokio::test]
@@ -187,9 +315,9 @@ async fn rsshub_instances_on_the_private_network_stay_reachable() {
         url: server.uri(),
         ..Default::default()
     };
-    assert!(fetch_feed(&f, "rsshub://a/b", &hub).await.is_err());
+    assert!(fetch_feed(&f, "rsshub://a/b", Some(&hub)).await.is_err());
     guard.set_rsshub_instances(hub.instance_urls());
-    assert!(fetch_feed(&f, "rsshub://a/b", &hub).await.is_ok());
+    assert!(fetch_feed(&f, "rsshub://a/b", Some(&hub)).await.is_ok());
 }
 
 #[tokio::test]
@@ -230,6 +358,16 @@ async fn opml_download() {
         ))
         .mount(&server)
         .await;
+    Mock::given(path("/latin1.opml"))
+        .respond_with(ResponseTemplate::new(200).set_body_raw(
+            encoding_rs::WINDOWS_1252
+                .encode(r#"<opml version="2.0"><body><outline text="Café" xmlUrl="https://a.example/rss"/></body></opml>"#)
+                .0
+                .into_owned(),
+            "text/x-opml; charset=iso-8859-1",
+        ))
+        .mount(&server)
+        .await;
     Mock::given(path("/page"))
         .respond_with(ResponseTemplate::new(200).set_body_string("<html></html>"))
         .mount(&server)
@@ -239,6 +377,13 @@ async fn opml_download() {
         .await
         .unwrap();
     assert_eq!(opml::parse(&text).unwrap().feed_count(), 1);
+    let text = opml::fetch_opml(&f, &format!("{}/latin1.opml", server.uri()))
+        .await
+        .unwrap();
+    assert_eq!(
+        opml::parse(&text).unwrap().feeds()[0].title.as_deref(),
+        Some("Café")
+    );
     let err = opml::fetch_opml(&f, &format!("{}/page", server.uri()))
         .await
         .unwrap_err();
@@ -273,7 +418,7 @@ async fn rsshub_explains_what_was_not_found() {
         url: server.uri(),
         ..Default::default()
     };
-    let err = fetch_feed(&fetcher(), "rsshub://instagram/user/nobody_zz", &hub)
+    let err = fetch_feed(&fetcher(), "rsshub://instagram/user/nobody_zz", Some(&hub))
         .await
         .unwrap_err();
     let SourceError::Rsshub(f) = err else {

@@ -26,9 +26,10 @@ use std::{
     collections::{HashMap, HashSet},
     net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, ToSocketAddrs},
     sync::{
-        Arc, PoisonError, RwLock,
+        Arc, Mutex, PoisonError, RwLock,
         atomic::{AtomicBool, Ordering},
     },
+    time::{Duration, Instant},
 };
 
 use reqwest::dns::{Addrs, Name, Resolve, Resolving};
@@ -51,13 +52,18 @@ pub enum PrivateNetworks {
 }
 
 impl PrivateNetworks {
-    /// Read the `BLOCK_PRIVATE_NETWORKS` setting: `true`/`1`/`yes` blocks,
-    /// `false`/`0`/`no` allows, anything else (or empty) is automatic.
-    pub fn from_setting(value: &str) -> Self {
+    /// Reads the `BLOCK_PRIVATE_NETWORKS` setting: `true`/`1`/`yes`/`on`/
+    /// `block` blocks, `false`/`0`/`no`/`off`/`allow` allows, `auto` or
+    /// empty is automatic. Anything else is an error: a typo mustn't quietly
+    /// leave private networks reachable.
+    pub fn from_setting(value: &str) -> Result<Self, String> {
         match value.trim().to_ascii_lowercase().as_str() {
-            "1" | "true" | "yes" => Self::Block,
-            "0" | "false" | "no" => Self::Allow,
-            _ => Self::Auto,
+            "1" | "true" | "yes" | "on" | "block" => Ok(Self::Block),
+            "0" | "false" | "no" | "off" | "allow" => Ok(Self::Allow),
+            "" | "auto" => Ok(Self::Auto),
+            other => Err(format!(
+                "{other:?}: use true (block), false (allow) or auto"
+            )),
         }
     }
 }
@@ -78,7 +84,23 @@ struct GuardState {
     operator_hosts: HashSet<String>,
     /// The admin's RSSHub instances: host → the ports they listen on.
     rsshub_hosts: RwLock<HashMap<String, HashSet<u16>>>,
+    /// Names [`Guard::check_kept`] looked up lately, and their addresses.
+    looked_up: Mutex<HashMap<String, LookedUp>>,
+    /// Lookups [`Guard::check_kept`] made (tests).
+    #[cfg(test)]
+    lookups: std::sync::atomic::AtomicUsize,
 }
+
+/// A name's lookup for [`Guard::check_kept`]: under way (every check that
+/// needs it waits for this one), or when it ended and its addresses (none
+/// if the name didn't resolve: remembered too).
+type LookedUp = Arc<tokio::sync::OnceCell<(Instant, Option<Arc<[IpAddr]>>)>>;
+
+/// How long [`Guard::check_kept`] trusts a name's addresses, or that it
+/// has none.
+const KEPT_LOOKUP_FOR: Duration = Duration::from_secs(60);
+/// Names [`Guard::check_kept`] remembers; past that it starts over.
+const KEPT_LOOKUPS: usize = 1024;
 
 impl Guard {
     /// A guard with the operator's private-network mode and the host names
@@ -102,6 +124,9 @@ impl Guard {
             multi_user: AtomicBool::new(true),
             operator_hosts,
             rsshub_hosts: RwLock::new(HashMap::new()),
+            looked_up: Mutex::default(),
+            #[cfg(test)]
+            lookups: std::sync::atomic::AtomicUsize::new(0),
         }))
     }
 
@@ -194,6 +219,101 @@ impl Guard {
             Ok(())
         } else {
             Err(format!("Lumen doesn't connect to {ip}"))
+        }
+    }
+
+    /// May something fetched from `u` earlier (the image cache) still be
+    /// served? Only if a request to it would be allowed now: the policy may
+    /// have tightened since (a second account, other allowed hosts). That is
+    /// [`Guard::check_url`], and for a host name while private ranges are
+    /// refused, its addresses checked as [`GuardedResolver`] does (one
+    /// allowed address is enough). A name that doesn't resolve is refused
+    /// then: it can't be told from a private host's name that resolves only
+    /// where it did, and refusing costs a picture its host no longer serves
+    /// anyway. A name is looked up at most once every [`KEPT_LOOKUP_FOR`],
+    /// whether it resolved or not, and checks that arrive meanwhile wait for
+    /// that one lookup (a grid of one host's pictures makes one); the policy
+    /// is applied afresh every time. Otherwise names aren't looked up: the
+    /// always-refused addresses never served anything to keep.
+    /// Nor when `resolves_names` is false: requests go through a proxy
+    /// that resolves names itself, so a request now would check only the
+    /// URL too ([`crate::Fetcher::check_kept`]).
+    pub async fn check_kept(&self, u: &url::Url, resolves_names: bool) -> Result<(), String> {
+        self.check_url(u)?;
+        let Some(url::Host::Domain(host)) = u.host() else {
+            return Ok(());
+        };
+        if !resolves_names || !self.blocks_private() || self.host_allowed(host) {
+            return Ok(());
+        }
+        let refused = || format!("Lumen doesn't connect to {host} (a refused address)");
+        let addrs = self.kept_lookup(host).await.ok_or_else(refused)?;
+        if addrs.iter().any(|&ip| self.allows(host, ip)) {
+            Ok(())
+        } else {
+            Err(refused())
+        }
+    }
+
+    /// `host`'s addresses for [`Guard::check_kept`], looked up lately or now
+    /// (none if it doesn't resolve): one lookup at a time per name, which
+    /// every check waiting for it shares.
+    async fn kept_lookup(&self, host: &str) -> Option<Arc<[IpAddr]>> {
+        let lookup = {
+            let mut map = self
+                .0
+                .looked_up
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner);
+            match map.get(host) {
+                // Under way, or recent enough.
+                Some(lookup)
+                    if lookup
+                        .get()
+                        .is_none_or(|(at, _)| at.elapsed() < KEPT_LOOKUP_FOR) =>
+                {
+                    lookup.clone()
+                }
+                _ => {
+                    if map.len() >= KEPT_LOOKUPS {
+                        // Lookups under way go on for those waiting on them.
+                        map.clear();
+                    }
+                    let lookup = LookedUp::default();
+                    map.insert(host.to_owned(), lookup.clone());
+                    lookup
+                }
+            }
+        };
+        // Should the check that started it be cancelled, the next one
+        // waiting takes the lookup over.
+        let (_, addrs) = lookup
+            .get_or_init(|| async {
+                #[cfg(test)]
+                self.0.lookups.fetch_add(1, Ordering::Relaxed);
+                let name = host.to_owned();
+                let addrs = tokio::task::spawn_blocking(move || {
+                    (name.as_str(), 0)
+                        .to_socket_addrs()
+                        .map(|a| a.map(|a| a.ip()).collect::<Vec<_>>())
+                })
+                .await
+                .ok()
+                .and_then(Result::ok)
+                .map(Arc::from);
+                (Instant::now(), addrs)
+            })
+            .await;
+        addrs.clone()
+    }
+
+    /// Makes every name [`Guard::check_kept`] remembers `by` older (tests).
+    #[cfg(test)]
+    fn age_kept_lookups(&self, by: Duration) {
+        for lookup in self.0.looked_up.lock().unwrap().values_mut() {
+            let (at, addrs) = lookup.get().expect("looked up").clone();
+            let at = at.checked_sub(by).expect("the clock goes back that far");
+            *lookup = Arc::new(tokio::sync::OnceCell::new_with(Some((at, addrs))));
         }
     }
 
@@ -402,12 +522,20 @@ mod tests {
         assert!(allow.check_url(&url("http://169.254.169.254/")).is_err());
         assert!(allow.check_url(&url("http://[fe80::1]/")).is_err());
 
-        assert_eq!(
-            PrivateNetworks::from_setting(" TRUE "),
-            PrivateNetworks::Block
-        );
-        assert_eq!(PrivateNetworks::from_setting("no"), PrivateNetworks::Allow);
-        assert_eq!(PrivateNetworks::from_setting(""), PrivateNetworks::Auto);
+        for (v, want) in [
+            (" TRUE ", PrivateNetworks::Block),
+            ("on", PrivateNetworks::Block),
+            ("block", PrivateNetworks::Block),
+            ("no", PrivateNetworks::Allow),
+            ("off", PrivateNetworks::Allow),
+            ("", PrivateNetworks::Auto),
+            ("Auto", PrivateNetworks::Auto),
+        ] {
+            assert_eq!(PrivateNetworks::from_setting(v), Ok(want), "{v}");
+        }
+        for typo in ["ture", "blok", "enabled"] {
+            assert!(PrivateNetworks::from_setting(typo).is_err(), "{typo}");
+        }
     }
 
     #[test]
@@ -441,6 +569,81 @@ mod tests {
         // Replacing the list drops the old instances.
         g.set_rsshub_instances([]);
         assert!(!g.allows("rsshub", "172.18.0.3".parse().unwrap()));
+    }
+
+    #[tokio::test]
+    async fn kept_content_follows_the_policy_as_it_is_now() {
+        let guard = Guard::new(PrivateNetworks::Auto, [""; 0]);
+        guard.set_multi_user(false);
+        for u in ["http://localhost:8080/a.jpg", "http://192.168.1.10/a.jpg"] {
+            assert!(guard.check_kept(&url(u), true).await.is_ok(), "{u}");
+        }
+        // A second account: private addresses, by name too, are refused.
+        guard.set_multi_user(true);
+        for u in [
+            "http://localhost:8080/a.jpg",
+            "http://192.168.1.10/a.jpg",
+            "http://169.254.169.254/a.jpg",
+            // Not resolving: refused, it may have been private.
+            "http://nowhere.invalid/a.jpg",
+        ] {
+            assert!(guard.check_kept(&url(u), true).await.is_err(), "{u}");
+        }
+        assert!(
+            guard
+                .check_kept(&url("https://93.184.216.34/"), true)
+                .await
+                .is_ok()
+        );
+        // The policy applies afresh even to a name looked up lately.
+        guard.set_multi_user(false);
+        assert!(
+            guard
+                .check_kept(&url("http://localhost/"), true)
+                .await
+                .is_ok()
+        );
+        // Hosts the operator allows stay allowed.
+        let allowed = Guard::new(PrivateNetworks::Block, ["localhost"]);
+        assert!(
+            allowed
+                .check_kept(&url("http://localhost/"), true)
+                .await
+                .is_ok()
+        );
+    }
+
+    /// A name that doesn't resolve (a lapsed domain a whole Pictures grid
+    /// comes from) is looked up once, not once a tile: concurrent checks
+    /// wait for one lookup, and its failure is remembered like an answer.
+    /// Its pictures stay refused while private ranges are.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_name_is_looked_up_once_for_a_grid_even_when_it_fails() {
+        let guard = Guard::new(PrivateNetworks::Block, [""; 0]);
+        let lookups = || guard.0.lookups.load(Ordering::Relaxed);
+        for host in ["lapsed.invalid", "localhost"] {
+            let tiles: Vec<url::Url> = (0..50)
+                .map(|i| url(&format!("http://{host}/{i}.jpg")))
+                .collect();
+            let before = lookups();
+            let checked =
+                futures::future::join_all(tiles.iter().map(|u| guard.check_kept(u, true))).await;
+            assert!(checked.iter().all(Result::is_err), "{host}");
+            assert_eq!(lookups() - before, 1, "{host}: one lookup for the grid");
+            // Scrolling back within the minute looks nothing up.
+            assert!(guard.check_kept(&tiles[0], true).await.is_err());
+            assert_eq!(lookups() - before, 1, "{host}: remembered");
+        }
+        // Remembered for a while only: looked up again once that is over.
+        guard.age_kept_lookups(KEPT_LOOKUP_FOR);
+        let before = lookups();
+        assert!(
+            guard
+                .check_kept(&url("http://lapsed.invalid/0.jpg"), true)
+                .await
+                .is_err()
+        );
+        assert_eq!(lookups() - before, 1);
     }
 
     #[tokio::test]

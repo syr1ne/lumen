@@ -1,12 +1,16 @@
 // Small in-app notifications (rules with "Notify me" send them live).
 // Each stays 8 seconds (errors 12, and they look different); a click runs
 // its action. They come and go with the pixel dissolve (lib/boxyWave).
+// While a modal dialog is open they show inside it (components/modal.ts):
+// anywhere else the dialog would cover them and make them inert.
 
 import { createSignal, For, onCleanup, onMount, Show } from "solid-js";
+import { Portal } from "solid-js/web";
 import { t } from "../i18n";
 import { boxyWave, WAVES, waveTrigger } from "../lib/boxyWave";
 import { errorText } from "../lib/errors";
 import { Icon } from "./Icon";
+import { modalHost } from "./modal";
 
 interface Toast {
   id: number;
@@ -23,6 +27,8 @@ const [toasts, setToasts] = createSignal<Toast[]>([]);
 let next = 1;
 /** Each toast's element, for the dissolve when it goes. */
 const elements = new Map<number, HTMLElement>();
+/** Toasts already on screen: moved into or out of a dialog, they don't come in again. */
+const shown = new Set<number>();
 
 export function toast(t: Omit<Toast, "id">): void {
   const id = next++;
@@ -37,6 +43,7 @@ export function toastError(err: unknown): void {
 
 function remove(id: number) {
   elements.delete(id);
+  shown.delete(id);
   setToasts((all) => all.filter((x) => x.id !== id));
 }
 
@@ -58,6 +65,12 @@ function ToastView(props: { item: Toast }) {
   onMount(() => {
     if (!el) return;
     elements.set(props.item.id, el);
+    if (shown.has(props.item.id)) {
+      // Moved: no entrance (the class turns its animation off).
+      el.classList.add("waving");
+      return;
+    }
+    shown.add(props.item.id);
     const run = waveTrigger("toast");
     if (!run.animate) return;
     // Its own rise would move it under the blocks.
@@ -98,9 +111,14 @@ function ToastView(props: { item: Toast }) {
 }
 
 export function Toasts() {
-  return (
+  const list = () => (
     <div class="toasts" role="status" aria-live="polite">
       <For each={toasts()}>{(item) => <ToastView item={item} />}</For>
     </div>
+  );
+  return (
+    <Show when={modalHost()} keyed fallback={list()}>
+      {(host) => <Portal mount={host}>{list()}</Portal>}
+    </Show>
   );
 }

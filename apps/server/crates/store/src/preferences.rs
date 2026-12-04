@@ -116,8 +116,8 @@ mod tests {
     #[sqlx::test(migrator = "crate::MIGRATOR")]
     async fn versioned_and_per_user(pool: sqlx::PgPool) {
         let store = Store::from_pool(pool);
-        let a = user(&store, "a@example.com").await;
-        let b = user(&store, "b@example.com").await;
+        let a = user(&store, "alpha").await;
+        let b = user(&store, "bravo").await;
 
         let empty = store.preferences(a.id).await.unwrap();
         assert_eq!((empty.version, empty.prefs.len()), (0, 0));

@@ -1,6 +1,14 @@
-import { QueryClient } from "@tanstack/solid-query";
+import { type InfiniteData, InfiniteQueryObserver, QueryClient } from "@tanstack/solid-query";
 import { describe, expect, it } from "vitest";
-import { type Folder, type Library, type Subscription, setTransport } from "../../api/client";
+import {
+  type EntryPage,
+  type EntrySummary,
+  type Folder,
+  type Library,
+  type Subscription,
+  setTransport,
+} from "../../api/client";
+import { entriesQuery, keys, showingList } from "../../api/queries";
 import { placeMenu } from "../../components/Menu";
 import { bulk, folderSnapshots, intervalLabel, subscriptionSnapshot } from "./actions";
 import { filterRows, managerRows, perWeekLabel } from "./manager";
@@ -320,5 +328,55 @@ describe("bulk actions", () => {
     const ids = Array.from({ length: 2345 }, (_, i) => i + 1);
     expect(await bulk(new QueryClient(), ids, { op: "refresh" })).toBe(2345);
     expect(sizes).toEqual([1000, 1000, 345]);
+  });
+
+  it("Mark as read and Unsubscribe change the list on screen in place: all its pages stay (lu-luh follow-up)", async () => {
+    const asked: string[] = [];
+    setTransport(async (req) => {
+      const url = new URL(req.url);
+      if (url.pathname.endsWith("/entries")) asked.push(url.search);
+      if (url.pathname.endsWith("/bulk")) return Response.json({ count: 1 });
+      return Response.json(url.pathname.endsWith("/library") ? lib([], [sub(1), sub(2)]) : { entries: [] });
+    });
+    const qc = new QueryClient();
+    const key = keys.entries({});
+    const row = (id: number, feed: number): EntrySummary => ({
+      id,
+      feed_id: feed,
+      feed_title: "F",
+      sort_at: "2026-11-27T00:00:00Z",
+      media: [],
+      read_at: null,
+    });
+    qc.setQueryData(keys.library, lib([], [sub(1), sub(2)]));
+    qc.setQueryData<InfiniteData<EntryPage>>(key, {
+      pages: [{ entries: [row(1, 10), row(2, 20)] }, { entries: [row(3, 10), row(4, 20)] }],
+      pageParams: [undefined, "b"],
+    });
+    const forget = showingList({ queryKey: () => key, atTop: () => false, toTop: () => {} });
+    const stop = new InfiniteQueryObserver(qc, { ...entriesQuery({}), staleTime: Infinity }).subscribe(
+      () => {},
+    );
+    const rows = () =>
+      qc
+        .getQueryData<InfiniteData<EntryPage>>(key)
+        ?.pages.map((p) => p.entries.map((e) => [e.id, !!e.read_at]));
+
+    await bulk(qc, [1], { op: "mark_read" });
+    expect(rows()).toEqual([
+      [
+        [1, true],
+        [2, false],
+      ],
+      [
+        [3, true],
+        [4, false],
+      ],
+    ]);
+    await bulk(qc, [2], { op: "unsubscribe" });
+    expect(rows()).toEqual([[[1, true]], [[3, true]]]);
+    expect(asked).toEqual([]);
+    stop();
+    forget();
   });
 });

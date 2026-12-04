@@ -5,16 +5,16 @@ import { FEED_PORT } from "./global-setup";
 // 1-reader.spec.ts (which creates the account); works on its own too.
 test.describe.configure({ mode: "serial" });
 
-const EMAIL = "admin@example.com";
+const USERNAME = "admin";
 const PASSWORD = "correct horse battery";
 const BASE = `http://127.0.0.1:${FEED_PORT}`;
 
 async function signIn(page: Page) {
   const meta = await (await page.request.get("/api/v1/meta")).json();
   if (meta.setup_required) {
-    await page.request.post("/api/v1/auth/signup", { data: { email: EMAIL, password: PASSWORD } });
+    await page.request.post("/api/v1/auth/signup", { data: { username: USERNAME, password: PASSWORD } });
   } else {
-    await page.request.post("/api/v1/auth/login", { data: { email: EMAIL, password: PASSWORD } });
+    await page.request.post("/api/v1/auth/login", { data: { username: USERNAME, password: PASSWORD } });
   }
 }
 
@@ -226,24 +226,27 @@ test("list rows are one height, never overlap, and their text fits", async ({ pa
     return rs;
   };
   try {
-    // Articles: every row one height, whatever its title and summary.
+    // Articles: every row one height, whatever its title and summary. The
+    // heights are the virtualizer's (timeline/measure.ts LIST_ROW,
+    // VIDEO_LIST_ROW, AUDIO_ROW), 8 px shorter since the tighter padding
+    // (4ac0c9f, lu-0zj); `cut` checks the text still fits in them.
     const lib = await (await page.request.get("/api/v1/library")).json();
     const sub = lib.subscriptions.find((s: { url: string }) => s.url === `${BASE}/rows.xml`);
     await page.goto(`/feed/${sub.feed_id}`);
     await expect(list.getByText("Row 1", { exact: true })).toBeVisible();
-    await allOf(130);
+    await allOf(122);
     // Opening one marks it read and the list is fetched again: still one height.
     await list.getByText("Row 3", { exact: true }).click();
     await expect(page).toHaveURL(/entry=/);
-    await allOf(130);
+    await allOf(122);
     await page.goto("/view/0");
-    await allOf(130);
+    await allOf(122);
 
     // Videos as a list: shorter rows, titles only.
     await page.goto("/view/3");
     await expect(list.locator(".tile.video").first()).toBeVisible();
     await toggle.click();
-    const videos = await allOf(94);
+    const videos = await allOf(86);
     expect(videos.some((r) => r.summary)).toBe(false);
     await toggle.click();
     await expect(list.locator(".tile.video").first()).toBeVisible();
@@ -252,7 +255,7 @@ test("list rows are one height, never overlap, and their text fits", async ({ pa
     await page.goto("/view/4");
     await expect(list.locator(".tile.audio").first()).toBeVisible();
     await toggle.click();
-    await allOf(162, 2);
+    await allOf(154, 2);
   } finally {
     const doc = await (await page.request.get("/api/v1/account/preferences")).json();
     await page.request.put("/api/v1/account/preferences", {

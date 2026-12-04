@@ -26,6 +26,8 @@ pub struct Feed {
     pub error_count: i32,
     pub error_since: Option<DateTime<Utc>>,
     pub last_error: Option<String>,
+    /// When the feed was stored, or last looked up to be followed while
+    /// nobody followed it (the orphan sweep's grace period counts from it).
     pub created_at: DateTime<Utc>,
 }
 
@@ -56,13 +58,34 @@ const FEED_COLUMNS: &str = "id, url, site_url, title, description, image, langua
      last_modified, ttl_minutes, next_check_at, last_checked_at, last_success_at, error_count, \
      error_since, last_error, created_at";
 
+/// `ON CONFLICT (url)` of the feed upserts: a feed nobody follows that is
+/// looked up again (to be followed next) counts as new for the orphan sweep,
+/// which spares feeds younger than [`ORPHAN_GRACE_MINUTES`].
+pub(crate) const ON_CONFLICT_RECLAIM: &str = "ON CONFLICT (url) DO UPDATE SET url = EXCLUDED.url,
+         created_at = CASE WHEN EXISTS (SELECT 1 FROM subscriptions s WHERE s.feed_id = feeds.id)
+                           THEN feeds.created_at ELSE now() END";
+
+/// Feeds stored (or reclaimed, see above) this recently are never deleted
+/// as orphans: storing a feed and subscribing to it are separate steps, and
+/// a sweep in between would delete the feed under the subscription.
+pub const ORPHAN_GRACE_MINUTES: i32 = 10;
+
+/// What a feed's scheduled refresh job is keyed by (`jobs.dedupe_key`),
+/// before the feed's id.
+const REFRESH_JOB_KEY_PREFIX: &str = "refresh_feed:";
+
+/// The dedupe key of a feed's scheduled refresh job: one queued per feed.
+pub fn refresh_job_key(feed_id: i64) -> String {
+    format!("{REFRESH_JOB_KEY_PREFIX}{feed_id}")
+}
+
 impl Store {
     /// Returns the feed for `url`, creating it when no one follows it yet.
     /// A new feed is due for its first check immediately.
     pub async fn upsert_feed(&self, url: &str) -> StoreResult<Feed> {
         Ok(sqlx::query_as(sql!(
             "INSERT INTO feeds (url) VALUES ($1)
-             ON CONFLICT (url) DO UPDATE SET url = EXCLUDED.url
+             {ON_CONFLICT_RECLAIM}
              RETURNING {FEED_COLUMNS}"
         ))
         .bind(url)
@@ -94,7 +117,7 @@ impl Store {
         let mut tx = self.pool.begin().await?;
         let feed: Feed = sqlx::query_as(sql!(
             "INSERT INTO feeds (url, site_url, title) VALUES ($1, $2, $3)
-             ON CONFLICT (url) DO UPDATE SET url = EXCLUDED.url
+             {ON_CONFLICT_RECLAIM}
              RETURNING {FEED_COLUMNS}"
         ))
         .bind(url)
@@ -139,15 +162,20 @@ impl Store {
     }
 
     /// Ids of feeds that are due for a check and have at least one subscriber
-    /// who hasn't paused it, most overdue first.
+    /// who hasn't paused it, most overdue first. Feeds whose refresh is
+    /// already queued (a job keyed [`refresh_job_key`]) are left out: they
+    /// stay due until it runs, and a batch full of them would keep every
+    /// other due feed waiting.
     pub async fn due_feed_ids(&self, limit: i64) -> StoreResult<Vec<i64>> {
         Ok(sqlx::query_scalar(
             "SELECT f.id FROM feeds f
              WHERE f.next_check_at <= now()
                AND EXISTS (SELECT 1 FROM subscriptions s WHERE s.feed_id = f.id AND NOT s.paused)
+               AND NOT EXISTS (SELECT 1 FROM jobs j WHERE j.dedupe_key = $2 || f.id)
              ORDER BY f.next_check_at LIMIT $1",
         )
         .bind(limit)
+        .bind(REFRESH_JOB_KEY_PREFIX)
         .fetch_all(&self.pool)
         .await?)
     }
@@ -185,6 +213,41 @@ impl Store {
             .execute(&self.pool)
             .await?,
         )
+    }
+
+    /// Stores the title and site a fetch found (kept when `None`), ahead of
+    /// [`Store::record_fetch_success`]: rules run on the new entries see
+    /// the feed as this fetch describes it.
+    pub async fn record_feed_title(
+        &self,
+        id: i64,
+        title: Option<&str>,
+        site_url: Option<&str>,
+    ) -> StoreResult<()> {
+        expect_one(
+            sqlx::query(
+                "UPDATE feeds SET title = COALESCE($2, title), site_url = COALESCE($3, site_url)
+                 WHERE id = $1",
+            )
+            .bind(id)
+            .bind(title)
+            .bind(site_url)
+            .execute(&self.pool)
+            .await?,
+        )
+    }
+
+    /// Names a feed that has no name yet (`title`, from an OPML import's
+    /// outline), so it isn't listed by its address until a fetch names it.
+    /// A fetch that finds the feed's own title replaces it; a named feed
+    /// keeps its name.
+    pub async fn seed_feed_title(&self, id: i64, title: &str) -> StoreResult<()> {
+        sqlx::query("UPDATE feeds SET title = $2 WHERE id = $1 AND title IS NULL")
+            .bind(id)
+            .bind(title)
+            .execute(&self.pool)
+            .await?;
+        Ok(())
     }
 
     /// Records a `304 Not Modified`: a success that changes nothing else.
@@ -240,12 +303,14 @@ impl Store {
     }
 
     /// Deletes feeds nobody follows, unless someone starred, saved for
-    /// later or highlighted one of their entries.
+    /// later or highlighted one of their entries, or the feed was stored in
+    /// the last [`ORPHAN_GRACE_MINUTES`] (about to be followed).
     /// Returns how many were deleted.
     pub async fn delete_orphan_feeds(&self) -> StoreResult<u64> {
         let done = sqlx::query(
             "DELETE FROM feeds f
-             WHERE NOT EXISTS (SELECT 1 FROM subscriptions s WHERE s.feed_id = f.id)
+             WHERE f.created_at < now() - make_interval(mins => $1)
+               AND NOT EXISTS (SELECT 1 FROM subscriptions s WHERE s.feed_id = f.id)
                AND NOT EXISTS (
                    SELECT 1 FROM entries e JOIN entry_states st ON st.entry_id = e.id
                    WHERE e.feed_id = f.id
@@ -254,6 +319,7 @@ impl Store {
                    SELECT 1 FROM entries e JOIN highlights h ON h.entry_id = e.id
                    WHERE e.feed_id = f.id)",
         )
+        .bind(ORPHAN_GRACE_MINUTES)
         .execute(&self.pool)
         .await?;
         Ok(done.rows_affected())
@@ -265,7 +331,10 @@ mod tests {
     use chrono::Duration;
 
     use super::*;
-    use crate::{NewSubscription, test_support::user};
+    use crate::{
+        NewSubscription,
+        test_support::{age_feeds, user},
+    };
 
     #[sqlx::test(migrator = "crate::MIGRATOR")]
     async fn one_row_per_url(pool: sqlx::PgPool) {
@@ -276,12 +345,38 @@ mod tests {
     }
 
     #[sqlx::test(migrator = "crate::MIGRATOR")]
+    async fn a_seeded_title_lasts_until_a_fetch_names_the_feed(pool: sqlx::PgPool) {
+        let store = Store::from_pool(pool);
+        let feed = store.upsert_feed("https://example.com/feed").await.unwrap();
+        store.seed_feed_title(feed.id, "From OPML").await.unwrap();
+        assert_eq!(
+            store.feed(feed.id).await.unwrap().title.as_deref(),
+            Some("From OPML")
+        );
+        // A second seed doesn't rename it.
+        store.seed_feed_title(feed.id, "Another").await.unwrap();
+        assert_eq!(
+            store.feed(feed.id).await.unwrap().title.as_deref(),
+            Some("From OPML")
+        );
+        store
+            .record_feed_title(feed.id, Some("Its own"), None)
+            .await
+            .unwrap();
+        store.seed_feed_title(feed.id, "Later OPML").await.unwrap();
+        assert_eq!(
+            store.feed(feed.id).await.unwrap().title.as_deref(),
+            Some("Its own")
+        );
+    }
+
+    #[sqlx::test(migrator = "crate::MIGRATOR")]
     async fn due_only_with_subscribers_and_error_counting(pool: sqlx::PgPool) {
         let store = Store::from_pool(pool);
         let feed = store.upsert_feed("https://example.com/feed").await.unwrap();
         assert!(store.due_feed_ids(10).await.unwrap().is_empty());
 
-        let u = user(&store, "a@example.com").await;
+        let u = user(&store, "alpha").await;
         store
             .subscribe(u.id, feed.id, &NewSubscription::default())
             .await
@@ -340,6 +435,7 @@ mod tests {
         let plain = store.upsert_feed("https://a.example/feed").await.unwrap();
         assert!(store.feed_scrape(plain.id).await.unwrap().is_none());
         // Deleting the feed deletes its configuration.
+        age_feeds(&store).await;
         assert_eq!(store.delete_orphan_feeds().await.unwrap(), 2);
         assert!(store.feed_scrape(a.id).await.unwrap().is_none());
     }
@@ -348,6 +444,96 @@ mod tests {
     async fn orphans_are_deleted_unless_starred(pool: sqlx::PgPool) {
         let store = Store::from_pool(pool);
         store.upsert_feed("https://a.example/feed").await.unwrap();
+        age_feeds(&store).await;
         assert_eq!(store.delete_orphan_feeds().await.unwrap(), 1);
+    }
+
+    #[sqlx::test(migrator = "crate::MIGRATOR")]
+    async fn the_sweep_spares_feeds_about_to_be_followed(pool: sqlx::PgPool) {
+        let store = Store::from_pool(pool);
+        let u = user(&store, "alpha").await;
+        // Stored a moment ago, not followed yet (subscribing comes next):
+        // the hourly sweep in between leaves it.
+        let new = store.upsert_feed("https://new.example/feed").await.unwrap();
+        assert_eq!(store.delete_orphan_feeds().await.unwrap(), 0);
+        store
+            .subscribe(u.id, new.id, &NewSubscription::default())
+            .await
+            .unwrap();
+        // A feed nobody has followed for a while, looked up again to follow
+        // (an undone unsubscribe): spared too.
+        let old = store.upsert_feed("https://old.example/feed").await.unwrap();
+        age_feeds(&store).await;
+        let again = store.upsert_feed("https://old.example/feed").await.unwrap();
+        assert_eq!(again.id, old.id);
+        assert_eq!(store.delete_orphan_feeds().await.unwrap(), 0);
+        store
+            .subscribe(u.id, old.id, &NewSubscription::default())
+            .await
+            .unwrap();
+        // Once the grace is over, an unfollowed feed goes; a followed one's
+        // lookups don't touch it.
+        store
+            .upsert_feed("https://gone.example/feed")
+            .await
+            .unwrap();
+        age_feeds(&store).await;
+        store.upsert_feed("https://new.example/feed").await.unwrap();
+        assert_eq!(store.delete_orphan_feeds().await.unwrap(), 1);
+        assert!(
+            store
+                .feed_by_url("https://gone.example/feed")
+                .await
+                .unwrap()
+                .is_none()
+        );
+        let followed = store.feed(new.id).await.unwrap();
+        assert!(followed.created_at < Utc::now() - Duration::hours(1));
+    }
+
+    #[sqlx::test(migrator = "crate::MIGRATOR")]
+    async fn feeds_already_queued_dont_fill_the_due_batch(pool: sqlx::PgPool) {
+        let store = Store::from_pool(pool);
+        let u = user(&store, "alpha").await;
+        let mut feeds = Vec::new();
+        for (n, overdue) in [(1, 3), (2, 2), (3, 1)] {
+            let feed = store
+                .upsert_feed(&format!("https://example.com/{n}"))
+                .await
+                .unwrap();
+            store
+                .subscribe(u.id, feed.id, &NewSubscription::default())
+                .await
+                .unwrap();
+            store
+                .record_not_modified(feed.id, Utc::now() - Duration::hours(overdue))
+                .await
+                .unwrap();
+            feeds.push(feed.id);
+        }
+        assert_eq!(store.due_feed_ids(2).await.unwrap(), feeds[..2]);
+        // The most overdue one's refresh is queued (say, waiting for a busy
+        // host): the batch goes on to the next due feeds.
+        store
+            .enqueue_job(
+                "refresh_feed",
+                &serde_json::json!({}),
+                Some(&refresh_job_key(feeds[0])),
+                None,
+            )
+            .await
+            .unwrap();
+        assert_eq!(store.due_feed_ids(2).await.unwrap(), feeds[1..]);
+        // Another kind of job for it (a re-fetch someone asked for) doesn't count.
+        store
+            .enqueue_job(
+                "refresh_feed",
+                &serde_json::json!({}),
+                Some(&format!("{}:force", refresh_job_key(feeds[1]))),
+                None,
+            )
+            .await
+            .unwrap();
+        assert_eq!(store.due_feed_ids(2).await.unwrap(), feeds[1..]);
     }
 }

@@ -1,0 +1,172 @@
+/* ── Settings on a phone (SettingsPage) ──────────────────────────────────────
+   No controls at the top: /settings lists the sections, one opens full
+   width, and a bar along the bottom holds Back and Search in the thumb
+   corner (the sidebar's side, data-side). The search field opens above the
+   bar; its results sit just above the field. */
+@media (max-width: 700px) {
+  .settings-page {
+    grid-template-rows: minmax(0, 1fr) auto;
+  }
+  /* The on-screen keyboard is up: the page fits the part of the screen it
+     leaves (SettingsPage keyboardViewport), so the field stays in view. */
+  .settings-page[data-keyboard] {
+    position: fixed;
+    inset-inline: 0;
+    top: var(--vv-top);
+    z-index: 5;
+    height: var(--vv-height);
+    background: var(--bg);
+  }
+  .settings-main {
+    padding: 12px 12px 24px;
+  }
+  /* Scrolled to from a search: nothing sticks over the top any more. */
+  .settings-section {
+    scroll-margin-top: 12px;
+  }
+
+  /* Searching: the results gather at the foot, just above the field. */
+  .settings-main.searching {
+    display: flex;
+    flex-direction: column;
+  }
+  .settings-main.searching > .settings-results,
+  .settings-main.searching > .settings-empty {
+    width: 100%;
+    margin-top: auto;
+  }
+
+  /* The sections: big rows, a square icon cell, the name, a chevron. */
+  .settings-index {
+    margin: -12px -12px 0;
+    padding: 0;
+    list-style: none;
+  }
+  .settings-index li {
+    border-bottom: 1px solid var(--line);
+  }
+  .settings-index-row {
+    display: flex;
+    align-items: center;
+    min-height: 60px;
+    padding-inline-end: 16px;
+    color: var(--fg);
+    font: 500 12px / 1.2 var(--mono);
+    letter-spacing: 0.14em;
+    text-transform: uppercase;
+    text-decoration: none;
+    transition: background var(--fast) var(--ease);
+  }
+  .settings-index-row:active {
+    background: var(--selected);
+  }
+  .settings-index-row > .icon:first-child {
+    flex: none;
+    box-sizing: content-box;
+    padding: 20px;
+    border-inline-end: 1px solid var(--line);
+    color: var(--accent);
+  }
+  .settings-index-row .nav-label {
+    flex: 1;
+    min-width: 0;
+    padding-inline: 16px;
+    overflow-wrap: anywhere;
+  }
+  .settings-index-row > .icon:last-child {
+    flex: none;
+    color: var(--faint);
+  }
+
+  /* The dock: the search field (when open) over the bar. Its background
+     runs on under the home indicator; the controls stay above it. */
+  .settings-dock {
+    margin-bottom: calc(-1 * env(safe-area-inset-bottom));
+    padding-bottom: env(safe-area-inset-bottom);
+    border-top: 1px solid var(--line);
+    background: var(--sidebar);
+  }
+  .settings-page[data-keyboard] .settings-dock {
+    margin-bottom: 0;
+    padding-bottom: 0;
+  }
+  .settings-dock .settings-search {
+    position: relative;
+    max-width: none;
+    margin: 0;
+    padding: 12px;
+    border-bottom: 1px solid var(--line);
+    background: none;
+    animation: fade var(--fast) var(--ease);
+  }
+  .settings-dock .settings-search > .icon {
+    inset-inline-start: 26px;
+  }
+  .settings-dock .settings-search .search-clear {
+    inset-inline-end: 16px;
+  }
+
+  /* The bar: Back in the corner, Search beside it, the section's name at
+     the far end. Mirrored with the side. */
+  .settings-bar {
+    display: flex;
+    align-items: stretch;
+  }
+  .settings-page[data-side="right"] .settings-bar {
+    flex-direction: row-reverse;
+  }
+  .settings-bar .cell {
+    flex: none;
+    flex-direction: column;
+    gap: 5px;
+    min-width: 64px;
+    min-height: 56px;
+    padding: 0 8px;
+    border-inline-end: 1px solid var(--line);
+    font-size: 9px;
+    letter-spacing: 0.1em;
+  }
+  .settings-page[data-side="right"] .settings-bar .cell {
+    border-inline-end: 0;
+    border-inline-start: 1px solid var(--line);
+  }
+  .settings-bar .cell[aria-pressed="true"] {
+    background: transparent;
+    color: var(--accent);
+    box-shadow: inset 0 2px 0 var(--accent);
+  }
+  .settings-bar-title {
+    flex: 1;
+    min-width: 0;
+    align-self: center;
+    margin: 0;
+    padding: 0 16px;
+    overflow: hidden;
+    color: var(--faint);
+    font: 500 11px / 1.2 var(--mono);
+    letter-spacing: 0.16em;
+    text-align: end;
+    text-overflow: ellipsis;
+    text-transform: uppercase;
+    white-space: nowrap;
+  }
+  .settings-page[data-side="right"] .settings-bar-title {
+    text-align: start;
+  }
+
+  /* About's credits: a long list of names wraps instead of pushing the
+     licence column past the screen's edge. */
+  .about-credits {
+    grid-template-columns: minmax(0, max-content) auto;
+  }
+
+  /* Every tab's column: one track that may shrink to the screen (an
+     implicit auto track grows to its widest content, e.g. Appearance's
+     choice cells at 320 px; a rule's sample entries, whose titles then
+     ellipsize), as .settings-column already does. */
+  .appearance,
+  .settings-grid,
+  .rule-samples {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

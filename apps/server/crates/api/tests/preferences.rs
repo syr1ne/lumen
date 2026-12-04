@@ -82,13 +82,13 @@ impl Client {
     }
 
     /// Signs up; returns the session cookie and the user id.
-    async fn signup(&self, email: &str) -> (String, i64) {
+    async fn signup(&self, username: &str) -> (String, i64) {
         let (status, body, cookie) = self
             .send(
                 "POST",
                 "/api/v1/auth/signup",
                 None,
-                Some(json!({ "email": email, "password": "a long password" })),
+                Some(json!({ "username": username, "password": "a long password" })),
             )
             .await;
         assert_eq!(status, StatusCode::OK, "{body:?}");
@@ -106,7 +106,7 @@ impl Client {
 #[sqlx::test(migrator = "lumen_store::MIGRATOR")]
 async fn preferences_round_trip_per_account(pool: sqlx::PgPool) {
     let c = Client::new(pool);
-    let (admin, admin_id) = c.signup("owner@example.com").await;
+    let (admin, admin_id) = c.signup("owner").await;
     let (status, _, _) = c
         .send(
             "PUT",
@@ -116,7 +116,7 @@ async fn preferences_round_trip_per_account(pool: sqlx::PgPool) {
         )
         .await;
     assert_eq!(status, StatusCode::OK);
-    let (other, _) = c.signup("other@example.com").await;
+    let (other, _) = c.signup("other").await;
 
     // Signed out: no access.
     let (status, _, _) = c
@@ -164,7 +164,7 @@ async fn preferences_round_trip_per_account(pool: sqlx::PgPool) {
 #[sqlx::test(migrator = "lumen_store::MIGRATOR")]
 async fn stale_saves_are_refused(pool: sqlx::PgPool) {
     let c = Client::new(pool);
-    let (me, _) = c.signup("owner@example.com").await;
+    let (me, _) = c.signup("owner").await;
     let (status, _) = c
         .put(&me, json!({"prefs": {"accent": "blue"}, "version": 0}))
         .await;
@@ -187,7 +187,7 @@ async fn stale_saves_are_refused(pool: sqlx::PgPool) {
 #[sqlx::test(migrator = "lumen_store::MIGRATOR")]
 async fn documents_are_bounded(pool: sqlx::PgPool) {
     let c = Client::new(pool);
-    let (me, _) = c.signup("owner@example.com").await;
+    let (me, _) = c.signup("owner").await;
     let (status, body) = c
         .put(
             &me,

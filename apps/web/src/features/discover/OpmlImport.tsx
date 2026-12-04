@@ -22,6 +22,7 @@ import {
   matchingUrls,
   type OpmlPreview,
   type OpmlPreviewFeed,
+  opmlText,
   withUrls,
 } from "./logic";
 
@@ -89,7 +90,7 @@ export function OpmlImport() {
               onChange={async (e) => {
                 const file = e.currentTarget.files?.[0];
                 e.currentTarget.value = "";
-                if (file) await load({ opml: await file.text() });
+                if (file) await load({ opml: opmlText(new Uint8Array(await file.arrayBuffer())) });
               }}
             />
           </label>

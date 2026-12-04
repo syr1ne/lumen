@@ -7,7 +7,8 @@
 use std::{net::SocketAddr, path::PathBuf};
 
 use lumen_api::fetch_settings::{
-    ImageCacheSize, Outbound, RefreshIntervals, Retention, ServerDefaults,
+    ImageCacheSize, MAX_INTERVAL_SECS, MAX_RETENTION_DAYS, Outbound, RefreshIntervals, Retention,
+    ServerDefaults,
 };
 use lumen_core::{FetchSettings, PrivateNetworks, RsshubInstance, RsshubSettings};
 use serde::Deserialize;
@@ -33,6 +34,10 @@ pub struct Config {
     /// Trust `X-Forwarded-For` / `X-Forwarded-Proto` from a reverse proxy
     /// (`LUMEN_TRUST_PROXY`). Only enable behind a proxy that sets them.
     pub trust_proxy: bool,
+    /// Where the reverse proxy connects from (`LUMEN_TRUSTED_PROXIES`,
+    /// comma-separated addresses or ranges); forwarded headers from other
+    /// peers are ignored. Empty: loopback and private networks.
+    pub trusted_proxies: Vec<String>,
     /// The web client's built files to serve at `/` (`LUMEN_WEB_DIR`).
     pub web_dir: Option<PathBuf>,
     /// Loopback and private networks: `auto` (refused once the server has
@@ -98,6 +103,7 @@ impl Default for Config {
             listen: SocketAddr::from(([0, 0, 0, 0], 8080)),
             public_url: None,
             trust_proxy: false,
+            trusted_proxies: Vec::new(),
             web_dir: None,
             private_networks: PrivateNetworks::Auto,
             allowed_private_hosts: Vec::new(),
@@ -131,6 +137,7 @@ impl std::fmt::Debug for Config {
             .field("listen", &self.listen)
             .field("public_url", &self.public_url)
             .field("trust_proxy", &self.trust_proxy)
+            .field("trusted_proxies", &self.trusted_proxies)
             .field("web_dir", &self.web_dir)
             .field("private_networks", &self.private_networks)
             .field("allowed_private_hosts", &self.allowed_private_hosts)
@@ -267,8 +274,19 @@ impl Config {
         if let Some(v) = get("LUMEN_WEB_DIR") {
             self.web_dir = Some(PathBuf::from(v));
         }
+        if let Some(v) = get("LUMEN_TRUSTED_PROXIES") {
+            self.trusted_proxies = v
+                .split(',')
+                .map(|h| h.trim().to_owned())
+                .filter(|h| !h.is_empty())
+                .collect();
+        }
         if let Some(v) = get("BLOCK_PRIVATE_NETWORKS") {
-            self.private_networks = PrivateNetworks::from_setting(&v);
+            self.private_networks =
+                PrivateNetworks::from_setting(&v).map_err(|message| ConfigError::Env {
+                    name: "BLOCK_PRIVATE_NETWORKS",
+                    message,
+                })?;
         }
         if let Some(v) = get("ALLOWED_PRIVATE_HOSTS") {
             self.allowed_private_hosts = v
@@ -335,10 +353,21 @@ impl Config {
         Ok(())
     }
 
+    /// The parsed `trusted_proxies` (loopback and private networks when
+    /// none are set).
+    pub fn trusted_proxies(&self) -> Result<lumen_api::proxy::TrustedProxies, ConfigError> {
+        if self.trusted_proxies.is_empty() {
+            return Ok(lumen_api::proxy::TrustedProxies::default());
+        }
+        lumen_api::proxy::TrustedProxies::parse(&self.trusted_proxies.join(","))
+            .map_err(|e| ConfigError::Invalid(format!("LUMEN_TRUSTED_PROXIES: {e}")))
+    }
+
     fn validate(&self) -> Result<(), ConfigError> {
         if self.database_url.is_empty() {
             return Err(ConfigError::MissingDatabase);
         }
+        self.trusted_proxies()?;
         if self.database_max_connections == 0 {
             // A pool of none would make startup wait out the acquire
             // timeout and fail with "pool timed out".
@@ -351,14 +380,25 @@ impl Config {
                 "FETCH_WORKERS and FETCH_PER_HOST must be at least 1".into(),
             ));
         }
+        // The bounds Settings › Server accepts: a longer one would make
+        // dormant feeds' next check overflow the calendar (a panic in the
+        // refresh) long before it made sense.
         if !(60 <= self.refresh_min_secs
             && self.refresh_min_secs <= self.refresh_default_secs
-            && self.refresh_default_secs <= self.refresh_max_secs)
+            && self.refresh_default_secs <= self.refresh_max_secs
+            && self.refresh_max_secs <= MAX_INTERVAL_SECS)
         {
             return Err(ConfigError::Invalid(
-                "refresh intervals need 60 <= REFRESH_MIN_SECS <= REFRESH_DEFAULT_SECS <= REFRESH_MAX_SECS"
+                "refresh intervals need 60 <= REFRESH_MIN_SECS <= REFRESH_DEFAULT_SECS <= REFRESH_MAX_SECS <= 604800 (7 days)"
                     .into(),
             ));
+        }
+        // As in Settings › Server; far more would make the cutoff date
+        // overflow and stop the upkeep loop.
+        if self.retention_days > MAX_RETENTION_DAYS {
+            return Err(ConfigError::Invalid(format!(
+                "RETENTION_DAYS must be at most {MAX_RETENTION_DAYS} (0 keeps everything)"
+            )));
         }
         if let Some(u) = &self.rsshub_url {
             // No credentials, query or fragment in the address: it is shown
@@ -564,6 +604,37 @@ mod tests {
     }
 
     #[test]
+    fn trusted_proxies_and_private_networks_are_checked() {
+        let base = || vec![("DATABASE_URL", "postgres://x")];
+        let load = |extra: &[(&'static str, &'static str)]| {
+            let mut vars = base();
+            vars.extend_from_slice(extra);
+            Config::from_sources(None, env(&vars))
+        };
+        let c = load(&[]).unwrap();
+        assert!(
+            c.trusted_proxies()
+                .unwrap()
+                .contains("172.17.0.1".parse().unwrap())
+        );
+        let c = load(&[("LUMEN_TRUSTED_PROXIES", "203.0.113.7, 2001:db8::/32")]).unwrap();
+        let t = c.trusted_proxies().unwrap();
+        assert!(t.contains("203.0.113.7".parse().unwrap()));
+        assert!(!t.contains("172.17.0.1".parse().unwrap()));
+        assert!(matches!(
+            load(&[("LUMEN_TRUSTED_PROXIES", "10.0.0.0/40")]),
+            Err(ConfigError::Invalid(_))
+        ));
+        // A typo stops startup instead of leaving private networks open.
+        assert!(matches!(
+            load(&[("BLOCK_PRIVATE_NETWORKS", "ture")]),
+            Err(ConfigError::Env { .. })
+        ));
+        let c = load(&[("BLOCK_PRIVATE_NETWORKS", "on")]).unwrap();
+        assert_eq!(c.private_networks, PrivateNetworks::Block);
+    }
+
+    #[test]
     fn file_then_env() {
         let dir = std::env::temp_dir().join(format!("lumen-config-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
@@ -607,12 +678,32 @@ mod tests {
             ("VAPID_PRIVATE_KEY", "not-a-key"),
             ("VAPID_SUBJECT", "admin@example.com"),
             ("DATABASE_MAX_CONNECTIONS", "0"),
+            // What Settings › Server refuses too.
+            ("RETENTION_DAYS", "36501"),
+            ("RETENTION_DAYS", "4000000000"),
+            ("REFRESH_MAX_SECS", "604801"),
+            ("REFRESH_MAX_SECS", "9223372036854775807"),
         ] {
             assert!(
                 Config::from_sources(None, env(&[("DATABASE_URL", "postgres://x"), bad])).is_err(),
                 "{bad:?}"
             );
         }
+    }
+
+    #[test]
+    fn the_longest_accepted_values_load() {
+        let c = Config::from_sources(
+            None,
+            env(&[
+                ("DATABASE_URL", "postgres://x"),
+                ("RETENTION_DAYS", "36500"),
+                ("REFRESH_MAX_SECS", "604800"),
+            ]),
+        )
+        .unwrap();
+        assert_eq!(c.server_defaults().retention.days, 36_500);
+        assert_eq!(c.server_defaults().refresh.max_secs, 604_800);
     }
 
     #[test]

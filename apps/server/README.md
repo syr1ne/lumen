@@ -34,8 +34,9 @@ Environment variables win.
 | `LUMEN_LISTEN` | `listen` | `0.0.0.0:8080` | Listen address |
 | `LUMEN_PUBLIC_URL` | `public_url` | none | Public URL; `https` makes cookies `Secure` |
 | `LUMEN_TRUST_PROXY` | `trust_proxy` | false | Trust `X-Forwarded-For` / `-Proto` |
+| `LUMEN_TRUSTED_PROXIES` | `trusted_proxies` | loopback and private networks | Addresses or ranges (`10.0.0.0/8`, comma-separated) the reverse proxy connects from; with `LUMEN_TRUST_PROXY`, forwarded headers from anyone else are dropped. Set it to the proxy's own address: with the default, any client on a private network (and, with a published port, Docker's own proxy) is believed, and the server warns at startup |
 | `LUMEN_WEB_DIR` | `web_dir` | none | Serve the built web client from this folder |
-| `BLOCK_PRIVATE_NETWORKS` | `private_networks` (`auto`/`block`/`allow`) | auto | Loopback and private ranges: refused once the server has two accounts (`auto`), always (`true`), never (`false`) |
+| `BLOCK_PRIVATE_NETWORKS` | `private_networks` (`auto`/`block`/`allow`) | auto | Loopback and private ranges: refused once the server has two accounts (`auto`), always (`true`/`block`), never (`false`/`allow`); any other value stops the server from starting |
 | `ALLOWED_PRIVATE_HOSTS` | `allowed_private_hosts` | none | Host names that may resolve to private addresses |
 | `RSSHUB_URL` | `rsshub_url` | none | RSSHub instance for `rsshub://` feeds; none disables them. Every user can reach it, so leave RSSHub's `ALLOW_USER_SUPPLY_UNSAFE_DOMAIN` off |
 | `RSSHUB_KEY` | `rsshub_key` | none | Its access key |
@@ -45,8 +46,8 @@ Environment variables win.
 | `FETCH_PROXY` | `fetch_proxy` | none | Outbound proxy (resolves names itself, so only IP-literal SSRF checks apply through it). The usual `HTTP_PROXY`/`HTTPS_PROXY`/`ALL_PROXY` variables are ignored for feeds and pictures |
 | `FETCH_WORKERS` | `fetch_workers` | 16 | Feeds fetched at once |
 | `FETCH_PER_HOST` | `fetch_per_host` | 2 | Feeds fetched at once from one host |
-| `REFRESH_MIN_SECS` / `_DEFAULT_` / `_MAX_` | `refresh_min_secs` … | 600 / 1800 / 86400 | Refresh interval bounds |
-| `RETENTION_DAYS` | `retention_days` | 0 | Delete read entries older than this (0 keeps everything) |
+| `REFRESH_MIN_SECS` / `_DEFAULT_` / `_MAX_` | `refresh_min_secs` … | 600 / 1800 / 86400 | Refresh interval bounds (at least 60, at most 604800: a week) |
+| `RETENTION_DAYS` | `retention_days` | 0 | Delete read entries older than this (0 keeps everything; at most 36500) |
 | `LUMEN_DATA_DIR` | `data_dir` | none (`/var/lib/lumen` in the Docker image) | Where the server keeps files: so far only the image cache |
 | `IMAGE_CACHE_MB` | `image_cache_mb` | 1024 | Image proxy disk cache size: originals and thumbnails (0 turns it off) |
 | `IMAGE_CACHE_DIR` | `image_cache_dir` | `<data dir>/image-cache`, else `<temp>/lumen-image-cache` | Where that cache lives (a volume keeps it across restarts; the bundled compose file mounts one on the data directory) |

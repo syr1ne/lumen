@@ -58,6 +58,15 @@ impl Store {
         Ok(ids.into_iter().collect())
     }
 
+    /// Feed ids of the user's hidden subscriptions.
+    pub async fn hidden_feed_ids(&self, user_id: i64) -> StoreResult<HashSet<i64>> {
+        let ids: Vec<i64> = sqlx::query_scalar("SELECT feed_id FROM hidden_feeds($1)")
+            .bind(user_id)
+            .fetch_all(&self.pool)
+            .await?;
+        Ok(ids.into_iter().collect())
+    }
+
     /// Ids of the user's hidden folders (marked hidden, or inside one).
     pub async fn hidden_folder_ids(&self, user_id: i64) -> StoreResult<HashSet<i64>> {
         let ids: Vec<i64> = sqlx::query_scalar("SELECT id FROM hidden_folders($1)")
@@ -76,6 +85,18 @@ impl Store {
         .bind(user_id)
         .bind(entry_id)
         .fetch_one(&self.pool)
+        .await?)
+    }
+
+    /// Of `entry_ids`, those in the user's hidden feeds.
+    pub async fn hidden_entry_ids(&self, user_id: i64, entry_ids: &[i64]) -> StoreResult<Vec<i64>> {
+        Ok(sqlx::query_scalar(
+            "SELECT e.id FROM entries e
+             WHERE e.id = ANY($2) AND e.feed_id IN (SELECT feed_id FROM hidden_feeds($1))",
+        )
+        .bind(user_id)
+        .bind(entry_ids)
+        .fetch_all(&self.pool)
         .await?)
     }
 
@@ -146,6 +167,22 @@ impl Store {
         .await?)
     }
 
+    /// How much longer the session's hidden feeds stay unlocked unless it
+    /// is used, by the database's clock; `None` when locked.
+    pub async fn hidden_unlocked_for(
+        &self,
+        session_id: i64,
+    ) -> StoreResult<Option<std::time::Duration>> {
+        let millis: Option<i64> = sqlx::query_scalar(
+            "SELECT (extract(epoch FROM hidden_until - now()) * 1000)::BIGINT
+             FROM sessions WHERE id = $1 AND hidden_until > now()",
+        )
+        .bind(session_id)
+        .fetch_optional(&self.pool)
+        .await?;
+        Ok(millis.map(|ms| std::time::Duration::from_millis(ms.max(0).unsigned_abs())))
+    }
+
     /// The separate password for hidden feeds (its hash), if the user set
     /// one.
     pub async fn hidden_password_hash(&self, user_id: i64) -> StoreResult<Option<String>> {
@@ -181,8 +218,8 @@ mod tests {
     #[sqlx::test(migrator = "crate::MIGRATOR")]
     async fn folders_hide_what_is_inside(pool: sqlx::PgPool) {
         let store = Store::from_pool(pool);
-        let u = user(&store, "a@example.com").await;
-        let other = user(&store, "b@example.com").await;
+        let u = user(&store, "alpha").await;
+        let other = user(&store, "bravo").await;
         let top = store.create_folder(u.id, None, "Top", None).await.unwrap();
         let child = store
             .create_folder(u.id, Some(top.id), "Child", None)
@@ -250,13 +287,47 @@ mod tests {
                 .unwrap(),
             vec![u.id]
         );
+        let mine = store
+            .insert_entries(
+                f1.id,
+                &[crate::NewEntry {
+                    guid: "one".into(),
+                    dedupe_hash: "one".into(),
+                    ..Default::default()
+                }],
+            )
+            .await
+            .unwrap();
+        let shown = store
+            .insert_entries(
+                f2.id,
+                &[crate::NewEntry {
+                    guid: "two".into(),
+                    dedupe_hash: "two".into(),
+                    ..Default::default()
+                }],
+            )
+            .await
+            .unwrap();
+        let both = [mine[0], shown[0]];
+        assert_eq!(
+            store.hidden_entry_ids(u.id, &both).await.unwrap(),
+            vec![mine[0]]
+        );
+        assert!(
+            store
+                .hidden_entry_ids(other.id, &both)
+                .await
+                .unwrap()
+                .is_empty()
+        );
         assert!(!theirs.hidden && !outside.hidden);
     }
 
     #[sqlx::test(migrator = "crate::MIGRATOR")]
     async fn unlock_is_per_session_and_slides(pool: sqlx::PgPool) {
         let store = Store::from_pool(pool);
-        let u = user(&store, "a@example.com").await;
+        let u = user(&store, "alpha").await;
         let a = store
             .create_session(u.id, b"a", SessionKind::Browser, "", None, None)
             .await
@@ -266,8 +337,11 @@ mod tests {
             .await
             .unwrap();
         assert!(store.hidden_unlocked_until(a.id).await.unwrap().is_none());
+        assert!(store.hidden_unlocked_for(a.id).await.unwrap().is_none());
         store.unlock_hidden(a.id).await.unwrap();
         store.unlock_hidden(b.id).await.unwrap();
+        let left = store.hidden_unlocked_for(a.id).await.unwrap().unwrap();
+        assert!(left.as_secs() > 590 && left.as_secs() <= 600, "{left:?}");
         let auth = store.session_user(b"a").await.unwrap().unwrap();
         assert!(auth.hidden_unlocked);
         // Close to the end of the window, a request starts it again.
@@ -313,7 +387,7 @@ mod tests {
     #[sqlx::test(migrator = "crate::MIGRATOR")]
     async fn separate_password(pool: sqlx::PgPool) {
         let store = Store::from_pool(pool);
-        let u = user(&store, "a@example.com").await;
+        let u = user(&store, "alpha").await;
         assert!(store.hidden_password_hash(u.id).await.unwrap().is_none());
         store
             .set_hidden_password_hash(u.id, Some("$argon2id$x"))

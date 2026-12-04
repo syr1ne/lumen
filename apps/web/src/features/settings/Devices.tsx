@@ -8,6 +8,7 @@ import { ApiError, api, type Schemas, unwrap } from "../../api/client";
 import { keys } from "../../api/queries";
 import { confirmAction } from "../../components/Confirm";
 import { FormStatus, useFormStatus } from "../../components/FormStatus";
+import { focusAfterRemoval } from "../../components/focus";
 import { Icon, type IconName } from "../../components/Icon";
 import { toast, toastError } from "../../components/Toasts";
 import { dateTime, relativeTime, t } from "../../i18n";
@@ -42,7 +43,14 @@ function SessionRow(props: { session: SessionView; onRevoke: (s: SessionView) =>
         </small>
       </div>
       <Show when={!s().current}>
-        <button type="button" class="cell danger" onClick={() => props.onRevoke(s())}>
+        <button
+          type="button"
+          class="cell danger"
+          onClick={(e) => {
+            focusAfterRemoval(e.currentTarget, "li");
+            props.onRevoke(s());
+          }}
+        >
           {s().kind === "token" ? t("devices.revoke") : t("settings.sign_out_device")}
         </button>
       </Show>

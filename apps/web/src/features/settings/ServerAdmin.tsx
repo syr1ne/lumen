@@ -7,6 +7,7 @@ import { api, type Invite, type ServerSettings, unwrap } from "../../api/client"
 import { keys } from "../../api/queries";
 import { confirmAction } from "../../components/Confirm";
 import { FormStatus, useFormStatus } from "../../components/FormStatus";
+import { focusAfterRemoval } from "../../components/focus";
 import { Icon } from "../../components/Icon";
 import { toast, toastError } from "../../components/Toasts";
 import { dateTime, t } from "../../i18n";
@@ -151,7 +152,14 @@ function Invites() {
                     {inviteState(i)} · {dateTime(i.created_at)}
                   </small>
                 </div>
-                <button type="button" class="cell danger" onClick={() => void remove(i)}>
+                <button
+                  type="button"
+                  class="cell danger"
+                  onClick={(e) => {
+                    focusAfterRemoval(e.currentTarget, "li");
+                    void remove(i);
+                  }}
+                >
                   {t("action.delete")}
                 </button>
               </li>

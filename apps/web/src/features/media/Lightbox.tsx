@@ -7,19 +7,23 @@
 import { createEffect, createSignal, Match, on, onCleanup, onMount, Show, Switch } from "solid-js";
 import { isDesktop } from "../../api/transport";
 import { Icon } from "../../components/Icon";
+import { modalOpened } from "../../components/modal";
 import { t } from "../../i18n";
 import { boxyWave, WAVES, waveTrigger } from "../../lib/boxyWave";
 import { safeUrl } from "../../lib/html";
+import { sidebarSide } from "../../lib/prefs";
+import { saveImage } from "../../lib/save";
 import { uiZoom } from "../../lib/uiZoom";
 import { focusOwnsKey } from "../reader/extras";
 import { guardLink } from "../reader/links";
 import { EntryFlagButtons } from "../timeline/EntryActions";
 import { closeLightbox, copyLink, gallery, type Slide, shareLink, slideEntry, stepLightbox } from "./gallery";
-import { imageSrc } from "./media";
+import { imageSrc, previewSrc, screenWidthPx, viewSrc, viewWidth } from "./media";
 import {
   FIT,
   isFit,
   pan,
+  swipeClose,
   swipeStep,
   transform,
   wheelFactor,
@@ -31,18 +35,23 @@ import {
 } from "./zoom";
 
 /**
- * The image's download address: through the server, which names it as an
- * attachment. None in the desktop app: its web view can't follow a download
- * link, the shell's `lumen-image:` scheme serves pictures to show, and its
- * save-to-Downloads (`save_export`) takes only files the page makes.
+ * Where the viewer's controls go in one bar at the bottom: phones, and
+ * phones held sideways (short, touch only). Never a desktop window.
  */
-function downloadUrl(original: string): string | undefined {
-  if (isDesktop() || !/^https?:/i.test(original)) return undefined;
+const COMPACT_QUERY = "(max-width: 700px), (hover: none) and (pointer: coarse) and (max-height: 500px)";
+
+/**
+ * The image's download address: the original through the server, which
+ * names it as an attachment. The desktop app's web view can't follow a
+ * download link: there the button asks the shell (`saveImage`).
+ */
+function downloadUrl(original: string): string {
   return `/api/v1/proxy/image?url=${encodeURIComponent(original)}&download=true`;
 }
 
 export default function Lightbox(props: { onOpenEntry: (id: number) => void; onSeen: (id: number) => void }) {
   let dialog: HTMLDialogElement | undefined;
+  let toastHost: HTMLDivElement | undefined;
   let frame: HTMLDivElement | undefined;
   const [zoom, setZoom] = createSignal<Zoom>(FIT);
   const slide = (): Slide | undefined => {
@@ -62,6 +71,7 @@ export default function Lightbox(props: { onOpenEntry: (id: number) => void; onS
     const run = waveTrigger("viewer");
     dialog.classList.toggle("waving", run.animate);
     dialog.showModal();
+    if (toastHost) onCleanup(modalOpened(toastHost));
     if (run.animate) void boxyWave(dialog, "appear", { ...WAVES.viewerIn, signal: run.signal });
   });
   // Closed from elsewhere (or unmounted): close the dialog so focus goes
@@ -82,7 +92,8 @@ export default function Lightbox(props: { onOpenEntry: (id: number) => void; onS
   );
 
   // The pictures before and after this one load in the background, so
-  // stepping shows them at once (kept until the next step or closing).
+  // stepping shows them at once (kept until the next step or closing): the
+  // same screen-sized copies the slide asks for.
   let preloads: HTMLImageElement[] = [];
   createEffect(() => {
     const g = gallery();
@@ -93,7 +104,7 @@ export default function Lightbox(props: { onOpenEntry: (id: number) => void; onS
         const img = new Image();
         img.referrerPolicy = "no-referrer";
         img.decoding = "async";
-        img.src = imageSrc(n.src);
+        img.src = viewSrc(n.src);
         return img;
       });
   });
@@ -102,6 +113,8 @@ export default function Lightbox(props: { onOpenEntry: (id: number) => void; onS
   });
 
   const close = closeLightbox;
+  /** The desktop app is saving a picture to Downloads. */
+  const [saving, setSaving] = createSignal(false);
 
   /**
    * The fitted image's size (in the app's CSS pixels, which the transform
@@ -209,10 +222,15 @@ export default function Lightbox(props: { onOpenEntry: (id: number) => void; onS
     pointers.delete(e.pointerId);
     if (pointers.size < 2) pinch = undefined;
     if (pointers.size === 0 && start && !gestured && start.type !== "mouse") {
-      const step = swipeStep(e.clientX - start.x, e.clientY - start.y, !isFit(zoom()));
+      const dx = e.clientX - start.x;
+      const dy = e.clientY - start.y;
+      const step = swipeStep(dx, dy, !isFit(zoom()));
       if (step !== 0) {
         gestured = true;
         stepLightbox(step);
+      } else if (swipeClose(dx, dy, !isFit(zoom()))) {
+        gestured = true;
+        close();
       }
     }
     if (pointers.size === 0) start = undefined;
@@ -238,10 +256,187 @@ export default function Lightbox(props: { onOpenEntry: (id: number) => void; onS
   onMount(() => stage?.addEventListener("wheel", onWheel, { passive: false }));
   onCleanup(() => stage?.removeEventListener("wheel", onWheel));
 
+  // Phones (and phones held sideways): every control in one bar at the
+  // bottom, gathered toward the thumb (the layout's side), the close button
+  // in that corner. Swiping down closes.
+  const [compact, setCompact] = createSignal(false);
+  onMount(() => {
+    if (typeof matchMedia !== "function") return;
+    const query = matchMedia(COMPACT_QUERY);
+    setCompact(query.matches);
+    const change = (e: MediaQueryListEvent) => setCompact(e.matches);
+    query.addEventListener?.("change", change);
+    onCleanup(() => query.removeEventListener?.("change", change));
+  });
+  const left = () => sidebarSide() === "left";
+  // The image's room is the window less the bar, whose height varies
+  // (wrapped rows, the home indicator's inset).
+  const observeBar = (el: HTMLElement) => {
+    if (typeof ResizeObserver !== "function") return;
+    const observer = new ResizeObserver(() => dialog?.style.setProperty("--lb-bar", `${el.offsetHeight}px`));
+    observer.observe(el);
+    onCleanup(() => {
+      observer.disconnect();
+      dialog?.style.removeProperty("--lb-bar");
+    });
+  };
+
+  // The controls, laid out by the desktop header or the phone bar.
+  const zoomStepButton = (dir: -1 | 1) => (
+    <button
+      type="button"
+      class="icon-button lb-zoom-step"
+      aria-label={dir < 0 ? t("lightbox.zoom_out") : t("lightbox.zoom_in")}
+      title={dir < 0 ? t("lightbox.zoom_out_key") : t("lightbox.zoom_in_key")}
+      disabled={dir < 0 ? isFit(zoom()) : zoom().scale >= ZOOM_MAX}
+      onClick={() => zoomStep(dir)}
+    >
+      <Icon name={dir < 0 ? "zoom-out" : "zoom-in"} />
+    </button>
+  );
+  const zoomLevelButton = () => (
+    <button
+      type="button"
+      class="lb-zoom-level cell"
+      aria-label={t("lightbox.fit")}
+      title={t("lightbox.fit_key")}
+      onClick={() => zoomStep(0)}
+    >
+      <span aria-live="polite">{Math.round(zoom().scale * 100)}%</span>
+    </button>
+  );
+  const entryButtons = (s: Slide) => (
+    <>
+      <Show when={entry()}>{(e) => <EntryFlagButtons entry={e()} />}</Show>
+      <Show when={s.entryId}>
+        {(id) => (
+          <button
+            type="button"
+            class="icon-button"
+            aria-label={t("lightbox.open_entry")}
+            title={t("lightbox.open_entry")}
+            onClick={() => {
+              const entry = id();
+              close();
+              props.onOpenEntry(entry);
+            }}
+          >
+            <Icon name="article" />
+          </button>
+        )}
+      </Show>
+    </>
+  );
+  const openFileLink = (url: string) => (
+    <a
+      class="icon-button"
+      href={url}
+      target="_blank"
+      rel="noopener noreferrer"
+      onClick={guardLink}
+      aria-label={t("lightbox.open_original")}
+      title={t("lightbox.open_original")}
+    >
+      <Icon name="image" />
+    </a>
+  );
+  const shareButtons = (url: string, s: Slide) => (
+    <>
+      <button
+        type="button"
+        class="icon-button"
+        aria-label={t("media.copy_link")}
+        title={t("media.copy_link")}
+        onClick={() => void copyLink(url)}
+      >
+        <Icon name="link" />
+      </button>
+      <button
+        type="button"
+        class="icon-button"
+        aria-label={t("media.share")}
+        title={t("media.share")}
+        onClick={() => void shareLink(url, s.caption)}
+      >
+        <Icon name="share" />
+      </button>
+    </>
+  );
+  const downloadButton = (url: string) => (
+    <Show when={isImage() && /^https?:/i.test(url)}>
+      <Show
+        when={isDesktop()}
+        fallback={
+          <a
+            class="icon-button lb-download"
+            href={downloadUrl(url)}
+            download=""
+            aria-label={t("lightbox.download")}
+            title={t("lightbox.download")}
+          >
+            <Icon name="download" />
+          </a>
+        }
+      >
+        <button
+          type="button"
+          class="icon-button lb-download"
+          aria-label={t("lightbox.download")}
+          title={t("lightbox.download")}
+          disabled={saving()}
+          aria-busy={saving()}
+          onClick={() => {
+            setSaving(true);
+            void saveImage(url).finally(() => setSaving(false));
+          }}
+        >
+          <Icon name="download" />
+        </button>
+      </Show>
+    </Show>
+  );
+  const closeButton = () => (
+    <button
+      type="button"
+      class="icon-button lb-close"
+      aria-label={t("action.close")}
+      title={t("lightbox.close_key")}
+      onClick={close}
+    >
+      <Icon name="x" />
+    </button>
+  );
+  /** Previous and next; in the phone bar always both (disabled at the ends), so nothing moves. */
+  const stepButton = (dir: -1 | 1, docked: boolean) => (
+    <button
+      type="button"
+      class={docked ? "icon-button lb-step" : `lb-nav ${dir < 0 ? "prev" : "next"} icon-button`}
+      aria-label={dir < 0 ? t("lightbox.previous") : t("lightbox.next")}
+      disabled={dir < 0 ? index() <= 0 : index() >= count() - 1}
+      onClick={() => stepLightbox(dir)}
+    >
+      <Icon name={dir < 0 ? "back" : "chevron"} />
+    </button>
+  );
+  const counter = () => (
+    <span class="lb-count label">
+      <Show when={count() > 1}>
+        {index() + 1} / {count()}
+      </Show>
+    </span>
+  );
+  const caption = (s: Slide) => (
+    <span class="lb-caption">
+      <span class="lb-title">{s.caption ?? ""}</span>
+      <Show when={s.feed}>{(feed) => <span class="lb-feed label">{feed()}</span>}</Show>
+    </span>
+  );
+
   return (
     <dialog
       ref={dialog}
       class="lightbox"
+      classList={{ compact: compact() }}
       aria-label={t("lightbox.label")}
       onClose={closeLightbox}
       onCancel={(e) => {
@@ -251,147 +446,36 @@ export default function Lightbox(props: { onOpenEntry: (id: number) => void; onS
       }}
       onKeyDown={onKey}
     >
+      {/* Toasts, while this is the topmost modal (before the slide: the dock stays last). */}
+      <div ref={toastHost} class="toast-host" />
       <Show when={slide()}>
         {(s) => (
           <>
-            <header class="lb-bar">
-              <span class="lb-count label">
-                <Show when={count() > 1}>
-                  {index() + 1} / {count()}
-                </Show>
-              </span>
-              <span class="lb-caption">
-                <span class="lb-title">{s().caption ?? ""}</span>
-                <Show when={s().feed}>{(feed) => <span class="lb-feed label">{feed()}</span>}</Show>
-              </span>
-              <div class="lb-actions cells">
-                <Show when={isImage()}>
-                  <button
-                    type="button"
-                    class="icon-button lb-zoom-step"
-                    aria-label={t("lightbox.zoom_out")}
-                    title={t("lightbox.zoom_out_key")}
-                    disabled={isFit(zoom())}
-                    onClick={() => zoomStep(-1)}
-                  >
-                    <Icon name="zoom-out" />
-                  </button>
-                  <button
-                    type="button"
-                    class="lb-zoom-level cell"
-                    aria-label={t("lightbox.fit")}
-                    title={t("lightbox.fit_key")}
-                    onClick={() => zoomStep(0)}
-                  >
-                    <span aria-live="polite">{Math.round(zoom().scale * 100)}%</span>
-                  </button>
-                  <button
-                    type="button"
-                    class="icon-button lb-zoom-step"
-                    aria-label={t("lightbox.zoom_in")}
-                    title={t("lightbox.zoom_in_key")}
-                    disabled={zoom().scale >= ZOOM_MAX}
-                    onClick={() => zoomStep(1)}
-                  >
-                    <Icon name="zoom-in" />
-                  </button>
-                </Show>
-                <Show when={entry()}>{(e) => <EntryFlagButtons entry={e()} />}</Show>
-                <Show when={s().entryId}>
-                  {(id) => (
-                    <button
-                      type="button"
-                      class="icon-button"
-                      aria-label={t("lightbox.open_entry")}
-                      title={t("lightbox.open_entry")}
-                      onClick={() => {
-                        const entry = id();
-                        close();
-                        props.onOpenEntry(entry);
-                      }}
-                    >
-                      <Icon name="article" />
-                    </button>
-                  )}
-                </Show>
-                <Show when={safeUrl(s().src)}>
-                  {(url) => (
-                    <>
-                      <a
-                        class="icon-button"
-                        href={url()}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        onClick={guardLink}
-                        aria-label={t("lightbox.open_original")}
-                        title={t("lightbox.open_original")}
-                      >
-                        <Icon name="image" />
-                      </a>
-                      <Show when={isImage() && downloadUrl(url())}>
-                        {(href) => (
-                          <a
-                            class="icon-button"
-                            href={href()}
-                            download=""
-                            aria-label={t("lightbox.download")}
-                            title={t("lightbox.download")}
-                          >
-                            <Icon name="download" />
-                          </a>
-                        )}
-                      </Show>
-                      <button
-                        type="button"
-                        class="icon-button"
-                        aria-label={t("media.copy_link")}
-                        title={t("media.copy_link")}
-                        onClick={() => void copyLink(url())}
-                      >
-                        <Icon name="link" />
-                      </button>
-                      <button
-                        type="button"
-                        class="icon-button"
-                        aria-label={t("media.share")}
-                        title={t("media.share")}
-                        onClick={() => void shareLink(url(), s().caption)}
-                      >
-                        <Icon name="share" />
-                      </button>
-                    </>
-                  )}
-                </Show>
-              </div>
-              <button
-                type="button"
-                class="icon-button lb-close"
-                aria-label={t("action.close")}
-                title={t("lightbox.close_key")}
-                onClick={close}
-              >
-                <Icon name="x" />
-              </button>
-            </header>
-            <Show when={index() > 0}>
-              <button
-                type="button"
-                class="lb-nav prev icon-button"
-                aria-label={t("lightbox.previous")}
-                onClick={() => stepLightbox(-1)}
-              >
-                <Icon name="back" />
-              </button>
-            </Show>
-            <Show when={index() < count() - 1}>
-              <button
-                type="button"
-                class="lb-nav next icon-button"
-                aria-label={t("lightbox.next")}
-                onClick={() => stepLightbox(1)}
-              >
-                <Icon name="chevron" />
-              </button>
+            <Show when={!compact()}>
+              <header class="lb-bar">
+                {counter()}
+                {caption(s())}
+                <div class="lb-actions cells">
+                  <Show when={isImage()}>
+                    {zoomStepButton(-1)}
+                    {zoomLevelButton()}
+                    {zoomStepButton(1)}
+                  </Show>
+                  {entryButtons(s())}
+                  <Show when={safeUrl(s().src)}>
+                    {(url) => (
+                      <>
+                        {openFileLink(url())}
+                        {downloadButton(url())}
+                        {shareButtons(url(), s())}
+                      </>
+                    )}
+                  </Show>
+                </div>
+                {closeButton()}
+              </header>
+              <Show when={index() > 0}>{stepButton(-1, false)}</Show>
+              <Show when={index() < count() - 1}>{stepButton(1, false)}</Show>
             </Show>
             {/* The dialog opens with the focus here, not on its first button,
                 so Space steps until a button is chosen with Tab. */}
@@ -443,6 +527,41 @@ export default function Lightbox(props: { onOpenEntry: (id: number) => void; onS
                 </Match>
               </Switch>
             </figure>
+            <Show when={compact()}>
+              <footer ref={observeBar} class="lb-bar lb-dock" classList={{ left: left() }}>
+                <div class="lb-info">
+                  {counter()}
+                  {caption(s())}
+                  <Show when={isImage()}>{zoomLevelButton()}</Show>
+                </div>
+                <div class="lb-tools cells">
+                  {entryButtons(s())}
+                  <Show when={safeUrl(s().src)}>
+                    {(url) => (
+                      <>
+                        {openFileLink(url())}
+                        {shareButtons(url(), s())}
+                      </>
+                    )}
+                  </Show>
+                </div>
+                <div class="lb-main cells">
+                  {/* Mirrored for the left hand: Close in the corner, then Download, then the steps. */}
+                  <Show when={left()}>
+                    {closeButton()}
+                    <Show when={safeUrl(s().src)}>{(url) => downloadButton(url())}</Show>
+                  </Show>
+                  <Show when={count() > 1}>
+                    {stepButton(-1, true)}
+                    {stepButton(1, true)}
+                  </Show>
+                  <Show when={!left()}>
+                    <Show when={safeUrl(s().src)}>{(url) => downloadButton(url())}</Show>
+                    {closeButton()}
+                  </Show>
+                </div>
+              </footer>
+            </Show>
           </>
         )}
       </Show>
@@ -450,48 +569,142 @@ export default function Lightbox(props: { onOpenEntry: (id: number) => void; onS
   );
 }
 
-/** One image: the preview first, then the full one; a failed load offers Retry. */
+/**
+ * Waits until a loaded picture is decoded, so it is shown in one frame (a
+ * large one would otherwise be decoded while it is painted, and the swap
+ * stutters). Resolves false when the picture changed meanwhile.
+ */
+async function decoded(img: HTMLImageElement): Promise<boolean> {
+  const src = img.currentSrc || img.src;
+  await img.decode().catch(() => {});
+  return img.isConnected && (img.currentSrc || img.src) === src;
+}
+
+/**
+ * One image, in up to three layers that all take the same place on screen:
+ * the preview (blurred, stretched to the picture's shape, so nothing moves
+ * when it goes), then the screen-sized copy (`viewSrc`) once decoded, and
+ * the original on top once zoomed in past the copy's own pixels. A failed
+ * copy falls back to the original; a failed original offers Retry.
+ */
 function ImageSlide(props: { slide: Slide; zoom: Zoom; ref: (el: HTMLDivElement) => void }) {
-  const [loaded, setLoaded] = createSignal(false);
+  /** The copy's width, for this window. */
+  const width = viewWidth(screenWidthPx());
+  const [shown, setShown] = createSignal(false);
   const [failed, setFailed] = createSignal(false);
   const [attempt, setAttempt] = createSignal(0);
+  /** The copy failed: the original instead. */
+  const [whole, setWhole] = createSignal(false);
+  /** The picture's shape (width / height), from the preview. */
+  const [ratio, setRatio] = createSignal<number>();
+  /** Zoomed in past the copy's pixels: the original goes on top. */
+  const [deep, setDeep] = createSignal(false);
+  const [deepShown, setDeepShown] = createSignal(false);
+  /** The original failed to load on top: the copy stays. */
+  let deepFailed = false;
+  let full: HTMLImageElement | undefined;
   createEffect(
     on(
       () => props.slide.src,
       () => {
-        setLoaded(false);
+        setShown(false);
         setFailed(false);
         setAttempt(0);
+        setWhole(false);
+        setRatio(undefined);
+        setDeep(false);
+        setDeepShown(false);
+        deepFailed = false;
       },
     ),
   );
+  const original = () => imageSrc(props.slide.src);
+  const preview = () => previewSrc(props.slide);
   const src = () => {
-    const base = imageSrc(props.slide.src);
+    const base = whole() ? original() : viewSrc(props.slide.src, width);
     const n = attempt();
     return n === 0 ? base : `${base}${base.includes("?") ? "&" : "?"}_r=${n}`;
   };
+  // Zoomed past what the copy has (its pixels against the device pixels it
+  // covers now): the original, unless the copy is the original already (a
+  // picture no wider than the copy comes as it is).
+  createEffect(() => {
+    const z = props.zoom;
+    if (deep() || deepFailed || !shown() || isFit(z) || whole() || !full) return;
+    if (viewSrc(props.slide.src, width) === original() || full.naturalWidth < width) return;
+    const covered = full.getBoundingClientRect().width * (devicePixelRatio || 1);
+    if (covered > full.naturalWidth * 1.1) setDeep(true);
+  });
   return (
     <>
       <div class="lb-image" ref={props.ref} style={{ transform: transform(props.zoom) }}>
-        <Show when={props.slide.preview && !loaded()}>
-          <img class="lb-low" src={imageSrc(props.slide.preview ?? "")} alt="" referrerpolicy="no-referrer" />
+        <Show when={preview() && !shown() ? preview() : undefined}>
+          {(p) => (
+            <img
+              class="lb-low"
+              classList={{ fit: ratio() !== undefined }}
+              style={ratio() ? { "--lb-ratio": String(ratio()) } : undefined}
+              src={p()}
+              alt=""
+              referrerpolicy="no-referrer"
+              onLoad={(e) => {
+                const img = e.currentTarget;
+                if (img.naturalWidth > 1 && img.naturalHeight > 1)
+                  setRatio(img.naturalWidth / img.naturalHeight);
+              }}
+            />
+          )}
         </Show>
         <Show when={!failed()}>
           <img
+            ref={full}
             class="lb-full"
-            classList={{ ready: loaded() }}
+            classList={{ ready: shown() }}
             src={src()}
             alt={props.slide.caption ?? ""}
             draggable={false}
             referrerpolicy="no-referrer"
-            onLoad={() => setLoaded(true)}
-            onError={() => setFailed(true)}
+            onLoad={(e) => {
+              const img = e.currentTarget;
+              // Its exact shape (the preview's is rounded to a few pixels), so
+              // the preview already has the picture's size when they swap.
+              if (img.naturalWidth > 1 && img.naturalHeight > 1)
+                setRatio(img.naturalWidth / img.naturalHeight);
+              void decoded(img).then((same) => same && setShown(true));
+            }}
+            onError={() => {
+              if (!whole() && viewSrc(props.slide.src, width) !== original()) setWhole(true);
+              else setFailed(true);
+            }}
+          />
+        </Show>
+        <Show when={deep() && !failed()}>
+          <img
+            class="lb-deep"
+            classList={{ ready: deepShown() }}
+            src={original()}
+            alt=""
+            draggable={false}
+            referrerpolicy="no-referrer"
+            onLoad={(e) => {
+              const img = e.currentTarget;
+              void decoded(img).then((same) => same && setDeepShown(true));
+            }}
+            onError={() => {
+              deepFailed = true;
+              setDeep(false);
+            }}
           />
         </Show>
       </div>
       <Show when={failed()}>
         <div class="lb-error" role="alert">
-          <p>{props.slide.preview ? t("lightbox.load_failed_preview") : t("lightbox.load_failed")}</p>
+          <p>
+            {/* The preview is showing only once it has loaded (its shape known). */}
+            {preview() && ratio() !== undefined
+              ? t("lightbox.load_failed_preview")
+              : t("lightbox.load_failed")}
+          </p>
           <button
             type="button"
             class="button"

@@ -9,7 +9,7 @@ import type { MenuEntry, MenuSpec } from "../../components/Menu";
 import { toast, toastError } from "../../components/Toasts";
 import { t } from "../../i18n";
 import { safeUrl } from "../../lib/html";
-import { setShowUnreadCounts, showUnreadCounts } from "../../lib/prefs";
+import { isPhone, setShowUnreadCounts, showUnreadCounts } from "../../lib/prefs";
 import { downloadOpml } from "../discover/download";
 import {
   setEditing,
@@ -367,6 +367,10 @@ export function sidebarOptionsMenu(ctx: MenuContext): MenuSpec {
       },
       SEP,
       { label: t("library.refresh_all"), icon: "refresh", run: () => void refreshFeeds() },
+      // Phones: the section's own buttons (new folder) live here instead.
+      ...(isPhone()
+        ? [{ label: t("folder.new"), icon: "folder" as const, run: () => setNewFolderOpen(true) }]
+        : []),
       { label: t("manager.open"), icon: "sliders", run: () => setFeedManagerOpen(true) },
     ],
   };

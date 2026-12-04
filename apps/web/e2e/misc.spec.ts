@@ -5,11 +5,11 @@ import { expect, type Page, test } from "@playwright/test";
 // specs (it needs the E2E Gazette feed) and leaves one account behind.
 test.describe.configure({ mode: "serial" });
 
-const EMAIL = "admin@example.com";
+const USERNAME = "admin";
 const PASSWORD = "correct horse battery";
 
-async function signIn(page: Page, email = EMAIL) {
-  const res = await page.request.post("/api/v1/auth/login", { data: { email, password: PASSWORD } });
+async function signIn(page: Page, username = USERNAME) {
+  const res = await page.request.post("/api/v1/auth/login", { data: { username, password: PASSWORD } });
   expect(res.ok()).toBe(true);
 }
 
@@ -68,8 +68,8 @@ test("a crash shows a way out", async ({ page }) => {
 
 test("a new account gets the welcome hints until it dismisses them", async ({ page, browser }) => {
   await signIn(page);
-  const email = "welcome@example.com";
-  const existing = await (await page.request.get(`/api/v1/admin/users?q=${email}`)).json();
+  const username = "welcome";
+  const existing = await (await page.request.get(`/api/v1/admin/users?q=${username}`)).json();
   for (const u of existing.users ?? []) await page.request.delete(`/api/v1/admin/users/${u.id}`);
   const invite = await (await page.request.post("/api/v1/admin/invites", { data: { note: "e2e" } })).json();
 
@@ -77,7 +77,7 @@ test("a new account gets the welcome hints until it dismisses them", async ({ pa
   const other = await context.newPage();
   try {
     const res = await other.request.post("/api/v1/auth/signup", {
-      data: { email, password: PASSWORD, invite_code: invite.code },
+      data: { username, password: PASSWORD, invite_code: invite.code },
       headers: { "sec-fetch-site": "same-origin" },
     });
     expect(res.ok()).toBe(true);
@@ -98,7 +98,7 @@ test("a new account gets the welcome hints until it dismisses them", async ({ pa
     await expect(other.getByRole("region", { name: "Welcome to Lumen" })).toBeHidden();
   } finally {
     await context.close();
-    const users = await (await page.request.get(`/api/v1/admin/users?q=${email}`)).json();
+    const users = await (await page.request.get(`/api/v1/admin/users?q=${username}`)).json();
     for (const u of users.users ?? []) await page.request.delete(`/api/v1/admin/users/${u.id}`);
   }
 });

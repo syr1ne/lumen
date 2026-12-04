@@ -9,10 +9,20 @@ mode.
 - **The UI is bundled** (`apps/web/dist`). The window never loads a remote
   page: any other address opens in the system browser. Only iframes from
   the embed hosts in the CSP's `frame-src` (video players and the like)
-  load inside it.
+  load inside it. On Windows the navigation handler sees only the window's
+  own page, so an embed host can't replace it there; on macOS and Linux it
+  also sees the frames' loads without saying which is which (`main.rs`,
+  `FRAMES_REACH_NAVIGATION`), so embed hosts pass and the iframe sandbox
+  keeps frames from navigating the window.
 - **Rust owns the connection.**
   - **Server address:** the person picks it on first run. It's saved in
-    `shell.json` in the app's config folder.
+    `shell.json` in the app's config folder. It must be `https://`; plain
+    `http://` only reaches a server on this computer (`localhost`,
+    `127.0.0.0/8`, `::1`), since the token and the password travel with
+    the requests. A server on the LAN needs TLS too (a reverse proxy). An
+    `http://` address to another computer saved by an older version isn't
+    used: nothing is sent there, its keychain entries are left alone, and
+    the page asks for a new address (`refused_server` in `desktop_state`).
   - **Signing in:** sign-in and sign-up get a `device_name` added. The device
     token in the reply goes to the OS keychain (one entry per server) and is
     blanked before the page sees the reply.
@@ -30,7 +40,11 @@ mode.
   token and passes back `image/*` answers (not SVG) with their status and
   `Cache-Control`, at most eight requests at a time. Signed out: 401; the
   server unreachable: 502. A 401 from the server doesn't sign out (that's
-  `api_request`'s call).
+  `api_request`'s call). Each address also carries `k`, a key made at
+  launch and given to the bundled page only (`desktop_state`); without it
+  the answer is 403, so a page framed inside the app (an embed) can't use
+  the proxy. The request itself can't tell them apart: both come from the
+  main web view, and `<img>` loads carry no `Origin`.
 - **Rust holds the live event stream** and re-emits each event to the page
   (`lumen://event`). It recounts unread entries after each burst, so the
   tray tooltip and the Dock or taskbar badge stay right with the window
@@ -51,10 +65,13 @@ mode.
   window closed) and quit, in the app's language (the page sends the
   labels). Closing the window keeps Lumen in the tray; this can be turned
   off in Settings › Desktop app.
-- **Saving files:** OPML exports (`export_opml`) and files the page makes
-  (the account's data, rules, quote cards: `save_export`, raw bytes) go to
-  Downloads under a cleaned-up name, never over an existing file or
-  through a symlink, and only as json, opml, xml, png, txt, csv or md.
+- **Saving files:** OPML exports (`export_opml`), the account's data
+  (`export_data`: streamed from `GET /api/v1/account/export` straight to
+  the file, at most 1 GB, since it can outgrow what `api_request` passes
+  to the page) and files the page makes (rules, quote cards:
+  `save_export`, raw bytes) go to Downloads under a cleaned-up name, never
+  over an existing file or through a symlink, and only as json, opml, xml,
+  png, txt, csv or md.
 - **Deep links:** `feed:` and `lumen://subscribe?url=…` open the add-feed
   dialog, and `lumen://entry/<id>` opens an entry. One instance runs at a
   time.

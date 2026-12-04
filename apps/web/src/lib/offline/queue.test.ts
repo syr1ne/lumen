@@ -300,4 +300,188 @@ describe("offline queue", () => {
     await q.flush();
     expect(order.slice(0, 3)).toEqual(["lock", "send 1", "unlock"]);
   });
+
+  it("settles the change that pushes the queue past its compaction limit", async () => {
+    const s = server();
+    const storage = memory();
+    // 500 changes waiting (from a long time offline), then the server is back.
+    storage.write(
+      JSON.stringify(Array.from({ length: 500 }, (_, i) => change(`old-${i}`, [i + 1], { read: true }))),
+    );
+    const { q } = queue(s, storage);
+    const outcome = q.enqueue([1000], { starred: true });
+    // Compacted with the rest, it learns "queued" at once, like they do,
+    // and is still sent with them.
+    await q.settled();
+    await expect(Promise.race([outcome, Promise.resolve("pending")])).resolves.toBe("queued");
+    expect(s.calls).toEqual([
+      { ids: Array.from({ length: 500 }, (_, i) => i + 1), patch: { read: true } },
+      { ids: [1000], patch: { starred: true } },
+    ]);
+    expect(storage.read()).toBeNull();
+  });
+});
+
+describe("changes to hidden feeds' entries (ADR 0018)", () => {
+  /**
+   * A server whose session is locked or not: locked, it leaves out the
+   * entries of hidden feeds (`hidden`) with the ones that don't exist.
+   */
+  function sessionServer(hidden: number[], gone: number[] = []) {
+    let locked = true;
+    const calls: { ids: number[]; patch: StatePatch; locked: boolean }[] = [];
+    const send = vi.fn(async (ids: number[], patch: StatePatch) => {
+      calls.push({ ids, patch, locked });
+      return {
+        ids: ids.filter((id) => !gone.includes(id) && (!locked || !hidden.includes(id))),
+        hiddenLocked: locked,
+      };
+    });
+    return {
+      calls,
+      send,
+      unlock: () => {
+        locked = false;
+      },
+    };
+  }
+
+  function sessionQueue(s: ReturnType<typeof sessionServer>, storage = memory()) {
+    const waiting: number[] = [];
+    const q = new OfflineQueue({
+      storage,
+      send: s.send,
+      onWaiting: (n) => waiting.push(n),
+      schedule: () => undefined,
+      cancel: () => {},
+      log: () => {},
+    });
+    return { q, storage, waiting };
+  }
+
+  it("keeps a change made while unlocked that a locked session left out, until they are unlocked", async () => {
+    const s = sessionServer([2]);
+    const { q, storage, waiting } = sessionQueue(s);
+    // Read offline in the Hidden tab; sent once the session had locked.
+    await expect(q.enqueue([1, 2], { read: true }, { unlocked: true })).resolves.toBe("queued");
+    expect(s.calls).toEqual([{ ids: [1, 2], patch: { read: true }, locked: true }]);
+    // Kept, but not counted as waiting, and not sent again while locked.
+    expect(q.load().flatMap((c) => c.ids)).toEqual([2]);
+    expect(waiting.at(-1)).toBe(0);
+    await q.flush();
+    expect(s.calls).toHaveLength(1);
+
+    // A reload keeps it too; unlocking sends it.
+    const again = sessionQueue(s, storage);
+    s.unlock();
+    again.q.release();
+    await again.q.settled();
+    expect(s.calls.at(-1)).toEqual({ ids: [2], patch: { read: true }, locked: false });
+    expect(storage.read()).toBeNull();
+  });
+
+  it("sends what it held at once when hidden feeds were unlocked while it was sending (lu-7ir follow-up)", async () => {
+    const s = sessionServer([2]);
+    let answered: () => void = () => {};
+    const gate = new Promise<void>((resolve) => {
+      answered = resolve;
+    });
+    const send = s.send.getMockImplementation();
+    if (!send) throw new Error("no server");
+    s.send.mockImplementationOnce(async (ids, patch) => {
+      // The answer is the locked session's; it arrives after the unlock.
+      const answer = await send(ids, patch);
+      await gate;
+      return answer;
+    });
+    const { q, storage } = sessionQueue(s);
+    const done = q.enqueue([1, 2], { read: true }, { unlocked: true });
+    await vi.waitFor(() => expect(s.calls).toHaveLength(1));
+    // Unlocked mid-send: nothing is held yet, so this release finds nothing.
+    s.unlock();
+    q.release();
+    answered();
+    await done;
+    await q.settled();
+    expect(s.calls).toEqual([
+      { ids: [1, 2], patch: { read: true }, locked: true },
+      { ids: [2], patch: { read: true }, locked: false },
+    ]);
+    expect(storage.read()).toBeNull();
+  });
+
+  it("holds without sending again when nothing was unlocked meanwhile", async () => {
+    const s = sessionServer([2]);
+    const { q } = sessionQueue(s);
+    await q.enqueue([1, 2], { read: true }, { unlocked: true });
+    await q.settled();
+    expect(s.calls).toHaveLength(1);
+    expect(q.load().flatMap((c) => c.ids)).toEqual([2]);
+  });
+
+  it("keeps it again when the session is still locked, and drops ids an unlocked one leaves out", async () => {
+    const s = sessionServer([2], [3]);
+    const { q, storage } = sessionQueue(s);
+    await q.enqueue([2, 3], { starred: true }, { unlocked: true });
+    q.release();
+    await q.settled();
+    expect(q.load().flatMap((c) => c.ids)).toEqual([2, 3]);
+    s.unlock();
+    q.release();
+    await q.settled();
+    // 3 doesn't exist: gone for good.
+    expect(storage.read()).toBeNull();
+  });
+
+  it("keeps nothing for a change made while locked", async () => {
+    const s = sessionServer([2]);
+    const { q, storage } = sessionQueue(s);
+    await expect(q.enqueue([1, 2], { read: true })).resolves.toBe("sent");
+    expect(storage.read()).toBeNull();
+  });
+
+  it("doesn't send a kept flag over a newer change of the same entry", async () => {
+    const s = sessionServer([2]);
+    const { q } = sessionQueue(s);
+    await q.enqueue([2], { read: true, starred: true }, { unlocked: true });
+    s.unlock();
+    // Changed again (unlocked) before the kept change went out.
+    await q.enqueue([2], { read: false }, { unlocked: true });
+    q.release();
+    await q.settled();
+    expect(s.calls.slice(1)).toEqual([
+      { ids: [2], patch: { read: false }, locked: false },
+      { ids: [2], patch: { starred: true }, locked: false },
+    ]);
+    expect(q.load()).toEqual([]);
+  });
+
+  it("keeps at most 1,000 entries, the newest", async () => {
+    const ids = Array.from({ length: 1200 }, (_, i) => i + 1);
+    const s = sessionServer(ids);
+    const { q } = sessionQueue(s);
+    for (let i = 0; i < ids.length; i += 400)
+      await q.enqueue(ids.slice(i, i + 400), { read: true }, { unlocked: true });
+    const kept = q.load().flatMap((c) => c.ids);
+    expect(kept).toHaveLength(1000);
+    expect(kept).toContain(1200);
+    expect(kept).not.toContain(1);
+  });
+
+  it("leaves kept changes out of a compaction", async () => {
+    const s = sessionServer([9]);
+    const storage = memory();
+    const { q } = sessionQueue(s, storage);
+    await q.enqueue([9], { read: true }, { unlocked: true });
+    const held = q.load();
+    storage.write(
+      JSON.stringify([
+        ...held,
+        ...Array.from({ length: 500 }, (_, i) => change(`old-${i}`, [i + 1], { read: true })),
+      ]),
+    );
+    void q.enqueue([1000], { starred: true });
+    await q.settled();
+    expect(q.load()).toEqual(held);
+  });
 });

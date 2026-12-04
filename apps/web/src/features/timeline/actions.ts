@@ -4,7 +4,9 @@
 import type { QueryClient } from "@tanstack/solid-query";
 import type { EntrySummary } from "../../api/client";
 import {
+  type ListMark,
   type MarkReadScope,
+  markBound,
   markReadIds,
   patchEntriesInCache,
   refreshCounts,
@@ -26,8 +28,8 @@ interface MarkContext {
   oldestFirst: boolean;
   /** The loaded entries, in list order. */
   loaded: readonly EntrySummary[];
-  /** When the list was loaded (ms): entries stored since stay unread. */
-  loadedAt: number;
+  /** What the list showed when it loaded: entries stored since stay unread. */
+  mark: ListMark;
 }
 
 const unreadIds = (entries: readonly EntrySummary[]) => entries.filter((e) => !e.read_at).map((e) => e.id);
@@ -44,15 +46,20 @@ function report(qc: QueryClient, ids: readonly number[], reload: boolean): void 
   });
 }
 
-/** Marks a whole feed, folder or view read now, with Undo (sidebar menus). */
+/** Marks a whole feed, folder or view read now (the server's now), with Undo (sidebar menus). */
 export async function markScopeRead(qc: QueryClient, target: MarkReadScope): Promise<void> {
-  report(qc, await markReadIds(qc, target, { until: new Date().toISOString() }), true);
+  report(qc, await markReadIds(qc, target, {}), true);
 }
 
 /**
- * Mark all as read: the server marks the whole scope (up to load time);
+ * Mark all as read: the server marks the whole scope (what the list could
+ * show when its first page loaded);
  * searches mark what is loaded. The loaded entries turn
  * read at once, and come back if the server fails.
+ *
+ * Later pages can hold entries stored after the first page loaded, which
+ * the server's bound leaves unread; they were on screen, so they are marked
+ * too, by id (else they would turn unread again on the next refetch).
  */
 export async function markAll(ctx: MarkContext): Promise<void> {
   const target = ctx.searching ? undefined : scopeMarkRead(ctx.scope);
@@ -64,7 +71,15 @@ export async function markAll(ctx: MarkContext): Promise<void> {
   } else {
     patchEntriesInCache(ctx.qc, local, { read: true });
     try {
-      ids = await markReadIds(ctx.qc, target, { until: new Date(ctx.loadedAt).toISOString() });
+      ids = await markReadIds(ctx.qc, target, markBound(ctx.mark));
+      const marked = new Set(ids);
+      const shownSince = local.filter((id) => !marked.has(id));
+      if (shownSince.length > 0) {
+        await setEntryStateMany(ctx.qc, shownSince, { read: true });
+        // The counts loaded with the mark above still had them unread.
+        await refreshCounts(ctx.qc);
+        ids = [...ids, ...shownSince];
+      }
     } catch (err) {
       await refreshReading(ctx.qc);
       throw err;
@@ -96,7 +111,7 @@ export async function markRelative(ctx: MarkContext, anchor: number, above: bool
         ctx.qc,
         target,
         {
-          until: new Date(ctx.loadedAt).toISOString(),
+          ...markBound(ctx.mark),
           [relativeBound(above, ctx.oldestFirst)]: anchor,
         },
         false,

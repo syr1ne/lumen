@@ -70,12 +70,18 @@ let resuming = false;
 /** Seeks are saved once they settle: dragging the position seeks at every step. */
 let seekSave: ReturnType<typeof setTimeout> | undefined;
 const SEEK_SAVE_MS = 600;
+/**
+ * Where this episode was last saved, or resumed from (what the account
+ * already has); undefined until it starts.
+ */
+let savedAt: number | undefined;
 
 const finite = (n: number) => (Number.isFinite(n) && n > 0 ? n : undefined);
 
 /** Saves where the current episode is (here and to the account). */
 function save(options: { completed?: boolean; keepalive?: boolean } = {}): void {
   clearTimeout(seekSave);
+  seekSave = undefined;
   const ep = episode();
   const a = audio;
   if (!ep || !a) return;
@@ -86,11 +92,26 @@ function save(options: { completed?: boolean; keepalive?: boolean } = {}): void 
   const position = a.currentTime;
   const completed = options.completed === true || isNearEnd(position, length);
   throttle.mark(position);
+  savedAt = position;
   void savePlayback(
     ep.entryId,
     { position: completed ? (length ?? position) : position, duration: length, completed },
     { keepalive: options.keepalive === true && !isDesktop() },
   );
+}
+
+/**
+ * Saves unless nothing moved: within a second of where it was last saved
+ * or resumed from. Hiding the page, closing the player or starting another
+ * episode would otherwise save that old position again, over a later one
+ * another device saved meanwhile (and closing a tab, which hides it and
+ * then leaves it, would save twice).
+ */
+function saveIfMoved(options: { keepalive?: boolean } = {}): void {
+  const a = audio;
+  if (!a) return;
+  const moved = seekSave !== undefined || savedAt === undefined || Math.abs(a.currentTime - savedAt) >= 1;
+  if (moved) save(options);
 }
 
 function element(): HTMLAudioElement {
@@ -107,6 +128,10 @@ function element(): HTMLAudioElement {
       resuming = true;
       a.currentTime = pendingSeek;
       setTime(pendingSeek);
+      savedAt = pendingSeek;
+    } else if (pendingSeek !== undefined && savedAt === pendingSeek) {
+      // Past the file's end: it starts at 0, which isn't worth a save either.
+      savedAt = 0;
     }
     pendingSeek = undefined;
     updatePositionState();
@@ -124,6 +149,7 @@ function element(): HTMLAudioElement {
     setPlaying(true);
     setFailed(false);
     sessionState("playing");
+    pausePagePlayers();
   });
   a.addEventListener("pause", () => {
     setPlaying(false);
@@ -161,12 +187,11 @@ function element(): HTMLAudioElement {
     });
   });
   a.addEventListener("volumechange", () => setMuted(a.muted));
-  installSession(a);
   // Leaving the page: save now, in a request that outlives it.
   if (typeof window !== "undefined") {
-    window.addEventListener("pagehide", () => save({ keepalive: true }));
+    window.addEventListener("pagehide", () => saveIfMoved({ keepalive: true }));
     document.addEventListener("visibilitychange", () => {
-      if (document.visibilityState === "hidden") save({ keepalive: true });
+      if (document.visibilityState === "hidden") saveIfMoved({ keepalive: true });
     });
   }
   return a;
@@ -185,7 +210,7 @@ export function play(ep: Episode, startAt?: number): void {
     } else toggle();
     return;
   }
-  if (episode()) save();
+  if (episode()) saveIfMoved();
   setEpisode(ep);
   setFailed(false);
   setTime(0);
@@ -195,11 +220,13 @@ export function play(ep: Episode, startAt?: number): void {
   userSeeked = false;
   resuming = false;
   pendingSeek = startAt ?? (resumeAt(playbackOf(ep.entryId), ep.duration) || undefined);
+  savedAt = startAt === undefined ? (pendingSeek ?? 0) : undefined;
   throttle.reset();
   a.src = ep.src;
   a.defaultPlaybackRate = playerRate();
   a.playbackRate = playerRate();
   a.volume = playerVolume();
+  installSession(a);
   sessionMetadata(ep);
   void a.play().catch(() => {
     // Refused (autoplay rules) or replaced by another episode; errors show
@@ -217,6 +244,7 @@ export function play(ep: Episode, startAt?: number): void {
       resuming = true;
       a.currentTime = at;
       setTime(at);
+      savedAt = at;
     }
   });
 }
@@ -327,11 +355,18 @@ export function toggleMute(): void {
   a.muted = !a.muted;
 }
 
-/** Closes the player (the position is saved). */
-export function stop(): void {
+/**
+ * Closes the player. The position is saved, unless `save` is false: the
+ * signed-in account changed (here or in another tab), so a save would go
+ * to the wrong account, or nowhere.
+ */
+export function stop(options: { save?: boolean } = {}): void {
   if (!episode()) return;
   const a = element();
-  save();
+  if (options.save === false) {
+    clearTimeout(seekSave);
+    seekSave = undefined;
+  } else saveIfMoved();
   setEpisode(undefined);
   setExpanded(false);
   setPlaying(false);
@@ -344,11 +379,50 @@ export function stop(): void {
   clearSession();
 }
 
+// ── One player with sound at a time ───────────────────────────────────────
+// A video or audio on the page (an article's, the lightbox's, one in a
+// feed's text) starting with sound pauses the podcast and the page's other
+// players; the podcast starting pauses the page's. Muted ones (a frame
+// picked from a video, a looping GIF) neither pause nor are paused.
+
+/** Pauses the page's players that play with sound, except `keep`. */
+function pausePagePlayers(keep?: EventTarget | null): void {
+  if (typeof document === "undefined") return;
+  for (const m of document.querySelectorAll<HTMLMediaElement>("video, audio")) {
+    if (m !== keep && !m.paused && !m.muted) m.pause();
+  }
+}
+
+if (typeof document !== "undefined") {
+  // `play` doesn't bubble: heard on the way down.
+  document.addEventListener(
+    "play",
+    (e) => {
+      const m = e.target;
+      if (!(m instanceof HTMLMediaElement) || m === audio || m.muted) return;
+      pausePagePlayers(m);
+      if (audio && !audio.paused) audio.pause();
+    },
+    true,
+  );
+}
+
 // ── Media Session (OS media keys, lock screen, headphones) ────────────────
+// The handlers are the player's only while it has an episode: set, they take
+// the media keys from every other player on the page (an article's video).
 
 function session(): MediaSession | undefined {
   return typeof navigator !== "undefined" && "mediaSession" in navigator ? navigator.mediaSession : undefined;
 }
+
+const ACTIONS: readonly MediaSessionAction[] = [
+  "play",
+  "pause",
+  "seekbackward",
+  "seekforward",
+  "seekto",
+  "stop",
+];
 
 function installSession(a: HTMLAudioElement): void {
   const s = session();
@@ -407,4 +481,11 @@ function clearSession(): void {
   if (!s) return;
   s.metadata = null;
   s.playbackState = "none";
+  for (const action of ACTIONS) {
+    try {
+      s.setActionHandler(action, null);
+    } catch {
+      // Not supported here: never set either.
+    }
+  }
 }

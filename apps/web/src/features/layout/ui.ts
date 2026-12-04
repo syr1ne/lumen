@@ -30,8 +30,9 @@ const [arrivals, setArrivals] = createSignal<Arrival[]>([]);
 
 export { arrivals };
 /** Notes an `entries_added` event (the last 200 are kept). */
-export function noteArrival(feedId: number, count: number): void {
-  setArrivals((all) => [...all.slice(-199), { feedId, count, at: Date.now() }]);
+export function noteArrival(feedId: number, count: number, storedSeq?: number): void {
+  const arrival: Arrival = { feedId, count, at: Date.now(), ...(storedSeq != null && { storedSeq }) };
+  setArrivals((all) => [...all.slice(-199), arrival]);
 }
 /** The timeline's search box is open. */
 export const [searchOpen, setSearchOpen] = createSignal(false);

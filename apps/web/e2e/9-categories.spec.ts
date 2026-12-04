@@ -6,7 +6,7 @@ import { FEED_PORT } from "./global-setup";
 // area beside the sidebar. Runs after the earlier specs; works on its own.
 test.describe.configure({ mode: "serial" });
 
-const EMAIL = "admin@example.com";
+const USERNAME = "admin";
 const PASSWORD = "correct horse battery";
 const BASE = `http://127.0.0.1:${FEED_PORT}`;
 
@@ -22,7 +22,7 @@ interface Sub {
 async function signIn(page: Page) {
   const meta = await (await page.request.get("/api/v1/meta")).json();
   const path = meta.setup_required ? "/api/v1/auth/signup" : "/api/v1/auth/login";
-  await page.request.post(path, { data: { email: EMAIL, password: PASSWORD } });
+  await page.request.post(path, { data: { username: USERNAME, password: PASSWORD } });
 }
 
 async function library(
@@ -423,7 +423,12 @@ test("social is one centred column of posts beside the sidebar, opened over the 
   await expect(post.getByRole("link", { name: "Open the original" })).toBeVisible();
   await post.getByRole("button", { name: "Ana" }).click();
   const look = page.getByRole("dialog", { name: "Quick look" });
-  await expect(look.getByText("Posting from the e2e social feed.")).toBeVisible();
+  // The post has no title: its first words are the headline (5225640,
+  // lu-hpw.10), here all of them, and the post follows in full.
+  await expect(
+    look.getByRole("heading", { level: 1, name: "Posting from the e2e social feed." }),
+  ).toBeVisible();
+  await expect(look.locator(".article-body").getByText("Posting from the e2e social feed.")).toBeVisible();
   await expect(look.getByRole("button", { name: "Open in the reader" })).toHaveCount(0);
   await page.keyboard.press("Escape");
   await expect(look).toBeHidden();

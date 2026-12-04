@@ -76,7 +76,7 @@ struct AuthRow {
     hidden_unlocked: bool,
     hidden_stale: bool,
     u_id: i64,
-    u_email: String,
+    u_username: String,
     u_name: String,
     u_is_admin: bool,
     u_disabled: bool,
@@ -159,7 +159,7 @@ impl Store {
                     COALESCE(s.hidden_until > now()
                              AND s.hidden_until < now() + make_interval(secs => $2 - 30),
                              false) AS hidden_stale,
-                    u.id AS u_id, u.email AS u_email, u.name AS u_name, u.is_admin AS u_is_admin,
+                    u.id AS u_id, u.username AS u_username, u.name AS u_name, u.is_admin AS u_is_admin,
                     u.disabled AS u_disabled, u.created_at AS u_created_at,
                     u.last_login_at AS u_last_login_at
              FROM sessions s JOIN users u ON u.id = s.user_id
@@ -203,7 +203,7 @@ impl Store {
             .into(),
             user: User {
                 id: row.u_id,
-                email: row.u_email,
+                username: row.u_username,
                 name: row.u_name,
                 is_admin: row.u_is_admin,
                 disabled: row.u_disabled,
@@ -269,7 +269,7 @@ mod tests {
     #[sqlx::test(migrator = "crate::MIGRATOR")]
     async fn session_lifecycle(pool: sqlx::PgPool) {
         let store = Store::from_pool(pool);
-        let u = user(&store, "a@example.com").await;
+        let u = user(&store, "alpha").await;
         let s = store
             .create_session(u.id, b"h1", SessionKind::Device, "Laptop", None, None)
             .await
@@ -288,8 +288,8 @@ mod tests {
     #[sqlx::test(migrator = "crate::MIGRATOR")]
     async fn expired_and_disabled_do_not_resolve(pool: sqlx::PgPool) {
         let store = Store::from_pool(pool);
-        let admin = user(&store, "a@example.com").await;
-        let other = user(&store, "b@example.com").await;
+        let admin = user(&store, "alpha").await;
+        let other = user(&store, "bravo").await;
         store
             .create_session(
                 admin.id,
@@ -319,8 +319,8 @@ mod tests {
     #[sqlx::test(migrator = "crate::MIGRATOR")]
     async fn other_users_sessions_are_untouchable(pool: sqlx::PgPool) {
         let store = Store::from_pool(pool);
-        let a = user(&store, "a@example.com").await;
-        let b = user(&store, "b@example.com").await;
+        let a = user(&store, "alpha").await;
+        let b = user(&store, "bravo").await;
         let s = store
             .create_session(a.id, b"a1", SessionKind::Browser, "", None, None)
             .await

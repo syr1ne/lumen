@@ -7,7 +7,10 @@
 //! handed out, because a raw client would skip the IP-literal check.
 
 use std::{
-    sync::{Arc, PoisonError, RwLock},
+    sync::{
+        Arc, PoisonError, RwLock,
+        atomic::{AtomicBool, Ordering},
+    },
     time::{Duration, Instant},
 };
 
@@ -99,6 +102,13 @@ pub enum FetchError {
         /// The limit that was exceeded, in MB.
         limit_mb: usize,
     },
+    /// The response's `Content-Type` isn't one the caller asked for
+    /// ([`Fetcher::get_of_type`]); its body was never read.
+    #[error("unexpected content type")]
+    UnwantedType {
+        /// The `Content-Type` the server sent, if any.
+        content_type: Option<String>,
+    },
     /// Anything else: a refused address, DNS, TLS, timeouts, bad URLs.
     #[error("{0}")]
     Request(String),
@@ -159,6 +169,9 @@ pub struct Fetched {
 pub struct Fetcher {
     /// The client and its whole-request timeout.
     client: Arc<RwLock<(Client, Duration)>>,
+    /// Requests go through the admin's proxy (`FETCH_PROXY`), which
+    /// resolves names itself: only IP literals are checked then.
+    proxied: Arc<AtomicBool>,
     guard: Guard,
 }
 
@@ -170,6 +183,9 @@ struct RequestOptions<'a> {
     timeout: Option<Duration>,
     /// Keep the first `max_bytes` of a longer body instead of failing.
     truncate: bool,
+    /// Refuse a response whose `Content-Type` (a missing one included)
+    /// this rejects, before reading its body.
+    wanted_type: Option<fn(&str) -> bool>,
 }
 
 impl Fetcher {
@@ -181,6 +197,7 @@ impl Fetcher {
                 build_client(settings, &guard)?,
                 request_timeout(settings),
             ))),
+            proxied: Arc::new(AtomicBool::new(proxied(settings))),
             guard,
         })
     }
@@ -191,6 +208,7 @@ impl Fetcher {
         let client = build_client(settings, &self.guard)?;
         *self.client.write().unwrap_or_else(PoisonError::into_inner) =
             (client, request_timeout(settings));
+        self.proxied.store(proxied(settings), Ordering::Relaxed);
         Ok(())
     }
 
@@ -202,13 +220,32 @@ impl Fetcher {
     }
 }
 
+/// Whether the settings send requests through a proxy.
+fn proxied(settings: &FetchSettings) -> bool {
+    settings.proxy.as_deref().is_some_and(|p| !p.is_empty())
+}
+
 fn request_timeout(settings: &FetchSettings) -> Duration {
     Duration::from_secs(settings.request_timeout_secs.max(MIN_TIMEOUT_SECS))
 }
 
+/// The most response-header bytes taken over HTTP/2. hyper's default is
+/// 16 KB, and YouTube's pages now send about 18 KB (one report-only policy
+/// header is 13 KB), which hyper refuses as "stream error detected:
+/// unspecific protocol error". Still a bound, so a server can't make us
+/// hold megabytes of headers.
+const MAX_RESPONSE_HEADER_BYTES: u32 = 256 * 1024;
+
 /// The client behind a [`Fetcher`]: redirects off (the fetcher follows
 /// them itself, checking each hop), names resolved through the guard.
 fn build_client(settings: &FetchSettings, guard: &Guard) -> Result<Client, FetchError> {
+    Ok(client_builder(settings, guard)?.build()?)
+}
+
+fn client_builder(
+    settings: &FetchSettings,
+    guard: &Guard,
+) -> Result<reqwest::ClientBuilder, FetchError> {
     let mut b = Client::builder()
         .user_agent(
             settings
@@ -224,17 +261,28 @@ fn build_client(settings: &FetchSettings, guard: &Guard) -> Result<Client, Fetch
         // Never a proxy from the environment (HTTP_PROXY, HTTPS_PROXY,
         // ALL_PROXY): it would resolve names itself, out of the guard's
         // sight. Only the one the admin set in FETCH_PROXY is used.
-        .no_proxy();
-    if let Some(p) = settings.proxy.as_deref().filter(|p| !p.is_empty()) {
+        .no_proxy()
+        .http2_max_header_list_size(MAX_RESPONSE_HEADER_BYTES);
+    if let Some(p) = settings.proxy.as_deref().filter(|_| proxied(settings)) {
         b = b.proxy(reqwest::Proxy::all(p)?);
     }
-    Ok(b.build()?)
+    Ok(b)
 }
 
 impl Fetcher {
     /// The guard every request goes through.
     pub fn guard(&self) -> &Guard {
         &self.guard
+    }
+
+    /// May something this fetcher fetched from `u` earlier (the image cache)
+    /// still be served? [`Guard::check_kept`], as a request now would be
+    /// checked: through a proxy, names aren't resolved here, so they aren't
+    /// looked up for this either (only the URL is checked); otherwise a
+    /// proxy-only server would refuse everything it keeps.
+    pub async fn check_kept(&self, u: &url::Url) -> Result<(), String> {
+        let resolves_names = !self.proxied.load(Ordering::Relaxed);
+        self.guard.check_kept(u, resolves_names).await
     }
 
     /// Fetch a feed or page (at most [`MAX_BODY_BYTES`]), sending the
@@ -252,6 +300,7 @@ impl Fetcher {
                 max_bytes: MAX_BODY_BYTES,
                 timeout: None,
                 truncate: false,
+                wanted_type: None,
             },
         )
         .await
@@ -273,6 +322,7 @@ impl Fetcher {
                 max_bytes,
                 timeout: None,
                 truncate: false,
+                wanted_type: None,
             },
         )
         .await
@@ -287,6 +337,30 @@ impl Fetcher {
         max_bytes: usize,
         timeout: Option<Duration>,
     ) -> Result<Fetched, FetchError> {
+        self.get_with(url, max_bytes, timeout, None).await
+    }
+
+    /// [`Fetcher::get`], refusing a response whose `Content-Type` `wanted`
+    /// rejects (or that has none) with [`FetchError::UnwantedType`] before
+    /// any of its body is read: an image proxy needn't download a large
+    /// page to learn that it isn't a picture.
+    pub async fn get_of_type(
+        &self,
+        url: &str,
+        max_bytes: usize,
+        timeout: Option<Duration>,
+        wanted: fn(&str) -> bool,
+    ) -> Result<Fetched, FetchError> {
+        self.get_with(url, max_bytes, timeout, Some(wanted)).await
+    }
+
+    async fn get_with(
+        &self,
+        url: &str,
+        max_bytes: usize,
+        timeout: Option<Duration>,
+        wanted_type: Option<fn(&str) -> bool>,
+    ) -> Result<Fetched, FetchError> {
         let outcome = self
             .request(
                 url,
@@ -296,6 +370,7 @@ impl Fetcher {
                     max_bytes,
                     timeout,
                     truncate: false,
+                    wanted_type,
                 },
             )
             .await?;
@@ -323,6 +398,7 @@ impl Fetcher {
                     max_bytes,
                     timeout: None,
                     truncate: true,
+                    wanted_type: None,
                 },
             )
             .await?
@@ -436,14 +512,20 @@ impl Fetcher {
                 detail,
             });
         }
-        let final_url = resp.url().to_string();
-        let body = read_body(resp, opts.max_bytes, opts.truncate).await?;
         let header_str = |h: header::HeaderName| {
             headers
                 .get(h)
                 .and_then(|v| v.to_str().ok())
                 .map(String::from)
         };
+        if let Some(wanted) = opts.wanted_type {
+            let content_type = header_str(header::CONTENT_TYPE);
+            if !content_type.as_deref().is_some_and(wanted) {
+                return Err(FetchError::UnwantedType { content_type });
+            }
+        }
+        let final_url = resp.url().to_string();
+        let body = read_body(resp, opts.max_bytes, opts.truncate).await?;
         Ok(FetchOutcome::Fetched(Fetched {
             body,
             moved_permanently_to: (hops > 0 && all_permanent).then(|| final_url.clone()),
@@ -511,6 +593,42 @@ fn parse_max_age(cc: &str) -> Option<i64> {
 mod tests {
     use super::*;
 
+    /// YouTube's pages send ~18 KB of headers over HTTP/2; hyper's default
+    /// 16 KB limit refused them. The mock speaks HTTP/2 (prior knowledge,
+    /// as there's no TLS to negotiate it); the 16 KB client shows the test
+    /// does reach the limit.
+    #[tokio::test]
+    async fn large_response_headers_over_http2_are_taken() {
+        use crate::net::PrivateNetworks;
+        use wiremock::{Mock, MockServer, ResponseTemplate, matchers::any};
+        let server = MockServer::start().await;
+        Mock::given(any())
+            .respond_with(
+                ResponseTemplate::new(200)
+                    .insert_header("x-policy", "a".repeat(20 * 1024).as_str())
+                    .set_body_string("ok"),
+            )
+            .mount(&server)
+            .await;
+        let guard = Guard::new(PrivateNetworks::Block, ["127.0.0.1"]);
+        let builder = || {
+            client_builder(&FetchSettings::default(), &guard)
+                .unwrap()
+                .http2_prior_knowledge()
+        };
+
+        let ours = builder().build().unwrap();
+        let res = ours.get(server.uri()).send().await.expect("headers taken");
+        assert_eq!(res.version(), reqwest::Version::HTTP_2);
+        assert_eq!(res.headers()["x-policy"].len(), 20 * 1024);
+
+        let hypers_default = builder()
+            .http2_max_header_list_size(16 * 1024)
+            .build()
+            .unwrap();
+        assert!(hypers_default.get(server.uri()).send().await.is_err());
+    }
+
     #[test]
     fn max_age() {
         assert_eq!(parse_max_age("public, max-age=600"), Some(600));
@@ -525,6 +643,35 @@ mod tests {
         let secs = parse_retry_after(&future).unwrap();
         assert!((3590..=3600).contains(&secs));
         assert_eq!(parse_retry_after("soon"), None);
+    }
+
+    /// Through a proxy, names are resolved by the proxy, never here: kept
+    /// content is checked the same way (the URL only), so a server whose
+    /// only way out is its proxy still serves what it keeps.
+    #[tokio::test]
+    async fn kept_content_is_checked_as_a_request_through_the_proxy_would_be() {
+        use crate::net::PrivateNetworks;
+
+        let guard = Guard::new(PrivateNetworks::Auto, [""; 0]);
+        guard.set_multi_user(true);
+        let proxy = FetchSettings {
+            proxy: Some("http://127.0.0.1:3128".into()),
+            ..FetchSettings::default()
+        };
+        let fetcher = Fetcher::new(&proxy, guard).unwrap();
+        let url = |s: &str| url::Url::parse(s).unwrap();
+        // Not resolvable here: a local lookup would refuse it.
+        let name = url("http://pictures.invalid/a.jpg");
+        assert!(fetcher.check_kept(&name).await.is_ok());
+        // IP literals are still checked.
+        for u in ["http://192.168.1.10/a.jpg", "http://169.254.169.254/a.jpg"] {
+            assert!(fetcher.check_kept(&url(u)).await.is_err(), "{u}");
+        }
+        // Without the proxy, names are looked up again.
+        fetcher.reconfigure(&FetchSettings::default()).unwrap();
+        assert!(fetcher.check_kept(&name).await.is_err());
+        fetcher.reconfigure(&proxy).unwrap();
+        assert!(fetcher.check_kept(&name).await.is_ok());
     }
 
     #[test]

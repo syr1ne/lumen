@@ -3,6 +3,7 @@
 // small chevron that slides the row; a mouse wheel scrolls it sideways too.
 
 import { onCleanup } from "solid-js";
+import { reduceMotion } from "../lib/prefs";
 import { Icon } from "./Icon";
 
 /**
@@ -51,7 +52,8 @@ export function ScrollHint(props: { side: "start" | "end" }) {
       onClick={(e) => {
         const row = e.currentTarget.parentElement;
         if (!row) return;
-        const smooth = !matchMedia("(prefers-reduced-motion: reduce)").matches;
+        // Either kind of reduced motion: the app's setting or the system's.
+        const smooth = !reduceMotion() && !matchMedia("(prefers-reduced-motion: reduce)").matches;
         row.scrollBy({
           left: (props.side === "end" ? 1 : -1) * row.clientWidth * 0.7,
           behavior: smooth ? "smooth" : "auto",

@@ -9,6 +9,7 @@
 
 use axum::{Json, extract::State, http::StatusCode};
 use chrono::{DateTime, Utc};
+use lumen_store::StoreError;
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 
@@ -68,14 +69,22 @@ pub fn require_unlocked(me: &CurrentUser) -> ApiResult<()> {
     }
 }
 
-/// Fails with 404 when the session is locked and any of the subscriptions
-/// is hidden (as if it didn't exist).
+/// Fails with 404 unless every one of the subscriptions is the user's and,
+/// while the session is locked, none is hidden. A hidden one answers
+/// exactly as someone else's (or a missing one) does, and before anything
+/// else in the request is checked, so a locked session can't tell its
+/// hidden subscriptions from ids that aren't its own.
 pub async fn ensure_subscriptions_visible(
     s: &AppState,
     me: &CurrentUser,
     ids: &[i64],
 ) -> ApiResult<()> {
-    if me.hidden_unlocked || ids.is_empty() {
+    if ids.is_empty() {
+        return Ok(());
+    }
+    // All of them the user's (`NotFound` otherwise).
+    s.store.subscription_feed_ids(me.id, ids).await?;
+    if me.hidden_unlocked {
         return Ok(());
     }
     let hidden = s.store.hidden_subscription_ids(me.id).await?;
@@ -85,19 +94,45 @@ pub async fn ensure_subscriptions_visible(
     Ok(())
 }
 
-/// Fails with 404 when the session is locked and the folder is hidden.
+/// Whether folder `id` is out of this session's sight: not the user's, or
+/// hidden while the session is locked.
+async fn folder_out_of_sight(s: &AppState, me: &CurrentUser, id: i64) -> ApiResult<bool> {
+    if s.store.folder_category(me.id, Some(id)).await?.is_none() {
+        return Ok(true);
+    }
+    Ok(!me.hidden_unlocked && s.store.hidden_folder_ids(me.id).await?.contains(&id))
+}
+
+/// Fails with 404 unless the folder (named in the path) is the user's and,
+/// while the session is locked, not hidden: a hidden folder answers as
+/// someone else's does, before anything else in the request is checked.
 pub async fn ensure_folder_visible(
     s: &AppState,
     me: &CurrentUser,
     folder_id: Option<i64>,
 ) -> ApiResult<()> {
-    let Some(id) = folder_id else {
-        return Ok(());
-    };
-    if !me.hidden_unlocked && s.store.hidden_folder_ids(me.id).await?.contains(&id) {
-        return Err(ApiError::not_found());
+    match folder_id {
+        Some(id) if folder_out_of_sight(s, me, id).await? => Err(ApiError::not_found()),
+        _ => Ok(()),
     }
-    Ok(())
+}
+
+/// Fails as the store does for a folder that isn't the user's (422
+/// "unknown folder") when a folder a request names as a place (a parent, a
+/// destination) isn't theirs or, while the session is locked, is hidden.
+/// Checked before anything else in the request, so a locked session can't
+/// tell its hidden folders from ids that aren't its own.
+pub async fn ensure_folder_ref_visible(
+    s: &AppState,
+    me: &CurrentUser,
+    folder_id: Option<i64>,
+) -> ApiResult<()> {
+    match folder_id {
+        Some(id) if folder_out_of_sight(s, me, id).await? => {
+            Err(StoreError::Invalid("unknown folder".into()).into())
+        }
+        _ => Ok(()),
+    }
 }
 
 /// Fails with 404 when the session is locked and the entry belongs to a
@@ -107,6 +142,23 @@ pub async fn ensure_entry_visible(s: &AppState, me: &CurrentUser, entry_id: i64)
         return Err(ApiError::not_found());
     }
     Ok(())
+}
+
+/// Of `ids`, the entries in the user's hidden feeds, for an event about them
+/// ([`crate::events::Events::send_entries`]): none when the session is
+/// locked, as it can't reach them. When that can't be read, all of them, so
+/// locked sessions hear nothing.
+pub async fn hidden_entries(s: &AppState, me: &CurrentUser, ids: &[i64]) -> Vec<i64> {
+    if !me.hidden_unlocked || ids.is_empty() {
+        return Vec::new();
+    }
+    match s.store.hidden_entry_ids(me.id, ids).await {
+        Ok(hidden) => hidden,
+        Err(e) => {
+            tracing::warn!(error = %e, "checking entries for hidden feeds failed");
+            ids.to_vec()
+        }
+    }
 }
 
 async fn status(s: &AppState, me: &CurrentUser) -> ApiResult<HiddenStatus> {
@@ -120,7 +172,8 @@ async fn status(s: &AppState, me: &CurrentUser) -> ApiResult<HiddenStatus> {
 }
 
 /// Checks the password that unlocks hidden feeds (the separate one, else
-/// the account's), counting a wrong one against the sign-in limits.
+/// the account's), counting a wrong one against its own limits (not the
+/// sign-in ones, which a sign-in with the account password resets).
 async fn check_unlock_password(
     s: &AppState,
     me: &CurrentUser,
@@ -137,8 +190,7 @@ async fn check_unlock_password(
     if password.len() > 1024 {
         return Err(wrong());
     }
-    let user = s.store.user(me.id).await?;
-    let attempt = s.limits.begin_login(&user.email, addr)?;
+    let attempt = s.limits.begin_unlock(me.id, addr)?;
     let hash = match s.store.hidden_password_hash(me.id).await? {
         Some(hash) => hash,
         None => s.store.password_hash(me.id).await?,

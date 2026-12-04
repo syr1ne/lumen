@@ -2,7 +2,7 @@
 // the account except what is marked "this device only"; every change
 // applies at once.
 
-import { createUniqueId, For, lazy, Match, Show, Switch } from "solid-js";
+import { createUniqueId, For, Match, Show, Switch } from "solid-js";
 import { confirmAction } from "../../components/Confirm";
 import { toast } from "../../components/Toasts";
 import { type Key, LOCALES, locale, setLocale, t } from "../../i18n";
@@ -15,6 +15,7 @@ import {
   safeMode,
   setSafeMode,
 } from "../../lib/appearance";
+import { lazyPart } from "../../lib/lazyPart";
 import {
   accent,
   CUSTOM_CSS_MAX,
@@ -85,8 +86,8 @@ import { Choice, CustomSwatch, RadioCell, Setting, SwitchRow } from "./controls"
 import { SpotlightSettings } from "./SpotlightSettings";
 
 // Audio and video settings (features/media), loaded with the page.
-const PlaybackSettings = lazy(() => import("../media/PlaybackSettings"));
-const ReaderSettings = lazy(() => import("../reader/ReaderSettings"));
+const PlaybackSettings = lazyPart(() => import("../media/PlaybackSettings"));
+const ReaderSettings = lazyPart(() => import("../reader/ReaderSettings"));
 
 const FONT_KINDS = ["", "sans", "serif", "mono"] as const;
 type FontKind = (typeof FONT_KINDS)[number] | "custom";
